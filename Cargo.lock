@@ -3282,6 +3282,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde-saphyr",
+ "serde_json",
  "serenity",
  "songbird",
  "thiserror 2.0.18",
