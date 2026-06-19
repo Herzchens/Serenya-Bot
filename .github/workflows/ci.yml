@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**", "validate/**"]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  formatting:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.96.0
+          components: rustfmt
+      - name: Check formatting
+        run: |
+          if [ -f Cargo.toml ]; then
+            cargo fmt --all --check
+          else
+            echo "No Cargo.toml in initial repository commit"
+          fi
+
+  lint:
+    name: Lint / Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopus-dev cmake build-essential pkg-config
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.96.0
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: v1-lint
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/') }}
+      - name: Run Clippy
+        run: |
+          if [ -f Cargo.toml ]; then
+            rm -f .cargo/config.toml
+            LOCKED=$([ -f Cargo.lock ] && echo "--locked" || echo "")
+            cargo clippy --workspace --all-targets $LOCKED -- -D warnings
+          fi
+
+  security:
+    name: Security / Dependencies / Licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.96.0
+      - name: Install pinned cargo-audit
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1 || [[ "$(cargo audit --version 2>/dev/null)" != *"0.22.2"* ]]; then
+            cargo install cargo-audit --version 0.22.2 --locked --force
+          fi
+      - name: Audit dependencies and duplicates
+        run: |
+          if [ -f Cargo.lock ]; then
+            cargo audit
+            cargo tree -d --locked
+          elif [ -f Cargo.toml ]; then
+            cargo tree -d
+          fi
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopus-dev cmake build-essential pkg-config
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: v1-linux
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/') }}
+      - name: Build, test, and smoke check
+        run: |
+          if [ -f Cargo.toml ]; then
+            rm -f .cargo/config.toml
+            LOCKED=$([ -f Cargo.lock ] && echo "--locked" || echo "")
+            cargo test --workspace $LOCKED
+            cargo build --workspace --release $LOCKED
+            cargo test --workspace --release $LOCKED
+            test -x target/release/serenya
+          fi
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: v1-windows
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/') }}
+      - name: Build, test, and smoke check
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ]; then
+            rm -f .cargo/config.toml
+            LOCKED=$([ -f Cargo.lock ] && echo "--locked" || echo "")
+            cargo test --workspace $LOCKED
+            cargo build --workspace --release $LOCKED
+            cargo test --workspace --release $LOCKED
+            test -f target/release/serenya.exe
+          fi
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: brew install opus cmake pkg-config
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: v1-macos
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/') }}
+      - name: Build, test, and smoke check
+        run: |
+          if [ -f Cargo.toml ]; then
+            rm -f .cargo/config.toml
+            LOCKED=$([ -f Cargo.lock ] && echo "--locked" || echo "")
+            cargo test --workspace $LOCKED
+            cargo build --workspace --release $LOCKED
+            cargo test --workspace --release $LOCKED
+            test -x target/release/serenya
+          fi
+
+  all-checks:
+    name: All Checks
+    needs: [formatting, lint, security, linux, windows, macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify all upstream jobs succeeded
+        run: |
+          for res in "${{ needs.formatting.result }}" "${{ needs.lint.result }}" "${{ needs.security.result }}" "${{ needs.linux.result }}" "${{ needs.windows.result }}" "${{ needs.macos.result }}"; do
+            if [ "$res" != "success" ]; then
+              echo "Required job did not succeed: $res" >&2
+              exit 1
+            fi
+          done
