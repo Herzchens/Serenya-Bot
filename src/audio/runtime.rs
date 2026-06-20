@@ -80,6 +80,10 @@ pub fn yt_dlp_timeout() -> Duration {
     Duration::from_secs(settings().yt_dlp_timeout_seconds.max(1))
 }
 
+pub fn ytdlp_enabled() -> bool {
+    true
+}
+
 pub fn prefetch_timeout() -> Duration {
     Duration::from_secs(settings().prefetch_timeout_seconds.max(1))
 }
@@ -124,6 +128,13 @@ pub async fn run_ytdlp(
     youtube_sensitive: bool,
     negative_cache_key: Option<String>,
 ) -> Result<Output, SerenyaError> {
+    if !ytdlp_enabled() {
+        tracing::warn!(context, "yt-dlp is temporarily disabled");
+        return Err(SerenyaError::Audio(
+            "yt-dlp is temporarily disabled".to_owned(),
+        ));
+    }
+
     if youtube_sensitive && is_youtube_degraded() {
         return Err(youtube_degraded_error());
     }
@@ -161,10 +172,10 @@ pub async fn run_ytdlp(
         if youtube_sensitive && contains_youtube_rate_limit(&stderr) {
             mark_youtube_degraded(YOUTUBE_RATE_LIMIT_COOLDOWN);
         }
-        if should_negative_cache(&stderr) {
-            if let Some(key) = negative_cache_key {
-                remember_negative(key, summarize_stderr(&stderr)).await;
-            }
+        if should_negative_cache(&stderr)
+            && let Some(key) = negative_cache_key
+        {
+            remember_negative(key, summarize_stderr(&stderr)).await;
         }
         return Err(SerenyaError::Audio(format!(
             "yt-dlp {context} error: {}",
@@ -229,13 +240,12 @@ pub fn mark_youtube_degraded(cooldown: Duration) {
 }
 
 fn clear_youtube_degraded_if_expired() {
-    if let Ok(mut degraded_until) = RESOLVER_RUNTIME.youtube_degraded_until.write() {
-        if degraded_until
+    if let Ok(mut degraded_until) = RESOLVER_RUNTIME.youtube_degraded_until.write()
+        && degraded_until
             .map(|until| until <= Instant::now())
             .unwrap_or(false)
-        {
-            *degraded_until = None;
-        }
+    {
+        *degraded_until = None;
     }
 }
 
