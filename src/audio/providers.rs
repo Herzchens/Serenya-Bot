@@ -167,17 +167,31 @@ pub(crate) async fn get_spotify_access_token(
     let token_response = tokio::time::timeout(timeout, async {
         http_client
             .post("https://accounts.spotify.com/api/token")
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", client_id),
-                ("client_secret", client_secret),
-            ])
+            .basic_auth(client_id, Some(client_secret))
+            .form(&[("grant_type", "client_credentials")])
             .send()
             .await
     })
     .await
     .map_err(|_| SerenyaError::Audio("Spotify token request timed out".to_owned()))?
     .map_err(|e| SerenyaError::Audio(format!("Spotify token request failed: {e}")))?;
+
+    let status = token_response.status();
+    if !status.is_success() {
+        let err_body = token_response
+            .text()
+            .await
+            .unwrap_or_else(|_| "Failed to read response body".to_string());
+        tracing::error!(
+            "Spotify token request failed with status: {}, body: {}",
+            status,
+            err_body
+        );
+        return Err(SerenyaError::Audio(format!(
+            "Spotify token request failed with status: {}, body: {}",
+            status, err_body
+        )));
+    }
 
     let token_json = token_response
         .json::<serde_json::Value>()
