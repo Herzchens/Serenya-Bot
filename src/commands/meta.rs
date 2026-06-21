@@ -50,13 +50,20 @@ pub async fn help(
         });
 
         if let Some(c) = cmd {
-            let mut desc = c.description.clone().unwrap_or_else(|| "No description provided.".to_string());
+            let mut desc = c
+                .description
+                .clone()
+                .unwrap_or_else(|| "No description provided.".to_string());
             if !c.aliases.is_empty() {
                 desc.push_str(&format!("\n\n**Aliases:** {}", c.aliases.join(", ")));
             }
 
             if !c.subcommands.is_empty() {
-                let subs: Vec<String> = c.subcommands.iter().map(|s| format!("`{}`", s.name)).collect();
+                let subs: Vec<String> = c
+                    .subcommands
+                    .iter()
+                    .map(|s| format!("`{}`", s.name))
+                    .collect();
                 desc.push_str(&format!("\n**Subcommands:** {}", subs.join(", ")));
             }
 
@@ -123,16 +130,14 @@ pub async fn reload(ctx: Context<'_>) -> Result<(), Error> {
     let author_id = ctx.author().id.get();
     let mut is_allowed = author_id == owner_id;
 
-    if !is_allowed {
-        if let Some(guild_id) = ctx.guild_id() {
-            if let Ok(member) = guild_id.member(ctx, ctx.author().id).await {
-                if let Some(guild) = ctx.guild() {
-                    let permissions = guild.member_permissions(&member);
-                    if permissions.administrator() {
-                        is_allowed = true;
-                    }
-                }
-            }
+    if !is_allowed
+        && let Some(guild_id) = ctx.guild_id()
+        && let Ok(member) = guild_id.member(ctx, ctx.author().id).await
+        && let Some(guild) = ctx.guild()
+    {
+        let permissions = guild.member_permissions(&member);
+        if permissions.administrator() {
+            is_allowed = true;
         }
     }
 
