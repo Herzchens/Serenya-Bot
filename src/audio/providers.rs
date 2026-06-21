@@ -10,7 +10,7 @@ pub struct ExternalTrackMeta {
     pub title: String,
     pub artist: Option<String>,
     pub duration: Option<Duration>,
-    pub thumbnail: Option<String>,
+    pub thumbnail: Option<std::sync::Arc<str>>,
 }
 
 #[async_trait]
@@ -135,7 +135,7 @@ impl SpotifyProvider {
             title: og_title,
             artist,
             duration,
-            thumbnail: og_image,
+            thumbnail: og_image.map(std::sync::Arc::from),
         })
     }
 }
@@ -754,7 +754,7 @@ impl MetadataProvider for SpotifyProvider {
                 is_official: true,
                 is_topic_channel: false,
                 url,
-                thumbnail,
+                thumbnail: thumbnail.map(std::sync::Arc::from),
             });
         }
 
@@ -840,7 +840,7 @@ impl AppleMusicProvider {
                     title,
                     artist,
                     duration,
-                    thumbnail,
+                    thumbnail: thumbnail.map(std::sync::Arc::from),
                 });
             }
         }
@@ -924,7 +924,7 @@ impl MetadataProvider for AppleMusicProvider {
                 is_official: true,
                 is_topic_channel: false,
                 url,
-                thumbnail,
+                thumbnail: thumbnail.map(std::sync::Arc::from),
             });
         }
 
@@ -967,30 +967,29 @@ impl DeezerProvider {
         // 10s Timeout guard
         let response = tokio::time::timeout(Duration::from_secs(10), response_fut).await;
 
-        if let Ok(Ok(res)) = response {
-            if let Ok(val) = res.json::<serde_json::Value>().await {
-                if let Some(title) = val.get("title").and_then(|t| t.as_str()) {
-                    let artist = val
-                        .pointer("/artist/name")
-                        .and_then(|n| n.as_str())
-                        .map(|s| s.to_owned());
-                    let duration = val
-                        .get("duration")
-                        .and_then(|d| d.as_u64())
-                        .map(Duration::from_secs);
-                    let thumbnail = val
-                        .pointer("/album/cover_medium")
-                        .and_then(|c| c.as_str())
-                        .map(|s| s.to_owned());
+        if let Ok(Ok(res)) = response
+            && let Ok(val) = res.json::<serde_json::Value>().await
+            && let Some(title) = val.get("title").and_then(|t| t.as_str())
+        {
+            let artist = val
+                .pointer("/artist/name")
+                .and_then(|n| n.as_str())
+                .map(|s| s.to_owned());
+            let duration = val
+                .get("duration")
+                .and_then(|d| d.as_u64())
+                .map(Duration::from_secs);
+            let thumbnail = val
+                .pointer("/album/cover_medium")
+                .and_then(|c| c.as_str())
+                .map(|s| s.to_owned());
 
-                    return Ok(ExternalTrackMeta {
-                        title: title.to_owned(),
-                        artist,
-                        duration,
-                        thumbnail,
-                    });
-                }
-            }
+            return Ok(ExternalTrackMeta {
+                title: title.to_owned(),
+                artist,
+                duration,
+                thumbnail: thumbnail.map(std::sync::Arc::from),
+            });
         }
 
         // 2. Fallback to HTML scrape
@@ -1032,7 +1031,7 @@ impl DeezerProvider {
             title,
             artist,
             duration,
-            thumbnail,
+            thumbnail: thumbnail.map(std::sync::Arc::from),
         })
     }
 }
@@ -1102,7 +1101,7 @@ impl MetadataProvider for DeezerProvider {
                         is_official: true,
                         is_topic_channel: false,
                         url,
-                        thumbnail,
+                        thumbnail: thumbnail.map(std::sync::Arc::from),
                     });
                 }
             }
@@ -1149,7 +1148,7 @@ impl YouTubeProvider {
             requester_name: "".to_owned(),
             source_type: SourceType::Url,
             resolved_url: None,
-            thumbnail,
+            thumbnail: thumbnail.map(std::sync::Arc::from),
             source_provider: "YouTube".to_owned(),
         }])
     }
@@ -1353,7 +1352,7 @@ impl YouTubeProvider {
                         is_official: is_verified_artist || is_verified,
                         is_topic_channel: is_topic,
                         url: format!("https://www.youtube.com/watch?v={}", id),
-                        thumbnail,
+                        thumbnail: thumbnail.map(std::sync::Arc::from),
                     });
 
                     if candidates.len() >= 7 {
@@ -1542,7 +1541,7 @@ impl SoundCloudProvider {
             requester_name: "".to_owned(),
             source_type: SourceType::Url,
             resolved_url: None,
-            thumbnail,
+            thumbnail: thumbnail.map(std::sync::Arc::from),
             source_provider: "SoundCloud".to_owned(),
         }])
     }
