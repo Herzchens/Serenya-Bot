@@ -8,7 +8,6 @@ pub struct BotConfig {
     pub logging: LoggingSection,
     pub spotify: SpotifySection,
     pub playback: PlaybackSection,
-    pub audio: AudioSection,
     #[serde(default)]
     pub resolver: ResolverSection,
 }
@@ -57,12 +56,6 @@ pub struct PlaybackSection {
     pub max_playlist_import: usize,
     pub max_user_playlists: usize,
     pub max_tracks_per_user_playlist: usize,
-}
-
-#[derive(Deserialize, Clone, Debug)]
-pub struct AudioSection {
-    pub default_quality: String,
-    pub modes: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -249,7 +242,6 @@ mod tests {
             logging: test_logging(),
             spotify: test_spotify(),
             playback: test_playback(),
-            audio: test_audio(),
             resolver: ResolverSection::default(),
         };
         assert!(validate_config(&config).is_err());
@@ -271,7 +263,6 @@ mod tests {
             logging: test_logging(),
             spotify: test_spotify(),
             playback: test_playback(),
-            audio: test_audio(),
             resolver: ResolverSection::default(),
         };
         assert!(validate_config(&config).is_err());
@@ -293,7 +284,6 @@ mod tests {
             logging: test_logging(),
             spotify: test_spotify(),
             playback: test_playback(),
-            audio: test_audio(),
             resolver: ResolverSection::default(),
         };
         assert!(validate_config(&config).is_err());
@@ -315,7 +305,6 @@ mod tests {
             logging: test_logging(),
             spotify: test_spotify(),
             playback: test_playback(),
-            audio: test_audio(),
             resolver: ResolverSection::default(),
         };
         assert!(validate_config(&config).is_ok());
@@ -355,13 +344,6 @@ mod tests {
             max_playlist_import: 100,
             max_user_playlists: 10,
             max_tracks_per_user_playlist: 500,
-        }
-    }
-
-    fn test_audio() -> AudioSection {
-        AudioSection {
-            default_quality: "balanced".into(),
-            modes: vec!["performance".into(), "balanced".into(), "quality".into()],
         }
     }
 }
