@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RustSec/advisory-db
-          ref: 776615bd369e17d3112d06b5647d4294f9ab952c
+          ref: e3c23aa97a6547250556b6b3047d49ea1f04df59
           path: advisory-db
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -86,7 +86,7 @@ jobs:
           if ! command -v cargo-audit >/dev/null 2>&1 || [[ "$(cargo audit --version 2>/dev/null)" != *"0.23.0"* ]]; then
             cargo install cargo-audit --version 0.23.0 --locked --force
           fi
-      - name: Audit dependencies against pinned historical RustSec DB (776615bd36)
+      - name: Audit dependencies against pinned historical RustSec DB (e3c23aa97a)
         working-directory: serenya
         run: |
           if [ -f Cargo.lock ]; then
