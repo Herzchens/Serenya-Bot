@@ -2253,8 +2253,13 @@ mod tests {
                 "native resolver should return a direct Google media URL"
             );
 
-            let probe =
-                youtube_resolver::probe_resolved_stream_health(&stream, 32 * 1024, 10.0).await?;
+            let probe = youtube_resolver::probe_resolved_stream_health(
+                &http_client,
+                &stream,
+                32 * 1024,
+                10.0,
+            )
+            .await?;
 
             println!(
                 "spotify playlist probe: title={}, client={}, source={}, bytes={}, speed={:.2} KB/s",
