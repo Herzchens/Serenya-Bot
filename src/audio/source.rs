@@ -679,17 +679,17 @@ async fn resolve_youtube_stream_native(
     None
 }
 
-pub fn create_stream_input(
+pub async fn create_stream_input(
     original_url: Option<String>,
-    stream: youtube_resolver::ResolvedStream,
+    stream: &youtube_resolver::ResolvedStream,
     eight_d_enabled: bool,
 ) -> Result<songbird::input::Input, SerenyaError> {
     // Always use ffmpeg for robust playback — handles reconnection, headers,
     // and various URL types better than songbird's built-in HttpRequest
-    create_ffmpeg_stream_input(original_url, &stream, None, eight_d_enabled)
+    create_ffmpeg_stream_input(original_url, stream, None, eight_d_enabled).await
 }
 
-pub fn create_ffmpeg_stream_input(
+pub async fn create_ffmpeg_stream_input(
     original_url: Option<String>,
     stream: &youtube_resolver::ResolvedStream,
     seek: Option<Duration>,
@@ -724,8 +724,7 @@ pub fn create_ffmpeg_stream_input(
         || stream.url.contains("youtu.be");
     let is_soundcloud = stream.client_kind == "SOUNDCLOUD" || stream.url.contains("soundcloud");
 
-    let mut headers = String::new();
-
+    args.push("-user_agent".to_owned());
     if is_youtube {
         let ua = if !stream.user_agent.is_empty() {
             &stream.user_agent
@@ -734,7 +733,7 @@ pub fn create_ffmpeg_stream_input(
         };
         args.push(ua.to_owned());
     } else {
-        headers.push_str("User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36\r\n");
+        args.push("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36".to_owned());
     }
 
     let is_web_youtube_client = stream.client_kind.is_empty()
@@ -775,12 +774,16 @@ pub fn create_ffmpeg_stream_input(
         "pipe:1".to_owned(),
     ]);
 
-    let mut child = Command::new("ffmpeg")
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| SerenyaError::Audio(format!("Failed to spawn ffmpeg: {e}")))?;
+    let mut child = tokio::task::spawn_blocking(move || {
+        Command::new("ffmpeg")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    })
+    .await
+    .map_err(|e| SerenyaError::Audio(format!("Failed to spawn ffmpeg blocking task: {e}")))?
+    .map_err(|e| SerenyaError::Audio(format!("Failed to spawn ffmpeg: {e}")))?;
 
     // Log ffmpeg stderr in background for diagnostics and detect 403 Forbidden
     if let Some(stderr) = child.stderr.take() {
