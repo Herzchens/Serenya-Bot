@@ -400,7 +400,7 @@ async fn collect_search_results(
             url: candidate.url,
             duration: candidate.duration,
             requester_id: serenity::UserId::new(user_id),
-            requester_name: "".to_owned(),
+            requester_name: Some("".to_owned()),
             source_type: SourceType::Search,
             resolved_url: None,
             thumbnail: candidate.thumbnail,
@@ -594,7 +594,7 @@ pub async fn resolve_input(
                     url: t.url,
                     duration: t.duration_secs.map(Duration::from_secs),
                     requester_id: serenity::UserId::new(user_id),
-                    requester_name: "".to_owned(),
+                    requester_name: Some("".to_owned()),
                     source_type: SourceType::Playlist,
                     resolved_url: None,
                     thumbnail: None,
@@ -949,7 +949,7 @@ fn evaluate_confidence_and_respond(
                 url: cand.url,
                 duration: cand.duration,
                 requester_id: serenity::UserId::new(user_id),
-                requester_name: "".to_owned(),
+                requester_name: Some("".to_owned()),
                 source_type: SourceType::Search,
                 resolved_url: None,
                 thumbnail: forced_thumbnail.clone().or(cand.thumbnail),
@@ -994,7 +994,7 @@ fn evaluate_confidence_and_respond(
             url: top_cand.url.clone(),
             duration: forced_duration.or(top_cand.duration),
             requester_id: serenity::UserId::new(user_id),
-            requester_name: "".to_owned(),
+            requester_name: Some("".to_owned()),
             source_type: SourceType::Search,
             resolved_url: None,
             thumbnail: forced_thumbnail.or_else(|| top_cand.thumbnail.clone()),
@@ -1182,7 +1182,7 @@ async fn resolve_spotify_embed_fallback(
                 url: track_url,
                 duration: embed_track.duration.map(Duration::from_millis),
                 requester_id: serenity::UserId::new(user_id),
-                requester_name: "".to_owned(),
+                requester_name: Some("".to_owned()),
                 source_type: SourceType::Url,
                 resolved_url: None,
                 thumbnail: entity_thumbnail.clone().map(std::sync::Arc::from),
@@ -1254,7 +1254,7 @@ async fn resolve_spotify_playlist_api(
     tracing::info!("Spotify client token info retrieved successfully.");
 
     let sp_dc = crate::audio::runtime::spotify_settings()
-        .and_then(|config| config.sp_dc)
+        .and_then(|config| config.sp_dc.clone())
         .filter(|cookie| !cookie.trim().is_empty())
         .ok_or_else(|| SerenyaError::Audio("Spotify sp_dc cookie is not configured.".to_owned()))?;
 
@@ -1477,7 +1477,7 @@ async fn resolve_spotify_playlist_api(
                 url: track_url,
                 duration: Some(Duration::from_millis(duration_ms)),
                 requester_id: serenity::UserId::new(user_id),
-                requester_name: "".to_owned(),
+                requester_name: Some("".to_owned()),
                 source_type: SourceType::Url,
                 resolved_url: None,
                 thumbnail: thumbnail.map(std::sync::Arc::from),
@@ -1671,7 +1671,7 @@ async fn resolve_spotify_album_api(
             url: track_url,
             duration: Some(Duration::from_millis(duration_ms)),
             requester_id: serenity::UserId::new(user_id),
-            requester_name: "".to_owned(),
+            requester_name: Some("".to_owned()),
             source_type: SourceType::Url,
             resolved_url: None,
             thumbnail: thumbnail.clone().map(std::sync::Arc::from),
@@ -1778,7 +1778,7 @@ async fn resolve_spotify_album_api(
                 url: track_url,
                 duration: Some(Duration::from_millis(duration_ms)),
                 requester_id: serenity::UserId::new(user_id),
-                requester_name: "".to_owned(),
+                requester_name: Some("".to_owned()),
                 source_type: SourceType::Url,
                 resolved_url: None,
                 thumbnail: thumbnail.clone().map(std::sync::Arc::from),
@@ -1989,7 +1989,7 @@ async fn resolve_spotify_artist_top_tracks_api(
             url: track_url,
             duration: Some(Duration::from_millis(duration_ms)),
             requester_id: serenity::UserId::new(user_id),
-            requester_name: "".to_owned(),
+            requester_name: Some("".to_owned()),
             source_type: SourceType::Url,
             resolved_url: None,
             thumbnail: thumbnail.map(std::sync::Arc::from),
