@@ -13,12 +13,10 @@ serenity = { version = "0.12", default-features = false, features = [
 songbird = { version = "0.6", features = ["builtin-queue"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
-serde-saphyr = "0.0.28"
+serde-saphyr = "0.0.27"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "brotli"] }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
 thiserror = "2"
 tracing = "0.1"
-
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 dashmap = "6"
 chrono = { version = "0.4", features = ["serde"] }
@@ -37,19 +35,12 @@ percent-encoding = "2"
 arc-swap = "1"
 
 [profile.release]
-opt-level = 3
-lto = "fat"
+lto = true
 codegen-units = 1
-panic = "abort"
 strip = true
-
-# Optimize dependencies in dev mode for much faster startup and run times (e.g. boa_engine)
-[profile.dev.package."*"]
-opt-level = 3
 
 [workspace]
 members = [
     "crates/rusty-ytdl", "crates/youtube_resolver",
 ]
-
 
