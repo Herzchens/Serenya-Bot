@@ -281,3 +281,19 @@ pub fn error_embed(message: &str) -> serenity::CreateEmbed {
         .description(message)
         .color(0xED4245)
 }
+
+/// Creates a queue stopped embed.
+pub fn queue_stopped_embed() -> serenity::CreateEmbed {
+    serenity::CreateEmbed::new()
+        .title("⏹️ Queue Stopped")
+        .description("Playback has been stopped and the queue has been cleared.")
+        .color(0xED4245)
+}
+
+/// Creates a generic playback status embed.
+pub fn playback_status_embed(title: &str, description: &str, color: u32) -> serenity::CreateEmbed {
+    serenity::CreateEmbed::new()
+        .title(title)
+        .description(description)
+        .color(color)
+}
