@@ -2523,6 +2523,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "live network test"]
     async fn test_spotify_playlist_resolution() -> Result<(), Box<dyn std::error::Error>> {
+        if !std::path::Path::new("config.yml").exists() {
+            println!("Skipping test: config.yml not found");
+            return Ok(());
+        }
         let config = crate::config::load_config("config.yml").await?;
         crate::audio::runtime::configure(&config.resolver, &config.spotify);
 
@@ -2576,6 +2580,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires Spotify credentials and live network"]
     async fn test_spotify_track_resolution() -> Result<(), Box<dyn std::error::Error>> {
+        if !std::path::Path::new("config.yml").exists() {
+            println!("Skipping test: config.yml not found");
+            return Ok(());
+        }
         let config = crate::config::load_config("config.yml").await?;
         crate::audio::runtime::configure(&config.resolver, &config.spotify);
 

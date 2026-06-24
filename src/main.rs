@@ -540,8 +540,8 @@ async fn handle_voice_state_update(
 
             if should_announce && let Some(ch) = announce_channel {
                 let embed = serenity::CreateEmbed::new()
-                            .description("Không có ai trong room nên âm nhạc sẽ tạm dừng `s.resume` để tiếp tục từ chỗ đã stop")
-                            .color(0x5865F2);
+                    .description("Không có ai trong room nên âm nhạc sẽ tạm dừng `s.resume` để tiếp tục từ chỗ đã stop")
+                    .color(0x5865F2);
                 let _ = ch
                     .send_message(&ctx.http, serenity::CreateMessage::new().embed(embed))
                     .await;

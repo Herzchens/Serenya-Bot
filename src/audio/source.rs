@@ -648,7 +648,9 @@ async fn resolve_youtube_stream_native(
         let ctx = youtube_resolver::ResolveContext::default();
         let resolver_future = youtube_resolver::resolve_best_audio_stream(video_id, &ctx);
         let timeout_duration = crate::audio::runtime::duration_from_millis(
-            crate::audio::runtime::settings().youtube_timeout_ms,
+            crate::audio::runtime::settings()
+                .youtube_timeout_ms
+                .max(10000),
         );
         if let Ok(Ok(stream)) = tokio::time::timeout(timeout_duration, resolver_future).await {
             if is_direct_stream_url(&stream.url) {
