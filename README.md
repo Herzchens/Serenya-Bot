@@ -28,15 +28,6 @@ Serenya Bot is a Rust-based Discord music bot built for stable playback, low lat
 - Graceful shutdown and atomic database writes through `.tmp` and `.bak` files.
 - Typed domain errors through `SerenyaError`, converted to boxed framework errors only at command boundaries when needed.
 
-## Performance & Optimizations (v1.1.1)
-
-Version 1.1.1 introduces significant performance optimizations and architectural improvements over the v1.1.0 baseline:
-- **Zero Deadlocks**: Safely resolved deadlocks caused by concurrent `DashMap` read locks in the monitor and statistics threads. 
-- **Non-blocking Execution**: Eliminated `tokio` runtime thread-blocking during `ffmpeg` child process spawning using `tokio::task::spawn_blocking`, and moved synchronous startup initialization tasks (like `configure_path`) out of the main async context.
-- **Lock-free Data Access**: Integrated `arc-swap` to eliminate `RwLock` bottlenecks when querying dynamic runtime and Spotify configuration settings.
-- **Memory & Allocation Efficiency**: Upgraded the `Track` core data structure from `String` allocations to lightweight `Option<String>` and `Arc<ResolvedStream>` patterns to drastically reduce allocation overhead on metadata resolution operations.
-- **O(N) Secret Redaction**: Replaced costly sequential `replace()` calls in the logging module with the `aho-corasick` crate, delivering optimal time-complexity when filtering logging secrets.
-
 ## Native YouTube Resolver
 
 Serenya includes the internal `youtube_resolver` crate as the native replacement layer for YouTube stream resolution.
@@ -127,17 +118,6 @@ Main config sections:
 - `playback`: queue limits, playlist limits, and announcement settings.
 - `resolver`: timeouts, concurrency limits, cache TTLs, and ranking thresholds.
 - `emojis`: custom embed emojis.
-
-### Tokens And Secrets
-
-`config.yml` contains real secrets and must not be committed. The repository ignores `config.yml`, `database.yml`, `document/`, and `rule.md`.
-
-Do not share:
-
-- Discord bot token.
-- Spotify `sp_dc`.
-- Webhook URL.
-- `database.yml` if it contains real server or user data.
 
 ### Getting Spotify `sp_dc`
 
@@ -340,27 +320,15 @@ The Spotify integration test needs stable network access and valid Spotify confi
 - Disable providers you do not need on weak networks or small VPS instances.
 - Check DNS and outbound HTTPS connectivity.
 
-## Development Notes
-
-- Do not commit `config.yml`, `database.yml`, `document/`, or `rule.md`.
-- Do not log secrets.
-- Prefer small modules with clear ownership.
-- Do not block the Tokio runtime.
-- Do not use `unwrap`, `expect`, or `panic` in production paths.
-- Use Conventional Commits, for example `feat(youtube): add stream probe`.
-
 ## Thanks And References
 
-Serenya builds on ideas and libraries from the Rust, Discord, and audio communities:
+Serenya builds on ideas, algorithms, and libraries from the Rust, Discord, and audio communities:
 
-- Thanks to the child/fork repository [Herzchens/rusty_ytdl](https://github.com/Herzchens/rusty_ytdl). The workspace crate `crates/rusty-ytdl` is an important foundation for YouTube parsing and Rust-side resolver work.
-- Thanks to [yt-dlp](https://github.com/yt-dlp/yt-dlp) for public research into YouTube extraction, signature deciphering, and edge cases.
-- Thanks to `serenity`, `poise`, `songbird`, `tokio`, `reqwest`, `boa_engine`, `moka`, `tracing`, and the Rust community.
-- Thanks to the public provider documentation and behavior that helped validate metadata flows for Spotify, Deezer, Apple Music, SoundCloud, YouTube, and YouTube Music.
-
-## Citations
-- Aho-Corasick Algorithm for O(N) multi-pattern matching used in log redaction: [aho-corasick](https://crates.io/crates/aho-corasick).
-- ArcSwap pattern used for atomic fast RCU (Read-Copy-Update) on global settings: [arc-swap](https://crates.io/crates/arc-swap).
+- **rusty-ytdl**: Special thanks to the child/fork repository [Herzchens/rusty_ytdl](https://github.com/Herzchens/rusty_ytdl). The workspace crate `crates/rusty-ytdl` is an important foundation for YouTube parsing.
+- **yt-dlp**: Thanks to the [yt-dlp](https://github.com/yt-dlp/yt-dlp) project for public research into YouTube stream extraction, signature deciphering, and player cipher edge cases.
+- **Aho-Corasick**: The [aho-corasick](https://crates.io/crates/aho-corasick) algorithm is used for optimal \(O(N)\) multi-pattern log redaction.
+- **ArcSwap**: The [arc-swap](https://crates.io/crates/arc-swap) utility is used for lock-free fast RCU (Read-Copy-Update) configuration updates.
+- Thanks to the developers of `serenity`, `poise`, `songbird`, `tokio`, `reqwest`, `boa_engine`, `moka`, and `tracing`.
 
 ## License
 
