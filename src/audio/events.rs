@@ -27,26 +27,43 @@ pub struct TrackEndHandler {
 #[async_trait]
 impl EventHandler for TrackEndHandler {
     async fn act(&self, ctx: &EventContext<'_>) -> Option<Event> {
-        let (ended_uuid, was_skipped, play_time) = if let EventContext::Track(track_events) = ctx {
-            if let Some((state, handle)) = track_events.first() {
-                (
-                    Some(handle.uuid()),
-                    if let Some(player_lock_ref) = self.ctx.guild_players.get(&self.ctx.guild_id) {
+        let (ended_uuid, was_skipped, play_time, is_stale) =
+            if let EventContext::Track(track_events) = ctx {
+                if let Some((state, handle)) = track_events.first() {
+                    let ended = handle.uuid();
+                    let (skip_forced, is_stale) = if let Some(player_lock_ref) =
+                        self.ctx.guild_players.get(&self.ctx.guild_id)
+                    {
                         let player_lock = player_lock_ref.value().clone();
                         drop(player_lock_ref);
-                        player_lock.read().await.skip_forced
+                        let player = player_lock.read().await;
+                        let is_stale = if let Some(ref current_handle) = player.current_track_handle
+                        {
+                            current_handle.uuid() != ended
+                        } else {
+                            true
+                        };
+                        (player.skip_forced, is_stale)
                     } else {
-                        false
-                    },
-                    state.play_time,
-                )
+                        (false, true)
+                    };
+                    (Some(ended), skip_forced, state.play_time, is_stale)
+                } else {
+                    (None, false, Duration::from_secs(0), true)
+                }
             } else {
-                (None, false, Duration::from_secs(0))
-            }
-        } else {
-            (None, false, Duration::from_secs(0))
-        };
+                (None, false, Duration::from_secs(0), true)
+            };
 
+        if is_stale {
+            if let Some(ended) = ended_uuid {
+                tracing::info!(
+                    "Ignoring TrackEnd event from stale or stopped track handle: {:?}",
+                    ended
+                );
+            }
+            return None;
+        }
         if let Some(ended) = ended_uuid {
             let mut retry_current = false;
             // Check if track ended almost immediately after starting (i.e. play_time < 2s)
@@ -63,18 +80,24 @@ impl EventHandler for TrackEndHandler {
                     drop(player_lock_ref);
                     let mut player = player_lock.write().await;
                     player.consecutive_errors += 1;
+                    let consecutive_errors = player.consecutive_errors;
                     retry_current = true;
 
-                    if let Some(np) = &mut player.now_playing {
-                        crate::audio::source::cache_invalidate_stream(&np.url).await;
+                    let url_opt = player.now_playing.as_ref().map(|np| np.url.clone());
+                    if let Some(ref mut np) = player.now_playing {
                         np.resolved_url = None;
+                    }
+                    drop(player);
+
+                    if let Some(url) = url_opt {
+                        crate::audio::source::cache_invalidate_stream(&url).await;
                     }
 
                     tracing::warn!(
                         guild_id = %self.ctx.guild_id,
-                        consecutive_errors = player.consecutive_errors,
+                        consecutive_errors,
                         "Consecutive errors count: {}",
-                        player.consecutive_errors
+                        consecutive_errors
                     );
                 }
             }
@@ -103,23 +126,52 @@ pub struct TrackErrorHandler {
 #[async_trait]
 impl EventHandler for TrackErrorHandler {
     async fn act(&self, ctx: &EventContext<'_>) -> Option<Event> {
-        if let EventContext::Track(_) = ctx {
+        if let EventContext::Track(track_events) = ctx
+            && let Some((_, handle)) = track_events.first()
+        {
+            let ended = handle.uuid();
+            let is_stale =
+                if let Some(player_lock_ref) = self.ctx.guild_players.get(&self.ctx.guild_id) {
+                    let player_lock = player_lock_ref.value().clone();
+                    drop(player_lock_ref);
+                    let player = player_lock.read().await;
+                    if let Some(ref current_handle) = player.current_track_handle {
+                        current_handle.uuid() != ended
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                };
+
+            if is_stale {
+                tracing::info!(
+                    "Ignoring TrackError event from stale or stopped track handle: {:?}",
+                    ended
+                );
+                return None;
+            }
+
             tracing::error!(guild_id = %self.ctx.guild_id, "Track errored (End handler will advance queue)");
             if let Some(player_lock_ref) = self.ctx.guild_players.get(&self.ctx.guild_id) {
                 let player_lock = player_lock_ref.value().clone();
                 drop(player_lock_ref);
                 let mut player = player_lock.write().await;
                 player.consecutive_errors += 1;
+                let consecutive_errors = player.consecutive_errors;
+                let url_opt = player.now_playing.as_ref().map(|np| np.url.clone());
+                drop(player);
+
                 tracing::warn!(
                     guild_id = %self.ctx.guild_id,
-                    consecutive_errors = player.consecutive_errors,
+                    consecutive_errors,
                     "Track errored: consecutive errors count: {}",
-                    player.consecutive_errors
+                    consecutive_errors
                 );
 
                 // Invalidate stream cache for the errored track
-                if let Some(np) = &player.now_playing {
-                    crate::audio::source::cache_invalidate_stream(&np.url).await;
+                if let Some(url) = url_opt {
+                    crate::audio::source::cache_invalidate_stream(&url).await;
                 }
             }
         }
@@ -135,12 +187,9 @@ async fn fail_and_maybe_advance(
     track_title: &str,
     announce_channel: Option<serenity::ChannelId>,
 ) -> Result<(), SerenyaError> {
-    let consecutive_errors = {
+    let (consecutive_errors, url_opt) = {
         let mut player = player_lock.write().await;
         player.consecutive_errors += 1;
-
-        // Invalidate stream cache for the failed track
-        crate::audio::source::cache_invalidate_stream(track_url).await;
 
         if player
             .now_playing
@@ -152,8 +201,13 @@ async fn fail_and_maybe_advance(
             player.current_track_handle = None;
             player.playback_status = crate::core::PlaybackStatus::Idle;
         }
-        player.consecutive_errors
+        (player.consecutive_errors, Some(track_url.to_string()))
     };
+
+    // Invalidate stream cache for the failed track outside the lock
+    if let Some(url) = url_opt {
+        crate::audio::source::cache_invalidate_stream(&url).await;
+    }
 
     if consecutive_errors >= 3 {
         tracing::error!(
