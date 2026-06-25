@@ -30,6 +30,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "live YouTube API test"]
     async fn test_android_vr_resolve() {
         let client = create_android_vr_client();
         let ctx = ResolveContext::default();
@@ -53,6 +54,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live YouTube API test"]
     async fn test_resolve_best_audio_stream() {
         let ctx = ResolveContext::default();
         let res = resolve_best_audio_stream("dQw4w9WgXcQ", &ctx).await;
