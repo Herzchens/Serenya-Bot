@@ -559,7 +559,6 @@ pub fn score_candidates(
         let candidate_title_lower = candidate.title.to_lowercase();
         let candidate_artist_lower = candidate.artist.to_lowercase();
 
-        // 1. Duration Tolerance Guard (Hard Reject)
         if let Some(expected) = expected_duration
             && let Some(candidate_dur) = candidate.duration
         {
@@ -568,10 +567,16 @@ pub fn score_candidates(
                 .iter()
                 .any(|term| {
                     contains_word(&query_lower, term) || contains_word(&expected_title_lower, term)
-                });
+                })
+                || candidate_title_lower.contains("official video")
+                || candidate_title_lower.contains("music video")
+                || candidate_title_lower.contains("official music video")
+                || candidate_title_lower.contains(" mv ")
+                || candidate_title_lower.ends_with(" mv")
+                || candidate_title_lower.starts_with("mv ");
 
             let tolerance = if is_relaxed {
-                (expected.as_secs_f64() * 0.15).max(30.0)
+                (expected.as_secs_f64() * 0.25).max(60.0)
             } else {
                 match confidence {
                     MetadataConfidence::Trusted => (expected.as_secs_f64() * 0.03).max(5.0),
@@ -592,7 +597,6 @@ pub fn score_candidates(
             }
         }
 
-        // Hard Reject on variants/types
         if let Some(rule) = find_unrequested_variant(
             &candidate_title_lower,
             &candidate_artist_lower,
@@ -608,7 +612,6 @@ pub fn score_candidates(
             continue;
         }
 
-        // 2. Title Match Score
         let clean_cand_title_lower = clean_title(&candidate.title).to_lowercase();
         let is_cjk = contains_cjk(expected_title) || contains_cjk(&candidate.title);
 
@@ -640,7 +643,6 @@ pub fn score_candidates(
             title_similarity = title_similarity.max(0.95);
         }
 
-        // 3. Artist Match Score
         let mut artist_similarity = 1.0;
         if let Some(ref art_lower) = expected_artist_lower {
             let exp_art_tokens = get_tokens(art_lower);
@@ -671,7 +673,6 @@ pub fn score_candidates(
             artist_similarity = strsim::jaro_winkler(artist_part, &candidate_artist_lower);
         }
 
-        // 4. Duration Similarity Score
         let duration_similarity = if let Some(expected) = expected_duration {
             if let Some(candidate_dur) = candidate.duration {
                 let diff = (expected.as_secs_f64() - candidate_dur.as_secs_f64()).abs();
@@ -684,14 +685,12 @@ pub fn score_candidates(
             1.0
         };
 
-        // Assemble base score
         let mut score = if expected_artist.is_some() {
             title_similarity * 0.5 + artist_similarity * 0.3 + duration_similarity * 0.2
         } else {
             title_similarity * 0.8 + duration_similarity * 0.2
         };
 
-        // 5. Extra Token Penalty (excluding expected title and expected artist tokens)
         if !is_cjk {
             let exp_tokens_set: std::collections::HashSet<String> =
                 expected_tokens.into_iter().collect();
@@ -730,7 +729,6 @@ pub fn score_candidates(
             score = (score - extra_token_penalty).max(0.0);
         }
 
-        // 6. Media Type Gates & Heuristic Score Layer
         let media_type = classify_media_type(&candidate.title, candidate.is_topic_channel);
         let pass_gates =
             title_similarity >= 0.70 && (expected_artist.is_none() || artist_similarity >= 0.50);
@@ -748,7 +746,6 @@ pub fn score_candidates(
             score += media_type_boost * (title_similarity * artist_similarity);
         }
 
-        // 7. Small Tie-Breakers (scaled to avoid saturation)
         let is_vevo = candidate_artist_lower.contains("vevo");
         let validity_scale = title_similarity * artist_similarity;
         if candidate.is_official || is_vevo {
@@ -765,12 +762,10 @@ pub fn score_candidates(
         };
         score += rank_boost * validity_scale;
 
-        // 8. Exact Title Boost (only if no mismatch)
         if title_similarity > 0.98 {
             score += 0.10 * validity_scale;
         }
 
-        // 9. Variant Boosts & Penalties (using Raw Title Variant scanning)
         let cand_stripped = strip_artist(&candidate_title_lower, Some(&candidate_artist_lower));
         for rule in VARIANTS {
             let candidate_has_variant = contains_word(&cand_stripped, rule.term);
@@ -787,7 +782,6 @@ pub fn score_candidates(
             }
         }
 
-        // Clamp before checking variant penalties/risks
         let mut final_score = score.clamp(0.0, 1.0);
 
         for rule in VARIANTS {
@@ -809,8 +803,6 @@ pub fn score_candidates(
             }
         }
 
-        // 10. Split Risk Flags and Apply Penalties
-        // Critical Risks
         let mut critical_reasons = Vec::new();
         if find_unrequested_variant(
             &candidate_title_lower,
@@ -848,7 +840,6 @@ pub fn score_candidates(
             critical_reasons.push("single_word_untrusted".to_owned());
         }
 
-        // Warning Risks
         let mut warning_reasons = Vec::new();
         if expected_artist.is_some()
             && (candidate.artist.is_empty() || candidate.artist == "Unknown Artist")
@@ -870,7 +861,6 @@ pub fn score_candidates(
             }
         }
 
-        // Single word query guard
         final_score = adjust_single_word_score_with_expected(
             &candidate.title,
             query,
