@@ -101,13 +101,13 @@ impl Default for ResolverSection {
             max_concurrent_ytdlp: 2,
             max_concurrent_resolves_per_guild: 2,
             max_concurrent_soundcloud: 4,
-            global_search_timeout_ms: 1800,
+            global_search_timeout_ms: 3500,
             deezer_timeout_ms: 800,
             apple_music_timeout_ms: 800,
-            youtube_music_timeout_ms: 1000,
-            soundcloud_timeout_ms: 1500,
+            youtube_music_timeout_ms: 2000,
+            soundcloud_timeout_ms: 2000,
             spotify_timeout_ms: 800,
-            youtube_timeout_ms: 1500,
+            youtube_timeout_ms: 2000,
             ytsearch_timeout_ms: 3000,
             yt_dlp_timeout_seconds: 10,
             prefetch_timeout_seconds: 8,
@@ -274,7 +274,7 @@ mod tests {
             spotify: test_spotify(),
             playback: test_playback(),
             resolver: ResolverSection::default(),
-            emojis: Some(crate::config::EmojisSection::default()),
+            emojis: Some(EmojisSection::default()),
         };
         assert!(validate_config(&config).is_err());
     }
@@ -296,7 +296,7 @@ mod tests {
             spotify: test_spotify(),
             playback: test_playback(),
             resolver: ResolverSection::default(),
-            emojis: Some(crate::config::EmojisSection::default()),
+            emojis: Some(EmojisSection::default()),
         };
         assert!(validate_config(&config).is_err());
     }
@@ -318,7 +318,7 @@ mod tests {
             spotify: test_spotify(),
             playback: test_playback(),
             resolver: ResolverSection::default(),
-            emojis: Some(crate::config::EmojisSection::default()),
+            emojis: Some(EmojisSection::default()),
         };
         assert!(validate_config(&config).is_err());
     }
@@ -340,7 +340,7 @@ mod tests {
             spotify: test_spotify(),
             playback: test_playback(),
             resolver: ResolverSection::default(),
-            emojis: Some(crate::config::EmojisSection::default()),
+            emojis: Some(EmojisSection::default()),
         };
         assert!(validate_config(&config).is_ok());
     }
