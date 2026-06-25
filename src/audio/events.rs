@@ -66,9 +66,6 @@ impl EventHandler for TrackEndHandler {
         }
         if let Some(ended) = ended_uuid {
             let mut retry_current = false;
-            // Check if track ended almost immediately after starting (i.e. play_time < 2s)
-            // and it wasn't manually skipped. This handles silent/immediate decoder failures
-            // that Songbird/Symphonia treats as normal EOF instead of decode error.
             if play_time < Duration::from_secs(2) && !was_skipped {
                 tracing::warn!(
                     guild_id = %self.ctx.guild_id,
@@ -169,7 +166,6 @@ impl EventHandler for TrackErrorHandler {
                     consecutive_errors
                 );
 
-                // Invalidate stream cache for the errored track
                 if let Some(url) = url_opt {
                     crate::audio::source::cache_invalidate_stream(&url).await;
                 }
@@ -204,7 +200,6 @@ async fn fail_and_maybe_advance(
         (player.consecutive_errors, Some(track_url.to_string()))
     };
 
-    // Invalidate stream cache for the failed track outside the lock
     if let Some(url) = url_opt {
         crate::audio::source::cache_invalidate_stream(&url).await;
     }
@@ -270,17 +265,14 @@ pub fn play_next(
     ctx: PlaybackContext,
     ended_uuid: Option<uuid::Uuid>,
     advance: bool,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), SerenyaError>> + Send + 'static>>
-{
+) -> std::pin::Pin<Box<dyn Future<Output = Result<(), SerenyaError>> + Send + 'static>> {
     Box::pin(async move {
-        // 1. Get the guild player lock
         let player_lock = ctx
             .guild_players
             .get(&ctx.guild_id)
             .map(|r| r.value().clone())
             .ok_or_else(|| SerenyaError::NotFound("Guild player not found".into()))?;
 
-        // Check if the event is from a stale track handle (due to seeking)
         if let Some(ended) = ended_uuid {
             let player = player_lock.read().await;
             if player.is_seeking {
@@ -295,7 +287,6 @@ pub fn play_next(
             }
         }
 
-        // 2. Get songbird call manager
         let songbird_manager = songbird::get(&ctx.serenity_ctx)
             .await
             .ok_or_else(|| SerenyaError::Voice("Songbird manager not initialized".into()))?
@@ -310,7 +301,6 @@ pub fn play_next(
             player.now_playing.clone()
         };
 
-        // Cache the settings once at the beginning
         let guild_settings = ctx.database.get_guild_settings(ctx.guild_id.get()).await;
 
         if let Some(track) = finished_track {
@@ -324,7 +314,6 @@ pub fn play_next(
                 .await;
         }
 
-        // Advance queue and get the next track to play
         let (track, announce_channel, consecutive_errors) = {
             let mut player = player_lock.write().await;
             if advance {
@@ -363,7 +352,6 @@ pub fn play_next(
         }
 
         let Some(mut track) = track else {
-            // No more tracks, stop player
             let mut call = call_lock.lock().await;
             call.stop();
             {
@@ -372,7 +360,6 @@ pub fn play_next(
                 player.playback_status = crate::core::PlaybackStatus::Idle;
             }
 
-            // Announce track finished if enabled
             let announce_setting = guild_settings.announce_track;
 
             if announce_setting && let Some(channel) = announce_channel {
@@ -387,7 +374,6 @@ pub fn play_next(
             return Ok(());
         };
 
-        // Resolve ytsearch1: outside of the write lock!
         if track.url.starts_with("ytsearch1:") {
             if let Err(e) =
                 crate::audio::resolver::resolve_ytsearch_track(&mut track, &ctx.http_client).await
@@ -403,7 +389,6 @@ pub fn play_next(
                 )
                 .await;
             } else {
-                // Update player's now_playing field with the resolved track
                 let mut player = player_lock.write().await;
                 if let Some(ref mut np) = player.now_playing
                     && np.url.starts_with("ytsearch1:")
@@ -413,7 +398,6 @@ pub fn play_next(
             }
         }
 
-        // Pass http_client reference to extract_stream_url_for_guild
         let resolved_res = match track.resolved_url.clone() {
             Some(url) => Ok(url),
             None => crate::audio::source::extract_stream_url_for_guild(
@@ -489,13 +473,12 @@ pub fn play_next(
             call.play_input(source)
         };
 
-        // Register end and error handlers
         let _ = handle.add_event(
-            songbird::Event::Track(songbird::TrackEvent::End),
+            Event::Track(songbird::TrackEvent::End),
             TrackEndHandler { ctx: ctx.clone() },
         );
         let _ = handle.add_event(
-            songbird::Event::Track(songbird::TrackEvent::Error),
+            Event::Track(songbird::TrackEvent::Error),
             TrackErrorHandler { ctx: ctx.clone() },
         );
 
@@ -508,12 +491,11 @@ pub fn play_next(
                 == Some(track.url.as_str())
             {
                 if let Some(ref mut np) = player.now_playing {
-                    np.resolved_url = Some(resolved); // Save the resolved URL!
+                    np.resolved_url = Some(resolved);
                 }
                 player.current_track_handle = Some(handle.clone());
                 player.playback_status = crate::core::PlaybackStatus::Playing;
 
-                // Reset consecutive errors after 5 seconds of successful playback
                 let player_lock_clone = player_lock.clone();
                 let track_uuid = handle.uuid();
                 tokio::spawn(async move {
@@ -534,7 +516,6 @@ pub fn play_next(
             }
         }
 
-        // Schedule prefetching for the next track in the queue (pass http_client!)
         schedule_prefetch(
             ctx.guild_id,
             Arc::clone(&ctx.guild_players),
@@ -542,7 +523,6 @@ pub fn play_next(
             ctx.http_client.clone(),
         );
 
-        // Announce track if enabled in database
         let announce_setting = guild_settings.announce_track;
 
         if advance
@@ -580,7 +560,6 @@ pub async fn trigger_prefetch(
         None => return,
     };
 
-    // 1. Resolve ytsearch1: if needed
     let mut needs_resolution = false;
     let mut track_to_resolve = {
         let player = player_lock.read().await;
@@ -600,7 +579,6 @@ pub async fn trigger_prefetch(
         if let Err(e) = crate::audio::resolver::resolve_ytsearch_track(track, &http_client).await {
             tracing::error!("Failed to resolve Spotify track in prefetcher: {:?}", e);
         } else {
-            // Update it in the queue
             let mut player = player_lock.write().await;
             if let Some(t) = player.queue.get_mut(0)
                 && t.url.starts_with("ytsearch1:")
@@ -673,7 +651,6 @@ pub fn schedule_prefetch(
             tracing::debug!(guild_id = %guild_id, "Scheduling fallback prefetch in {:?}", delay);
             tokio::time::sleep(delay).await;
         } else {
-            // If duration is unknown, wait 5 seconds and prefetch
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
         trigger_prefetch(guild_id, gp_clone2, http_client).await;

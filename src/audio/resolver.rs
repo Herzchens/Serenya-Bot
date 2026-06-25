@@ -30,7 +30,7 @@ impl ResolvedInput {
                 if tracks.is_empty() {
                     vec![]
                 } else {
-                    vec![tracks.remove(0)] // just the top candidate
+                    vec![tracks.remove(0)]
                 }
             }
         }
@@ -613,7 +613,6 @@ pub async fn resolve_input(
     let query_trimmed = query.trim();
 
     let res = async move {
-        // 1. Check user-owned playlist exact match
         if let Some(playlist) = db.get_user_playlist(user_id, query_trimmed).await {
             let mut tracks = Vec::new();
             for t in playlist.tracks {
@@ -632,7 +631,6 @@ pub async fn resolve_input(
             return Ok(ResolvedInput::Playlist(tracks));
         }
 
-        // 2. Check for Spotify links (playlist/album/artist)
         if query_trimmed.contains("open.spotify.com/playlist/") {
             let config = crate::audio::runtime::spotify_settings();
             let (enabled, limit) = match config {
@@ -644,13 +642,13 @@ pub async fn resolve_input(
                     "Spotify playlist import is disabled in configuration.".into(),
                 ));
             }
-            if let Some(id) = extract_spotify_id(query_trimmed, "spotify.com/playlist/") {
+            return if let Some(id) = extract_spotify_id(query_trimmed, "spotify.com/playlist/") {
                 let tracks = resolve_spotify_playlist(&id, limit, user_id, http_client).await?;
-                return Ok(ResolvedInput::Playlist(tracks));
+                Ok(ResolvedInput::Playlist(tracks))
             } else {
-                return Err(SerenyaError::Audio(
+                Err(SerenyaError::Audio(
                     "Failed to extract Spotify playlist ID.".into(),
-                ));
+                ))
             }
         }
 
@@ -665,13 +663,13 @@ pub async fn resolve_input(
                     "Spotify album import is disabled in configuration.".into(),
                 ));
             }
-            if let Some(id) = extract_spotify_id(query_trimmed, "spotify.com/album/") {
+            return if let Some(id) = extract_spotify_id(query_trimmed, "spotify.com/album/") {
                 let tracks = resolve_spotify_album(&id, limit, user_id, http_client).await?;
-                return Ok(ResolvedInput::Playlist(tracks));
+                Ok(ResolvedInput::Playlist(tracks))
             } else {
-                return Err(SerenyaError::Audio(
+                Err(SerenyaError::Audio(
                     "Failed to extract Spotify album ID.".into(),
-                ));
+                ))
             }
         }
 
@@ -686,18 +684,17 @@ pub async fn resolve_input(
                     "Spotify artist top tracks import is disabled in configuration.".into(),
                 ));
             }
-            if let Some(id) = extract_spotify_id(query_trimmed, "spotify.com/artist/") {
+            return if let Some(id) = extract_spotify_id(query_trimmed, "spotify.com/artist/") {
                 let tracks =
                     resolve_spotify_artist_top_tracks(&id, limit, user_id, http_client).await?;
-                return Ok(ResolvedInput::Playlist(tracks));
+                Ok(ResolvedInput::Playlist(tracks))
             } else {
-                return Err(SerenyaError::Audio(
+                Err(SerenyaError::Audio(
                     "Failed to extract Spotify artist ID.".into(),
-                ));
+                ))
             }
         }
 
-        // 3. Check Cache
         if query_trimmed.starts_with("http://") || query_trimmed.starts_with("https://") {
             if let Some(mut cached_track) =
                 crate::audio::source::cache_get_url_metadata(query_trimmed).await
@@ -716,7 +713,6 @@ pub async fn resolve_input(
 
         tracing::debug!(query = %query_trimmed, cache = "miss", "cache_miss");
 
-        // Instantiate providers
         let spotify_provider = SpotifyProvider;
         let apple_provider = AppleMusicProvider;
         let deezer_provider = DeezerProvider;
@@ -724,7 +720,6 @@ pub async fn resolve_input(
         let soundcloud_provider = SoundCloudProvider;
         let direct_provider = DirectUrlProvider;
 
-        // 4. Resolve metadata or play directly
         if spotify_provider.supports(query_trimmed) {
             let meta =
                 if let Some(track_id) = extract_spotify_id(query_trimmed, "spotify.com/track/") {
@@ -1234,7 +1229,6 @@ async fn resolve_spotify_embed_fallback(
     let mut tracks = Vec::new();
     for embed_track in track_list.into_iter().take(limit) {
         if embed_track.uri.starts_with("spotify:track:") {
-            // Build a display title including artist (subtitle) for better identification
             let display_title = embed_track.title.clone();
 
             // Use YouTube search instead of Spotify URL — Spotify URLs are DRM-protected
@@ -1666,7 +1660,6 @@ async fn resolve_spotify_album_api(
             ));
         }
 
-        // Extract thumbnail at album level
         let thumbnail = album_val
             .pointer("/coverArt/sources")
             .or_else(|| album_val.pointer("/images"))
