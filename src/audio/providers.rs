@@ -1101,7 +1101,7 @@ impl YouTubeProvider {
             .unwrap_or_else(|_| ("YouTube Track".to_owned(), None));
         Ok(vec![Track {
             title: title.into(),
-            url: url.to_owned().into(),
+            url: url.into(),
             duration: None,
             requester_id: serenity::UserId::new(user_id),
             requester_name: None,
@@ -1725,7 +1725,7 @@ impl SoundCloudProvider {
                     .title
                     .unwrap_or_else(|| "SoundCloud Track".to_owned())
                     .into(),
-                url: final_url.to_owned().into(),
+                url: final_url.into(),
                 duration,
                 requester_id: serenity::UserId::new(user_id),
                 requester_name: None,
@@ -1748,8 +1748,8 @@ impl DirectUrlProvider {
 
     pub async fn load(&self, input: &str, user_id: u64) -> Result<Vec<Track>, SerenyaError> {
         Ok(vec![Track {
-            title: input.to_owned().into(),
-            url: input.to_owned().into(),
+            title: input.into(),
+            url: input.into(),
             duration: None,
             requester_id: serenity::UserId::new(user_id),
             requester_name: None,
