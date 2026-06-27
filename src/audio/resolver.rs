@@ -360,7 +360,6 @@ async fn perform_parallel_search(
         &[
             SearchProviderKind::YouTubeMusic,
             SearchProviderKind::YouTube,
-            SearchProviderKind::SoundCloud,
         ],
         search_query,
         expected_title,
@@ -1529,7 +1528,7 @@ async fn resolve_spotify_playlist_api(
             let track_url = format!("ytsearch1:{}", search_query);
 
             tracks.push(Track {
-                title: name.to_owned().into(),
+                title: name.into(),
                 url: track_url.into(),
                 duration: Some(Duration::from_millis(duration_ms)),
                 requester_id: serenity::UserId::new(user_id),
@@ -1752,7 +1751,7 @@ async fn resolve_spotify_album_api(
             let track_url = format!("ytsearch1:{}", search_query);
 
             tracks.push(Track {
-                title: name.to_owned().into(),
+                title: name.into(),
                 url: track_url.into(),
                 duration: Some(Duration::from_millis(duration_ms)),
                 requester_id: serenity::UserId::new(user_id),
@@ -1951,7 +1950,7 @@ async fn resolve_spotify_artist_top_tracks_api(
         let track_url = format!("ytsearch1:{}", search_query);
 
         tracks.push(Track {
-            title: name.to_owned().into(),
+            title: name.into(),
             url: track_url.into(),
             duration: Some(Duration::from_millis(duration_ms)),
             requester_id: serenity::UserId::new(user_id),
@@ -2154,6 +2153,22 @@ async fn resolve_spotify_track(
     spotify_provider.resolve_metadata(&url, http_client).await
 }
 
+fn is_instrumental_or_non_vocal(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.contains("instrumental")
+        || t.contains("karaoke")
+        || t.contains("off vocal")
+        || t.contains("minus one")
+        || t.contains("backing track")
+        || t.contains("lofi beat")
+        || t.contains("lofi beats")
+        || t.contains("piano cover")
+        || t.contains("orchestra")
+        || t.contains("violin")
+        || t.contains("classical")
+        || t.contains("bgm")
+}
+
 pub async fn resolve_ytsearch_track(
     track: &mut Track,
     http_client: &reqwest::Client,
@@ -2166,10 +2181,34 @@ pub async fn resolve_ytsearch_track(
     let query = raw_query.to_owned();
     tracing::info!(query, "Resolving ytsearch1 query lazily to YouTube URL");
 
-    let scored =
-        perform_parallel_search(&query, &track.title, None, track.duration, http_client).await?;
+    let mut scored = if is_instrumental_or_non_vocal(&track.title) {
+        perform_parallel_search(&query, &track.title, None, track.duration, http_client).await?
+    } else {
+        let query_lyrics = format!("{} lyrics", query);
+        let (normal_res, lyrics_res) = tokio::join!(
+            perform_parallel_search(&query, &track.title, None, track.duration, http_client),
+            perform_parallel_search(
+                &query_lyrics,
+                &track.title,
+                None,
+                track.duration,
+                http_client
+            )
+        );
+        let mut combined = normal_res?;
+        if let Ok(mut l_res) = lyrics_res {
+            combined.append(&mut l_res);
+        }
+        // Deduplicate by URL
+        let mut seen = std::collections::HashSet::new();
+        combined.retain(|(candidate, _)| seen.insert(candidate.url.clone()));
+        // Re-sort by score descending
+        combined.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        combined
+    };
 
-    if let Some((best_candidate, score)) = scored.into_iter().next() {
+    if !scored.is_empty() {
+        let (best_candidate, score) = scored.remove(0);
         let settings = crate::audio::runtime::settings();
         if score >= settings.auto_pick_threshold {
             tracing::info!(
@@ -2178,14 +2217,22 @@ pub async fn resolve_ytsearch_track(
                 score,
                 "Successfully resolved ytsearch1 to real YouTube URL"
             );
-            track.url = best_candidate.url.into();
-            if track.thumbnail.is_none() {
-                track.thumbnail = best_candidate.thumbnail;
-            }
-            return Ok(());
+        } else {
+            tracing::info!(
+                query,
+                resolved_url = %best_candidate.url,
+                score,
+                "Resolved ytsearch1 fallback candidate using top ranking score"
+            );
         }
+        track.url = best_candidate.url.into();
+        if track.thumbnail.is_none() {
+            track.thumbnail = best_candidate.thumbnail;
+        }
+        return Ok(());
     }
 
+    // Safety fallback: if parallel search results are completely empty (rare)
     let mut candidates = YouTubeProvider.search(&query, http_client).await?;
 
     let best_candidate = if let Some(expected) = track.duration {
@@ -2252,7 +2299,7 @@ fn recursive_find_tracks(
 
             if !vid.is_empty() && seen_ids.insert(vid.to_string()) {
                 tracks.push(Track {
-                    title: title.to_string().into(),
+                    title: title.into(),
                     url: format!("https://www.youtube.com/watch?v={}", vid).into(),
                     duration: None,
                     requester_id: serenity::UserId::new(user_id),
@@ -2289,7 +2336,7 @@ fn recursive_find_tracks(
                 });
 
                 tracks.push(Track {
-                    title: title.to_string().into(),
+                    title: title.into(),
                     url: format!("https://www.youtube.com/watch?v={}", vid).into(),
                     duration,
                     requester_id: serenity::UserId::new(user_id),
@@ -2341,47 +2388,57 @@ async fn resolve_youtube_playlist(
 
     let is_album = url.contains("list=OLAK") || url.contains("OLAK5uy_");
 
-    if !is_album
-        && let Ok(mut playlist) = rusty_ytdl::search::Playlist::get(&playlist_url, None).await
-    {
-        playlist.fetch(Some(limit as u64)).await;
+    if !is_album {
+        let playlist_opts = rusty_ytdl::search::PlaylistSearchOptions {
+            limit: limit as u64,
+            request_options: Some(rusty_ytdl::RequestOptions {
+                client: Some(http_client.clone()),
+                ..Default::default()
+            }),
+            fetch_all: false,
+        };
+        if let Ok(mut playlist) =
+            rusty_ytdl::search::Playlist::get(&playlist_url, Some(&playlist_opts)).await
+        {
+            playlist.fetch(Some(limit as u64)).await;
 
-        let is_fake_video = playlist.videos.len() == 1
-            && playlist
-                .videos
-                .first()
-                .map(|v| v.title == "Videos")
-                .unwrap_or(false);
-        let mut valid_videos = Vec::new();
-        if !is_fake_video {
-            for video in playlist.videos {
-                valid_videos.push(video);
+            let is_fake_video = playlist.videos.len() == 1
+                && playlist
+                    .videos
+                    .first()
+                    .map(|v| v.title == "Videos")
+                    .unwrap_or(false);
+            let mut valid_videos = Vec::new();
+            if !is_fake_video {
+                for video in playlist.videos {
+                    valid_videos.push(video);
+                }
             }
-        }
 
-        if !valid_videos.is_empty() {
-            is_valid_playlist = true;
-            for video in valid_videos {
-                let duration = if video.duration > 0 {
-                    Some(Duration::from_millis(video.duration))
-                } else {
-                    None
-                };
+            if !valid_videos.is_empty() {
+                is_valid_playlist = true;
+                for video in valid_videos {
+                    let duration = if video.duration > 0 {
+                        Some(Duration::from_millis(video.duration))
+                    } else {
+                        None
+                    };
 
-                tracks.push(Track {
-                    title: video.title.into(),
-                    url: video.url.into(),
-                    duration,
-                    requester_id: serenity::UserId::new(user_id),
-                    requester_name: None,
-                    source_type: SourceType::Playlist,
-                    resolved_url: None,
-                    thumbnail: video
-                        .thumbnails
-                        .first()
-                        .map(|t| std::sync::Arc::from(t.url.as_str())),
-                    source_provider: provider_name.clone(),
-                });
+                    tracks.push(Track {
+                        title: video.title.into(),
+                        url: video.url.into(),
+                        duration,
+                        requester_id: serenity::UserId::new(user_id),
+                        requester_name: None,
+                        source_type: SourceType::Playlist,
+                        resolved_url: None,
+                        thumbnail: video
+                            .thumbnails
+                            .first()
+                            .map(|t| std::sync::Arc::from(t.url.as_str())),
+                        source_provider: provider_name.clone(),
+                    });
+                }
             }
         }
     }
@@ -2507,17 +2564,17 @@ mod tests {
         recursive_find_tracks(&json_data, &mut tracks, &mut seen_ids, 10, 12345, "YouTube");
 
         assert_eq!(tracks.len(), 2);
-        assert_eq!(tracks[0].title.as_ref(), "Test Lockup Title");
+        assert_eq!(&*tracks[0].title, "Test Lockup Title");
         assert_eq!(
-            tracks[0].url.as_ref(),
+            &*tracks[0].url,
             "https://www.youtube.com/watch?v=video_id_1"
         );
         assert_eq!(tracks[0].duration, None);
         assert_eq!(&*tracks[0].source_provider, "YouTube");
 
-        assert_eq!(tracks[1].title.as_ref(), "Test Playlist Title");
+        assert_eq!(&*tracks[1].title, "Test Playlist Title");
         assert_eq!(
-            tracks[1].url.as_ref(),
+            &*tracks[1].url,
             "https://www.youtube.com/watch?v=video_id_2"
         );
         assert_eq!(tracks[1].duration, Some(Duration::from_secs(225))); // 3 * 60 + 45 = 225
@@ -2542,7 +2599,7 @@ mod tests {
             tracks[0].title
         );
         assert_eq!(
-            tracks[0].url.as_ref(),
+            &*tracks[0].url,
             "https://www.youtube.com/watch?v=ns878yW7N2c"
         );
         assert_eq!(&*tracks[0].source_provider, "YouTube Music");
