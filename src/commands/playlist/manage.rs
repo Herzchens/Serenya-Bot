@@ -94,8 +94,8 @@ pub async fn info(
         .tracks
         .iter()
         .map(|t| crate::core::Track {
-            title: t.title.clone(),
-            url: t.url.clone(),
+            title: t.title.clone().into(),
+            url: t.url.clone().into(),
             duration: t.duration_secs.map(Duration::from_secs),
             requester_id: serenity::UserId::new(user_id),
             requester_name: Some(req_name.clone()),

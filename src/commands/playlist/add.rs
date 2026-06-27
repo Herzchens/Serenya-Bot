@@ -12,8 +12,8 @@ async fn save_tracks_to_playlist(
     let mut added = 0;
     for track in tracks.into_iter().take(max_import) {
         let p_track = crate::database::models::PlaylistTrack {
-            title: track.title,
-            url: track.url,
+            title: track.title.to_string(),
+            url: track.url.to_string(),
             duration_secs: track.duration.map(|d| d.as_secs()),
         };
         db.add_to_playlist(user_id, name, p_track, max_tracks)
