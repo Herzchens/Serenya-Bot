@@ -22,6 +22,7 @@ rand = { version = "0.9" }
 mime = { version = "0.3" }
 
 [dependencies]
+url = { workspace = true }
 poise = "0.6"
 serenity = { version = "0.12", default-features = false, features = [
     "client", "gateway", "model", "rustls_backend", "cache", "voice"
