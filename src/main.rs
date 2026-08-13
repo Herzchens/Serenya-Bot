@@ -79,6 +79,22 @@ fn normalize_sigterm_registration<T, E>(result: Result<T, E>) -> Result<T, E> {
     result
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GatewayStopOrigin {
+    ClientCompletion,
+    ExternalControl,
+}
+
+async fn quiesce_gateway_for_stop<F, Fut>(origin: GatewayStopOrigin, quiesce: F)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    if origin == GatewayStopOrigin::ExternalControl {
+        quiesce().await;
+    }
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     installer::ensure_dependencies().await;
 
@@ -305,34 +321,43 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(unix))]
     let sigterm_future = std::future::pending::<Result<(), std::io::Error>>();
 
-    let run_error: Option<Box<dyn std::error::Error>> = tokio::select! {
+    let (run_error, gateway_stop_origin): (Option<Box<dyn std::error::Error>>, GatewayStopOrigin) = tokio::select! {
         result = client.start() => {
-            normalize_client_start_result(result)
-                .err()
-                .map(|err| Box::new(err) as Box<dyn std::error::Error>)
+            (
+                normalize_client_start_result(result)
+                    .err()
+                    .map(|err| Box::new(err) as Box<dyn std::error::Error>),
+                GatewayStopOrigin::ClientCompletion,
+            )
         }
         result = tokio::signal::ctrl_c() => {
             match normalize_shutdown_signal_result(result) {
                 Ok(()) => {
                     info!(target: "shutdown", "Shutdown signal received (ctrl+c)");
-                    None
+                    (None, GatewayStopOrigin::ExternalControl)
                 }
-                Err(err) => Some(Box::new(err)),
+                Err(err) => (Some(Box::new(err)), GatewayStopOrigin::ExternalControl),
             }
         }
         result = sigterm_future => {
             match result {
                 Ok(()) => {
                     info!(target: "shutdown", "Shutdown signal received (SIGTERM)");
-                    None
+                    (None, GatewayStopOrigin::ExternalControl)
                 }
                 Err(err) => {
                     error!(%err, "SIGTERM signal listener failed");
-                    Some(Box::new(err))
+                    (Some(Box::new(err)), GatewayStopOrigin::ExternalControl)
                 }
             }
         }
     };
+
+    let shard_manager = client.shard_manager.clone();
+    quiesce_gateway_for_stop(gateway_stop_origin, move || async move {
+        shard_manager.shutdown_all().await;
+    })
+    .await;
 
     // Always flush database/webhook state first, then surface any unexpected
     // client, signal-listener, or final persistence failure to the process.
@@ -522,6 +547,23 @@ fn should_cleanup_empty_room(
     !stay_in_voice || !queue_is_empty || playback_status != core::PlaybackStatus::Idle
 }
 
+async fn empty_room_disconnect_then_cleanup<D, DFut, C, CFut, T, E>(
+    stay_in_voice: bool,
+    disconnect: D,
+    cleanup: C,
+) -> Result<T, E>
+where
+    D: FnOnce() -> DFut,
+    DFut: std::future::Future<Output = Result<(), E>>,
+    C: FnOnce() -> CFut,
+    CFut: std::future::Future<Output = T>,
+{
+    if !stay_in_voice {
+        disconnect().await?;
+    }
+    Ok(cleanup().await)
+}
+
 fn start_empty_room_monitor(
     guild_players: Arc<DashMap<serenity::GuildId, Arc<tokio::sync::RwLock<core::GuildPlayer>>>>,
     http: Arc<serenity::Http>,
@@ -592,82 +634,134 @@ fn start_empty_room_monitor(
                         None
                     };
 
-                    let (announce_channel, stay, record_play_time) = {
-                        let mut player = player_lock.write().await;
-                        let stay = config.load().playback.stay_in_voice;
-                        if !should_cleanup_empty_room(
+                    let stay = config.load().playback.stay_in_voice;
+                    let still_due_before_disconnect = {
+                        let player = player_lock.read().await;
+                        should_cleanup_empty_room(
                             player.empty_since,
                             std::time::Instant::now(),
                             stay,
                             player.queue.is_empty(),
                             player.playback_status,
-                        ) {
-                            continue;
-                        }
-
-                        let current_handle_uuid = player
+                        ) && player
                             .current_track_handle
                             .as_ref()
-                            .map(|handle| handle.uuid());
-                        if current_handle_uuid != handle_uuid {
-                            continue;
-                        }
-
-                        let record_play_time = match (handle_uuid, interrupted_play_time) {
-                            (Some(handle_uuid), Some(play_time))
-                                if player.failure_state.claim_terminal(handle_uuid) =>
-                            {
-                                Some(play_time)
-                            }
-                            _ => None,
-                        };
-                        let announce_channel = player.announce_channel;
-                        player.reset();
-                        if !stay {
-                            player.voice_channel = None;
-                            player.announce_channel = None;
-                        } else {
-                            player.empty_since = Some(std::time::Instant::now());
-                        }
-                        (announce_channel, stay, record_play_time)
+                            .map(|handle| handle.uuid())
+                            == handle_uuid
                     };
-
-                    if let Some(play_time) = record_play_time {
-                        audio::events::record_guild_playback_stats(
-                            database.as_ref(),
-                            guild_id,
-                            play_time,
-                            false,
-                        )
-                        .await;
+                    if !still_due_before_disconnect {
+                        continue;
                     }
 
-                    if stay {
-                        // stay_in_voice = true: only clear queue, keep the voice connection
-                        audio::runtime::cleanup_guild(guild_id.get());
-                        info!(guild_id = %guild_id, "Cleared queue after 3 hours of empty room (staying in voice)");
-                    } else {
-                        // stay_in_voice = false: fully disconnect
-                        guild_players.remove(&guild_id);
-                        if let Some(manager) = songbird::get(&serenity_ctx).await {
-                            let _ = manager.remove(guild_id).await;
+                    let cleanup_player = Arc::clone(&player_lock);
+                    let cleanup_players = Arc::clone(&guild_players);
+                    let cleanup_database = Arc::clone(&database);
+                    let cleanup_http = Arc::clone(&http);
+                    let disconnect_ctx = serenity_ctx.clone();
+                    let result = empty_room_disconnect_then_cleanup(
+                        stay,
+                        || async {
+                            if let Some(manager) = songbird::get(&disconnect_ctx).await {
+                                manager
+                                    .remove(guild_id)
+                                    .await
+                                    .map_err(|err| err.to_string())
+                            } else {
+                                Ok::<(), String>(())
+                            }
+                        },
+                        move || async move {
+                            let (announce_channel, record_play_time) = {
+                                let mut player = cleanup_player.write().await;
+                                if !should_cleanup_empty_room(
+                                    player.empty_since,
+                                    std::time::Instant::now(),
+                                    stay,
+                                    player.queue.is_empty(),
+                                    player.playback_status,
+                                ) || player
+                                    .current_track_handle
+                                    .as_ref()
+                                    .map(|handle| handle.uuid())
+                                    != handle_uuid
+                                {
+                                    return None;
+                                }
+
+                                let record_play_time = match (handle_uuid, interrupted_play_time) {
+                                    (Some(handle_uuid), Some(play_time))
+                                        if player.failure_state.claim_terminal(handle_uuid) =>
+                                    {
+                                        Some(play_time)
+                                    }
+                                    _ => None,
+                                };
+                                let announce_channel = player.announce_channel;
+                                player.reset();
+                                if !stay {
+                                    player.voice_channel = None;
+                                    player.announce_channel = None;
+                                } else {
+                                    player.empty_since = Some(std::time::Instant::now());
+                                }
+                                (announce_channel, record_play_time)
+                            };
+
+                            if let Some(play_time) = record_play_time {
+                                audio::events::record_guild_playback_stats(
+                                    cleanup_database.as_ref(),
+                                    guild_id,
+                                    play_time,
+                                    false,
+                                )
+                                .await;
+                            }
+
+                            if stay {
+                                audio::runtime::cleanup_guild(guild_id.get());
+                            } else {
+                                cleanup_players.remove(&guild_id);
+                                audio::runtime::cleanup_guild(guild_id.get());
+                            }
+
+                            Some(announce_channel)
+                        },
+                    )
+                    .await;
+
+                    match result {
+                        Ok(Some(announce_channel)) => {
+                            if stay {
+                                info!(guild_id = %guild_id, "Cleared queue after 3 hours of empty room (staying in voice)");
+                            } else {
+                                info!(guild_id = %guild_id, "Disconnected after 3 hours of empty room");
+                            }
+
+                            if let Some(channel) = announce_channel {
+                                let description = if stay {
+                                    "Đã 3 tiếng không có ai trong phòng, hàng chờ (queue) đã tự động được dọn dẹp để tiết kiệm tài nguyên."
+                                } else {
+                                    "Đã 3 tiếng không có ai trong phòng, bot đã tự động rời kênh thoại để tiết kiệm tài nguyên."
+                                };
+                                let embed = serenity::CreateEmbed::new()
+                                    .description(description)
+                                    .color(0xED4245);
+                                let _ = channel
+                                    .send_message(
+                                        &cleanup_http,
+                                        serenity::CreateMessage::new().embed(embed),
+                                    )
+                                    .await;
+                            }
                         }
-                        audio::runtime::cleanup_guild(guild_id.get());
-                        info!(guild_id = %guild_id, "Disconnected after 3 hours of empty room");
-                    }
-
-                    if let Some(channel) = announce_channel {
-                        let description = if stay {
-                            "Đã 3 tiếng không có ai trong phòng, hàng chờ (queue) đã tự động được dọn dẹp để tiết kiệm tài nguyên."
-                        } else {
-                            "Đã 3 tiếng không có ai trong phòng, bot đã tự động rời kênh thoại để tiết kiệm tài nguyên."
-                        };
-                        let embed = serenity::CreateEmbed::new()
-                            .description(description)
-                            .color(0xED4245);
-                        let _ = channel
-                            .send_message(&http, serenity::CreateMessage::new().embed(embed))
-                            .await;
+                        Ok(None) => {}
+                        Err(err) => {
+                            tracing::warn!(
+                                guild_id = %guild_id,
+                                error = %err,
+                                "Empty-room voice disconnect failed"
+                            );
+                        }
                     }
                 }
             }
@@ -1235,5 +1329,95 @@ mod empty_room_monitor_shutdown_tests {
 
         cleanup(&path).await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod gateway_shutdown_order_tests {
+    use super::{GatewayStopOrigin, quiesce_gateway_for_stop};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn external_control_stop_quiesces_gateway_before_persistence() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let callback_calls = Arc::clone(&calls);
+        quiesce_gateway_for_stop(GatewayStopOrigin::ExternalControl, move || async move {
+            callback_calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn completed_client_does_not_request_redundant_gateway_shutdown() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let callback_calls = Arc::clone(&calls);
+        quiesce_gateway_for_stop(GatewayStopOrigin::ClientCompletion, move || async move {
+            callback_calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[cfg(test)]
+mod empty_room_disconnect_order_tests {
+    use super::empty_room_disconnect_then_cleanup;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[tokio::test]
+    async fn failed_empty_room_leave_does_not_commit_destructive_cleanup() {
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let cleanup_flag = Arc::clone(&cleaned);
+
+        let result = empty_room_disconnect_then_cleanup(
+            false,
+            || async { Err::<(), &'static str>("gateway unavailable") },
+            move || async move {
+                cleanup_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        assert_eq!(result, Err("gateway unavailable"));
+        assert!(
+            !cleaned.load(Ordering::SeqCst),
+            "empty-room cleanup/stat state must remain retryable when Songbird leave fails"
+        );
+    }
+
+    #[tokio::test]
+    async fn successful_empty_room_leave_commits_cleanup() {
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let cleanup_flag = Arc::clone(&cleaned);
+        let result = empty_room_disconnect_then_cleanup(
+            false,
+            || async { Ok::<(), &'static str>(()) },
+            move || async move {
+                cleanup_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(result, Ok(()));
+        assert!(cleaned.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn stay_in_voice_cleanup_does_not_attempt_disconnect() {
+        let disconnected = Arc::new(AtomicBool::new(false));
+        let disconnect_flag = Arc::clone(&disconnected);
+        let result = empty_room_disconnect_then_cleanup(
+            true,
+            move || async move {
+                disconnect_flag.store(true, Ordering::SeqCst);
+                Ok::<(), &'static str>(())
+            },
+            || async {},
+        )
+        .await;
+        assert_eq!(result, Ok(()));
+        assert!(!disconnected.load(Ordering::SeqCst));
     }
 }
