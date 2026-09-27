@@ -1,4 +1,3 @@
-#![allow(clippy::all)]
 #![allow(clippy::collapsible_if)]
 
 pub use rusty_ytdl::PlayerResponse;
@@ -31,7 +30,6 @@ mod tests {
 
     #[cfg(feature = "live-tests")]
     #[tokio::test]
-    #[ignore = "live YouTube API test"]
     async fn test_android_vr_resolve() {
         let client = create_android_vr_client();
         let ctx = ResolveContext::default();
@@ -63,7 +61,6 @@ mod tests {
 
     #[cfg(feature = "live-tests")]
     #[tokio::test]
-    #[ignore = "live YouTube API test"]
     async fn test_resolve_best_audio_stream() {
         let ctx = ResolveContext::default();
         let res = resolve_best_audio_stream("dQw4w9WgXcQ", &ctx).await;

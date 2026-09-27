@@ -2674,7 +2674,6 @@ mod tests {
 
     #[cfg(feature = "live-tests")]
     #[tokio::test]
-    #[ignore = "requires live YouTube content"]
     async fn test_live_youtube_album_resolution() {
         let url =
             "https://music.youtube.com/playlist?list=OLAK5uy_nvYrn-HvzbwuVef3BcLzl70t41Warfbpw";
@@ -2786,14 +2785,13 @@ mod tests {
             .unwrap();
         let tracks = entity.track_list.unwrap();
         assert_eq!(tracks.len(), 1);
-        assert_eq!(tracks[0].title.as_ref(), "Hello");
+        assert_eq!(tracks[0].title, "Hello");
         assert_eq!(tracks[0].uri, "spotify:track:123");
         assert_eq!(tracks[0].duration, Some(1000));
     }
 
     #[cfg(feature = "live-tests")]
     #[tokio::test]
-    #[ignore = "live network test"]
     async fn test_spotify_playlist_resolution() -> Result<(), Box<dyn std::error::Error>> {
         let config = crate::config::load_config("config.yml").await?;
         crate::audio::runtime::configure(
@@ -2852,7 +2850,6 @@ mod tests {
 
     #[cfg(feature = "live-tests")]
     #[tokio::test]
-    #[ignore = "requires Spotify credentials and live network"]
     async fn test_spotify_track_resolution() -> Result<(), Box<dyn std::error::Error>> {
         let config = crate::config::load_config("config.yml").await?;
         crate::audio::runtime::configure(

@@ -1148,7 +1148,7 @@ mod retry_client_source_tests {
             requester_name: None,
             source_type: SourceType::Url,
             resolved_url: Some(Arc::new(youtube_resolver::ResolvedStream {
-                url: "https://rr1.googlevideo.com/test".to_owned().into(),
+                url: "https://rr1.googlevideo.com/test".to_owned(),
                 client_kind: client_kind.to_owned(),
                 user_agent: "test".to_owned(),
                 expires_at: None,
