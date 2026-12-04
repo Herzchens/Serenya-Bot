@@ -69,7 +69,7 @@ max_response_bytes = 8388608
 
 [providers.credentials]
 # All secret and all optional.
-# `serenya login <provider>` fills these in: a temporary browser on desktops; a
+# `serenya login` (or `serenya login <provider>`) fills these in: a temporary browser on desktops; a
 # QR code (bilibili, netease) or hidden input on servers (--headless). Scripts
 # may pipe one value per line. See `serenya status` and `serenya logout`.
 # Spotify: either the sp_dc cookie, or the client id and secret together.

@@ -19,7 +19,7 @@ pub fn track_line(track: &TrackInfo) -> String {
     let by = if artists.is_empty() {
         String::new()
     } else {
-        format!(" — {}", escape(&truncate(&artists, 60)))
+        format!(" · {}", escape(&truncate(&artists, 60)))
     };
     let length = if track.live {
         "live".to_owned()
@@ -126,7 +126,7 @@ pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
     let mut body = String::new();
     for command in matches {
         body.push_str(&format!(
-            "`/{}` — {}\nPermission: {}{}\n",
+            "`/{}`: {}\nPermission: {}{}\n",
             command.syntax(),
             command.description,
             command.permission,
