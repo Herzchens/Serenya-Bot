@@ -8,10 +8,7 @@ Upgrading from 1.x? Read [MIGRATION.md](MIGRATION.md).
 
 2.0 is not released yet. Its automated tests exercise the resolver, audio pipeline, storage, sessions and commands against local servers. It has **not** yet been run against Discord, and providers that need credentials have not been checked against the live services.
 
-Not available yet:
-
-- `smooth`, `crossfade` and `smart-mix` transitions, which need two tracks decoded at once.
-- 24/7 mode does not rejoin its channel after a restart.
+The `smart-mix` transition is not offered yet. `smooth` and `crossfade` overlap two tracks only when both were queued by people who have the same transition on. 24/7 keeps the bot connected while it runs; it does not rejoin after a restart.
 
 ## Setup
 

@@ -13,10 +13,13 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::demux::OUTPUT_RATE;
+use crate::engine::Prepared;
 use crate::error::AudioError;
 use crate::http::Counters;
 use crate::plan::Mode;
 use crate::processor::Processor;
+
+const NO_CUE: u64 = u64::MAX;
 
 /// 20 ms at 48 kHz.
 pub(crate) const CHUNK_FRAMES: usize = 960;
@@ -41,6 +44,8 @@ pub(crate) fn to_frames(time: Duration) -> u64 {
 pub enum PipelineEvent {
     /// songbird consumed the first audio.
     Started,
+    /// Consumption passed the position set with [`PipelineHandle::set_cue`].
+    Reached,
     /// All audio was consumed.
     Finished { position: Duration },
     /// Playback cannot continue past `position`; emitted once buffered audio
@@ -76,6 +81,14 @@ pub(crate) enum Item {
     Failed(AudioError),
 }
 
+/// Blends the end of one pipeline into the start of the next. Blocks are
+/// interleaved stereo `f32` of equal length; implementations must not block.
+pub trait Mixer: Send + Sync {
+    fn mix(&mut self, outgoing: &[f32], incoming: &[f32], out: &mut Vec<f32>);
+    /// Only the incoming pipeline is heard from now on.
+    fn is_done(&self) -> bool;
+}
+
 pub(crate) enum Command {
     Seek {
         target48: u64,
@@ -94,6 +107,8 @@ pub(crate) struct State {
     pub consumed_end: bool,
     pub closed: bool,
     pub seeking: bool,
+    /// The pipeline the reader takes over next.
+    pub splice: Option<(Arc<Shared>, Box<dyn Mixer>)>,
 }
 
 impl State {
@@ -109,6 +124,8 @@ pub(crate) struct Shared {
     state: Mutex<State>,
     pub wake: Condvar,
     pub position48: AtomicU64,
+    /// Position that raises `Reached`; `NO_CUE` when unset.
+    cue48: AtomicU64,
     underruns: AtomicU64,
     pub decode_done: AtomicBool,
     pub counters: Arc<Counters>,
@@ -128,6 +145,7 @@ impl Shared {
             state: Mutex::default(),
             wake: Condvar::new(),
             position48: AtomicU64::new(start48),
+            cue48: AtomicU64::new(NO_CUE),
             underruns: AtomicU64::new(0),
             decode_done: AtomicBool::new(false),
             counters,
@@ -144,16 +162,19 @@ impl Shared {
 
     /// Stops the decode thread and releases queued audio.
     pub fn close(&self) {
-        let commands = {
+        let (commands, splice) = {
             let mut state = self.lock();
             state.closed = true;
             state.queue.clear();
             state.free.clear();
             state.queued_frames = 0;
-            std::mem::take(&mut state.commands)
+            (std::mem::take(&mut state.commands), state.splice.take())
         };
         // Dropping a pending seek reply reports `Stopped` to its caller.
         drop(commands);
+        if let Some((next, _)) = splice {
+            next.close();
+        }
         self.cancel.cancel();
         self.wake.notify_all();
     }
@@ -161,6 +182,52 @@ impl Shared {
     fn position(&self) -> Duration {
         to_duration(self.position48.load(Ordering::Relaxed))
     }
+
+    fn consumed_to(&self, end48: u64) {
+        self.position48.store(end48, Ordering::Relaxed);
+        let cue = self.cue48.load(Ordering::Relaxed);
+        if end48 >= cue
+            && cue != NO_CUE
+            && self
+                .cue48
+                .compare_exchange(cue, NO_CUE, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            let _ = self.events.send(PipelineEvent::Reached);
+        }
+    }
+
+    /// Reports the end of the queue: `marker` is `End` or `Failed`.
+    fn report_end(&self, state: &mut State, marker: Item) {
+        state.consumed_end = true;
+        let position = self.position();
+        let _ = self.events.send(match marker {
+            Item::Failed(error) => PipelineEvent::Failed { error, position },
+            _ => PipelineEvent::Finished { position },
+        });
+    }
+}
+
+/// A transition in progress. `Reader::shared` is already the incoming side.
+struct Blend {
+    outgoing: Arc<Shared>,
+    ended: bool,
+    mixer: Box<dyn Mixer>,
+    tail: Vec<f32>,
+    head: Vec<f32>,
+    mixed: Vec<f32>,
+}
+
+/// Decodes one queued chunk into `into`, padding with silence.
+fn samples(data: &[u8], into: &mut Vec<f32>) {
+    into.clear();
+    into.extend(
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes)),
+    );
+    into.resize(CHUNK_FRAMES * 2, 0.0);
 }
 
 /// What songbird reads. Never waits: an empty queue yields silence.
@@ -173,6 +240,7 @@ pub(crate) struct Reader {
     end48: Option<u64>,
     started: bool,
     eof: bool,
+    blend: Option<Blend>,
 }
 
 impl Reader {
@@ -185,13 +253,121 @@ impl Reader {
             end48: None,
             started: false,
             eof: false,
+            blend: None,
+        }
+    }
+
+    /// Switches to a spliced pipeline if one is waiting.
+    fn take_splice(&mut self) {
+        if self.blend.is_some() {
+            return;
+        }
+        let Some((next, mixer)) = self.shared.lock().splice.take() else {
+            return;
+        };
+        self.blend = Some(Blend {
+            outgoing: std::mem::replace(&mut self.shared, next),
+            ended: false,
+            mixer,
+            tail: Vec::with_capacity(CHUNK_FRAMES * 2),
+            head: Vec::with_capacity(CHUNK_FRAMES * 2),
+            mixed: Vec::with_capacity(CHUNK_FRAMES * 2),
+        });
+        self.started = false;
+    }
+
+    /// Ends the outgoing side and releases its resources.
+    fn finish_blend(&mut self) {
+        let Some(blend) = self.blend.take() else {
+            return;
+        };
+        if !blend.ended {
+            blend
+                .outgoing
+                .report_end(&mut blend.outgoing.lock(), Item::End);
+        }
+        blend.outgoing.close();
+    }
+
+    /// One chunk of both sides, mixed. The two locks are never held together.
+    fn refill_blend(&mut self) {
+        let Some(blend) = &mut self.blend else {
+            return;
+        };
+        self.current.clear();
+        self.end48 = None;
+        {
+            let shared = &self.shared;
+            let mut state = shared.lock();
+            // An end marker stays queued until the transition is over.
+            if matches!(state.queue.front(), Some(Item::Audio(_)))
+                && let Some(Item::Audio(chunk)) = state.queue.pop_front()
+            {
+                state.queued_frames -= u64::from(chunk.frames);
+                samples(&chunk.data, &mut blend.head);
+                state.recycle(chunk.data);
+                self.end48 = Some(chunk.end48);
+                if !self.started {
+                    self.started = true;
+                    let _ = shared.events.send(PipelineEvent::Started);
+                }
+            } else {
+                samples(&[], &mut blend.head);
+            }
+        }
+        {
+            let outgoing = &blend.outgoing;
+            let mut state = outgoing.lock();
+            match (!blend.ended).then(|| state.queue.pop_front()).flatten() {
+                Some(Item::Audio(chunk)) => {
+                    state.queued_frames -= u64::from(chunk.frames);
+                    samples(&chunk.data, &mut blend.tail);
+                    state.recycle(chunk.data);
+                    outgoing.position48.store(chunk.end48, Ordering::Relaxed);
+                }
+                marker => {
+                    samples(&[], &mut blend.tail);
+                    if let Some(marker) = marker {
+                        outgoing.report_end(&mut state, marker);
+                        blend.ended = true;
+                    }
+                }
+            }
+        }
+        blend.mixed.clear();
+        blend.mixer.mix(&blend.tail, &blend.head, &mut blend.mixed);
+        for sample in &blend.mixed {
+            self.current.extend_from_slice(&sample.to_le_bytes());
+        }
+        let done = blend.mixer.is_done();
+        blend.outgoing.wake.notify_all();
+        self.shared.wake.notify_all();
+        if done {
+            self.finish_blend();
         }
     }
 
     fn refill(&mut self) {
+        self.cursor = 0;
+        self.take_splice();
+        let (closed, seeking) = {
+            let state = self.shared.lock();
+            (state.closed, state.seeking)
+        };
+        if closed {
+            self.eof = true;
+            return;
+        }
+        if self.blend.is_some() {
+            if !seeking {
+                self.refill_blend();
+                return;
+            }
+            // A jump in the new track drops what is left of the old one.
+            self.finish_blend();
+        }
         let shared = &self.shared;
         let mut state = shared.lock();
-        self.cursor = 0;
         if state.closed {
             self.eof = true;
             return;
@@ -208,12 +384,7 @@ impl Reader {
             }
             Some(marker) => {
                 self.eof = true;
-                state.consumed_end = true;
-                let position = shared.position();
-                let _ = shared.events.send(match marker {
-                    Item::Failed(error) => PipelineEvent::Failed { error, position },
-                    _ => PipelineEvent::Finished { position },
-                });
+                shared.report_end(&mut state, marker);
             }
             None => {
                 if !state.seeking {
@@ -252,7 +423,7 @@ impl Read for Reader {
         if self.cursor == self.current.len()
             && let Some(end48) = self.end48.take()
         {
-            self.shared.position48.store(end48, Ordering::Relaxed);
+            self.shared.consumed_to(end48);
         }
         Ok(n)
     }
@@ -277,6 +448,9 @@ impl SymphoniaSource for Reader {
 
 impl Drop for Reader {
     fn drop(&mut self) {
+        if let Some(blend) = &self.blend {
+            blend.outgoing.close();
+        }
         self.shared.close();
     }
 }
@@ -295,6 +469,34 @@ impl PipelineHandle {
 
     pub fn mode(&self) -> Mode {
         self.info.mode
+    }
+
+    /// Raises [`PipelineEvent::Reached`] once consumption passes `at`.
+    pub fn set_cue(&self, at: Option<Duration>) {
+        let cue = at.map_or(NO_CUE, to_frames);
+        self.shared.cue48.store(cue, Ordering::Relaxed);
+    }
+
+    /// Makes the reader of this pipeline continue with `next`, blending the two
+    /// with `mixer`. Returns `next` untouched when that is impossible: either
+    /// side is passthrough, or this pipeline has already ended.
+    pub fn splice(
+        &self,
+        next: Prepared,
+        mixer: Box<dyn Mixer>,
+    ) -> Result<(PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>), Prepared> {
+        if self.mode() == Mode::Passthrough || next.mode() == Mode::Passthrough {
+            return Err(next);
+        }
+        let mut state = self.shared.lock();
+        if state.closed || state.consumed_end || state.splice.is_some() {
+            drop(state);
+            return Err(next);
+        }
+        self.shared.cue48.store(NO_CUE, Ordering::Relaxed);
+        let (handle, events) = next.release();
+        state.splice = Some((handle.shared.clone(), mixer));
+        Ok((handle, events))
     }
 
     /// Source time of the audio songbird has consumed.

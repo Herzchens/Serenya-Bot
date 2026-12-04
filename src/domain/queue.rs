@@ -239,6 +239,16 @@ impl Queue {
         }
     }
 
+    /// The entry [`advance`](Self::advance) would play after a natural end.
+    pub fn upcoming(&self) -> Option<&Entry> {
+        let current = self.current.as_ref()?;
+        match self.loop_mode {
+            LoopMode::Track => Some(current),
+            LoopMode::Queue => self.waiting.front().or(Some(current)),
+            LoopMode::Off => self.waiting.front(),
+        }
+    }
+
     /// Ends the current entry and returns the one to play next, which is the
     /// same entry when it loops.
     pub fn advance(&mut self, ending: Ending) -> Option<&Entry> {
