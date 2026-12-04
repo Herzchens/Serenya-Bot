@@ -1,0 +1,36 @@
+# Licenses, sources and banned crates. Advisories are checked by `cargo audit`
+# with the exceptions in `.cargo/audit.toml`.
+
+[graph]
+all-features = true
+
+[licenses]
+# All compatible with this project's GPL-3.0.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "GPL-3.0-only",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+unused-allowed-license = "allow"
+
+[bans]
+# Duplicates come from serenity and songbird pinning older lines.
+multiple-versions = "allow"
+wildcards = "allow"
+# One TLS stack: no OpenSSL, and no FFmpeg bindings.
+deny = ["openssl-sys", "ffmpeg-sys-next", "ffmpeg-sys"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

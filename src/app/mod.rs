@@ -9,8 +9,9 @@ mod playback;
 mod queue;
 mod settings;
 mod system;
+mod voice;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, MutexGuard, PoisonError, RwLock};
@@ -88,6 +89,8 @@ pub struct App {
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     choices: SyncMutex<playback::Pending>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
+    /// Guilds whose connection `reconnect` is rebuilding right now.
+    rejoining: SyncMutex<HashSet<u64>>,
     maintenance: AtomicBool,
     started: Instant,
 }
@@ -108,6 +111,7 @@ impl App {
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
             reconnects: SyncMutex::default(),
+            rejoining: SyncMutex::default(),
             maintenance: AtomicBool::new(false),
             started: Instant::now(),
         }
@@ -125,6 +129,12 @@ impl App {
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
 
+    /// The text prefix in force for a guild.
+    pub(crate) async fn prefix(&self, guild: u64) -> Result<String, serenya_store::Error> {
+        let own = self.services.store.guild_settings(guild).await?.prefix;
+        Ok(own.unwrap_or_else(|| self.config().bot.prefix.clone()))
+    }
+
     fn is_owner(&self, user: u64) -> bool {
         user == self.config().bot.owner_id
     }
@@ -135,6 +145,12 @@ impl App {
 
     fn reconnects(&self) -> MutexGuard<'_, HashMap<u64, Instant>> {
         self.reconnects
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn rejoining(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.rejoining
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
