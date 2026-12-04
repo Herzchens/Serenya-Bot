@@ -1,0 +1,197 @@
+//! Bypass, graph swapping, timeline continuity and pause.
+
+mod common;
+
+use common::*;
+use serenya_dsp::{Effect, Profile};
+
+use Effect::*;
+
+#[test]
+fn empty_profile_is_a_bit_exact_bypass() {
+    let input: Vec<f32> = (0..20000).map(|n| 2.5 * noise_value(n)).collect();
+    let mut p = processor(&[]);
+    assert_eq!(p.latency(), 0);
+    let out = run(&mut p, &input, 333, true);
+    assert_eq!(out, input);
+}
+
+/// Feeds a stream in blocks, switching profiles at the given block indices.
+fn with_swaps(
+    first: &[Effect],
+    swaps: &[(usize, &[Effect])],
+    input: &[f32],
+) -> (Vec<f32>, Vec<u64>) {
+    let mut p = processor(first);
+    let mut out = Vec::new();
+    let mut positions = Vec::new();
+    for (i, block) in input.chunks(1920).enumerate() {
+        if let Some((_, effects)) = swaps.iter().find(|s| s.0 == i) {
+            p.swap(&profile(effects)).unwrap();
+        }
+        let before = p.output_frames();
+        p.process(block, &mut out);
+        positions.extend((before..p.output_frames()).map(|k| p.source_position(k)));
+    }
+    let before = p.output_frames();
+    p.flush(&mut out);
+    positions.extend((before..p.output_frames()).map(|k| p.source_position(k)));
+    (out, positions)
+}
+
+#[test]
+fn swaps_between_different_latencies_stay_aligned_by_source_time() {
+    // Identical channels: swap and narrower are unity gain, with 63 samples of
+    // limiter latency; the empty profile has none.
+    let input = stereo(48000, |n| 0.4 * noise_value(n));
+    let (out, positions) = with_swaps(&[], &[(5, &[Swap]), (20, &[]), (30, &[Narrower])], &input);
+    assert_eq!(out.len() / 2, positions.len());
+    for (k, &source) in positions.iter().enumerate().skip(100) {
+        let source = source as usize;
+        if source < 48000 {
+            assert!(
+                (out[2 * k] - input[2 * source]).abs() < 1e-5,
+                "frame {k} source {source}"
+            );
+        }
+    }
+    // Source time never goes backwards and never skips.
+    assert!(
+        positions
+            .windows(2)
+            .all(|w| w[1] >= w[0] && w[1] - w[0] <= 1)
+    );
+    assert_eq!(*positions.last().unwrap(), 47999);
+}
+
+#[test]
+fn swap_has_no_clicks() {
+    let input = sine(96000, 220.0, 0.4);
+    let sequences: [(&[Effect], &[Effect]); 5] = [
+        (&[], &[BassBoost]),
+        (&[Chamber], &[]),
+        (&[Surround], &[Chamber]),
+        (&[Nightcore], &[]),
+        (&[], &[Slowed]),
+    ];
+    for (a, b) in sequences {
+        let (out, _) = with_swaps(a, &[(20, b)], &input);
+        let x = left(&out);
+        // A 220 Hz sine moves at most 0.0115 per sample before processing.
+        let jump = x[10000..x.len() - 20000]
+            .windows(2)
+            .fold(0.0_f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(jump < 0.06, "{a:?} -> {b:?}: {jump}");
+    }
+}
+
+#[test]
+fn swap_to_and_from_a_long_latency_graph() {
+    let input = stereo(4 * 48000, |n| 0.4 * noise_value(n));
+    let (out, positions) = with_swaps(&[], &[(40, &[Reverse]), (140, &[])], &input);
+    assert_eq!(out.len() / 2, positions.len());
+    assert!(
+        positions
+            .windows(2)
+            .all(|w| w[1] >= w[0] && w[1] - w[0] <= 1)
+    );
+    // Nothing of the track is lost.
+    assert_eq!(*positions.last().unwrap(), 4 * 48000 - 1);
+    assert!(out.len() >= input.len());
+}
+
+#[test]
+fn speed_swaps_keep_the_timeline_continuous() {
+    let input = sine(3 * 48000, 330.0, 0.3);
+    let (_, positions) = with_swaps(&[Nightcore], &[(20, &[Slowed]), (50, &[])], &input);
+    for w in positions.windows(2) {
+        assert!(
+            w[1] + 4000 >= w[0] && w[1] <= w[0] + 4000,
+            "jump {} -> {}",
+            w[0],
+            w[1]
+        );
+    }
+    assert!(positions.last().unwrap().abs_diff(3 * 48000) < 2000);
+}
+
+#[test]
+fn a_second_swap_during_a_crossfade_is_queued() {
+    let input = sine(960, 440.0, 0.3);
+    let mut p = processor(&[]);
+    let mut out = Vec::new();
+    p.process(&input, &mut out);
+    p.swap(&profile(&[Chamber])).unwrap();
+    assert!(p.is_swapping());
+    p.swap(&profile(&[Mono])).unwrap();
+    assert_eq!(*p.profile(), profile(&[Mono]));
+    assert_eq!(p.latency(), 63);
+    for _ in 0..20 {
+        p.process(&input, &mut out);
+    }
+    assert!(!p.is_swapping());
+    // Mono of a centred sine is the sine itself.
+    let n = out.len() - 1920;
+    let source = p.source_position((n / 2) as u64) as usize % 960;
+    assert!((out[n] - input[2 * source]).abs() < 1e-4);
+}
+
+#[test]
+fn transition_only_changes_do_not_rebuild_the_graph() {
+    let mut p = processor(&[Chamber]);
+    let mut out = Vec::new();
+    p.process(&sine(960, 440.0, 0.3), &mut out);
+    p.swap(&profile(&[Chamber, FadeOut])).unwrap();
+    assert!(!p.is_swapping());
+    p.swap(&Profile::new()).unwrap();
+    assert!(p.is_swapping());
+}
+
+#[test]
+fn flush_during_a_swap_terminates_and_keeps_the_programme() {
+    let input = stereo(9600, |n| 0.4 * noise_value(n));
+    for target in [&[Reverse][..], &[SuperSlowed][..], &[Cathedral][..]] {
+        let mut p = processor(&[]);
+        let mut out = Vec::new();
+        p.process(&input, &mut out);
+        p.swap(&profile(target)).unwrap();
+        p.flush(&mut out);
+        assert!(!p.is_swapping(), "{target:?}");
+        assert!(out.len() >= input.len(), "{target:?}");
+        assert!(out.len() < 2 * 48000 * 12);
+    }
+}
+
+#[test]
+fn pause_ramps_to_silence_and_resumes() {
+    let input = stereo(960, |_| 0.5);
+    let mut p = processor(&[]);
+    let mut out = Vec::new();
+    p.process(&input, &mut out);
+    p.set_playing(false);
+    assert!(!p.is_silent());
+    out.clear();
+    p.process(&input, &mut out);
+    p.process(&input, &mut out);
+    assert!(p.is_silent());
+    assert!(out.windows(3).all(|w| (w[2] - w[0]).abs() < 0.001));
+    assert_eq!(*out.last().unwrap(), 0.0);
+    p.set_playing(true);
+    out.clear();
+    p.process(&input, &mut out);
+    p.process(&input, &mut out);
+    assert_eq!(*out.last().unwrap(), 0.5);
+}
+
+#[test]
+fn compatible_effects_stack() {
+    let all = [
+        ThreeD, BassBoost, Widener, Chamber, Nightcore, FadeIn, FadeOut,
+    ];
+    let mut p = processor(&all);
+    // Longer than both fades, and enough input to leave the fade-in behind.
+    p.set_track_duration(Some(48000 * 60));
+    let out = run(&mut p, &stereo(48000 * 4, noise_value), 960, true);
+    assert!(out.iter().all(|v| v.is_finite() && v.abs() <= 0.98));
+    assert!(rms(&out) > 0.01);
+}
