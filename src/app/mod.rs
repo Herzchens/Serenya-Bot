@@ -125,6 +125,16 @@ impl App {
             .clone()
     }
 
+    /// A provider's name, with the host's emoji for it if one is configured.
+    fn source_label(&self, provider: ProviderId) -> String {
+        let config = self.config();
+        let emojis = &config.emojis;
+        match emojis.get(provider.key()).or_else(|| emojis.get("default")) {
+            Some(emoji) => format!("{emoji} {}", provider.display_name()),
+            None => provider.display_name().to_owned(),
+        }
+    }
+
     fn replace_config(&self, config: Config) {
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
