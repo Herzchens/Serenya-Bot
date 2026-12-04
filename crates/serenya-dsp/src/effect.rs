@@ -147,10 +147,18 @@ effects! {
     FadeOut, Transition, "fade-out", "Fade Out", [FadeOut], 2, true;
     Smooth, Transition, "smooth", "Smooth Transition", [FadeIn, FadeOut, Mix], 2, true;
     Crossfade, Transition, "crossfade", "Crossfade", [FadeIn, FadeOut, Mix], 2, true;
-    SmartMix, Transition, "smart-mix", "Smart Mix", [FadeIn, FadeOut, Mix, Speed], 100, false;
+    SmartMix, Transition, "smart-mix", "Smart Mix", [FadeIn, FadeOut, Mix, Speed], 2, false;
 }
 
+/// Extra budget units while [`BeatStretch`](crate::BeatStretch) runs.
+pub const BEAT_STRETCH_UNITS: u32 = 51;
+
 impl Effect {
+    /// Built but not validated: usable only where a host opts in.
+    pub const fn experimental(self) -> bool {
+        matches!(self, Effect::SmartMix)
+    }
+
     /// Looks up an effect by command key (case-insensitive).
     pub fn from_key(key: &str) -> Option<Effect> {
         Effect::ALL

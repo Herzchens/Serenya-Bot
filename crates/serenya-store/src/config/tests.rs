@@ -47,10 +47,11 @@ fn minimal_file_gets_the_documented_defaults() {
 fn shipped_example_is_a_placeholder_that_parses_once_filled_in() {
     let unfilled = problems(Config::from_toml(EXAMPLE, None));
     assert!(unfilled.contains("bot.token"), "{unfilled}");
-    assert!(unfilled.contains("bot.owner_id"), "{unfilled}");
+    assert!(!unfilled.contains("bot.owner_id"), "{unfilled}");
 
-    let filled = EXAMPLE.replace("owner_id = 0", "owner_id = 1");
-    let config = Config::from_toml(&filled, Some("t")).unwrap();
+    // The owner id is optional: the token is all a first start needs.
+    let config = Config::from_toml(EXAMPLE, Some("t")).unwrap();
+    assert_eq!(config.bot.owner_id, 0);
     let defaults = with("").unwrap();
     // The example documents the real defaults.
     assert_eq!(config.resolver.providers, defaults.resolver.providers);
@@ -144,7 +145,6 @@ fn every_problem_is_reported_at_once() {
     ));
     for expected in [
         "bot.token",
-        "bot.owner_id",
         "bot.prefix",
         "limits.max_queue_size",
         "startup.total_timeout_ms",
