@@ -4060,6 +4060,7 @@ dependencies = [
  "audioadapter-buffers",
  "bytes",
  "cpu-time",
+ "dhat",
  "opus2",
  "reqwest 0.13.5",
  "resonare",

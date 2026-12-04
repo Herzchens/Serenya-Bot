@@ -1,7 +1,7 @@
-//! Realtime factor per validated effect:
+//! Realtime factor and per-block latency of each validated effect:
 //! `cargo run --release -p serenya-dsp --example bench`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serenya_dsp::{Budget, Effect, Processor, Profile, SAMPLE_RATE, TransitionMixer};
 
@@ -27,6 +27,12 @@ fn programme() -> Vec<f32> {
         .collect()
 }
 
+/// p50, p95 and p99 of the block times, in microseconds.
+fn percentiles(times: &mut [Duration]) -> [f64; 3] {
+    times.sort_unstable();
+    [50, 95, 99].map(|p| times[(times.len() - 1) * p / 100].as_secs_f64() * 1e6)
+}
+
 /// Seconds of CPU time per second of source audio, best of `RUNS`.
 fn load(mut run: impl FnMut()) -> f64 {
     (0..RUNS)
@@ -38,11 +44,13 @@ fn load(mut run: impl FnMut()) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-fn report(key: &str, load: f64, rate: f64, current: u32) {
+fn report(key: &str, load: f64, rate: f64, current: u32, times: &mut [Duration]) {
+    let [p50, p95, p99] = percentiles(times);
     // Load per second of output audio: speed effects change the length.
     let per_output = load * rate;
     println!(
-        "{key:<14} realtime x{:>8.1}   load {:>6.3} %   units {:>3} (table {current})",
+        "{key:<14} realtime x{:>8.1}   load {:>6.3} %   units {:>3} (table {current})   \
+         block us p50 {p50:>7.1} p95 {p95:>7.1} p99 {p99:>7.1}",
         1.0 / per_output,
         per_output * 100.0,
         (per_output * 1000.0).ceil() as u32,
@@ -53,16 +61,20 @@ fn main() {
     let input = programme();
     let budget = Budget::new(u32::MAX);
     let mut output = Vec::with_capacity(Processor::output_capacity(BLOCK));
+    let mut times = Vec::new();
     for effect in Effect::ALL.into_iter().filter(|e| e.validated()) {
+        times.clear();
         if let Some(mut mixer) = TransitionMixer::new(effect) {
             let cost = load(|| {
                 mixer = TransitionMixer::new(effect).expect("checked above");
                 for block in input.chunks(2 * BLOCK) {
                     output.clear();
+                    let start = Instant::now();
                     mixer.mix(block, block, &mut output);
+                    times.push(start.elapsed());
                 }
             });
-            report(effect.key(), cost, 1.0, effect.cost_units());
+            report(effect.key(), cost, 1.0, effect.cost_units(), &mut times);
             continue;
         }
         let mut profile = Profile::new();
@@ -75,9 +87,12 @@ fn main() {
             processor.seek(0);
             for block in input.chunks(2 * BLOCK) {
                 output.clear();
+                let start = Instant::now();
                 processor.process(block, &mut output);
+                times.push(start.elapsed());
             }
         });
-        report(effect.key(), cost, processor.rate(), effect.cost_units());
+        let rate = processor.rate();
+        report(effect.key(), cost, rate, effect.cost_units(), &mut times);
     }
 }
