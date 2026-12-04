@@ -12,7 +12,7 @@ mod settings;
 mod system;
 mod voice;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, MutexGuard, PoisonError, RwLock};
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use resonare::ProviderId;
 use serenya_store::{Config, GuildSettings};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::commands::invocation::Invocation;
 use crate::domain::perms::{Actor, Presence};
@@ -90,8 +90,9 @@ pub struct App {
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     choices: SyncMutex<playback::Pending>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
-    /// Guilds whose connection `reconnect` is rebuilding right now.
-    rejoining: SyncMutex<HashSet<u64>>,
+    /// Guilds whose connection `reconnect` is rebuilding right now, each with
+    /// the signal that Discord has seen the old one end.
+    rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
     maintenance: AtomicBool,
     started: Instant,
     /// Held while a benchmark samples, so that two do not disturb each other.
@@ -160,7 +161,7 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn rejoining(&self) -> MutexGuard<'_, HashSet<u64>> {
+    fn rejoining(&self) -> MutexGuard<'_, HashMap<u64, Arc<Notify>>> {
         self.rejoining
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

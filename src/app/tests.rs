@@ -1,6 +1,7 @@
 //! Commands as typed, through the real parser, services and session.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -22,10 +23,12 @@ const BOB: u64 = 8;
 const CAROL: u64 = 9;
 const ROOM: u64 = 100;
 
-struct FakePlatform;
+/// Counts the joins it is asked for.
+struct FakePlatform(Arc<AtomicUsize>);
 
 impl Platform for FakePlatform {
     fn join(&self, _: u64, _: u64) -> BoxFuture<'_, Result<(), String>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Ok(()) })
     }
 
@@ -53,6 +56,7 @@ impl Platform for FakePlatform {
 struct Rig {
     app: App,
     base: String,
+    joins: Arc<AtomicUsize>,
 }
 
 impl Rig {
@@ -60,14 +64,16 @@ impl Rig {
         let config =
             Config::from_toml(&format!("[bot]\ntoken = \"t\"\nowner_id = {OWNER}\n"), None)
                 .unwrap();
+        let joins = Arc::new(AtomicUsize::new(0));
         Self {
             app: App::new(
                 Arc::new(config),
                 None,
                 services().await,
-                Arc::new(FakePlatform),
+                Arc::new(FakePlatform(joins.clone())),
             ),
             base: serve(),
+            joins,
         }
     }
 
