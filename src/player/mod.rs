@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, plan};
 use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
@@ -49,6 +50,8 @@ pub struct Services {
     pub engine: Engine,
     pub store: Store,
     pub budget: Budget,
+    /// `None` when lyrics are disabled.
+    pub lyrics: Option<LyricsService>,
     pub default_quality: Quality,
     pub max_active_streams: usize,
     pub dsp: bool,

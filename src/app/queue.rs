@@ -112,7 +112,7 @@ impl App {
     }
 
     pub(super) async fn autoplay(&self, caller: Caller, invocation: &Invocation) -> Outcome {
-        if !self.config.features.autoplay {
+        if !self.config().features.autoplay {
             return refuse("Autoplay is disabled on this bot.");
         }
         let on = match invocation.text("mode") {

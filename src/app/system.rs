@@ -7,13 +7,13 @@ use crate::ui::views;
 
 impl App {
     pub(super) async fn about(&self, caller: Caller, invocation: &Invocation) -> Reply {
-        let bot = &self.config.bot;
+        let config = self.config();
+        let bot = &config.bot;
         let link = |url: &Option<String>, what: &str| match url {
             Some(url) => Reply::info(format!("<{url}>")),
             None => Reply::warn(format!("No {what} link is configured.")),
         };
         match invocation.command.path {
-            "ping" => Reply::info("Pong."),
             "invite" => link(&bot.invite_url, "invite"),
             "support" => link(&bot.support_url, "support"),
             "about" => Reply::info(format!(

@@ -1,11 +1,13 @@
 //! Commands as typed, through the real parser, services and session.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use resonare::{ProviderId, TrackInfo};
 use serenya_store::{Config, MatchMode};
 
+use super::playback::Purpose;
 use super::{App, Caller, Platform};
 use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
@@ -38,6 +40,14 @@ impl Platform for FakePlatform {
     fn announce(&self, _: u64, _: u64) -> Announce {
         Arc::new(|_| {})
     }
+
+    fn latency(&self, _: u64) -> Option<Duration> {
+        Some(Duration::from_millis(37))
+    }
+
+    fn cleanup(&self, _: u64, _: u64, amount: usize) -> BoxFuture<'_, Result<usize, String>> {
+        Box::pin(async move { Ok(amount) })
+    }
 }
 
 struct Rig {
@@ -51,7 +61,12 @@ impl Rig {
             Config::from_toml(&format!("[bot]\ntoken = \"t\"\nowner_id = {OWNER}\n"), None)
                 .unwrap();
         Self {
-            app: App::new(Arc::new(config), services().await, Arc::new(FakePlatform)),
+            app: App::new(
+                Arc::new(config),
+                None,
+                services().await,
+                Arc::new(FakePlatform),
+            ),
             base: serve(),
         }
     }
@@ -176,7 +191,9 @@ async fn offered_results_belong_to_whoever_searched() {
     let rig = Rig::new().await;
     let url = format!("{}/found.wav", rig.base);
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
-    let offer = rig.app.offer(caller(ALICE), vec![track], MatchMode::Exact);
+    let offer = rig
+        .app
+        .offer(caller(ALICE), vec![track], MatchMode::Exact, Purpose::Play);
     let Some(Row::Select { action, .. }) = offer.rows.first() else {
         panic!("a menu");
     };
@@ -188,3 +205,5 @@ async fn offered_results_belong_to_whoever_searched() {
     let reply = rig.app.component(caller(ALICE), action, &picked).await;
     refused(&reply, "expired");
 }
+
+mod library;

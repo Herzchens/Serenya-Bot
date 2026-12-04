@@ -1,0 +1,271 @@
+//! Playlists, favorites, settings and the system commands.
+
+use std::io::{Read, Write};
+
+use super::*;
+use crate::commands::invocation::{Attachment, Invocation, Value};
+use crate::commands::registry::find;
+
+/// A slash command, for those without a prefix form.
+async fn slash(rig: &Rig, who: Caller, path: &str, options: &[(&str, &str)]) -> Reply {
+    let mut invocation = Invocation::new(find(path).unwrap());
+    for (name, value) in options {
+        invocation.set(name, Value::Text((*value).into())).unwrap();
+    }
+    rig.app.dispatch(who, invocation).await
+}
+
+fn admin(user: u64) -> Caller {
+    Caller {
+        guild_admin: true,
+        ..caller(user)
+    }
+}
+
+fn ok(reply: &Reply) {
+    assert!(
+        matches!(reply.tone, Tone::Success | Tone::Info),
+        "{:?} {}",
+        reply.tone,
+        reply.body
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playlists_are_built_played_and_kept_private() {
+    let rig = Rig::new().await;
+    ok(&rig.say(ALICE, "playlist create mix").await);
+    for name in ["one", "two", "one"] {
+        let reply = rig
+            .say(ALICE, &format!("playlist add mix {}/{name}.wav", rig.base))
+            .await;
+        ok(&reply);
+    }
+    let reply = rig.say(ALICE, "playlist deduplicate mix").await;
+    assert_eq!(reply.body, "Removed 1 duplicates.");
+    ok(&rig.say(ALICE, "playlist swap mix 1 2").await);
+    let info = rig.say(ALICE, "playlist info mix").await;
+    assert!(
+        info.body.find("two").unwrap() < info.body.find("one").unwrap(),
+        "{}",
+        info.body
+    );
+    // A private playlist does not exist for anyone else.
+    let id = rig.say(ALICE, "playlist list").await.body;
+    let id = id.rsplit('`').nth(1).unwrap();
+    let hidden = rig.say(BOB, &format!("playlist info {id}")).await;
+    assert_eq!(hidden.tone, Tone::Error, "{}", hidden.body);
+    ok(&rig.say(ALICE, "playlist visibility mix unlisted").await);
+    ok(&rig.say(BOB, &format!("playlist info {id}")).await);
+    let vandal = rig.say(BOB, &format!("playlist delete {id}")).await;
+    assert_eq!(vandal.tone, Tone::Error, "{}", vandal.body);
+
+    let queued = rig.say(ALICE, "playlist play mix").await;
+    ok(&queued);
+    assert!(queued.body.starts_with("Queued 2"), "{}", queued.body);
+    ok(&rig.say(ALICE, "playlist export mix txt").await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn favorites_collect_and_forget() {
+    let rig = Rig::new().await;
+    let added = rig
+        .say(ALICE, &format!("favorite add {}/loved.wav", rig.base))
+        .await;
+    assert_eq!(added.body, "Added 1 to your favorites.");
+    let list = rig.say(ALICE, "favorite list").await;
+    assert!(list.private && list.body.contains("loved"), "{}", list.body);
+    assert!(!rig.say(BOB, "favorite list").await.body.contains("loved"));
+    ok(&rig.say(ALICE, "favorite remove 1").await);
+    assert_eq!(rig.say(ALICE, "favorite list").await.body, "Empty.");
+}
+
+/// Answers every request with `body`.
+fn json_server(body: String) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let _ = socket.read(&mut [0; 4096]);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(head.as_bytes());
+            let _ = socket.write_all(body.as_bytes());
+        }
+    });
+    format!("http://{address}/list.json")
+}
+
+async fn import(rig: &Rig, url: String, size: u64) -> Reply {
+    let mut invocation = Invocation::new(find("playlist import").unwrap());
+    let file = Attachment {
+        url,
+        name: "list.json".into(),
+        size,
+        content_type: None,
+    };
+    invocation
+        .set("attachment", Value::Attachment(file))
+        .unwrap();
+    rig.app.dispatch(caller(BOB), invocation).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_exported_file_imports_and_oversized_files_do_not() {
+    let rig = Rig::new().await;
+    ok(&rig.say(ALICE, "playlist create mix").await);
+    ok(&rig
+        .say(ALICE, &format!("playlist add mix {}/one.wav", rig.base))
+        .await);
+    let export = rig.say(ALICE, "playlist export mix").await;
+    let json = String::from_utf8(export.file.unwrap().bytes).unwrap();
+
+    let imported = import(&rig, json_server(json), 100).await;
+    ok(&imported);
+    assert!(imported.body.contains("1 tracks"), "{}", imported.body);
+
+    // The declared size is refused before downloading, and a lying one after.
+    let huge = serenya_store::MAX_IMPORT_BYTES + 1;
+    let declared = import(&rig, json_server("{}".into()), huge as u64).await;
+    refused(&declared, "too large");
+    let lying = import(&rig, json_server(" ".repeat(huge)), 10).await;
+    assert_eq!(lying.tone, Tone::Error, "{}", lying.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_settings_need_an_admin_and_restrict_channels() {
+    let rig = Rig::new().await;
+    let denied = slash(&rig, caller(ALICE), "settings guild", &[]).await;
+    refused(&denied, "admin");
+    let set = slash(
+        &rig,
+        admin(BOB),
+        "settings guild",
+        &[("allowed_channels", "<#555>")],
+    )
+    .await;
+    ok(&set);
+    refused(
+        &rig.say(ALICE, "queue").await,
+        "not allowed in this channel",
+    );
+    // The restriction also covers buttons, and admins can still undo it.
+    let press = rig.app.component(caller(ALICE), "panel:speed", &[]).await;
+    refused(&press, "not allowed in this channel");
+    ok(&slash(&rig, admin(BOB), "settings reset", &[("scope", "guild")]).await);
+    ok(&rig.say(ALICE, "queue").await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn personal_settings_are_private_and_reset() {
+    let rig = Rig::new().await;
+    let set = slash(
+        &rig,
+        caller(ALICE),
+        "settings user",
+        &[("language", "vi"), ("lyrics", "plain")],
+    )
+    .await;
+    assert!(set.private);
+    let stored = || async { rig.app.services.store.user_settings(ALICE).await.unwrap() };
+    assert_eq!(stored().await.vocal_language.as_deref(), Some("vi"));
+    ok(&slash(&rig, caller(ALICE), "settings reset", &[]).await);
+    assert_eq!(stored().await.vocal_language, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_filter_panel_leads_to_a_menu_that_toggles() {
+    let rig = Rig::new().await;
+    let panel = rig.say(ALICE, "filter").await;
+    let Some(Row::Buttons(buttons)) = panel.rows.first() else {
+        panic!("category buttons: {}", panel.body);
+    };
+    let menu = rig
+        .app
+        .component(caller(ALICE), &buttons[0].action, &[])
+        .await;
+    let Some(Row::Select {
+        action, choices, ..
+    }) = menu.rows.first()
+    else {
+        panic!("an effect menu: {}", menu.body);
+    };
+    let picked = vec![choices[0].value.clone()];
+    ok(&rig.app.component(caller(ALICE), action, &picked).await);
+    assert!(rig_settings(&rig, ALICE).await.is_some());
+    ok(&rig.app.component(caller(ALICE), action, &picked).await);
+    assert_eq!(rig_settings(&rig, ALICE).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn maintenance_refuses_new_requests_from_all_but_the_owner() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    let intruder = slash(&rig, admin(BOB), "admin maintenance", &[("mode", "on")]).await;
+    refused(&intruder, "owner");
+    ok(&slash(&rig, caller(OWNER), "admin maintenance", &[("mode", "on")]).await);
+    let play = format!("play {}/two.wav", rig.base);
+    refused(&rig.say(ALICE, &play).await, "maintenance");
+    // What already plays can still be controlled.
+    ok(&rig.say(ALICE, "resume").await);
+    ok(&rig.say(OWNER, &play).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn system_commands_check_who_asks() {
+    let rig = Rig::new().await;
+    assert_eq!(rig.say(ALICE, "ping").await.body, "Gateway latency: 37 ms.");
+    refused(&rig.say(ALICE, "cleanup 5").await, "owner");
+    assert_eq!(
+        rig.say(OWNER, "cleanup 5").await.body,
+        "Deleted 5 messages."
+    );
+    let stats = rig.say(ALICE, "stats").await;
+    assert!(
+        stats
+            .fields
+            .iter()
+            .any(|f| format!("{f:?}").contains("MiB")),
+        "{:?}",
+        stats.fields
+    );
+    refused(
+        &slash(&rig, caller(ALICE), "diagnostics guild", &[]).await,
+        "admin",
+    );
+    ok(&slash(&rig, admin(ALICE), "diagnostics guild", &[]).await);
+    refused(
+        &slash(&rig, admin(ALICE), "admin preflight", &[]).await,
+        "owner",
+    );
+    let preflight = slash(&rig, caller(OWNER), "admin preflight", &[]).await;
+    assert!(preflight.body.contains("database"), "{}", preflight.body);
+    ok(&slash(&rig, caller(OWNER), "admin sessions", &[]).await);
+    // No file to read again.
+    refused(
+        &slash(&rig, caller(OWNER), "admin reload", &[]).await,
+        "without a configuration file",
+    );
+
+    rig.queue_paused(ALICE, &["one"]).await;
+    refused(&rig.say(BOB, "reconnect").await, "session owner");
+    ok(&rig.say(ALICE, "reconnect").await);
+    refused(&rig.say(ALICE, "reconnect").await, "wait");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn song_information_works_and_disabled_lyrics_say_so() {
+    let rig = Rig::new().await;
+    let info = rig
+        .say(ALICE, &format!("songinfo {}/anthem.wav", rig.base))
+        .await;
+    assert!(info.body.contains("anthem"), "{}", info.body);
+    refused(&rig.say(ALICE, "songinfo").await, "Nothing is playing");
+    refused(&rig.say(ALICE, "lyrics").await, "disabled");
+    let history = rig.say(ALICE, "history show").await;
+    assert!(history.private, "{}", history.body);
+    ok(&rig.say(ALICE, "history clear").await);
+}

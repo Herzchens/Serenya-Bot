@@ -5,7 +5,8 @@ use serenya_store::Quality;
 
 use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
-use crate::ui::reply::{Button, ButtonStyle, Reply, Row};
+use crate::commands::registry::FILTERS;
+use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row};
 
 /// These need two decoded tracks at once, which playback does not do yet.
 const NEEDS_MIXING: [&str; 3] = ["smooth", "crossfade", "smart-mix"];
@@ -31,9 +32,24 @@ fn describe(profile: &Profile) -> String {
     }
 }
 
+fn conflict(effect: Effect, others: &[&str]) -> Reply {
+    Reply::warn(format!(
+        "`{}` cannot be combined with {}. Replace?",
+        effect.key(),
+        others.join(", ")
+    ))
+    .row(Row::Buttons(vec![Button::new(
+        format!("replace:{}", effect.key()),
+        "Replace",
+        ButtonStyle::Primary,
+    )]))
+    .private()
+}
+
 impl App {
     fn effect(&self, key: &str) -> Result<Effect, Failed> {
-        if !self.config.features.dsp {
+        let config = self.config();
+        if !config.features.dsp {
             return refuse("Filters are disabled on this bot.");
         }
         let Some(effect) = Effect::from_key(key) else {
@@ -42,7 +58,7 @@ impl App {
         if NEEDS_MIXING.contains(&effect.key()) || !effect.validated() {
             return refuse(format!("`{}` is not available yet.", effect.key()));
         }
-        if !self.config.features.effect_allowed(effect.key()) {
+        if !config.features.effect_allowed(effect.key()) {
             return refuse(format!("`{}` is disabled on this bot.", effect.key()));
         }
         Ok(effect)
@@ -99,17 +115,69 @@ impl App {
             }
             Err(ProfileError::Conflict { replaces, .. }) => {
                 let others: Vec<&str> = replaces.iter().map(|e| e.key()).collect();
-                Ok(Reply::warn(format!(
-                    "`{}` cannot be combined with {}. Replace?",
-                    effect.key(),
-                    others.join(", ")
-                ))
-                .row(Row::Buttons(vec![Button::new(
-                    format!("replace:{}", effect.key()),
-                    "Replace",
-                    ButtonStyle::Primary,
-                )]))
-                .private())
+                Ok(conflict(effect, &others))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// One button per effect category.
+    pub(super) async fn filter_panel(&self, caller: Caller) -> Outcome {
+        if !self.config().features.dsp {
+            return refuse("Filters are disabled on this bot.");
+        }
+        let profile = self.stored_profile(caller.user).await?;
+        let buttons: Vec<Button> = FILTERS
+            .iter()
+            .map(|(name, _)| Button::new(format!("panel:{name}"), *name, ButtonStyle::Secondary))
+            .collect();
+        let mut reply = Reply::info(describe(&profile)).title("Filters").private();
+        for row in buttons.chunks(3) {
+            reply = reply.row(Row::Buttons(row.to_vec()));
+        }
+        Ok(reply)
+    }
+
+    /// The effects of one category that this bot offers.
+    pub(super) async fn filter_menu(&self, caller: Caller, name: &str) -> Outcome {
+        let Some((_, effects)) = FILTERS.iter().find(|(category, _)| *category == name) else {
+            return refuse("Unknown filter category.");
+        };
+        let profile = self.stored_profile(caller.user).await?;
+        let choices: Vec<Choice> = effects
+            .iter()
+            .filter_map(|key| self.effect(key).ok())
+            .map(|effect| Choice {
+                value: effect.key().into(),
+                label: effect.key().into(),
+                selected: profile.effects().any(|active| active == effect),
+            })
+            .collect();
+        if choices.is_empty() {
+            return Ok(Reply::warn("No filters of this kind are available.").private());
+        }
+        Ok(Reply::info(describe(&profile))
+            .title(format!("Filters: {name}"))
+            .row(Row::Select {
+                action: format!("toggle:{name}"),
+                placeholder: "Turn an effect on or off".into(),
+                choices,
+            })
+            .private())
+    }
+
+    /// A pick from [`Self::filter_menu`]; it changes the clicker's own profile.
+    pub(super) async fn toggle_selected(&self, caller: Caller, values: &[String]) -> Outcome {
+        let effect = self.effect(values.first().map_or("", String::as_str))?;
+        let mut profile = self.stored_profile(caller.user).await?;
+        match profile.toggle(effect) {
+            Ok(_) => {
+                self.save_profile(caller, profile).await?;
+                Ok(Reply::ok(describe(&profile)).private())
+            }
+            Err(ProfileError::Conflict { replaces, .. }) => {
+                let others: Vec<&str> = replaces.iter().map(|e| e.key()).collect();
+                Ok(conflict(effect, &others))
             }
             Err(error) => Err(error.into()),
         }

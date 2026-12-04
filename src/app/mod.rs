@@ -1,18 +1,24 @@
 //! Command handling, independent of Discord. The gateway layer supplies the
 //! caller's identity and a [`Platform`], and renders the returned [`Reply`].
 
+mod admin;
 mod audio;
+mod info;
+mod library;
 mod playback;
 mod queue;
+mod settings;
 mod system;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as SyncMutex, PoisonError};
-use std::time::Duration;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as SyncMutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use resonare::ProviderId;
-use serenya_store::Config;
+use serenya_store::{Config, GuildSettings};
 use tokio::sync::Mutex;
 
 use crate::commands::invocation::Invocation;
@@ -22,6 +28,8 @@ use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionError, SessionSettings, SessionState};
 use crate::ui::reply::Reply;
 
+const MAINTENANCE: &str = "The bot is in maintenance: new requests are refused for now.";
+
 /// What the handlers need from the chat platform.
 pub trait Platform: Send + Sync + 'static {
     fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>>;
@@ -29,6 +37,16 @@ pub trait Platform: Send + Sync + 'static {
     fn listeners(&self, guild: u64, channel: u64) -> Presence;
     fn voice(&self, guild: u64) -> Arc<dyn Voice>;
     fn announce(&self, guild: u64, text_channel: u64) -> Announce;
+    /// Gateway heartbeat latency, once one has been measured.
+    fn latency(&self, guild: u64) -> Option<Duration>;
+    /// Deletes up to `amount` recent messages of this bot in a text channel and
+    /// reports how many.
+    fn cleanup(
+        &self,
+        guild: u64,
+        text_channel: u64,
+        amount: usize,
+    ) -> BoxFuture<'_, Result<usize, String>>;
 }
 
 /// Who invoked a command and from where.
@@ -63,26 +81,105 @@ pub(crate) fn provider_id(name: &str) -> Result<ProviderId, Failed> {
 }
 
 pub struct App {
-    pub(crate) config: Arc<Config>,
+    config: RwLock<Arc<Config>>,
+    config_path: Option<PathBuf>,
     pub(crate) services: Arc<Services>,
     pub(crate) platform: Arc<dyn Platform>,
     sessions: Mutex<HashMap<u64, SessionHandle>>,
-    pub(crate) choices: SyncMutex<playback::Pending>,
+    choices: SyncMutex<playback::Pending>,
+    reconnects: SyncMutex<HashMap<u64, Instant>>,
+    maintenance: AtomicBool,
+    started: Instant,
 }
 
 impl App {
-    pub fn new(config: Arc<Config>, services: Arc<Services>, platform: Arc<dyn Platform>) -> Self {
+    /// `config_path` is the file `admin reload` reads again, if there is one.
+    pub fn new(
+        config: Arc<Config>,
+        config_path: Option<PathBuf>,
+        services: Arc<Services>,
+        platform: Arc<dyn Platform>,
+    ) -> Self {
         Self {
-            config,
+            config: RwLock::new(config),
+            config_path,
             services,
             platform,
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
+            reconnects: SyncMutex::default(),
+            maintenance: AtomicBool::new(false),
+            started: Instant::now(),
         }
     }
 
-    pub(crate) fn pending(&self) -> std::sync::MutexGuard<'_, playback::Pending> {
+    /// The configuration in force; `admin reload` replaces it.
+    pub(crate) fn config(&self) -> Arc<Config> {
+        self.config
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn replace_config(&self, config: Config) {
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
+    }
+
+    fn is_owner(&self, user: u64) -> bool {
+        user == self.config().bot.owner_id
+    }
+
+    fn pending(&self) -> MutexGuard<'_, playback::Pending> {
         self.choices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reconnects(&self) -> MutexGuard<'_, HashMap<u64, Instant>> {
+        self.reconnects
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn sessions(&self) -> Vec<(u64, SessionHandle)> {
+        let sessions = self.sessions.lock().await;
+        sessions
+            .iter()
+            .filter(|(_, s)| !s.is_closed())
+            .map(|(guild, s)| (*guild, s.clone()))
+            .collect()
+    }
+
+    fn session_settings(&self, guild: &GuildSettings) -> SessionSettings {
+        let limits = self.services.store.limits();
+        SessionSettings {
+            queue_limit: guild.effective_queue_limit(&limits) as usize,
+            vote_percent: guild.vote_ratio_percent.unwrap_or(50),
+            empty_hold: Duration::from_secs(guild.effective_empty_hold_seconds(&limits)),
+            idle_timeout: Duration::from_secs(guild.effective_idle_timeout_seconds(&limits)),
+        }
+    }
+
+    /// Server channel restrictions. Admins and the owner are exempt so that a
+    /// bad setting can be undone.
+    async fn allowed(&self, caller: Caller) -> Result<(), Failed> {
+        if caller.guild_admin || self.is_owner(caller.user) {
+            return Ok(());
+        }
+        let guild = self.services.store.guild_settings(caller.guild).await?;
+        let channels = guild.allowed_text_channels;
+        if channels.is_empty() || channels.contains(&caller.text_channel) {
+            Ok(())
+        } else {
+            refuse("Commands are not allowed in this channel.")
+        }
+    }
+
+    /// While in maintenance nothing new is accepted from anyone but the owner.
+    fn accepting(&self, caller: Caller) -> Result<(), Failed> {
+        if self.maintenance.load(Ordering::Relaxed) && !self.is_owner(caller.user) {
+            refuse(MAINTENANCE)
+        } else {
+            Ok(())
+        }
     }
 
     /// The guild's session, if one exists.
@@ -99,20 +196,14 @@ impl App {
             return Ok(session.clone());
         }
         let guild = self.services.store.guild_settings(caller.guild).await?;
-        let limits = self.services.store.limits();
-        let settings = SessionSettings {
-            queue_limit: guild.effective_queue_limit(&limits) as usize,
-            vote_percent: guild.vote_ratio_percent.unwrap_or(50),
-            empty_hold: Duration::from_secs(guild.effective_empty_hold_seconds(&limits)),
-            idle_timeout: Duration::from_secs(guild.effective_idle_timeout_seconds(&limits)),
-        };
+        let settings = self.session_settings(&guild);
         let player = Player::spawn(
             self.services.clone(),
             self.platform.voice(caller.guild),
             caller.guild,
             self.platform.announce(caller.guild, caller.text_channel),
         );
-        let autoplay = self.config.features.autoplay && guild.default_autoplay;
+        let autoplay = self.config().features.autoplay && guild.default_autoplay;
         let stay = guild.stay_247;
         let (session, _) = SessionHandle::spawn(settings, player, move |state| {
             state.autoplay = autoplay;
@@ -134,7 +225,7 @@ impl App {
         let Some(session) = self.session(caller.guild).await else {
             return Err(SessionError::NothingPlaying.into());
         };
-        let owner = self.config.bot.owner_id;
+        let owner = self.config().bot.owner_id;
         let result = session
             .run(move |state, position| {
                 let actor = actor_for(owner, caller, state);
@@ -154,17 +245,30 @@ impl App {
 
     /// A button or menu on an earlier reply.
     pub async fn component(&self, caller: Caller, action: &str, values: &[String]) -> Reply {
-        let result = match action.split_once(':') {
-            Some(("pick", id)) => self.pick(caller, id, values).await,
-            Some(("replace", effect)) => self.replace_filter(caller, effect).await,
-            _ => refuse("That control is no longer available."),
+        let result = match self.allowed(caller).await {
+            Ok(()) => match action.split_once(':') {
+                Some(("pick", id)) => self.pick(caller, id, values).await,
+                Some(("replace", effect)) => self.replace_filter(caller, effect).await,
+                Some(("panel", category)) => self.filter_menu(caller, category).await,
+                Some(("toggle", _)) => self.toggle_selected(caller, values).await,
+                _ => refuse("That control is no longer available."),
+            },
+            Err(refused) => Err(refused),
         };
-        result.unwrap_or_else(|Failed(message)| Reply::error(message))
+        result.unwrap_or_else(|Failed(message)| Reply::error(message).private())
     }
 
     async fn route(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         invocation.validate()?;
+        self.allowed(caller).await?;
         let command = invocation.command.path;
+        let queues = matches!(
+            command,
+            "play" | "steer" | "join" | "playlist play" | "favorite play" | "history replay"
+        );
+        if queues {
+            self.accepting(caller)?;
+        }
         match command {
             "play" => self.play(caller, invocation).await,
             "steer" => self.steer(caller, invocation).await,
@@ -182,15 +286,28 @@ impl App {
             "autoplay" => self.autoplay(caller, invocation).await,
             "sleep set" | "sleep cancel" => self.sleep(caller, invocation).await,
             "quality" => self.quality(caller, invocation).await,
+            "reconnect" => self.reconnect(caller).await,
             "filter reset" => self.reset_filters(caller, invocation).await,
-            _ if command.starts_with("filter ") && command != "filter panel" => {
-                self.filter(caller, invocation).await
-            }
-            "help" | "ping" | "about" | "invite" | "support" => {
-                Ok(self.about(caller, invocation).await)
-            }
+            "filter panel" => self.filter_panel(caller).await,
+            "songinfo" => self.song_info(caller, invocation).await,
+            "lyrics" => self.lyrics(caller, invocation).await,
+            "settings user" => self.user_settings(caller, invocation).await,
+            "settings guild" => self.guild_settings(caller, invocation).await,
+            "settings reset" => self.reset_settings(caller, invocation).await,
+            "help" | "about" | "invite" | "support" => Ok(self.about(caller, invocation).await),
+            "ping" => Ok(self.ping(caller)),
+            "stats" => self.stats(caller).await,
+            "cleanup" => self.cleanup(caller, invocation).await,
             "provider list" | "provider status" | "provider info" => self.provider(invocation),
-            _ => refuse(format!("`{command}` is not available yet.")),
+            _ => match invocation.command.root() {
+                "filter" => self.filter(caller, invocation).await,
+                "playlist" => self.playlist(caller, invocation).await,
+                "favorite" => self.favorite(caller, invocation).await,
+                "history" => self.history(caller, invocation).await,
+                "diagnostics" => self.diagnostics(caller, invocation).await,
+                "admin" => self.admin(caller, invocation).await,
+                _ => refuse(format!("`{command}` is not available yet.")),
+            },
         }
     }
 }
