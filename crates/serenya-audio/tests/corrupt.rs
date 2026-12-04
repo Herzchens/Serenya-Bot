@@ -32,7 +32,13 @@ const FILES: [(&str, Container); 14] = [
     ("tone_adpcm.wav", Container::Wav),
     ("tone.aiff", Container::Aiff),
     ("tone.caf", Container::Caf),
-    // Only the playlist is damaged.
+    // For these only the playlist is damaged.
+    ("hls_ts/index.m3u8", Container::MpegTs),
+    ("hls_fmp4/index.m3u8", Container::Mp4),
+];
+
+/// HLS streams whose segments are damaged behind an intact playlist.
+const SEGMENTED: [(&str, Container); 2] = [
     ("hls_ts/index.m3u8", Container::MpegTs),
     ("hls_fmp4/index.m3u8", Container::Mp4),
 ];
@@ -135,15 +141,19 @@ async fn damaged_media_never_panics_or_hangs() {
         }
     }));
 
-    // `/<seed>/<file>` is that file damaged with that seed. HLS segments are
-    // served intact; only the playlist is damaged.
+    // `/<seed>/<file>` is that file damaged with that seed. Of an HLS stream
+    // only the playlist is damaged, or with `/s<seed>/` only the segments.
     let server = Server::start(|request| {
         let (seed, file) = request.path[1..].split_once('/').expect("seed and file");
+        let (segments, seed) = match seed.strip_prefix('s') {
+            Some(seed) => (true, seed),
+            None => (false, seed),
+        };
         let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
         let Ok(data) = std::fs::read(path) else {
             return Reply::status(404);
         };
-        if file.starts_with("hls_") && !file.ends_with(".m3u8") {
+        if file.starts_with("hls_") && segments == file.ends_with(".m3u8") {
             Reply::ranged(&data, request)
         } else {
             Reply::ranged(&damage(&data, seed.parse().expect("seed")), request)
@@ -153,17 +163,22 @@ async fn damaged_media_never_panics_or_hangs() {
     let engine = Arc::new(engine());
     let failures = AtomicUsize::new(0);
 
-    for (file, container) in FILES {
+    let targets = FILES
+        .map(|(file, container)| ("", file, container))
+        .into_iter()
+        .chain(SEGMENTED.map(|(file, container)| ("s", file, container)));
+    for (prefix, file, container) in targets {
         // Damaged playlists mostly wait for segments, so they wait together.
-        let together = if file.ends_with(".m3u8") { VARIANTS } else { 1 };
+        let waits = prefix.is_empty() && file.ends_with(".m3u8");
+        let together = if waits { VARIANTS } else { 1 };
         let variants: Vec<usize> = (0..VARIANTS).collect();
         for batch in variants.chunks(together) {
             let before = panics.lock().unwrap().len();
             let mut cases = JoinSet::new();
             for &variant in batch {
-                let source = server.source(&format!("{}/{file}", variant + 1), container);
+                let source = server.source(&format!("{prefix}{}/{file}", variant + 1), container);
                 let (engine, panics) = (engine.clone(), panics.clone());
-                let case = format!("{file} variant {variant}");
+                let case = format!("{file} variant {prefix}{variant}");
                 cases.spawn(async move {
                     let ended = check(&engine, source, &panics, &case).await;
                     (case, ended)
@@ -176,7 +191,8 @@ async fn damaged_media_never_panics_or_hangs() {
                     eprintln!("{case}: did not end");
                 }
             }
-            let label = format!("{file} variant {}..={}", batch[0], batch[batch.len() - 1]);
+            let last = batch[batch.len() - 1];
+            let label = format!("{file} variant {prefix}{}..={last}", batch[0]);
             let released = tokio::time::timeout(Duration::from_secs(5), async {
                 while engine.active_pipelines() != 0 {
                     tokio::time::sleep(Duration::from_millis(2)).await;
