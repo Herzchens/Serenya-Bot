@@ -23,13 +23,13 @@ rm -rf "$PGO_DIR"
 mkdir -p "$PGO_DIR"
 
 # 2. Build instrumented binary
-echo -e "\e[32mStep 2: Building instrumented binary with target-cpu=native...\e[0m"
+echo -e "\e[32mStep 2: Building instrumented binary...\e[0m"
 if [ -n "$VERBOSE_FLAG" ]; then
     echo -e "\e[90mRunning command: cargo build --profile pgo-gen --verbose\e[0m"
 else
     echo -e "\e[90mRunning command: cargo build --profile pgo-gen\e[0m"
 fi
-export RUSTFLAGS="-C profile-generate=$PGO_DIR -C target-cpu=native -C llvm-args=-vp-counters-per-site=6"
+export RUSTFLAGS="-C profile-generate=$PGO_DIR -C llvm-args=-vp-counters-per-site=6"
 cargo build --profile pgo-gen $VERBOSE_FLAG
 
 # 3. Start bot to collect profile data
@@ -74,13 +74,13 @@ fi
 "$LLVM_PROFDATA" merge -o "$MERGED_PROFDATA" "$PGO_DIR"
 
 # 6. Build optimized binary using profile data
-echo -e "\e[32mStep 6: Building optimized binary with target-cpu=native...\e[0m"
+echo -e "\e[32mStep 6: Building optimized binary...\e[0m"
 if [ -n "$VERBOSE_FLAG" ]; then
     echo -e "\e[90mRunning command: cargo build --profile pgo-use --verbose\e[0m"
 else
     echo -e "\e[90mRunning command: cargo build --profile pgo-use\e[0m"
 fi
-export RUSTFLAGS="-C profile-use=$MERGED_PROFDATA -C target-cpu=native"
+export RUSTFLAGS="-C profile-use=$MERGED_PROFDATA"
 cargo build --profile pgo-use $VERBOSE_FLAG
 
 echo -e "\e[32mOptimized binary built successfully!\e[0m"
