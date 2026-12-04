@@ -130,8 +130,12 @@ fn arguments_are_parsed_strictly_and_not_echoed() {
     assert_eq!(config, Path::new("x.toml"));
     assert_eq!(run(&["status"]).unwrap().0, Command::Status);
     assert_eq!(run(&["status"]).unwrap().1, Path::new("config.toml"));
+    assert_eq!(
+        run(&["login", "--headless"]).unwrap().0,
+        Command::Guided { headless: true }
+    );
     for bad in [
-        &["login"][..],
+        &["login", "--method", "paste"][..],
         &["logout", "spotify", "--headless"],
         &["login", "spotify", "hunter2"],
         &["login", "spotify", "--token=hunter2"],
@@ -220,4 +224,93 @@ async fn a_missing_config_fails_before_any_sign_in() {
         matches!(result, Err(CredentialError::Config(_))),
         "{result:?}"
     );
+}
+
+fn offered(document: &str) -> Vec<&'static str> {
+    missing(document)
+        .unwrap()
+        .iter()
+        .map(|s| s.target)
+        .collect()
+}
+
+#[test]
+fn only_enabled_providers_still_missing_a_credential_are_offered() {
+    // Everything on by default, the ones that matter first. A token is not
+    // needed to set providers up.
+    let all = offered("[bot]\n");
+    assert_eq!(all[..4], ["jamendo", "spotify-app", "spotify", "qqmusic"]);
+    assert_eq!(all.len(), TARGETS.len());
+
+    let some = "[resolver]\nproviders = [\"youtubemusic\", \"jamendo\"]\n";
+    assert_eq!(offered(some), ["jamendo", "youtube"]);
+
+    // Either kind of Spotify credential is enough; half a pair is not.
+    let spotify = "[resolver]\nproviders = [\"spotify\"]\n";
+    let set = |keys: &[&'static str]| {
+        let values: Vec<_> = keys.iter().map(|k| (*k, "x".to_owned())).collect();
+        offered(&set_values(spotify, &values).unwrap())
+    };
+    assert_eq!(set(&["spotify_sp_dc"]), Vec::<&str>::new());
+    assert_eq!(
+        set(&["spotify_client_id", "spotify_client_secret"]),
+        Vec::<&str>::new()
+    );
+    assert_eq!(set(&["spotify_client_id"]), ["spotify-app", "spotify"]);
+
+    let error = missing("[resolver]\nproviders = [\"hunter2\"]\n").unwrap_err();
+    assert!(matches!(error, CredentialError::Config(_)));
+}
+
+#[test]
+fn account_cookies_are_skipped_unless_asked_for() {
+    for step in &STEPS {
+        let target = of(step.target);
+        assert_eq!(step.account, target.site.is_some(), "{}", step.target);
+        assert!(!(step.account && step.default_yes), "{}", step.target);
+        assert_eq!(accepts("\n", step.default_yes), step.default_yes);
+    }
+    assert!(accepts(" Y \r\n", false));
+    assert!(accepts("yes", false));
+    assert!(!accepts("n", true));
+    assert!(!accepts("hunter2", true));
+}
+
+#[tokio::test]
+async fn the_guide_goes_on_after_a_skip_or_a_failure() {
+    let steps = missing("[bot]\n").unwrap();
+    let mut asked = Vec::new();
+    let mut run = Vec::new();
+    let outcome = guide(
+        &steps,
+        |step| {
+            asked.push(step.target);
+            // The input ends at bilibili.
+            Ok((step.target != "bilibili")
+                .then_some(["jamendo", "spotify-app", "youtube"].contains(&step.target)))
+        },
+        async |target| {
+            run.push(target.name);
+            match target.name {
+                "jamendo" => Err(CredentialError::TimedOut),
+                _ => Ok(()),
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(run, ["jamendo", "spotify-app", "youtube"]);
+    assert_eq!(outcome.saved, ["spotify-app", "youtube"]);
+    assert_eq!(outcome.failed, ["jamendo"]);
+    // Spotify is already set up, so its other way is not asked about.
+    assert!(!asked.contains(&"spotify"), "{asked:?}");
+    assert_eq!(asked.last(), Some(&"bilibili"), "{asked:?}");
+}
+
+#[tokio::test]
+async fn the_guide_refuses_to_wait_without_a_terminal() {
+    let path = scratch_config(MINIMAL);
+    let result = guided(SCRIPT, &path).await;
+    assert!(matches!(result, Err(CredentialError::NotInteractive(_))));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MINIMAL);
 }

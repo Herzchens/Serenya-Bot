@@ -13,7 +13,7 @@ mod browser;
 mod qr;
 mod store;
 
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -318,6 +318,10 @@ fn read_value(terminal: bool, key: &str) -> std::io::Result<Option<String>> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
+    /// `login` without a provider: walk through what is missing.
+    Guided {
+        headless: bool,
+    },
     Login {
         provider: String,
         method: Option<Method>,
@@ -331,6 +335,7 @@ pub const USAGE: &str = "\
 usage:
   serenya [run] [--config <file>]
   serenya import-legacy <database.yml> [--config <file>]
+  serenya login [--headless] [--config <file>]
   serenya login <provider> [--headless] [--method browser|qr|paste] [--config <file>]
   serenya status [--config <file>]
   serenya logout <provider> [--config <file>]
@@ -356,6 +361,7 @@ fn parse(arguments: &[String]) -> Result<(Command, PathBuf), CredentialError> {
     }
     let login_flags = headless || method.is_some();
     let command = match words.as_slice() {
+        [verb] if verb == "login" && method.is_none() => Command::Guided { headless },
         [verb, provider] if verb == "login" => Command::Login {
             provider: provider.clone(),
             method,
@@ -402,10 +408,193 @@ async fn login(
     Ok(())
 }
 
+/// One question of the guided setup.
+#[derive(Debug)]
+struct Step {
+    target: &'static str,
+    /// What the answer is when the operator just presses Enter.
+    default_yes: bool,
+    /// The value is the sign-in of a personal account.
+    account: bool,
+    gain: &'static str,
+}
+
+const fn step(target: &'static str, default_yes: bool, account: bool, gain: &'static str) -> Step {
+    Step {
+        target,
+        default_yes,
+        account,
+        gain,
+    }
+}
+
+/// In the order asked: what something does not work without comes first.
+static STEPS: [Step; 9] = [
+    step(
+        "jamendo",
+        true,
+        false,
+        "required: Jamendo is off without it",
+    ),
+    step(
+        "spotify-app",
+        true,
+        false,
+        "needed to search Spotify (its links already play)",
+    ),
+    step(
+        "spotify",
+        false,
+        true,
+        "searches Spotify without a developer application",
+    ),
+    step("qqmusic", false, true, "needed to play audio from QQ Music"),
+    step("youtube", false, true, "YouTube requests use your session"),
+    step("netease", false, true, "NetEase requests use your session"),
+    step(
+        "bilibili",
+        false,
+        true,
+        "Bilibili requests use your session",
+    ),
+    step(
+        "soundcloud",
+        false,
+        false,
+        "your client id instead of the one read from the website",
+    ),
+    step("audius", false, false, "names your application to Audius"),
+];
+
+fn is_spotify(name: &str) -> bool {
+    name == "spotify" || name == "spotify-app"
+}
+
+/// The steps for providers that are enabled and have no credential yet.
+fn missing(document: &str) -> Result<Vec<&'static Step>, CredentialError> {
+    let present = values(document)?;
+    let complete =
+        |name: &str| target(name).is_ok_and(|t| t.keys.iter().all(|k| present.contains(*k)));
+    // Which providers the bot would run once every credential were there.
+    let filled: Vec<_> = TARGETS
+        .iter()
+        .flat_map(|t| t.keys)
+        .map(|key| (*key, "x".to_owned()))
+        .collect();
+    let probe = set_values(document, &filled)?;
+    let enabled = serenya_store::Config::from_toml(&probe, Some("x"))
+        .map_err(|e| CredentialError::Config(e.to_string()))?
+        .resolver
+        .providers;
+    let runs = |name: &str| {
+        enabled.iter().any(|id| match id.key() {
+            "youtubemusic" => name == "youtube",
+            "spotify" => is_spotify(name),
+            key => name == key,
+        })
+    };
+    let spotify = complete("spotify") || complete("spotify-app");
+    Ok(STEPS
+        .iter()
+        .filter(|s| runs(s.target) && !complete(s.target))
+        .filter(|s| !(spotify && is_spotify(s.target)))
+        .collect())
+}
+
+fn accepts(answer: &str, default_yes: bool) -> bool {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "" => default_yes,
+        answer => answer == "y" || answer == "yes",
+    }
+}
+
+#[derive(Default)]
+struct Outcome {
+    saved: Vec<&'static str>,
+    failed: Vec<&'static str>,
+}
+
+/// Asks about each step and signs in to the accepted ones. `ask` answers
+/// `None` when there is no more input.
+async fn guide(
+    steps: &[&'static Step],
+    mut ask: impl FnMut(&Step) -> std::io::Result<Option<bool>>,
+    mut sign_in: impl AsyncFnMut(&'static Target) -> Result<(), CredentialError>,
+) -> Result<Outcome, CredentialError> {
+    let mut outcome = Outcome::default();
+    for step in steps {
+        if is_spotify(step.target) && outcome.saved.iter().any(|name| is_spotify(name)) {
+            continue;
+        }
+        let answer = ask(step).map_err(|e| CredentialError::NotInteractive(e.to_string()))?;
+        match answer {
+            None => break,
+            Some(false) => {}
+            Some(true) => match sign_in(target(step.target)?).await {
+                Ok(()) => outcome.saved.push(step.target),
+                // One provider failing must not cost the others their turn.
+                Err(error) => {
+                    println!("{}: {error}", step.target);
+                    outcome.failed.push(step.target);
+                }
+            },
+        }
+    }
+    Ok(outcome)
+}
+
+fn ask_operator(step: &Step) -> std::io::Result<Option<bool>> {
+    println!("\n{}: {}", step.target, step.gain);
+    if step.account {
+        println!("  This is the sign-in of an account, which may be restricted; use a spare one.");
+    }
+    print!(
+        "  Set it up now? {} ",
+        if step.default_yes { "[Y/n]" } else { "[y/N]" }
+    );
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    let read = std::io::stdin().lock().read_line(&mut line)?;
+    Ok((read > 0).then(|| accepts(&line, step.default_yes)))
+}
+
+async fn guided(environment: Environment, config: &Path) -> Result<(), CredentialError> {
+    if !(environment.stdin_terminal && environment.stdout_terminal) {
+        return Err(CredentialError::NotInteractive(
+            "name a provider to pipe its values: serenya login <provider>".into(),
+        ));
+    }
+    let steps = missing(&store::read(config)?)?;
+    if steps.is_empty() {
+        println!("Every enabled provider that takes a credential has one.");
+        return Ok(());
+    }
+    let outcome = guide(&steps, ask_operator, async |target| {
+        login(target, None, environment, config).await
+    })
+    .await?;
+    if !outcome.saved.is_empty() {
+        println!("\nSaved: {}.", outcome.saved.join(", "));
+    }
+    if outcome.failed.is_empty() {
+        Ok(())
+    } else {
+        Err(CredentialError::Usage(format!(
+            "not set up: {}",
+            outcome.failed.join(", ")
+        )))
+    }
+}
+
 /// Runs one administration command.
 pub async fn run(arguments: &[String]) -> Result<(), CredentialError> {
     let (command, config) = parse(arguments)?;
     match command {
+        Command::Guided { headless } => {
+            let mut environment = Environment::detect();
+            environment.headless |= headless;
+            guided(environment, &config).await
+        }
         Command::Login {
             provider,
             method,

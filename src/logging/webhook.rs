@@ -381,7 +381,7 @@ async fn send_batch(
                 .target
                 .strip_prefix("serenya::")
                 .unwrap_or(&entry.target);
-            let title = format!("{} {} — {}", emoji, tag, target_clean);
+            let title = format!("{} {}: {}", emoji, tag, target_clean);
             let description = truncate_chars(&entry.message, 1997);
             // Redact secrets in the description!
             let description_redacted = crate::logging::redact_secrets(&description);

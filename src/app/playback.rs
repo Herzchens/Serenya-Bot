@@ -292,7 +292,7 @@ impl App {
             match hit {
                 SearchHit::Track(track) => tracks.push(*track),
                 SearchHit::Collection(found) => others.push(format!(
-                    "{} — <{}>",
+                    "{} · <{}>",
                     escape(&truncate(&found.title, 80)),
                     found.url
                 )),

@@ -38,8 +38,10 @@ Before connecting, every enabled feature does real work once: codecs, database, 
 `jamendo` stays off until it has a credential; `spotify` plays links without one but needs one for search. Others work without, some with reduced coverage.
 
 ```powershell
-serenya login spotify
+serenya login
 ```
+
+Without a provider name it walks through the enabled providers that still lack a credential; each can be skipped, and each is saved as soon as it is done. Account cookies are skipped unless you ask for them. To set up one provider, or to pipe values from a script, name it: `serenya login spotify`.
 
 On a desktop this opens a temporary, empty browser profile. On a server (`--headless`) it uses a QR code (bilibili, netease) or hidden input; scripts can pipe one value per line. `serenya status` shows what is configured and `serenya logout <provider>` removes it. Values are written to the configuration file, so protect it like a password.
 
