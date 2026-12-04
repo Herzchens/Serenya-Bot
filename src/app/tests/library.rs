@@ -366,3 +366,24 @@ async fn the_benchmark_is_for_the_owner_and_reports_what_was_played() {
     }
     assert!(!fields.contains("nothing played"), "{fields}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_playlist_asks_first() {
+    let rig = Rig::new().await;
+    ok(&rig.say(ALICE, "playlist create mix").await);
+    let asked = rig.say(ALICE, "playlist delete mix").await;
+    assert_eq!(asked.tone, Tone::Warning, "{}", asked.body);
+    let Some(Row::Buttons(buttons)) = asked.rows.first() else {
+        panic!("no confirmation: {:?}", asked.rows);
+    };
+    let action = &buttons[0].action;
+    ok(&rig.say(ALICE, "playlist info mix").await);
+
+    let stranger = rig.app.component(caller(BOB), action, &[]).await;
+    assert_eq!(stranger.tone, Tone::Error, "{}", stranger.body);
+    ok(&rig.say(ALICE, "playlist info mix").await);
+
+    ok(&rig.app.component(caller(ALICE), action, &[]).await);
+    let gone = rig.say(ALICE, "playlist info mix").await;
+    assert_eq!(gone.tone, Tone::Error, "{}", gone.body);
+}

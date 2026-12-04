@@ -290,6 +290,7 @@ impl App {
         let result = match self.allowed(caller).await {
             Ok(()) => match action.split_once(':') {
                 Some(("pick", id)) => self.pick(caller, id, values).await,
+                Some(("delete", id)) => self.confirm_delete(caller, id).await,
                 Some(("control", name @ ("pause" | "resume" | "skip" | "stop"))) => {
                     self.press_control(caller, name).await
                 }
