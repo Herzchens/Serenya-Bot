@@ -273,3 +273,30 @@ async fn a_filter_profile_is_applied_and_released() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tracks_are_announced_unless_the_server_turned_it_off() {
+    for announce in [true, false] {
+        let rig = Rig::new().await;
+        rig.services
+            .store
+            .update_guild_settings(1, move |s| s.announce = announce)
+            .await
+            .unwrap();
+        rig.play(&["anthem"]).await;
+        let heard = rig.heard.clone();
+        for _ in 0..200 {
+            if heard.lock().unwrap().inputs.first().is_some_and(|n| *n > 0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let notices = rig.notices.lock().unwrap().clone();
+        let announced = notices
+            .iter()
+            .filter(|n| n.starts_with("Now playing") && n.contains("anthem"))
+            .count();
+        assert_eq!(announced, usize::from(announce), "{notices:?}");
+    }
+}
