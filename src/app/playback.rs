@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use resonare::provider::SearchHit;
 use resonare::{EntityKind, Resolution, ResolveOptions, TrackInfo};
+use serenya_dsp::Effect;
 use serenya_store::{Entry, MatchMode, PlaylistId};
 
 use super::{App, Caller, Outcome, refuse};
@@ -14,7 +15,7 @@ use crate::domain::queue::{NewEntry, SteerPosition};
 use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
-use crate::ui::reply::{Choice, Reply, Row, escape, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, escape, truncate};
 use crate::ui::views::{linked_line, progress_bar, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
@@ -430,7 +431,18 @@ impl App {
             return nothing();
         };
         let track = &entry.track;
-        Ok(Reply::info(format!(
+        let source = self
+            .services
+            .playing_from
+            .of(caller.guild, &track.url)
+            .unwrap_or(track.provider);
+        let profile = self.services.profile_of(entry.owner).await;
+        let filters: Vec<&str> = profile.effects().map(Effect::key).collect();
+        let toggle = match status {
+            Status::Paused => Button::new("control:resume", "Resume", ButtonStyle::Success),
+            _ => Button::new("control:pause", "Pause", ButtonStyle::Secondary),
+        };
+        let mut card = Reply::info(format!(
             "{}\n{}",
             track_line(track),
             progress_bar(position, track.duration.filter(|_| !track.live))
@@ -441,9 +453,21 @@ impl App {
             _ => "Now playing",
         })
         .field("Requested by", format!("<@{}>", entry.requester))
-        .field("Source", self.source_label(track.provider))
+        .field("Source", self.source_label(source))
         .field("Loop", repeat.label())
-        .thumbnail(track.artwork.clone()))
+        .thumbnail(track.artwork.clone())
+        .row(Row::Buttons(vec![
+            toggle,
+            Button::new("control:skip", "Skip", ButtonStyle::Secondary),
+            Button::new("control:stop", "Stop", ButtonStyle::Danger),
+        ]));
+        if source != track.provider {
+            card = card.field("Requested from", self.source_label(track.provider));
+        }
+        if !filters.is_empty() {
+            card = card.field("Filters", filters.join(", "));
+        }
+        Ok(card)
     }
 
     pub(super) async fn join(&self, caller: Caller, invocation: &Invocation) -> Outcome {

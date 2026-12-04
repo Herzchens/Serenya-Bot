@@ -1,9 +1,11 @@
 //! Voice recovery, statistics, diagnostics and Bot Owner administration.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::sync::Notify;
 
 use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
@@ -11,6 +13,9 @@ use crate::domain::input::format_time;
 use crate::domain::perms::Denied;
 use crate::logging::webhook::dropped_webhook_logs;
 use crate::ui::reply::Reply;
+
+/// How long `reconnect` waits for Discord to report the departure.
+const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// CPU share and resident memory of this process and its children.
 pub(super) struct Usage {
@@ -120,8 +125,12 @@ impl App {
             recent.insert(caller.guild, now);
         }
         let position = session.run(|_, position| position).await?;
-        self.rejoining().insert(caller.guild);
+        let left = Arc::new(Notify::new());
+        self.rejoining().insert(caller.guild, left.clone());
         self.platform.voice(caller.guild).disconnect().await;
+        // Joining before Discord reports the departure would let that late
+        // report cancel the join. Without a report, try anyway.
+        let _ = tokio::time::timeout(DEPARTURE_TIMEOUT, left.notified()).await;
         let joined = self.platform.join(caller.guild, channel).await;
         self.rejoining().remove(&caller.guild);
         if let Err(error) = joined {

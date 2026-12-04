@@ -212,6 +212,7 @@ pub(crate) async fn services() -> Arc<Services> {
         smart_mix: true,
         history: true,
         timings: Default::default(),
+        playing_from: Default::default(),
     })
 }
 
@@ -379,6 +380,16 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
             .count();
         assert_eq!(announced, usize::from(announce), "{notices:?}");
     }
+}
+
+#[test]
+fn a_matched_recording_is_part_of_the_now_playing_post() {
+    let track = TrackInfo::new(ProviderId::Deezer, "1", "anthem", "https://example.org/1");
+    let matched = super::now_playing("tag", &track, Some("Deezer"));
+    assert!(matched.starts_with("tag Now playing"), "{matched}");
+    assert!(matched.contains("matched recording"), "{matched}");
+    assert!(matched.contains("Deezer"), "{matched}");
+    assert!(!super::now_playing("tag", &track, None).contains("matched"));
 }
 
 async fn crossfade_for(rig: &Rig, user: u64) {

@@ -12,7 +12,7 @@ mod settings;
 mod system;
 mod voice;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, MutexGuard, PoisonError, RwLock};
@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use resonare::ProviderId;
 use serenya_store::{Config, GuildSettings};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::commands::invocation::Invocation;
+use crate::commands::registry::find;
 use crate::domain::perms::{Actor, Presence};
 use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
@@ -90,8 +91,9 @@ pub struct App {
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     choices: SyncMutex<playback::Pending>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
-    /// Guilds whose connection `reconnect` is rebuilding right now.
-    rejoining: SyncMutex<HashSet<u64>>,
+    /// Guilds whose connection `reconnect` is rebuilding right now, each with
+    /// the signal that Discord has seen the old one end.
+    rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
     maintenance: AtomicBool,
     started: Instant,
     /// Held while a benchmark samples, so that two do not disturb each other.
@@ -160,7 +162,7 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn rejoining(&self) -> MutexGuard<'_, HashSet<u64>> {
+    fn rejoining(&self) -> MutexGuard<'_, HashMap<u64, Arc<Notify>>> {
         self.rejoining
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -288,6 +290,9 @@ impl App {
         let result = match self.allowed(caller).await {
             Ok(()) => match action.split_once(':') {
                 Some(("pick", id)) => self.pick(caller, id, values).await,
+                Some(("control", name @ ("pause" | "resume" | "skip" | "stop"))) => {
+                    self.press_control(caller, name).await
+                }
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
                 Some(("toggle", _)) => self.toggle_selected(caller, values).await,
@@ -296,6 +301,14 @@ impl App {
             Err(refused) => Err(refused),
         };
         result.unwrap_or_else(|Failed(message)| Reply::error(message).private())
+    }
+
+    /// A playback button does what its command does, with the same rights.
+    async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
+        let Some(command) = find(name) else {
+            return refuse("That control is no longer available.");
+        };
+        self.transport(caller, &Invocation::new(command)).await
     }
 
     async fn route(&self, caller: Caller, invocation: &Invocation) -> Outcome {

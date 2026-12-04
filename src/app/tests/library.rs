@@ -258,6 +258,22 @@ async fn system_commands_check_who_asks() {
     refused(&rig.say(ALICE, "reconnect").await, "wait");
 }
 
+/// A join sent before Discord reports the departure is cancelled by that
+/// late report, and the bot ends up in no channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reconnect_joins_only_after_the_departure_is_confirmed() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    let before = rig.joins.load(Ordering::SeqCst);
+    let (reply, ()) = tokio::join!(rig.say(ALICE, "reconnect"), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(rig.joins.load(Ordering::SeqCst), before, "joined too early");
+        rig.app.bot_left(1);
+    });
+    ok(&reply);
+    assert_eq!(rig.joins.load(Ordering::SeqCst), before + 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn song_information_works_and_disabled_lyrics_say_so() {
     let rig = Rig::new().await;

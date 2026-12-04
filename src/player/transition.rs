@@ -377,7 +377,7 @@ impl Worker {
             return;
         };
         if request.position.is_zero() {
-            self.announce_track(&request.entry.track, loaded.provider)
+            self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
                 .await;
         }
         for notice in &loaded.notices {
@@ -389,10 +389,14 @@ impl Worker {
             provider,
             bitrate,
             notices: _,
+            substituted,
         } = loaded;
         match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
                 *lock(&self.position) = Position::Live(handle.clone());
+                self.services
+                    .playing_from
+                    .set(self.guild, &request.entry.track.url, provider);
                 let watcher = self.watcher(&session, &request, &handle, events, provider);
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);
@@ -418,6 +422,7 @@ impl Worker {
                     provider,
                     bitrate,
                     notices: Vec::new(),
+                    substituted,
                 };
                 Box::pin(self.play(session, request, loaded)).await;
             }
