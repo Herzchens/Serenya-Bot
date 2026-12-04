@@ -1,0 +1,164 @@
+# Serenya 2.0 configuration.
+#
+# Copy this file to config.toml, fill in bot.token and bot.owner_id, and never
+# commit the copy. Unknown keys are rejected. Apart from the two required
+# values, everything shown is the default and may be removed.
+# An empty string means "not set".
+
+[bot]
+# Required. The SERENYA_TOKEN environment variable overrides this value.
+token = ""
+# Required. Discord user id of the Bot Owner.
+owner_id = 0
+# Default text prefix; each guild can set its own.
+prefix = "s."
+prefix_enabled = true
+# Letters, digits, "-" and "_".
+instance_id = "serenya"
+display_name = "Serenya"
+# Used by /invite and /support.
+invite_url = ""
+support_url = ""
+
+[logging]
+# trace | debug | info | warn | error
+level = "info"
+webhook_enabled = false
+# Secret. Required when webhook_enabled is true; https only.
+webhook_url = ""
+webhook_min_level = "warn"
+
+[features]
+# A disabled feature is never initialised and is skipped by startup preflight.
+lyrics = true
+autoplay = true
+dsp = true
+# Effect keys to offer, for example ["8d", "bassboost", "nightcore"].
+# Empty means every effect that has been validated.
+dsp_effects = []
+history = true
+playlists = true
+# Playlist import; requires playlists.
+import = true
+
+[resolver]
+# Every supported provider. spotify and jamendo stay inactive until their
+# credentials are filled in below; startup says which ones were left out.
+providers = [
+    "youtube", "youtubemusic", "spotify", "soundcloud", "applemusic", "deezer",
+    "netease", "qqmusic", "bilibili", "niconico", "audius", "jamendo",
+    "archive", "gdrive", "direct",
+]
+# Order for searches without an explicit provider.
+search_order = ["youtubemusic", "deezer", "applemusic", "spotify", "soundcloud", "youtube"]
+# Providers that may supply audio for metadata-only services.
+audio_order = ["youtubemusic", "youtube", "soundcloud"]
+
+# Catalog countries (ISO 3166-1 alpha-2) in preference order. Regional catalogs
+# (Apple Music, Spotify) are searched in this order until one has results.
+# netease and qqmusic always serve their mainland China catalog.
+markets = ["US", "VN", "CN"]
+request_timeout_ms = 8000
+# Time given to each provider during a multi-provider search.
+search_timeout_ms = 3500
+max_concurrent_requests = 16
+max_response_bytes = 8388608
+
+[providers.credentials]
+# All secret and all optional.
+# `serenya login <provider>` fills these in: a temporary browser on desktops; a
+# QR code (bilibili, netease) or hidden input on servers (--headless). Scripts
+# may pipe one value per line. See `serenya status` and `serenya logout`.
+# Spotify: either the sp_dc cookie, or the client id and secret together.
+spotify_sp_dc = ""
+spotify_client_id = ""
+spotify_client_secret = ""
+jamendo_client_id = ""
+audius_app_name = ""
+youtube_cookie = ""
+netease_cookie = ""
+qqmusic_cookie = ""
+bilibili_cookie = ""
+soundcloud_client_id = ""
+
+[cache]
+# A cached stream is dropped this long before the provider says it expires.
+stream_expiry_margin_seconds = 60
+
+# For each cache: idle_seconds = 0 disables idle expiry, capacity = 0 disables
+# the cache, memory_budget_bytes = 0 bounds it by entry count only.
+[cache.search]
+ttl_seconds = 300
+idle_seconds = 0
+capacity = 512
+memory_budget_bytes = 0
+
+[cache.metadata]
+ttl_seconds = 300
+idle_seconds = 0
+capacity = 512
+memory_budget_bytes = 0
+
+[cache.stream]
+ttl_seconds = 300
+idle_seconds = 0
+capacity = 256
+memory_budget_bytes = 0
+
+# Failed lookups.
+[cache.negative]
+ttl_seconds = 120
+idle_seconds = 0
+capacity = 256
+memory_budget_bytes = 0
+
+[voice]
+# After the last listener leaves: pause and keep the session this long.
+empty_channel_hold_seconds = 10800
+# Leave after this long with nothing to play (not in 24/7 mode).
+idle_timeout_seconds = 300
+reconnect_cooldown_seconds = 10
+
+[limits]
+# Guild settings can lower the queue limit and voice timeouts, never raise them.
+max_queue_size = 1000
+# Tracks taken from one collection link.
+max_collection_import = 500
+max_playlists_per_user = 50
+max_playlist_entries = 5000
+# 8..=100.
+playlist_name_max = 100
+history_per_user = 500
+max_active_streams = 50
+# Admission budget for audio effects.
+dsp_budget_units = 100
+
+[startup]
+# Preflight checks every enabled feature and aborts on any failure. It cannot be
+# skipped; only its time budget is configurable.
+check_timeout_ms = 20000
+total_timeout_ms = 120000
+
+[storage]
+# SQLite database file.
+path = "serenya.db"
+
+# Optional emoji per provider, for example "<:youtube:000000000000000000>".
+# An empty value uses "default".
+[emojis]
+youtube = ""
+youtubemusic = ""
+spotify = ""
+soundcloud = ""
+applemusic = ""
+deezer = ""
+netease = ""
+qqmusic = ""
+bilibili = ""
+niconico = ""
+audius = ""
+jamendo = ""
+archive = ""
+gdrive = ""
+direct = ""
+default = ""

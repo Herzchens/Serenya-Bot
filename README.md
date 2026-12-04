@@ -6,7 +6,7 @@ Serenya Bot is a Rust-based Discord music bot built for stable playback, low lat
 
 - Main crate version: `serenya` `1.1.4` (Optimized version over 1.1.0 workspace ytdl resolver).
 - Rust edition: `2024`.
-- Declared Rust toolchain: `rust-version = "1.96.0"`.
+- Declared Rust toolchain: `rust-version = "1.100.1"`.
 - Workspace members:
   - `serenya`: the main Discord bot.
   - `crates/youtube_resolver`: the native Rust YouTube stream resolver.

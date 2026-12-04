@@ -74,6 +74,16 @@ impl MessageVisitor {
     }
 }
 
+/// Truncates on a character boundary, appending an ellipsis.
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
 fn prepare_log_entry(level: Level, target: &str, message: String) -> LogEntry {
     LogEntry {
         level,
@@ -333,7 +343,7 @@ async fn send_batch(
 
         for entry in entries {
             // Truncate entry message to avoid exceeding limits
-            let msg_truncated = crate::utils::truncate_chars(&entry.message, 300);
+            let msg_truncated = truncate_chars(&entry.message, 300);
             let target_clean = entry
                 .target
                 .strip_prefix("serenya::")
@@ -372,7 +382,7 @@ async fn send_batch(
                 .strip_prefix("serenya::")
                 .unwrap_or(&entry.target);
             let title = format!("{} {} — {}", emoji, tag, target_clean);
-            let description = crate::utils::truncate_chars(&entry.message, 1997);
+            let description = truncate_chars(&entry.message, 1997);
             // Redact secrets in the description!
             let description_redacted = crate::logging::redact_secrets(&description);
 
@@ -380,7 +390,6 @@ async fn send_batch(
                 "title": title,
                 "description": description_redacted,
                 "color": color,
-                "timestamp": chrono::Utc::now().to_rfc3339(),
             }));
         }
 
@@ -471,6 +480,11 @@ mod tests {
         assert_eq!(parse_retry_after_seconds("not-a-number"), None);
     }
 
+    fn test_client() -> reqwest::Client {
+        resonare::net::ensure_crypto_provider();
+        reqwest::Client::new()
+    }
+
     async fn spawn_http_server(responses: Vec<String>) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -513,7 +527,7 @@ mod tests {
         ])
         .await;
         let body = serde_json::json!({"content": "test"});
-        let result = post_webhook_payload(&reqwest::Client::new(), &url, &body).await;
+        let result = post_webhook_payload(&test_client(), &url, &body).await;
         assert!(result.is_ok(), "expected retry to succeed: {result:?}");
     }
 
@@ -522,7 +536,7 @@ mod tests {
         let url =
             spawn_http_server(vec![String::new(), http_response("204 No Content", "", "")]).await;
         let body = serde_json::json!({"content": "test"});
-        let result = post_webhook_payload(&reqwest::Client::new(), &url, &body).await;
+        let result = post_webhook_payload(&test_client(), &url, &body).await;
         assert!(
             result.is_ok(),
             "expected transient transport failure to retry: {result:?}"
@@ -538,7 +552,7 @@ mod tests {
         )])
         .await;
         let body = serde_json::json!({"content": "test"});
-        let error = post_webhook_payload(&reqwest::Client::new(), &url, &body)
+        let error = post_webhook_payload(&test_client(), &url, &body)
             .await
             .expect_err("HTTP 400 must not be treated as success");
         assert!(error.contains("400"));
