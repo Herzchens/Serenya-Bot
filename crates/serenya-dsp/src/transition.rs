@@ -11,7 +11,7 @@ const KNEE: f32 = 0.9;
 const HEADROOM: f32 = 0.08;
 
 /// Identity below the knee, then saturates below full scale.
-fn soft_clip(v: f32) -> f32 {
+pub(crate) fn soft_clip(v: f32) -> f32 {
     if v.abs() <= KNEE {
         v
     } else {
@@ -110,7 +110,6 @@ impl TransitionMixer {
         }
     }
 
-    /// `c = min(1, sqrt((P0 + eps) / (Pmix + eps)))`.
     fn compensation(&mut self, x: [f32; 2], y: [f32; 2], a: f64, b: f64) -> f64 {
         let m = self.meter;
         let power = |v: [f32; 2]| 0.5 * ((v[0] as f64).powi(2) + (v[1] as f64).powi(2));
@@ -118,10 +117,15 @@ impl TransitionMixer {
         self.power_a = m * self.power_a + (1.0 - m) * power(x);
         self.power_b = m * self.power_b + (1.0 - m) * power(y);
         self.cross = m * self.cross + (1.0 - m) * product;
-        let geometric = (self.power_a * self.power_b).sqrt();
-        let rho = self.cross / (geometric + EPS);
-        let p0 = a * a * self.power_a + b * b * self.power_b;
-        let mixed = (p0 + 2.0 * a * b * rho * geometric).max(0.0);
-        ((p0 + EPS) / (mixed + EPS)).sqrt().min(1.0)
+        compensation_gain(self.power_a, self.power_b, self.cross, a, b)
     }
+}
+
+/// `c = min(1, sqrt((P0 + eps) / (Pmix + eps)))`.
+pub(crate) fn compensation_gain(power_a: f64, power_b: f64, cross: f64, a: f64, b: f64) -> f64 {
+    let geometric = (power_a * power_b).sqrt();
+    let rho = cross / (geometric + EPS);
+    let p0 = a * a * power_a + b * b * power_b;
+    let mixed = (p0 + 2.0 * a * b * rho * geometric).max(0.0);
+    ((p0 + EPS) / (mixed + EPS)).sqrt().min(1.0)
 }

@@ -57,11 +57,13 @@
 //!
 //! # Not available
 //!
-//! `smart-mix` is not validated: it needs BPM, downbeat and loudness analysis,
-//! which cannot be validated without a labelled music corpus. It cannot be
-//! enabled.
+//! `smart-mix` cannot be enabled yet. Its analysis, planning and mixing exist
+//! ([`TrackAnalyzer`], [`smart_plan`], [`SmartMixer`]) and are tested on
+//! synthetic signals, not on a labelled music corpus. The player does not yet
+//! align downbeats or stretch the incoming track.
 
 mod admission;
+mod analysis;
 mod calibration;
 mod dsp;
 mod effect;
@@ -71,13 +73,16 @@ mod nodes;
 mod processor;
 mod profile;
 mod reverb;
+mod smart;
 mod speed;
 mod transition;
 
 pub use admission::{AdmissionError, Budget, Reservation};
+pub use analysis::{Analysis, SmartPlan, TrackAnalyzer, smart_plan};
 pub use effect::{Category, Claim, Effect};
 pub use processor::Processor;
 pub use profile::{Profile, ProfileError, Toggle};
+pub use smart::SmartMixer;
 pub use transition::TransitionMixer;
 
 /// Sample rate of all audio, in Hz.
