@@ -219,7 +219,7 @@ version = "2.3.0"
 optional = true
 
 [dependencies.reqwest]
-version = "0.12.28"
+version = ">=0.11.22"
 features = [
     "multipart",
     "stream",

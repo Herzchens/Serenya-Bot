@@ -1,43 +1,11 @@
-# Last reviewed 2026-12-04. Use `cargo tree -i <crate>` for dependency paths.
-# New advisories are not ignored and remain fail-closed.
+# Last reviewed 2026-12-05. Use `cargo tree -i <crate>` for dependency paths.
+# Nothing is ignored: dependencies without a fixed release are vendored and
+# changed under vendor/ (see vendor/README.md).
 [advisories]
-ignore = [
-    # Locked through hpke-rs, but these optional libcrux backend crates are not selected
-    # by Serenya's active workspace feature graph.
-    "RUSTSEC-2026-0209",
-    "RUSTSEC-2026-0211",
-    "RUSTSEC-2026-0124",
-    # Same locked-only libcrux-aesgcm crate; this advisory is informational
-    # (crate renamed), not a runtime vulnerability in the selected build.
-    "RUSTSEC-2026-0210",
+ignore = []
 
-    # libcrux-secrets is active transitively, but this advisory is AArch64-specific.
-    # AArch64 builds (macOS, Linux) are published, so this needs a fresh review.
-    "RUSTSEC-2026-0212",
-
-    # hpke-rs 0.6.1 selects libcrux-sha3 unconditionally. Discord DAVE v1 uses
-    # OpenMlsRustCrypto with P-256 / AES-128-GCM / SHA-256, not the affected SHAKE APIs.
-    "RUSTSEC-2026-0207",
-    "RUSTSEC-2026-0208",
-
-    # Reviewed 2026-09-27 (#25): Songbird 0.6.0 pins ringbuf 0.4.
-    # Its selected ring-buffer consumer is HeapCons<u8>, and the vulnerable
-    # Consumer::skip path requires an element's Drop implementation to panic.
-    # u8 has no Drop implementation, so that trigger is unreachable in the
-    # current Songbird AsyncAdapterStream path. Patched ringbuf starts at 0.5.2;
-    # remove this exception when Songbird adopts that line or the adapter changes.
-    "RUSTSEC-2026-0293",
-
-    # Informational unmaintained-crate warnings with no patch-level remediation.
-    # The latest Songbird stack still uses derivative; Davey/OpenMLS still pulls
-    # instant; HAX keeps proc-macro-error2 behind cfg(hax).
-    "RUSTSEC-2024-0388",
-    "RUSTSEC-2024-0384",
-    "RUSTSEC-2026-0173",
-]
-
-# Treat informational security findings as CI failures unless they are explicitly
-# reviewed and listed above. This includes unsound, unmaintained, and yanked warnings.
+# Treat informational security findings as CI failures too. This includes
+# unsound, unmaintained, and yanked warnings.
 [output]
 deny = ["warnings"]
 quiet = false
