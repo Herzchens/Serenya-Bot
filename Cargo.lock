@@ -3916,6 +3916,7 @@ dependencies = [
  "rubato 5.1.0",
  "songbird",
  "symphonia",
+ "sysinfo",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
