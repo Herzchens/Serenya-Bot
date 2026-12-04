@@ -31,6 +31,7 @@ audioadapter-buffers = "5"
 [dev-dependencies]
 tokio = { version = "1.54", features = ["full"] }
 cpu-time = "1"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [lints.rust]
 unsafe_code = "forbid"
