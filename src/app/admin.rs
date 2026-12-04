@@ -87,8 +87,11 @@ impl App {
             recent.insert(caller.guild, now);
         }
         let position = session.run(|_, position| position).await?;
+        self.rejoining().insert(caller.guild);
         self.platform.voice(caller.guild).disconnect().await;
-        if let Err(error) = self.platform.join(caller.guild, channel).await {
+        let joined = self.platform.join(caller.guild, channel).await;
+        self.rejoining().remove(&caller.guild);
+        if let Err(error) = joined {
             return refuse(format!("Could not reconnect: {error}"));
         }
         session

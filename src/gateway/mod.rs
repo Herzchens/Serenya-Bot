@@ -1,0 +1,404 @@
+//! The Discord gateway: turns events into [`App`] calls and renders replies.
+
+mod commands;
+mod platform;
+mod render;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use serenity::all::{Command, CommandInteraction};
+use serenity::all::{
+    ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
+    CreateInteractionResponseMessage, EventHandler, GatewayIntents, GuildId, Http, Interaction,
+    Message, Permissions, Ready, VoiceState,
+};
+use serenity::async_trait;
+
+pub use platform::{Discord, Handles};
+use render::Rendered;
+
+use crate::app::{App, Caller};
+use crate::commands::invocation::{Attachment, parse_prefix};
+use crate::commands::registry::{Word, prefix_words};
+use crate::ui::reply::Reply;
+
+/// Discord gives three seconds to answer an interaction.
+const ANSWER_WINDOW: Duration = Duration::from_secs(2);
+/// How long a disconnect must persist before it is believed.
+const DISCONNECT_GRACE: Duration = Duration::from_secs(2);
+
+/// Message content is privileged and only needed for the text prefix; mentions
+/// of the bot are delivered without it.
+pub fn intents(prefix_enabled: bool) -> GatewayIntents {
+    let base = GatewayIntents::GUILDS
+        | GatewayIntents::GUILD_VOICE_STATES
+        | GatewayIntents::GUILD_MESSAGES;
+    if prefix_enabled {
+        base | GatewayIntents::MESSAGE_CONTENT
+    } else {
+        base
+    }
+}
+
+/// The command part of a message addressed to the bot by mention or prefix.
+fn addressed<'a>(content: &'a str, bot: u64, prefix: Option<&str>) -> Option<&'a str> {
+    let content = content.trim_start();
+    for mention in [format!("<@{bot}>"), format!("<@!{bot}>")] {
+        if let Some(rest) = content.strip_prefix(&mention) {
+            return Some(rest.trim());
+        }
+    }
+    let prefix = prefix.filter(|p| !p.is_empty())?;
+    let head = content.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| content[prefix.len()..].trim())
+}
+
+/// Commands whose answer concerns only the caller, for deferring privately.
+fn usually_private(path: &str) -> bool {
+    [
+        "admin",
+        "diagnostics",
+        "filter",
+        "history",
+        "favorite list",
+        "settings user",
+        "quality",
+        "cleanup",
+    ]
+    .iter()
+    .any(|p| path.starts_with(p))
+}
+
+enum Surface<'a> {
+    Command(&'a CommandInteraction),
+    Component(&'a ComponentInteraction),
+}
+
+impl Surface<'_> {
+    async fn create(
+        &self,
+        http: &Http,
+        response: CreateInteractionResponse,
+    ) -> serenity::Result<()> {
+        match self {
+            Self::Command(i) => i.create_response(http, response).await,
+            Self::Component(i) => i.create_response(http, response).await,
+        }
+    }
+
+    async fn finish(
+        &self,
+        http: &Http,
+        reply: Reply,
+        deferred_private: bool,
+    ) -> serenity::Result<()> {
+        let private = reply.private;
+        let rendered = Rendered::from(reply);
+        // Visibility is fixed when deferring; replace the placeholder if the
+        // answer turned out to need the other one.
+        match (self, private == deferred_private) {
+            (Self::Command(i), true) => i.edit_response(http, rendered.edit()).await.map(drop),
+            (Self::Component(i), true) => i.edit_response(http, rendered.edit()).await.map(drop),
+            (Self::Command(i), false) => {
+                i.delete_response(http).await?;
+                i.create_followup(http, rendered.followup(private))
+                    .await
+                    .map(drop)
+            }
+            (Self::Component(i), false) => {
+                i.delete_response(http).await?;
+                i.create_followup(http, rendered.followup(private))
+                    .await
+                    .map(drop)
+            }
+        }
+    }
+
+    /// Answers directly when the work is quick, otherwise defers first.
+    async fn answer(
+        &self,
+        http: &Http,
+        likely_private: bool,
+        work: impl Future<Output = Reply> + Send + 'static,
+    ) {
+        let mut task = tokio::spawn(work);
+        let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
+            Ok(Ok(reply)) => {
+                let private = reply.private;
+                let response = Rendered::from(reply).response(private);
+                self.create(http, CreateInteractionResponse::Message(response))
+                    .await
+            }
+            Ok(Err(error)) => return tracing::error!(%error, "command task failed"),
+            Err(_) => {
+                let defer = CreateInteractionResponse::Defer(
+                    CreateInteractionResponseMessage::new().ephemeral(likely_private),
+                );
+                if let Err(error) = self.create(http, defer).await {
+                    return tracing::warn!(%error, "cannot acknowledge an interaction");
+                }
+                match task.await {
+                    Ok(reply) => self.finish(http, reply, likely_private).await,
+                    Err(error) => return tracing::error!(%error, "command task failed"),
+                }
+            }
+        };
+        if let Err(error) = sent {
+            tracing::warn!(%error, "cannot answer an interaction");
+        }
+    }
+}
+
+pub struct Handler {
+    app: Arc<App>,
+    words: HashMap<&'static str, Word>,
+    registered: AtomicBool,
+}
+
+impl Handler {
+    pub fn new(app: Arc<App>) -> Result<Self, String> {
+        Ok(Self {
+            app,
+            words: prefix_words()?,
+            registered: AtomicBool::new(false),
+        })
+    }
+
+    fn caller_of(
+        ctx: &Context,
+        user: u64,
+        guild: GuildId,
+        text_channel: u64,
+        guild_admin: bool,
+    ) -> Caller {
+        let voice_channel = ctx.cache.guild(guild).and_then(|g| {
+            g.voice_states
+                .get(&user.into())
+                .and_then(|s| s.channel_id)
+                .map(|c| c.get())
+        });
+        Caller {
+            user,
+            guild: guild.get(),
+            text_channel,
+            voice_channel,
+            guild_admin,
+        }
+    }
+
+    async fn command(&self, ctx: Context, interaction: CommandInteraction) {
+        let Some(guild) = interaction.guild_id else {
+            return;
+        };
+        let admin = interaction
+            .member
+            .as_ref()
+            .and_then(|m| m.permissions)
+            .is_some_and(manages);
+        let caller = Self::caller_of(
+            &ctx,
+            interaction.user.id.get(),
+            guild,
+            interaction.channel_id.get(),
+            admin,
+        );
+        let invocation = commands::invocation(&interaction);
+        let surface = Surface::Command(&interaction);
+        let app = self.app.clone();
+        match invocation {
+            Some(Ok(invocation)) => {
+                let private = usually_private(invocation.command.path);
+                surface
+                    .answer(&ctx.http, private, async move {
+                        app.dispatch(caller, invocation).await
+                    })
+                    .await;
+            }
+            Some(Err(error)) => {
+                let reply = Reply::error(error.to_string());
+                surface.answer(&ctx.http, true, async { reply }).await;
+            }
+            None => {
+                let reply = Reply::error("That command is not available any more.");
+                surface.answer(&ctx.http, true, async { reply }).await;
+            }
+        }
+    }
+
+    async fn press(&self, ctx: Context, interaction: ComponentInteraction) {
+        let Some(guild) = interaction.guild_id else {
+            return;
+        };
+        let admin = interaction
+            .member
+            .as_ref()
+            .and_then(|m| m.permissions)
+            .is_some_and(manages);
+        let caller = Self::caller_of(
+            &ctx,
+            interaction.user.id.get(),
+            guild,
+            interaction.channel_id.get(),
+            admin,
+        );
+        let values = match &interaction.data.kind {
+            ComponentInteractionDataKind::StringSelect { values } => values.clone(),
+            _ => Vec::new(),
+        };
+        let action = interaction.data.custom_id.clone();
+        let private = !action.starts_with("pick:");
+        let app = self.app.clone();
+        Surface::Component(&interaction)
+            .answer(&ctx.http, private, async move {
+                app.component(caller, &action, &values).await
+            })
+            .await;
+    }
+
+    async fn text(&self, ctx: Context, message: Message) {
+        let Some(guild) = message.guild_id else {
+            return;
+        };
+        if message.author.bot {
+            return;
+        }
+        let config = self.app.config();
+        let prefix = if config.bot.prefix_enabled {
+            match self.app.prefix(guild.get()).await {
+                Ok(prefix) => Some(prefix),
+                Err(error) => {
+                    tracing::warn!(%error, "cannot read the server prefix");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let own = ctx.cache.current_user().id.get();
+        let Some(text) = addressed(&message.content, own, prefix.as_deref()) else {
+            return;
+        };
+        let attachment = message.attachments.first().map(|file| Attachment {
+            url: file.url.clone(),
+            name: file.filename.clone(),
+            content_type: file.content_type.clone(),
+            size: file.size.into(),
+        });
+        let parsed = parse_prefix(&self.words, text, attachment);
+        let admin = message.member.as_ref().is_some_and(|member| {
+            ctx.cache
+                .guild(guild)
+                .is_some_and(|g| manages(g.partial_member_permissions(message.author.id, member)))
+        });
+        let caller = Self::caller_of(
+            &ctx,
+            message.author.id.get(),
+            guild,
+            message.channel_id.get(),
+            admin,
+        );
+        let reply = match parsed {
+            Ok(Some(invocation)) => self.app.dispatch(caller, invocation).await,
+            // Not one of our words: say nothing.
+            Ok(None) => return,
+            Err(error) => Reply::error(error.to_string()),
+        };
+        if let Err(error) = message
+            .channel_id
+            .send_message(&ctx.http, Rendered::from(reply).message())
+            .await
+        {
+            tracing::warn!(%error, "cannot reply");
+        }
+    }
+}
+
+fn manages(permissions: Permissions) -> bool {
+    permissions.administrator() || permissions.manage_guild()
+}
+
+#[async_trait]
+impl EventHandler for Handler {
+    async fn ready(&self, ctx: Context, ready: Ready) {
+        tracing::info!(guilds = ready.guilds.len(), "connected to Discord");
+        if self.registered.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        match Command::set_global_commands(&ctx.http, commands::registrations()).await {
+            Ok(registered) => tracing::info!(count = registered.len(), "commands registered"),
+            Err(error) => {
+                // Try again on the next ready event.
+                self.registered.store(false, Ordering::SeqCst);
+                tracing::error!(%error, "cannot register commands");
+            }
+        }
+    }
+
+    async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
+        match interaction {
+            Interaction::Command(command) => self.command(ctx, command).await,
+            Interaction::Component(component) => self.press(ctx, component).await,
+            _ => {}
+        }
+    }
+
+    async fn message(&self, ctx: Context, message: Message) {
+        self.text(ctx, message).await;
+    }
+
+    async fn voice_state_update(&self, ctx: Context, old: Option<VoiceState>, new: VoiceState) {
+        let Some(guild) = new.guild_id else {
+            return;
+        };
+        let own = ctx.cache.current_user().id;
+        if new.user_id != own {
+            // Mute and deafen toggles do not change who is listening.
+            if old.and_then(|o| o.channel_id) != new.channel_id {
+                self.app.listeners_changed(guild.get()).await;
+            }
+            return;
+        }
+        self.app.server_muted(guild.get(), new.mute).await;
+        if new.channel_id.is_none() {
+            // Moving and rejoining also pass through "no channel".
+            tokio::time::sleep(DISCONNECT_GRACE).await;
+        }
+        let channel = ctx.cache.guild(guild).and_then(|g| {
+            g.voice_states
+                .get(&own)
+                .and_then(|s| s.channel_id)
+                .map(|c| c.get())
+        });
+        self.app.bot_voice(guild.get(), channel).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mentions_and_prefixes_address_the_bot() {
+        let at = |content| addressed(content, 5, Some("s."));
+        assert_eq!(at("s.play song"), Some("play song"));
+        assert_eq!(at("S.skip"), Some("skip"));
+        assert_eq!(at("<@5> queue"), Some("queue"));
+        assert_eq!(at("<@!5>np"), Some("np"));
+        assert_eq!(at("<@6> queue"), None);
+        assert_eq!(at("hello s.play"), None);
+        assert_eq!(at("ữ"), None);
+        // With the prefix off only mentions remain.
+        assert_eq!(addressed("s.play", 5, None), None);
+        assert_eq!(addressed("<@5> play", 5, None), Some("play"));
+    }
+
+    #[test]
+    fn message_content_is_only_requested_for_the_prefix() {
+        assert!(intents(true).contains(GatewayIntents::MESSAGE_CONTENT));
+        assert!(!intents(false).contains(GatewayIntents::MESSAGE_CONTENT));
+    }
+}

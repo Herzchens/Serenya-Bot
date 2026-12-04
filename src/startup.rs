@@ -1,0 +1,272 @@
+//! Starting the bot: configuration, logging, services, preflight, gateway.
+//! Nothing here prompts; a problem ends the process with a message.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use resonare::Resonare;
+use resonare::lyrics::{LyricsConfig, LyricsService};
+use serenity::Client;
+use serenya_audio::{Engine, EngineConfig};
+use serenya_dsp::Budget;
+use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits};
+use songbird::{SerenityInit, Songbird};
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::app::App;
+use crate::gateway::{self, Discord, Handler, Handles};
+use crate::logging::webhook::{self, WebhookLayer};
+use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
+use crate::player::Services;
+use crate::preflight;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("storage: {0}")]
+    Storage(#[from] serenya_store::Error),
+    #[error("providers: {0}")]
+    Providers(#[from] resonare::Error),
+    #[error("audio engine: {0}")]
+    Audio(#[from] serenya_audio::AudioError),
+    #[error("logging: {0}")]
+    Logging(String),
+    #[error("preflight failed:\n{0}")]
+    Preflight(preflight::Report),
+    #[error("Discord: {0}")]
+    Discord(Box<serenity::Error>),
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl From<serenity::Error> for StartError {
+    fn from(error: serenity::Error) -> Self {
+        Self::Discord(Box::new(error))
+    }
+}
+
+/// Keeps every configured secret out of the logs.
+fn register_secrets(config: &Config) {
+    let c = &config.resolver.credentials;
+    let optional = [
+        &config.logging.webhook_url,
+        &c.spotify_sp_dc,
+        &c.spotify_client_id,
+        &c.spotify_client_secret,
+        &c.jamendo_client_id,
+        &c.audius_app_name,
+        &c.youtube_cookie,
+        &c.netease_cookie,
+        &c.qqmusic_cookie,
+        &c.bilibili_cookie,
+        &c.soundcloud_client_id,
+    ];
+    for secret in optional.into_iter().flatten().chain([&config.bot.token]) {
+        register_secret_to_redact(Secret::expose(secret));
+    }
+}
+
+/// Only our own crates log at the configured level; dependencies, which may
+/// print request details, stay at warnings.
+fn targets(level: LevelFilter) -> Targets {
+    Targets::new()
+        .with_default(level.min(LevelFilter::WARN))
+        .with_target("serenya", level)
+        .with_target("serenya_audio", level)
+        .with_target("serenya_dsp", level)
+        .with_target("serenya_store", level)
+        .with_target("resonare", level)
+}
+
+fn init_logging(config: &Config) -> Result<(), StartError> {
+    register_secrets(config);
+    let level = |name: &str| {
+        name.parse::<tracing::Level>()
+            .map_err(|e| StartError::Logging(e.to_string()))
+    };
+    let console = tracing_subscriber::fmt::layer()
+        .with_writer(MakeRedactingWriter)
+        .with_filter(targets(level(config.logging.level.as_str())?.into()));
+    let remote = match &config.logging.webhook_url {
+        Some(url) if config.logging.webhook_enabled => {
+            let client = resonare::net::guarded_client_builder(false)
+                .build()
+                .map_err(|e| StartError::Logging(e.without_url().to_string()))?;
+            let minimum = level(config.logging.webhook_min_level.as_str())?;
+            Some(
+                WebhookLayer::new(url.expose().to_owned(), client, minimum, false)
+                    .with_filter(targets(minimum.into())),
+            )
+        }
+        _ => None,
+    };
+    tracing_subscriber::registry()
+        .with(console)
+        .with(remote)
+        .try_init()
+        .map_err(|e| StartError::Logging(e.to_string()))
+}
+
+/// Builds what the configuration enables. Disabled features allocate nothing.
+pub async fn services(config: &Config) -> Result<Services, StartError> {
+    let resolver = Resonare::new(config.resonare_config())?;
+    let engine = Engine::new(EngineConfig::default())?;
+    let store = Store::open(&config.storage.path, StoreLimits::from_config(config)).await?;
+    let lyrics = config
+        .features
+        .lyrics
+        .then(|| LyricsService::new(resolver.http().clone(), LyricsConfig::default()));
+    Ok(Services {
+        resolver,
+        engine,
+        store,
+        budget: Budget::new(config.limits.dsp_budget_units),
+        lyrics,
+        default_quality: Quality::default(),
+        max_active_streams: config.limits.max_active_streams,
+        dsp: config.features.dsp,
+        history: config.features.history,
+    })
+}
+
+/// Services that have passed every check.
+async fn prepare(config: &Config) -> Result<Services, StartError> {
+    let services = services(config).await?;
+    let report = preflight::run(config, &services).await;
+    if !report.passed() {
+        return Err(StartError::Preflight(report));
+    }
+    tracing::info!("preflight passed\n{report}");
+    Ok(services)
+}
+
+async fn interrupted() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => tokio::select! {
+                _ = terminate.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            },
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGTERM");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        tracing::error!(%error, "cannot listen for Ctrl+C");
+        std::future::pending::<()>().await;
+    }
+}
+
+async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
+    let services = Arc::new(prepare(&config).await?);
+    let songbird = Songbird::serenity();
+    let platform = Arc::new(Discord::new(songbird.clone()));
+    let config = Arc::new(config);
+    let app = Arc::new(App::new(
+        config.clone(),
+        Some(path),
+        services,
+        platform.clone(),
+    ));
+    let handler = Handler::new(app.clone()).map_err(StartError::Internal)?;
+    let mut client = Client::builder(
+        config.bot.token.expose(),
+        gateway::intents(config.bot.prefix_enabled),
+    )
+    .event_handler(handler)
+    .register_songbird_with(songbird)
+    .await?;
+    platform.attach(Handles {
+        http: client.http.clone(),
+        cache: client.cache.clone(),
+        shards: client.shard_manager.clone(),
+    });
+    let shards = client.shard_manager.clone();
+    let stop = tokio::spawn(async move {
+        interrupted().await;
+        tracing::info!("shutting down");
+        app.shutdown().await;
+        shards.shutdown_all().await;
+    });
+    let ended = client.start_autosharded().await;
+    stop.abort();
+    Ok(ended?)
+}
+
+/// Runs the bot until it is interrupted.
+pub async fn run(path: &Path) -> Result<(), StartError> {
+    let config = Config::load(path)?;
+    init_logging(&config)?;
+    let result = serve(config, path.to_path_buf()).await;
+    if let Err(error) = &result {
+        tracing::error!(%error, "stopped");
+    }
+    webhook::shutdown().await;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(storage: &Path, extra: &str) -> Config {
+        let text = format!(
+            "[bot]\ntoken = \"t\"\nowner_id = 1\n\
+             [resolver]\nproviders = [\"direct\"]\n\
+             [features]\nlyrics = false\n\
+             [storage]\npath = '{}'\n{extra}",
+            storage.display()
+        );
+        Config::from_toml(&text, None).unwrap()
+    }
+
+    /// A directory of its own, removed afterwards.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("serenya-startup-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_direct_only_host_passes_preflight_without_a_network() {
+        let scratch = Scratch::new("ok");
+        let config = config(&scratch.0.join("bot.db"), "");
+        let services = prepare(&config).await.unwrap();
+        assert!(services.lyrics.is_none());
+        services.store.health_check().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_stops_the_start() {
+        let scratch = Scratch::new("budget");
+        let config = config(
+            &scratch.0.join("bot.db"),
+            // Too small for the heavier effects.
+            "[limits]\ndsp_budget_units = 1\n",
+        );
+        assert!(matches!(
+            prepare(&config).await,
+            Err(StartError::Preflight(_))
+        ));
+    }
+}

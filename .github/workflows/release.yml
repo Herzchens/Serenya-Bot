@@ -10,6 +10,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # `.cargo/config.toml` tunes local builds for the builder's CPU. Hosted
+  # runners need portable code, so the flags are cleared here.
+  RUSTFLAGS: ""
   LIBOPUS_BUNDLED: "1"
   LIBOPUS_STATIC: "1"
 
