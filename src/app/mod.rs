@@ -226,7 +226,15 @@ impl App {
             caller.guild,
             self.platform.announce(caller.guild, caller.text_channel),
         );
-        let autoplay = self.config().features.autoplay && guild.default_autoplay;
+        // The one who starts the session decides, if they have a preference.
+        let preference = self
+            .services
+            .store
+            .user_settings(caller.user)
+            .await?
+            .autoplay;
+        let autoplay =
+            self.config().features.autoplay && preference.unwrap_or(guild.default_autoplay);
         let stay = guild.stay_247;
         let (session, _) = SessionHandle::spawn(settings, player, move |state| {
             state.autoplay = autoplay;

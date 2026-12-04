@@ -301,3 +301,21 @@ async fn configured_emojis_mark_the_source() {
         info.fields
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_personal_autoplay_preference_applies_to_the_session_one_starts() {
+    let rig = Rig::new().await;
+    let mut invocation = Invocation::new(find("settings user").unwrap());
+    invocation.set("autoplay", Value::Boolean(true)).unwrap();
+    let set = rig.app.dispatch(caller(ALICE), invocation).await;
+    assert!(
+        format!("{:?}", set.fields).contains("Autoplay"),
+        "{:?}",
+        set.fields
+    );
+    assert_eq!(rig.say(ALICE, "autoplay").await.body, "Autoplay is on.");
+    // Others keep the server default until a session says otherwise.
+    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is off.");
+    rig.queue_paused(ALICE, &["one"]).await;
+    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is on.");
+}
