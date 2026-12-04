@@ -97,6 +97,13 @@ pub(crate) enum Command {
     Processor(Option<Box<dyn Processor>>),
 }
 
+pub(crate) struct Splice {
+    next: Arc<Shared>,
+    mixer: Box<dyn Mixer>,
+    /// Position of the outgoing side at which the reader takes `next`.
+    at48: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub queue: VecDeque<Item>,
@@ -108,7 +115,7 @@ pub(crate) struct State {
     pub closed: bool,
     pub seeking: bool,
     /// The pipeline the reader takes over next.
-    pub splice: Option<(Arc<Shared>, Box<dyn Mixer>)>,
+    pub splice: Option<Splice>,
 }
 
 impl State {
@@ -172,8 +179,8 @@ impl Shared {
         };
         // Dropping a pending seek reply reports `Stopped` to its caller.
         drop(commands);
-        if let Some((next, _)) = splice {
-            next.close();
+        if let Some(splice) = splice {
+            splice.next.close();
         }
         self.cancel.cancel();
         self.wake.notify_all();
@@ -262,8 +269,16 @@ impl Reader {
         if self.blend.is_some() {
             return;
         }
-        let Some((next, mixer)) = self.shared.lock().splice.take() else {
-            return;
+        let position = self.shared.position48.load(Ordering::Relaxed);
+        let Splice { next, mixer, .. } = {
+            let mut state = self.shared.lock();
+            // To the nearest chunk; an early end hands over at once.
+            let ended = matches!(state.queue.front(), Some(Item::End | Item::Failed(_)));
+            let due = |s: &mut Splice| ended || position + CHUNK_FRAMES as u64 / 2 >= s.at48;
+            match state.splice.take_if(due) {
+                Some(splice) => splice,
+                None => return,
+            }
         };
         self.blend = Some(Blend {
             outgoing: std::mem::replace(&mut self.shared, next),
@@ -485,6 +500,17 @@ impl PipelineHandle {
         next: Prepared,
         mixer: Box<dyn Mixer>,
     ) -> Result<(PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>), Prepared> {
+        self.splice_at(next, mixer, Duration::ZERO)
+    }
+
+    /// [`splice`](Self::splice) once consumption reaches `at`, to within half a
+    /// 20 ms chunk, or when this pipeline ends if that comes first.
+    pub fn splice_at(
+        &self,
+        next: Prepared,
+        mixer: Box<dyn Mixer>,
+        at: Duration,
+    ) -> Result<(PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>), Prepared> {
         if self.mode() == Mode::Passthrough || next.mode() == Mode::Passthrough {
             return Err(next);
         }
@@ -495,7 +521,11 @@ impl PipelineHandle {
         }
         self.shared.cue48.store(NO_CUE, Ordering::Relaxed);
         let (handle, events) = next.release();
-        state.splice = Some((handle.shared.clone(), mixer));
+        state.splice = Some(Splice {
+            next: handle.shared.clone(),
+            mixer,
+            at48: to_frames(at),
+        });
         Ok((handle, events))
     }
 
