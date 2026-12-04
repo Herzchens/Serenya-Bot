@@ -14,7 +14,7 @@ use crate::domain::queue::{NewEntry, SteerPosition};
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
 use crate::ui::reply::{Choice, Reply, Row, escape, truncate};
-use crate::ui::views::{progress_bar, track_line};
+use crate::ui::views::{linked_line, progress_bar, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
 const PENDING_LIMIT: usize = 256;
@@ -90,7 +90,8 @@ impl App {
                 .text("mode")
                 .and_then(match_mode)
                 .unwrap_or(user.match_mode),
-            auto_select: invocation.text("select") != Some("manual"),
+            // A search shows its results to pick from; links need no choice.
+            auto_select: invocation.text("select") == Some("auto"),
         };
         Ok(Request { query, options })
     }
@@ -123,12 +124,15 @@ impl App {
         let request = self.request(caller, invocation).await?;
         self.enter(caller).await?;
         let mode = request.options.mode;
-        match self
+        let asked = Instant::now();
+        let resolved = self
             .services
             .resolver
             .resolve(&request.query, &request.options)
-            .await?
-        {
+            .await;
+        // Neither the query nor the result is logged.
+        tracing::info!(ms = asked.elapsed().as_millis(), "query resolved");
+        match resolved? {
             Resolution::Track(track) => self.enqueue(caller, vec![*track], mode, None).await,
             Resolution::Collection(collection) => {
                 let limit = self.config().limits.max_collection_import;
@@ -165,7 +169,11 @@ impl App {
                 "{verb} {count} tracks from **{}**.",
                 escape(&truncate(&title, 100))
             ),
-            None => format!("{verb} {}", track_line(&first)),
+            None => format!(
+                "{} {verb} {}",
+                self.services.source_tag(first.provider),
+                linked_line(&first)
+            ),
         };
         Ok(Reply::ok(body).thumbnail(first.artwork))
     }

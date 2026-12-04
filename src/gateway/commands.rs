@@ -6,7 +6,7 @@ use serenity::all::{
 };
 
 use crate::commands::invocation::{Attachment, Invocation, ParseError, Value};
-use crate::commands::registry::{COMMANDS, Command, FILTERS, Kind, Opt, find};
+use crate::commands::registry::{COMMANDS, Command, FILTERS, Kind, LANGUAGES, Opt, find};
 
 /// Discord's limit for command and option descriptions.
 const DESCRIPTION: usize = 100;
@@ -37,7 +37,11 @@ fn option(command: &Command, option: &Opt) -> CreateCommandOption {
     let mut built = CreateCommandOption::new(kind, option.name, described(option.description))
         .required(option.required);
     for choice in choices(command, option) {
-        built = built.add_string_choice(*choice, *choice);
+        let shown = LANGUAGES
+            .iter()
+            .find(|(code, _)| option.name == "language" && code == choice)
+            .map_or(*choice, |(_, name)| *name);
+        built = built.add_string_choice(shown, *choice);
     }
     built
 }
