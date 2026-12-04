@@ -243,3 +243,21 @@ fn reservation_follows_the_profile_after_a_swap() {
     assert!(!p.is_swapping());
     assert_eq!(budget.used(), BassBoost.cost_units());
 }
+
+#[test]
+fn experimental_effects_need_the_host_to_opt_in() {
+    let mut p = Profile::new();
+    assert_eq!(
+        p.enable(SmartMix, false),
+        Err(ProfileError::Unvalidated(SmartMix))
+    );
+    assert_eq!(p.enable(SmartMix, true), Ok(true));
+    let keys = ["smart-mix", "8d"];
+    assert!(Profile::from_keys(&keys, true).is_active(SmartMix));
+    assert!(!Profile::from_keys(&keys, false).is_active(SmartMix));
+    // The usual conflicts still apply.
+    assert!(matches!(
+        p.enable(Crossfade, true),
+        Err(ProfileError::Conflict { .. })
+    ));
+}
