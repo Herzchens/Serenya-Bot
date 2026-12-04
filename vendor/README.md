@@ -17,3 +17,29 @@ cargo test -p serenya --test gateway_tls -- --ignored
 ```
 
 serenity is licensed under ISC; see `serenity/LICENSE.md`.
+
+## davey 0.1.5
+
+Discord's end-to-end voice encryption, used by songbird. Moved from `openmls` 0.8 to 0.10.0-rc.1 and its companion crates, which replace `crypto-bigint` 0.5 (RUSTSEC-2026-0387), `curve25519-dalek` 4 (-0620), old `libcrux` crates (-0330, -0331, -0212 and others) and `pin-utils` (-0441).
+
+Changes to the source:
+
+- an own commit now arrives as `ProcessedMessageContent::OwnPendingCommit`; one that does not match the pending commit is refused instead of merged;
+- key generation uses the new `p256` API;
+- a `trace` log no longer prints the exported media key secret.
+
+`openmls` 0.10 is a release candidate, pinned exactly. `tests/dave_group.rs` covers the group life cycle. The old and new stacks were also run against each other in every combination of three members and server (16 of 16 passed); that is not a substitute for a session against Discord.
+
+Move to the upstream crate once a davey release uses fixed dependencies. davey is MIT licensed (declared in its manifest; the published crate ships no license file).
+
+## serde-aux 4.7.0
+
+Used by songbird. The optional `chrono` support, on by default, is removed because `chrono` is unmaintained (RUSTSEC-2026-0543). Nothing here used it. MIT; see `serde-aux/LICENSE`.
+
+## songbird 0.6.1
+
+The published crate with two dependency changes: `ringbuf` 0.4 is raised to 0.5.2 (RUSTSEC-2026-0293), and the unmaintained `derivative` (RUSTSEC-2024-0388) is replaced by `Debug` implementations written out in `config.rs` and `shards.rs`. songbird is ISC licensed.
+
+## hax-lib-macros 0.3.7
+
+Used through `libcrux`. Its manifest listed the unmaintained `proc-macro-error2` (RUSTSEC-2026-0173) for `cfg(hax)` builds, which only the hax proof tooling uses. That entry is removed; the sources are unchanged, so this copy cannot be used to run hax. Apache-2.0.
