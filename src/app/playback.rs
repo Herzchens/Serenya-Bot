@@ -28,6 +28,8 @@ const DEFAULT_JUMP: Duration = Duration::from_secs(10);
 pub(super) enum Purpose {
     Play,
     Add(PlaylistId),
+    /// A search result: picking it offers what to do with it.
+    Search,
 }
 
 struct Choices {
@@ -241,7 +243,7 @@ impl App {
     }
 
     pub(super) async fn pick(&self, caller: Caller, id: &str, values: &[String]) -> Outcome {
-        let (track, mode, purpose) = {
+        let (index, track, mode, purpose) = {
             let mut pending = self.pending();
             let found = pending.items.iter().position(|c| {
                 c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
@@ -253,13 +255,17 @@ impl App {
                 return refuse("Only the person who searched can pick.");
             }
             let choice = values.first().and_then(|v| v.parse::<usize>().ok());
-            let Some(track) = choice.and_then(|i| pending.items[index].tracks.get(i).cloned())
+            let Some((choice, track)) =
+                choice.and_then(|i| Some((i, pending.items[index].tracks.get(i).cloned()?)))
             else {
                 return refuse("Pick one of the listed tracks.");
             };
             let (mode, purpose) = (pending.items[index].mode, pending.items[index].purpose);
-            pending.items.remove(index);
-            (track, mode, purpose)
+            // Search results stay for the buttons on the picked one.
+            if !matches!(purpose, Purpose::Search) {
+                pending.items.remove(index);
+            }
+            (choice, track, mode, purpose)
         };
         match purpose {
             Purpose::Play => {
@@ -268,11 +274,99 @@ impl App {
                 self.enter(caller).await?;
                 self.enqueue(caller, vec![track], mode, None).await
             }
+            Purpose::Search => Ok(self.result_card(id, index, &track)),
             Purpose::Add(playlist) => {
                 let entry = Entry::from_track(&track, mode);
                 self.add_to(caller, playlist, vec![entry]).await
             }
         }
+    }
+
+    fn result_card(&self, id: &str, index: usize, track: &TrackInfo) -> Reply {
+        let button = |verb: &str, label: &str, style| {
+            Button::new(format!("found:{id}:{index}:{verb}"), label, style)
+        };
+        Reply::info(format!(
+            "{} {}",
+            self.services.source_tag(track.provider),
+            linked_line(track)
+        ))
+        .thumbnail(track.artwork.clone())
+        .row(Row::Buttons(vec![
+            button("play", "Play", ButtonStyle::Success),
+            button("next", "Next", ButtonStyle::Secondary),
+            button("save", "Save", ButtonStyle::Secondary),
+        ]))
+    }
+
+    /// A track of a search that `caller` still has open.
+    fn found(
+        &self,
+        caller: Caller,
+        id: &str,
+        index: &str,
+    ) -> Result<(TrackInfo, MatchMode), super::Failed> {
+        let pending = self.pending();
+        let Some(search) = pending.items.iter().find(|c| {
+            c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
+        }) else {
+            return refuse("These results have expired.");
+        };
+        if search.user != caller.user {
+            return refuse("Only the person who searched can pick.");
+        }
+        let track = index.parse::<usize>().ok();
+        match track.and_then(|i| search.tracks.get(i)) {
+            Some(track) => Ok((track.clone(), search.mode)),
+            None => refuse("That control is no longer available."),
+        }
+    }
+
+    /// The Play, Next and Save buttons of a search result.
+    pub(super) async fn found_action(&self, caller: Caller, action: &str) -> Outcome {
+        let mut parts = action.splitn(3, ':');
+        let (Some(id), Some(index), Some(verb)) = (parts.next(), parts.next(), parts.next()) else {
+            return refuse("That control is no longer available.");
+        };
+        let (track, mode) = self.found(caller, id, index)?;
+        match verb {
+            "play" => {
+                self.accepting(caller)?;
+                self.enter(caller).await?;
+                self.enqueue(caller, vec![track], mode, None).await
+            }
+            "next" => {
+                self.accepting(caller)?;
+                self.enter(caller).await?;
+                let line = track_line(&track);
+                let entry = NewEntry::by(caller.user, track, mode);
+                self.control(caller, move |state, actor, _| {
+                    state.steer(actor, entry, SteerPosition::Next)
+                })
+                .await?;
+                Ok(Reply::ok(format!("Playing next: {line}")))
+            }
+            "save" => self.save_menu(caller, &format!("save:{id}:{index}")).await,
+            _ => refuse("That control is no longer available."),
+        }
+    }
+
+    /// A playlist was chosen for the saved result.
+    pub(super) async fn save_found(
+        &self,
+        caller: Caller,
+        action: &str,
+        values: &[String],
+    ) -> Outcome {
+        let Some((id, index)) = action.split_once(':') else {
+            return refuse("That control is no longer available.");
+        };
+        let (track, mode) = self.found(caller, id, index)?;
+        let Some(playlist) = values.first().and_then(|v| v.parse().ok()) else {
+            return refuse("Pick one of the listed playlists.");
+        };
+        let entry = Entry::from_track(&track, mode);
+        self.add_to(caller, playlist, vec![entry]).await
     }
 
     pub(super) async fn search(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -308,7 +402,7 @@ impl App {
             others.truncate(CHOICES);
             return Ok(Reply::info(others.join("\n")).title("Search results"));
         }
-        Ok(self.offer(caller, tracks, request.options.mode, Purpose::Play))
+        Ok(self.offer(caller, tracks, request.options.mode, Purpose::Search))
     }
 
     pub(super) async fn steer(&self, caller: Caller, invocation: &Invocation) -> Outcome {
