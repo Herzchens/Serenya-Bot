@@ -44,5 +44,13 @@ fn steady_state_processing_does_not_allocate() {
             failures.push((effect.key(), allocations));
         }
     }
+    let mut mixer = serenya_dsp::SmartMixer::new(48_000, 1.2);
+    let before = dhat::HeapStats::get().total_blocks;
+    for _ in 0..100 {
+        out.clear();
+        mixer.mix(&block, &block, &mut out);
+    }
+    let allocations = dhat::HeapStats::get().total_blocks - before;
+    assert_eq!(allocations, 0, "smart mixer");
     assert!(failures.is_empty(), "allocations: {failures:?}");
 }
