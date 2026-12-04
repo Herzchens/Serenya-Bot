@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use resonare::provider::SearchHit;
 use resonare::{EntityKind, Resolution, ResolveOptions, TrackInfo};
-use serenya_store::MatchMode;
+use serenya_store::{Entry, MatchMode, PlaylistId};
 
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
@@ -21,10 +21,18 @@ const PENDING_LIMIT: usize = 256;
 const CHOICES: usize = 10;
 const DEFAULT_JUMP: Duration = Duration::from_secs(10);
 
+/// What picking a result does.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Purpose {
+    Play,
+    Add(PlaylistId),
+}
+
 struct Choices {
     id: u64,
     user: u64,
     guild: u64,
+    purpose: Purpose,
     mode: MatchMode,
     expires: Instant,
     tracks: Vec<TrackInfo>,
@@ -37,12 +45,12 @@ pub struct Pending {
     items: VecDeque<Choices>,
 }
 
-struct Request {
-    query: String,
-    options: ResolveOptions,
+pub(super) struct Request {
+    pub(super) query: String,
+    pub(super) options: ResolveOptions,
 }
 
-fn match_mode(text: &str) -> Option<MatchMode> {
+pub(super) fn match_mode(text: &str) -> Option<MatchMode> {
     match text {
         "strict" => Some(MatchMode::Strict),
         "exact" => Some(MatchMode::Exact),
@@ -53,7 +61,7 @@ fn match_mode(text: &str) -> Option<MatchMode> {
 
 impl App {
     /// Shared media options, falling back to the caller's preferences.
-    async fn request(
+    pub(super) async fn request(
         &self,
         caller: Caller,
         invocation: &Invocation,
@@ -89,7 +97,7 @@ impl App {
 
     /// Connects to the caller's channel when the session is not in one yet and
     /// checks that the caller may queue.
-    async fn enter(&self, caller: Caller) -> Result<SessionHandle, super::Failed> {
+    pub(super) async fn enter(&self, caller: Caller) -> Result<SessionHandle, super::Failed> {
         let Some(channel) = caller.voice_channel else {
             return refuse("Join a voice channel first.");
         };
@@ -123,13 +131,13 @@ impl App {
         {
             Resolution::Track(track) => self.enqueue(caller, vec![*track], mode, None).await,
             Resolution::Collection(collection) => {
-                let limit = self.config.limits.max_collection_import;
+                let limit = self.config().limits.max_collection_import;
                 let mut tracks = collection.tracks;
                 tracks.truncate(limit);
                 self.enqueue(caller, tracks, mode, Some(collection.title))
                     .await
             }
-            Resolution::Choices(tracks) => Ok(self.offer(caller, tracks, mode)),
+            Resolution::Choices(tracks) => Ok(self.offer(caller, tracks, mode, Purpose::Play)),
         }
     }
 
@@ -168,6 +176,7 @@ impl App {
         caller: Caller,
         mut tracks: Vec<TrackInfo>,
         mode: MatchMode,
+        purpose: Purpose,
     ) -> Reply {
         tracks.truncate(CHOICES);
         if tracks.is_empty() {
@@ -206,6 +215,7 @@ impl App {
             id,
             user: caller.user,
             guild: caller.guild,
+            purpose,
             mode,
             expires: now + CHOICE_LIFETIME,
             tracks,
@@ -214,13 +224,13 @@ impl App {
             .title("Choose a track")
             .row(Row::Select {
                 action: format!("pick:{id}"),
-                placeholder: "Pick one to play".into(),
+                placeholder: "Pick one".into(),
                 choices,
             })
     }
 
     pub(super) async fn pick(&self, caller: Caller, id: &str, values: &[String]) -> Outcome {
-        let track = {
+        let (track, mode, purpose) = {
             let mut pending = self.pending();
             let found = pending.items.iter().position(|c| {
                 c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
@@ -236,12 +246,22 @@ impl App {
             else {
                 return refuse("Pick one of the listed tracks.");
             };
-            let mode = pending.items[index].mode;
+            let (mode, purpose) = (pending.items[index].mode, pending.items[index].purpose);
             pending.items.remove(index);
-            (track, mode)
+            (track, mode, purpose)
         };
-        self.enter(caller).await?;
-        self.enqueue(caller, vec![track.0], track.1, None).await
+        match purpose {
+            Purpose::Play => {
+                // The menu may predate maintenance.
+                self.accepting(caller)?;
+                self.enter(caller).await?;
+                self.enqueue(caller, vec![track], mode, None).await
+            }
+            Purpose::Add(playlist) => {
+                let entry = Entry::from_track(&track, mode);
+                self.add_to(caller, playlist, vec![entry]).await
+            }
+        }
     }
 
     pub(super) async fn search(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -277,7 +297,7 @@ impl App {
             others.truncate(CHOICES);
             return Ok(Reply::info(others.join("\n")).title("Search results"));
         }
-        Ok(self.offer(caller, tracks, request.options.mode))
+        Ok(self.offer(caller, tracks, request.options.mode, Purpose::Play))
     }
 
     pub(super) async fn steer(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -304,7 +324,9 @@ impl App {
             .await?
         {
             Resolution::Track(track) => *track,
-            Resolution::Choices(tracks) => return Ok(self.offer(caller, tracks, mode)),
+            Resolution::Choices(tracks) => {
+                return Ok(self.offer(caller, tracks, mode, Purpose::Play));
+            }
             Resolution::Collection(_) => return refuse("`steer` takes a single track."),
         };
         let line = track_line(&track);
@@ -432,7 +454,7 @@ impl App {
         if current == Some(channel) {
             return Ok(Reply::info("Already there."));
         }
-        let owner = self.config.bot.owner_id;
+        let owner = self.config().bot.owner_id;
         if current.is_some() {
             session
                 .run(move |state, _| {
@@ -480,7 +502,7 @@ impl App {
                 return Ok(Reply::info(format!("24/7 mode is {state}.")));
             }
         };
-        if !caller.guild_admin && caller.user != self.config.bot.owner_id {
+        if !caller.guild_admin && !self.is_owner(caller.user) {
             return refuse(crate::domain::perms::Denied::AdminOnly.to_string());
         }
         self.services

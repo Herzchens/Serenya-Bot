@@ -137,6 +137,7 @@ pub(crate) async fn services() -> Arc<Services> {
         engine,
         store: Store::open_in_memory(StoreLimits::default()).await.unwrap(),
         budget: Budget::new(1000),
+        lyrics: None,
         default_quality: Quality::Quality,
         max_active_streams: 4,
         dsp: true,
