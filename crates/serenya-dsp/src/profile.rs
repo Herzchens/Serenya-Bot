@@ -54,6 +54,10 @@ const fn bit(e: Effect) -> u64 {
     1 << (e as u32)
 }
 
+fn admitted(effect: Effect, experimental: bool) -> bool {
+    effect.validated() || (experimental && effect.experimental())
+}
+
 impl Profile {
     pub fn new() -> Self {
         Self::default()
@@ -87,7 +91,13 @@ impl Profile {
     /// Enables an effect. Returns `false` if it was already active. Fails
     /// without changing anything on conflicts.
     pub fn on(&mut self, effect: Effect) -> Result<bool, ProfileError> {
-        if !effect.validated() {
+        self.enable(effect, false)
+    }
+
+    /// Like [`on`](Self::on); with `experimental` the host also admits effects
+    /// that are [experimental](Effect::experimental).
+    pub fn enable(&mut self, effect: Effect, experimental: bool) -> Result<bool, ProfileError> {
+        if !admitted(effect, experimental) {
             return Err(ProfileError::Unvalidated(effect));
         }
         if self.is_active(effect) {
@@ -120,7 +130,16 @@ impl Profile {
     /// Enables an effect, removing the effects it conflicts with, and returns
     /// them. Use only after explicit user confirmation.
     pub fn replace(&mut self, effect: Effect) -> Result<Vec<Effect>, ProfileError> {
-        if !effect.validated() {
+        self.replace_with(effect, false)
+    }
+
+    /// [`replace`](Self::replace) with the choice of [`enable`](Self::enable).
+    pub fn replace_with(
+        &mut self,
+        effect: Effect,
+        experimental: bool,
+    ) -> Result<Vec<Effect>, ProfileError> {
+        if !admitted(effect, experimental) {
             return Err(ProfileError::Unvalidated(effect));
         }
         let removed = self.conflicts(effect);
@@ -129,6 +148,17 @@ impl Profile {
         }
         self.bits |= bit(effect);
         Ok(removed)
+    }
+
+    /// Reads stored keys. Unknown and unavailable ones are ignored; of two
+    /// conflicting effects the earlier one wins.
+    pub fn from_keys<S: AsRef<str>>(keys: &[S], experimental: bool) -> Profile {
+        let mut profile = Profile::new();
+        for effect in keys.iter().filter_map(|k| Effect::from_key(k.as_ref())) {
+            // Rejected entries are intentionally left out; see above.
+            let _ = profile.enable(effect, experimental);
+        }
+        profile
     }
 
     pub fn reset(&mut self) {
@@ -164,11 +194,6 @@ impl<'de> Deserialize<'de> for Profile {
     /// conflicting effects, the earlier entry wins and later ones are skipped.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let keys = Vec::<String>::deserialize(deserializer)?;
-        let mut profile = Profile::new();
-        for effect in keys.iter().filter_map(|k| Effect::from_key(k)) {
-            // Rejected entries are intentionally left out; see the doc comment.
-            let _ = profile.on(effect);
-        }
-        Ok(profile)
+        Ok(Profile::from_keys(&keys, false))
     }
 }
