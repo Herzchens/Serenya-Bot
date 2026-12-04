@@ -3,6 +3,7 @@
 //! effects apply in order and slow loads never block the session.
 
 pub mod filters;
+mod smart;
 mod transition;
 pub mod voice;
 
@@ -16,13 +17,13 @@ use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
     AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, plan,
 };
-use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
+use serenya_dsp::{Analysis, Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
 use songbird::input::Input;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::domain::queue::NewEntry;
+use crate::domain::queue::{EntryId, NewEntry};
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
 use crate::ui::views::track_line;
@@ -32,6 +33,14 @@ pub use filters::{FilterControl, Filters};
 
 /// Candidates asked for when continuing a finished queue.
 const AUTOPLAY_CANDIDATES: usize = 10;
+
+/// A profile as saved in the user settings.
+pub fn stored_profile(json: Option<&str>, experimental: bool) -> Profile {
+    let keys: Vec<String> = json
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    Profile::from_keys(&keys, experimental)
+}
 
 /// The guild's voice connection.
 pub trait Voice: Send + Sync + 'static {
@@ -60,6 +69,8 @@ pub struct Services {
     pub default_quality: Quality,
     pub max_active_streams: usize,
     pub dsp: bool,
+    /// Whether the experimental `smart-mix` may be used.
+    pub smart_mix: bool,
     pub history: bool,
 }
 
@@ -70,10 +81,7 @@ impl Services {
             return Profile::new();
         }
         match self.store.user_settings(owner).await {
-            Ok(settings) => settings
-                .filter_profile
-                .and_then(|json| serde_json::from_str(&json).ok())
-                .unwrap_or_default(),
+            Ok(settings) => stored_profile(settings.filter_profile.as_deref(), self.smart_mix),
             Err(error) => {
                 tracing::warn!(%error, "cannot read filter profile");
                 Profile::new()
@@ -115,7 +123,9 @@ enum Message {
     /// The playing pipeline of this generation reached its cue.
     Cue(u64),
     /// The overlap for this generation finished opening.
-    Prepared(u64, Box<Result<Loaded, Failure>>),
+    Prepared(u64, Box<Result<Loaded, Failure>>, Option<Analysis>),
+    /// Smart Mix planned the overlap, or could not.
+    Aligned(u64, EntryId, Box<Loaded>, Option<smart::Planned>),
     /// A jump ended: place the cue again.
     Rearm(u64),
 }
@@ -226,7 +236,12 @@ impl Worker {
                 Message::Effect(session, effect) => self.effect(session, effect).await,
                 Message::Opened(id, result) => self.opened(id, *result).await,
                 Message::Cue(generation) => self.cue(generation).await,
-                Message::Prepared(generation, result) => self.prepared(generation, *result),
+                Message::Prepared(generation, result, incoming) => {
+                    self.prepared(generation, *result, incoming);
+                }
+                Message::Aligned(generation, next, loaded, planned) => {
+                    self.aligned(generation, next, *loaded, planned);
+                }
                 Message::Rearm(generation) => {
                     if self.playing(generation) {
                         self.arm().await;

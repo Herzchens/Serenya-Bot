@@ -1,6 +1,6 @@
 //! Per-user filter profiles and output quality.
 
-use serenya_dsp::{Category, Effect, Profile, ProfileError, Toggle};
+use serenya_dsp::{Category, Effect, Profile, ProfileError};
 use serenya_store::Quality;
 
 use super::{App, Caller, Failed, Outcome, refuse};
@@ -18,6 +18,13 @@ fn category(name: &str) -> Option<Category> {
         "transition" => Category::Transition,
         _ => return None,
     })
+}
+
+fn toggle(profile: &mut Profile, effect: Effect, experimental: bool) -> Result<(), ProfileError> {
+    if !profile.off(effect) {
+        profile.enable(effect, experimental)?;
+    }
+    Ok(())
 }
 
 fn describe(profile: &Profile) -> String {
@@ -52,7 +59,8 @@ impl App {
         let Some(effect) = Effect::from_key(key) else {
             return refuse(format!("Unknown effect `{}`.", key.escape_default()));
         };
-        if !effect.validated() {
+        let experimental = config.features.smart_mix_experimental && effect.experimental();
+        if !effect.validated() && !experimental {
             return refuse(format!("`{}` is not available yet.", effect.key()));
         }
         if !config.features.effect_allowed(effect.key()) {
@@ -63,10 +71,10 @@ impl App {
 
     async fn stored_profile(&self, user: u64) -> Result<Profile, Failed> {
         let settings = self.services.store.user_settings(user).await?;
-        Ok(settings
-            .filter_profile
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default())
+        Ok(crate::player::stored_profile(
+            settings.filter_profile.as_deref(),
+            self.services.smart_mix,
+        ))
     }
 
     /// Persists the profile and applies it if the caller owns what plays.
@@ -97,13 +105,14 @@ impl App {
             return refuse(format!("`{}` is not a {group} effect.", effect.key()));
         }
         let mut profile = self.stored_profile(caller.user).await?;
+        let experimental = self.services.smart_mix;
         let changed = match invocation.text("mode") {
-            Some("on") => profile.on(effect).map(|_| ()),
+            Some("on") => profile.enable(effect, experimental).map(|_| ()),
             Some("off") => {
                 profile.off(effect);
                 Ok(())
             }
-            _ => profile.toggle(effect).map(|_: Toggle| ()),
+            _ => toggle(&mut profile, effect, experimental),
         };
         match changed {
             Ok(()) => {
@@ -167,8 +176,8 @@ impl App {
     pub(super) async fn toggle_selected(&self, caller: Caller, values: &[String]) -> Outcome {
         let effect = self.effect(values.first().map_or("", String::as_str))?;
         let mut profile = self.stored_profile(caller.user).await?;
-        match profile.toggle(effect) {
-            Ok(_) => {
+        match toggle(&mut profile, effect, self.services.smart_mix) {
+            Ok(()) => {
                 self.save_profile(caller, profile).await?;
                 Ok(Reply::ok(describe(&profile)).private())
             }
@@ -185,7 +194,7 @@ impl App {
     pub(super) async fn replace_filter(&self, caller: Caller, key: &str) -> Outcome {
         let effect = self.effect(key)?;
         let mut profile = self.stored_profile(caller.user).await?;
-        profile.replace(effect)?;
+        profile.replace_with(effect, self.services.smart_mix)?;
         self.save_profile(caller, profile).await?;
         Ok(Reply::ok(describe(&profile)).private())
     }

@@ -112,3 +112,54 @@ async fn the_cue_is_reported_once_and_unused_pipelines_are_released() {
     .await
     .expect("every decode thread exits");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_splice_can_wait_for_a_position() {
+    let server = Server::fixtures().await;
+    let engine = engine();
+    let source = || server.source("tone.wav", Container::Wav);
+    let first = engine.open(source(), transcode()).await.unwrap();
+    let handle = first.handle.clone();
+    let mut consumer = Consumer::new(first.input, handle.clone()).await;
+    let mut audio = consumer.take(0.5).await;
+
+    let next = engine.prepare(source(), transcode()).await.unwrap();
+    let mixer = Box::new(Average { left: 48_000 });
+    let Ok((second, _events)) = handle.splice_at(next, mixer, Duration::from_secs(2)) else {
+        panic!("both sides decode, so they can be blended");
+    };
+    // Still paced by the first pipeline until the splice is due.
+    audio.extend(consumer.take(1.5).await);
+    consumer.follow(second.clone());
+    audio.extend(consumer.rest().await);
+
+    // Spliced at two seconds although asked for much earlier.
+    let length = seconds(&audio);
+    assert!((length - 5.0).abs() < 0.15, "{length}");
+    assert_tone(&audio, 1.5, 880.0);
+    assert!((second.position().as_secs_f64() - 3.0).abs() < 0.12);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prepared_pipeline_can_be_read_ahead_and_rewound() {
+    let server = Server::fixtures().await;
+    let engine = engine();
+    let source = server.source("tone.wav", Container::Wav);
+    let prepared = engine.prepare(source, transcode()).await.unwrap();
+
+    // More than is ever buffered, and more than the track holds.
+    let mut ahead = Vec::new();
+    prepared
+        .read_ahead(10 * 48_000, |samples| ahead.extend_from_slice(samples))
+        .await;
+    let frames = ahead.len() / 2;
+    assert!((3 * 48_000..3 * 48_000 + 960).contains(&frames), "{frames}");
+
+    prepared.seek(Duration::from_secs(1)).await.unwrap();
+    let pipeline = prepared.into_pipeline();
+    let audio = Consumer::new(pipeline.input, pipeline.handle.clone())
+        .await
+        .rest()
+        .await;
+    assert!((seconds(&audio) - 2.0).abs() < 0.12, "{}", seconds(&audio));
+}

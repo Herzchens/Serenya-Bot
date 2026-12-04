@@ -188,6 +188,8 @@ pub struct Features {
     pub dsp: bool,
     /// Empty means every effect the DSP layer has validated.
     pub dsp_effects: Vec<String>,
+    /// Admits `smart-mix`, which is built but not validated.
+    pub smart_mix_experimental: bool,
     pub history: bool,
     pub playlists: bool,
     /// Requires `playlists`.
@@ -345,6 +347,7 @@ struct RawFeatures {
     autoplay: bool,
     dsp: bool,
     dsp_effects: Vec<String>,
+    smart_mix_experimental: bool,
     history: bool,
     playlists: bool,
     import: Option<bool>,
@@ -357,6 +360,7 @@ impl Default for RawFeatures {
             autoplay: true,
             dsp: true,
             dsp_effects: Vec::new(),
+            smart_mix_experimental: false,
             history: true,
             playlists: true,
             import: None,
