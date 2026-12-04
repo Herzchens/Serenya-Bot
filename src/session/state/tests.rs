@@ -1,0 +1,356 @@
+use resonare::MatchMode;
+
+use super::*;
+
+const ALICE: UserId = 10;
+const BOB: UserId = 11;
+const CAROL: UserId = 12;
+
+fn actor(user: UserId) -> Actor {
+    Actor {
+        user,
+        in_channel: true,
+        ..Actor::default()
+    }
+}
+
+fn entry(title: &str, owner: UserId) -> NewEntry {
+    let mut track = TrackInfo::new(ProviderId::YouTube, title, "https://example.com/", title);
+    track.duration = Some(Duration::from_secs(200));
+    NewEntry::by(owner, track, MatchMode::Exact)
+}
+
+fn session(users: &[UserId]) -> SessionState {
+    let mut s = SessionState::new(SessionSettings::default());
+    s.on_connected(1);
+    s.on_presence(Presence(users.iter().copied().collect()), Duration::ZERO);
+    s.take_effects();
+    s
+}
+
+fn playing(users: &[UserId], titles: &[(&str, UserId)]) -> SessionState {
+    let mut s = session(users);
+    for (title, owner) in titles {
+        s.play(actor(*owner), vec![entry(title, *owner)]).unwrap();
+    }
+    let g = s.generation();
+    s.on_started(g, true);
+    s.take_effects();
+    s
+}
+
+fn starts(effects: &[Effect]) -> Vec<(&str, Duration)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Start(r) => Some((r.entry.track.title.as_str(), r.position)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn armed(effects: &[Effect], wanted: TimerKind) -> Option<(Duration, u64)> {
+    effects.iter().find_map(|e| match e {
+        Effect::Arm { kind, after, token } if *kind == wanted => Some((*after, *token)),
+        _ => None,
+    })
+}
+
+fn current(s: &SessionState) -> &str {
+    s.queue.current().map_or("-", |e| e.track.title.as_str())
+}
+
+#[test]
+fn play_starts_when_idle_and_appends_otherwise() {
+    let mut s = session(&[ALICE]);
+    assert!(s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap());
+    assert_eq!(starts(&s.take_effects()), [("a", Duration::ZERO)]);
+    assert_eq!(s.status(), Status::Loading);
+    assert!(!s.play(actor(ALICE), vec![entry("b", ALICE)]).unwrap());
+    assert!(starts(&s.take_effects()).is_empty());
+    assert_eq!(s.session_owner, Some(ALICE));
+}
+
+#[test]
+fn stale_events_are_ignored() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE), ("c", ALICE)]);
+    let old = s.generation();
+    s.skip(actor(ALICE), 1, false).unwrap();
+    s.on_finished(old);
+    s.on_failed(old, FailureKind::Delivery, None, Duration::ZERO, "x");
+    assert_eq!(current(&s), "b");
+    s.on_finished(s.generation());
+    assert_eq!(current(&s), "c");
+}
+
+#[test]
+fn empty_channel_holds_then_expires() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    s.on_presence(Presence::default(), Duration::from_secs(42));
+    let effects = s.take_effects();
+    assert!(effects.iter().any(|e| matches!(e, Effect::StopAudio)));
+    let (after, token) = armed(&effects, TimerKind::EmptyChannel).unwrap();
+    assert_eq!(after, Duration::from_secs(10_800));
+    assert_eq!(s.status(), Status::Held);
+    assert_eq!(s.queue.len(), 1);
+
+    // Returning cancels the expiry but stays paused until a manual resume.
+    s.on_presence(Presence([ALICE].into()), Duration::ZERO);
+    assert!(starts(&s.take_effects()).is_empty());
+    s.on_timer(TimerKind::EmptyChannel, token);
+    assert_eq!(current(&s), "a");
+    s.resume(actor(ALICE)).unwrap();
+    assert_eq!(starts(&s.take_effects()), [("a", Duration::from_secs(42))]);
+
+    // A new empty interval starts a fresh timer; expiry clears and leaves.
+    let g = s.generation();
+    s.on_started(g, true);
+    s.on_presence(Presence::default(), Duration::from_secs(50));
+    let (_, fresh) = armed(&s.take_effects(), TimerKind::EmptyChannel).unwrap();
+    assert_ne!(fresh, token);
+    s.on_timer(TimerKind::EmptyChannel, fresh);
+    let effects = s.take_effects();
+    assert!(effects.iter().any(|e| matches!(e, Effect::Disconnect)));
+    assert!(s.queue.is_empty() && s.channel.is_none());
+}
+
+#[test]
+fn expiry_with_247_stays_connected() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_247(true);
+    s.on_presence(Presence::default(), Duration::ZERO);
+    let (_, token) = armed(&s.take_effects(), TimerKind::EmptyChannel).unwrap();
+    s.on_timer(TimerKind::EmptyChannel, token);
+    let effects = s.take_effects();
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Disconnect)));
+    assert!(s.queue.is_empty() && s.channel == Some(1));
+}
+
+#[test]
+fn idle_timer_disconnects_unless_replaced_by_new_playback() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_finished(s.generation());
+    let (_, token) = armed(&s.take_effects(), TimerKind::Idle).unwrap();
+    s.play(actor(ALICE), vec![entry("b", ALICE)]).unwrap();
+    s.take_effects();
+    s.on_timer(TimerKind::Idle, token);
+    assert!(s.take_effects().is_empty());
+    s.on_finished(s.generation());
+    let (_, token) = armed(&s.take_effects(), TimerKind::Idle).unwrap();
+    s.on_timer(TimerKind::Idle, token);
+    assert!(
+        s.take_effects()
+            .iter()
+            .any(|e| matches!(e, Effect::Disconnect))
+    );
+}
+
+#[test]
+fn voting_counts_eligible_listeners_once() {
+    let mut s = playing(&[ALICE, BOB, CAROL], &[("a", ALICE), ("b", ALICE)]);
+    assert_eq!(
+        s.skip(actor(BOB), 1, false),
+        Ok(SkipOutcome::Voted { have: 1, need: 2 })
+    );
+    assert_eq!(
+        s.skip(actor(BOB), 1, false),
+        Err(SessionError::AlreadyVoted)
+    );
+    assert_eq!(
+        s.skip(actor(BOB), 1, true),
+        Err(SessionError::Denied(Denied::NotTrackController))
+    );
+    assert_eq!(s.skip(actor(CAROL), 1, false), Ok(SkipOutcome::Skipped(1)));
+    assert_eq!(current(&s), "b");
+    // Votes were reset by the track change.
+    assert_eq!(
+        s.skip(actor(BOB), 1, false),
+        Ok(SkipOutcome::Voted { have: 1, need: 2 })
+    );
+}
+
+#[test]
+fn departures_can_satisfy_a_vote_and_remove_voters() {
+    let mut s = playing(&[ALICE, BOB, CAROL, 13, 14], &[("a", ALICE), ("b", ALICE)]);
+    s.skip(actor(BOB), 1, false).unwrap();
+    s.skip(actor(CAROL), 1, false).unwrap();
+    s.on_presence(Presence([ALICE, BOB, 13].into()), Duration::ZERO);
+    assert_eq!(current(&s), "a", "the departed vote does not count");
+    s.skip(actor(13), 1, false).unwrap();
+    assert_eq!(current(&s), "b");
+}
+
+#[test]
+fn seek_past_end_advances_exactly_once_with_skip_rights() {
+    let mut s = playing(&[ALICE, BOB], &[("a", ALICE), ("b", ALICE), ("c", ALICE)]);
+    s.set_loop(actor(ALICE), LoopMode::Track).unwrap();
+    assert!(s.seek(actor(BOB), Duration::from_secs(500)).is_err());
+    s.pause(actor(ALICE)).unwrap();
+    s.take_effects();
+    s.seek(actor(ALICE), Duration::from_secs(10)).unwrap();
+    assert_eq!(s.status(), Status::Paused, "seeking does not resume");
+    s.seek(actor(ALICE), Duration::from_secs(200)).unwrap();
+    assert_eq!(current(&s), "b");
+    assert_eq!(
+        starts(&s.take_effects()).last(),
+        Some(&("b", Duration::ZERO))
+    );
+}
+
+#[test]
+fn delivery_failures_retry_then_switch_source_then_give_up() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    let youtube = Some(ProviderId::YouTube);
+    let at = Duration::from_secs(30);
+    s.on_failed(s.generation(), FailureKind::Delivery, youtube, at, "403");
+    let effects = s.take_effects();
+    let Some(Effect::Start(first)) = effects.iter().find(|e| matches!(e, Effect::Start(_))) else {
+        panic!("{effects:?}");
+    };
+    assert!(first.refresh && first.exclude.is_empty());
+    assert_eq!(first.position, at);
+    s.on_failed(s.generation(), FailureKind::Delivery, youtube, at, "403");
+    let effects = s.take_effects();
+    let Some(Effect::Start(second)) = effects.iter().find(|e| matches!(e, Effect::Start(_))) else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(second.exclude, [ProviderId::YouTube]);
+    s.on_failed(s.generation(), FailureKind::Delivery, youtube, at, "403");
+    assert_eq!(current(&s), "b");
+    let effects = s.take_effects();
+    assert!(effects.iter().any(|e| matches!(e, Effect::Notice(_))));
+    // The next entry starts clean.
+    let Some(Effect::Start(next)) = effects.iter().find(|e| matches!(e, Effect::Start(_))) else {
+        panic!("{effects:?}");
+    };
+    assert!(next.exclude.is_empty() && !next.refresh);
+}
+
+#[test]
+fn only_the_failing_song_is_skipped_however_many_fail_in_a_row() {
+    let songs = ["a", "b", "c", "d", "e", "f", "g", "h"].map(|id| (id, ALICE));
+    let mut s = playing(&[ALICE], &songs);
+    for next in ["b", "c", "d", "e", "f", "g"] {
+        for _ in 0..3 {
+            s.on_failed(
+                s.generation(),
+                FailureKind::Source,
+                None,
+                Duration::ZERO,
+                "x",
+            );
+        }
+        assert_eq!(current(&s), next);
+    }
+    assert_eq!(s.queue.len(), 1, "the untried song is still queued");
+}
+
+#[test]
+fn a_looping_queue_of_broken_songs_drains_instead_of_spinning() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    s.set_loop(actor(ALICE), LoopMode::Queue).unwrap();
+    for _ in 0..6 {
+        s.on_failed(
+            s.generation(),
+            FailureKind::Source,
+            None,
+            Duration::ZERO,
+            "x",
+        );
+    }
+    assert!(s.queue.current().is_none() && s.queue.is_empty());
+}
+
+#[test]
+fn server_mute_pauses_and_needs_manual_resume() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_server_mute(true);
+    assert_eq!(s.status(), Status::Paused);
+    assert_eq!(s.resume(actor(ALICE)), Err(SessionError::ServerMuted));
+    s.on_server_mute(false);
+    assert_eq!(s.status(), Status::Paused);
+    s.resume(actor(ALICE)).unwrap();
+}
+
+#[test]
+fn removal_by_staff_or_kick_clears_but_network_loss_does_not() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_247(true);
+    s.on_disconnected(Departure::Lost);
+    assert_eq!(current(&s), "a");
+    s.on_disconnected(Departure::Removed);
+    assert!(s.queue.is_empty() && s.channel.is_none());
+}
+
+#[test]
+fn jump_requires_rights_over_every_passed_entry() {
+    let mut s = playing(&[ALICE, BOB], &[("a", BOB), ("b", ALICE), ("c", BOB)]);
+    assert!(s.jump(actor(BOB), 2).is_err());
+    // Alice created the session and still may not discard Bob's tracks...
+    assert!(s.jump(actor(BOB), 1).is_err(), "b belongs to Alice");
+    s.on_presence(Presence([BOB].into()), Duration::ZERO);
+    // ...but the sole listener manages the session.
+    s.jump(actor(BOB), 2).unwrap();
+    assert_eq!(current(&s), "c");
+}
+
+#[test]
+fn autoplay_only_when_empty_and_enabled() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    s.on_finished(s.generation());
+    let token = s
+        .take_effects()
+        .iter()
+        .find_map(|e| match e {
+            Effect::Autoplay { token, .. } => Some(*token),
+            _ => None,
+        })
+        .unwrap();
+    let mut auto = entry("related", 0);
+    auto.autoplay = true;
+    s.on_autoplay(token, Some(auto.clone()));
+    assert_eq!(current(&s), "related");
+    // A user addition made meanwhile invalidates the pending suggestion.
+    s.on_finished(s.generation());
+    s.take_effects();
+    s.play(actor(ALICE), vec![entry("mine", ALICE)]).unwrap();
+    s.on_autoplay(token + 1, Some(auto));
+    assert_eq!((current(&s), s.queue.len()), ("mine", 0));
+}
+
+#[test]
+fn sleep_stops_and_cancel_invalidates() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_sleep(actor(ALICE), Some(Duration::from_secs(60)))
+        .unwrap();
+    let (_, token) = armed(&s.take_effects(), TimerKind::Sleep).unwrap();
+    assert!(s.set_sleep(actor(ALICE), None).unwrap());
+    s.on_timer(TimerKind::Sleep, token);
+    assert_eq!(current(&s), "a");
+    s.set_sleep(actor(ALICE), Some(Duration::from_secs(60)))
+        .unwrap();
+    let (_, token) = armed(&s.take_effects(), TimerKind::Sleep).unwrap();
+    s.on_timer(TimerKind::Sleep, token);
+    assert!(s.queue.is_empty() && s.channel == Some(1));
+}
+
+#[test]
+fn history_is_recorded_once_for_user_tracks_that_start() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    s.take_effects();
+    s.on_started(s.generation(), true);
+    assert!(
+        s.take_effects()
+            .iter()
+            .any(|e| matches!(e, Effect::Played(_)))
+    );
+}
+
+#[test]
+fn filter_changes_only_touch_the_owner_of_the_current_track() {
+    let mut s = playing(&[ALICE, BOB], &[("a", ALICE)]);
+    assert!(!s.filters_changed(BOB));
+    assert!(s.filters_changed(ALICE));
+}

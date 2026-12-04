@@ -1,0 +1,526 @@
+//! Streaming processor: graph lifecycle, safe swaps and the timeline.
+
+use std::collections::VecDeque;
+
+use crate::admission::{AdmissionError, Budget, Reservation};
+use crate::calibration::{engine as cal, transition as tcal};
+use crate::dsp::{FS, Frame};
+use crate::graph::Graph;
+use crate::speed::MAX_PUSH;
+use crate::{Category, Effect, Profile};
+
+/// Largest input magnitude passed on to the filters.
+const INPUT_LIMIT: f32 = 16.0;
+/// Source history kept for priming a replacement graph.
+const HISTORY: usize = cal::SWAP_WARMUP + 48000;
+const SCRATCH: usize = 16 * MAX_PUSH;
+const SEGMENTS: usize = 16;
+
+fn sanitise(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(-INPUT_LIMIT, INPUT_LIMIT)
+    } else {
+        0.0
+    }
+}
+
+/// From output frame `out` onwards: `source + (k - out) * rate`.
+#[derive(Clone, Copy)]
+struct Segment {
+    out: u64,
+    source: f64,
+    rate: f64,
+}
+
+struct Timeline(VecDeque<Segment>);
+
+impl Timeline {
+    fn new(graph: &Graph) -> Self {
+        let mut segments = VecDeque::with_capacity(SEGMENTS);
+        segments.push_back(Segment {
+            out: 0,
+            source: -(graph.latency() as f64) * graph.rate(),
+            rate: graph.rate(),
+        });
+        Self(segments)
+    }
+
+    fn push(&mut self, segment: Segment) {
+        if self.0.len() == SEGMENTS {
+            self.0.pop_front();
+        }
+        self.0.push_back(segment);
+    }
+
+    fn source_at(&self, out: u64) -> f64 {
+        let s = self
+            .0
+            .iter()
+            .rev()
+            .find(|s| s.out <= out)
+            .unwrap_or(&self.0[0]);
+        s.source + (out as f64 - s.out as f64) * s.rate
+    }
+
+    /// Output frame at which the latest segment reaches `source`.
+    fn output_at(&self, source: f64) -> u64 {
+        let s = self.0[self.0.len() - 1];
+        (s.out as f64 + (source - s.source) / s.rate)
+            .round()
+            .max(0.0) as u64
+    }
+}
+
+/// Ring of the most recent source frames.
+struct History {
+    data: Vec<Frame>,
+    end: u64,
+}
+
+impl History {
+    fn new() -> Self {
+        Self {
+            data: vec![[0.0; 2]; HISTORY],
+            end: 0,
+        }
+    }
+
+    fn extend(&mut self, frames: &[Frame]) {
+        for &f in frames {
+            self.data[(self.end % HISTORY as u64) as usize] = f;
+            self.end += 1;
+        }
+    }
+
+    fn start(&self) -> u64 {
+        self.end.saturating_sub(HISTORY as u64)
+    }
+
+    fn copy(&self, from: u64, to: u64, out: &mut Vec<Frame>) {
+        out.clear();
+        out.extend((from..to).map(|i| self.data[(i % HISTORY as u64) as usize]));
+    }
+}
+
+/// A replacement graph being crossfaded in.
+struct Switch {
+    next: Graph,
+    old: VecDeque<Frame>,
+    new: VecDeque<Frame>,
+    /// Frames of `next` before the switch point still to be discarded.
+    skip: u64,
+    progress: usize,
+}
+
+impl Switch {
+    fn accept(&mut self, frames: &[Frame]) {
+        let drop = self.skip.min(frames.len() as u64) as usize;
+        self.skip -= drop as u64;
+        self.new.extend(&frames[drop..]);
+    }
+}
+
+fn raised_cosine(x: f64) -> f64 {
+    (1.0 - (std::f64::consts::PI * x.clamp(0.0, 1.0)).cos()) / 2.0
+}
+
+/// Output gain applied after the graph: fades and the pause ramp.
+struct Output {
+    emitted: u64,
+    /// Emission stops here (used while flushing).
+    limit: u64,
+    origin: u64,
+    duration: Option<u64>,
+    fade_in: bool,
+    fade_out: bool,
+    play: f32,
+    playing: bool,
+    peak: f32,
+}
+
+impl Output {
+    fn fade_gain(&self, source: f64) -> f32 {
+        let position = self.origin as f64 + source.max(0.0);
+        let mut gain = 1.0;
+        if self.fade_in {
+            gain *= raised_cosine(position / (tcal::FADE_IN_S * FS));
+        }
+        if let (true, Some(duration)) = (self.fade_out, self.duration) {
+            gain *= raised_cosine((duration as f64 - position) / (tcal::FADE_OUT_S * FS));
+        }
+        gain as f32
+    }
+
+    fn emit(
+        &mut self,
+        frames: impl Iterator<Item = Frame>,
+        timeline: &Timeline,
+        out: &mut Vec<f32>,
+    ) {
+        let step = 1.0 / cal::PLAY_RAMP as f32;
+        for mut f in frames {
+            if self.emitted >= self.limit {
+                // Keep draining so the iterator's source is consumed.
+                continue;
+            }
+            let target = if self.playing { 1.0 } else { 0.0 };
+            self.play += (target - self.play).clamp(-step, step);
+            let mut gain = self.play;
+            if self.fade_in || self.fade_out {
+                gain *= self.fade_gain(timeline.source_at(self.emitted));
+            }
+            if gain != 1.0 {
+                f = f.map(|v| v * gain);
+            }
+            for v in f {
+                let v = if v.is_finite() { v } else { 0.0 };
+                self.peak = self.peak.max(v.abs());
+                out.push(v);
+            }
+            self.emitted += 1;
+        }
+    }
+}
+
+/// Streaming effect processor for one playback.
+///
+/// Audio is interleaved stereo `f32` at 48 kHz. Apart from construction,
+/// [`swap`](Self::swap), [`reset`](Self::reset) and [`seek`](Self::seek),
+/// processing does not allocate once the output vector has enough capacity.
+pub struct Processor {
+    profile: Profile,
+    reservation: Reservation,
+    active: Graph,
+    switch: Option<Switch>,
+    pending: Option<Graph>,
+    history: History,
+    timeline: Timeline,
+    output: Output,
+    input: Vec<Frame>,
+    primed: Vec<Frame>,
+    produced: Vec<Frame>,
+    replacement: Vec<Frame>,
+}
+
+/// The part of a profile that needs a processing graph.
+fn graph_effects(profile: &Profile) -> impl Iterator<Item = Effect> + '_ {
+    profile
+        .effects()
+        .filter(|e| e.category() != Category::Transition)
+}
+
+impl Processor {
+    /// Reserves the profile's cost from `budget` and builds the graph.
+    pub fn new(profile: &Profile, budget: &Budget) -> Result<Self, AdmissionError> {
+        let reservation = budget.try_reserve(profile.cost_units())?;
+        let active = Graph::build(profile);
+        let timeline = Timeline::new(&active);
+        Ok(Self {
+            profile: *profile,
+            reservation,
+            active,
+            switch: None,
+            pending: None,
+            history: History::new(),
+            timeline,
+            output: Output {
+                emitted: 0,
+                limit: u64::MAX,
+                origin: 0,
+                duration: None,
+                fade_in: profile.is_active(Effect::FadeIn),
+                fade_out: profile.is_active(Effect::FadeOut),
+                play: 1.0,
+                playing: true,
+                peak: 0.0,
+            },
+            input: Vec::with_capacity(MAX_PUSH),
+            primed: Vec::with_capacity(MAX_PUSH),
+            produced: Vec::with_capacity(SCRATCH),
+            replacement: Vec::with_capacity(SCRATCH),
+        })
+    }
+
+    /// The requested profile (in effect once any running swap has finished).
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// An output vector capacity that one [`process`](Self::process) call with
+    /// `input_frames` does not exceed, including the burst at the end of a swap.
+    pub fn output_capacity(input_frames: usize) -> usize {
+        2 * (2 * input_frames + 2 * HISTORY)
+    }
+
+    fn target(&self) -> &Graph {
+        self.pending
+            .as_ref()
+            .or(self.switch.as_ref().map(|s| &s.next))
+            .unwrap_or(&self.active)
+    }
+
+    /// Presentation latency in output frames of the requested graph.
+    pub fn latency(&self) -> usize {
+        self.target().latency()
+    }
+
+    /// Source frames consumed per output frame (the speed factor).
+    pub fn rate(&self) -> f64 {
+        self.target().rate()
+    }
+
+    /// Whether a graph crossfade is still running.
+    pub fn is_swapping(&self) -> bool {
+        self.switch.is_some()
+    }
+
+    /// Output frames produced since the last reset or seek.
+    pub fn output_frames(&self) -> u64 {
+        self.output.emitted
+    }
+
+    /// Source frame of the track heard at `output_frame` (counted since the
+    /// last reset or seek), accounting for latency and speed changes.
+    pub fn source_position(&self, output_frame: u64) -> u64 {
+        let relative = self.timeline.source_at(output_frame).max(0.0);
+        self.output.origin + relative.round() as u64
+    }
+
+    /// Track length in source frames; needed by fade-out.
+    pub fn set_track_duration(&mut self, frames: Option<u64>) {
+        self.output.duration = frames;
+    }
+
+    /// Ramps the output down (`false`) or up. Keep calling
+    /// [`process`](Self::process) until [`is_silent`](Self::is_silent), then
+    /// stop; the DSP state stays frozen until processing resumes.
+    pub fn set_playing(&mut self, playing: bool) {
+        self.output.playing = playing;
+    }
+
+    pub fn is_silent(&self) -> bool {
+        !self.output.playing && self.output.play == 0.0
+    }
+
+    /// Processes interleaved stereo frames and appends the result to `out`.
+    /// Speed effects and swaps change how many frames come out.
+    ///
+    /// # Panics
+    /// If `input` has an odd number of samples.
+    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        assert!(
+            input.len().is_multiple_of(2),
+            "input must be interleaved stereo"
+        );
+        for chunk in input.chunks(2 * MAX_PUSH) {
+            self.input.clear();
+            self.input.extend(
+                chunk
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|f| [sanitise(f[0]), sanitise(f[1])]),
+            );
+            self.history.extend(&self.input);
+            self.run(out);
+        }
+    }
+
+    /// Runs the frames in `self.input` through the graph(s).
+    fn run(&mut self, out: &mut Vec<f32>) {
+        self.active.push(&self.input, &mut self.produced);
+        let Some(switch) = &mut self.switch else {
+            self.output
+                .emit(self.produced.iter().copied(), &self.timeline, out);
+            return;
+        };
+        switch.next.push(&self.input, &mut self.replacement);
+        switch.old.extend(&self.produced);
+        switch.accept(&self.replacement);
+
+        // Both queues hold frames of the same source time at the front.
+        let ready = switch
+            .old
+            .len()
+            .min(switch.new.len())
+            .min(cal::SWAP_FADE - switch.progress);
+        let progress = switch.progress;
+        let mixed = switch
+            .old
+            .drain(..ready)
+            .zip(switch.new.drain(..ready))
+            .enumerate()
+            .map(|(i, (a, b))| {
+                let x = (progress + i) as f64 + 0.5;
+                let g = raised_cosine(x / cal::SWAP_FADE as f64) as f32;
+                [a[0] + g * (b[0] - a[0]), a[1] + g * (b[1] - a[1])]
+            });
+        self.output.emit(mixed, &self.timeline, out);
+        switch.progress += ready;
+        if switch.progress >= cal::SWAP_FADE {
+            self.finish_switch(out);
+        }
+    }
+
+    fn finish_switch(&mut self, out: &mut Vec<f32>) {
+        let Some(mut switch) = self.switch.take() else {
+            return;
+        };
+        self.output.emit(switch.new.drain(..), &self.timeline, out);
+        self.active = switch.next;
+        match self.pending.take() {
+            Some(next) => self.begin_switch(next),
+            None => self.settle_reservation(),
+        }
+    }
+
+    /// Releases what the finished graphs no longer need.
+    fn settle_reservation(&mut self) {
+        // The reservation is never below the profile cost, and shrinking
+        // cannot fail.
+        let result = self.reservation.resize(self.profile.cost_units());
+        debug_assert!(result.is_ok());
+    }
+
+    /// Switches to another profile without skipping source time. On error the
+    /// current graph and profile are kept unchanged.
+    ///
+    /// The old and new graph run together for 40 ms of output after the new
+    /// one has caught up. A graph with a higher latency pauses output for the
+    /// difference while it catches up.
+    pub fn swap(&mut self, profile: &Profile) -> Result<(), AdmissionError> {
+        if *profile == self.profile {
+            return Ok(());
+        }
+        let rebuild = !graph_effects(profile).eq(graph_effects(&self.profile));
+        let needed = if rebuild || self.switch.is_some() {
+            self.reservation.units().max(profile.cost_units())
+        } else {
+            profile.cost_units()
+        };
+        self.reservation.resize(needed)?;
+        self.profile = *profile;
+        self.output.fade_in = profile.is_active(Effect::FadeIn);
+        self.output.fade_out = profile.is_active(Effect::FadeOut);
+        if rebuild {
+            let next = Graph::build(profile);
+            if self.switch.is_some() {
+                self.pending = Some(next);
+            } else {
+                self.begin_switch(next);
+            }
+        }
+        Ok(())
+    }
+
+    /// Primes `next` from history so that its first kept frame has the same
+    /// source time as the next frame of the active graph.
+    fn begin_switch(&mut self, next: Graph) {
+        let time = self.timeline.source_at(self.output.emitted);
+        let rate = next.rate();
+        let from = (time.floor() - cal::SWAP_WARMUP as f64).max(self.history.start() as f64);
+        let from = (from.max(0.0) as u64).min(self.history.end);
+        let skip = ((time - from as f64) / rate + next.latency() as f64).round() as i64;
+
+        let capacity = 4 * HISTORY;
+        let mut switch = Switch {
+            next,
+            old: VecDeque::with_capacity(capacity),
+            new: VecDeque::with_capacity(capacity),
+            skip: skip.max(0) as u64,
+            progress: 0,
+        };
+        // Time before the new graph's own start is silence.
+        switch
+            .new
+            .extend(std::iter::repeat_n([0.0; 2], (-skip).max(0) as usize));
+        let mut position = from;
+        while position < self.history.end {
+            let end = (position + MAX_PUSH as u64).min(self.history.end);
+            self.history.copy(position, end, &mut self.primed);
+            switch.next.push(&self.primed, &mut self.replacement);
+            switch.accept(&self.replacement);
+            position = end;
+        }
+        self.timeline.push(Segment {
+            out: self.output.emitted,
+            source: time,
+            rate,
+        });
+        self.switch = Some(switch);
+    }
+
+    fn silence(&mut self) {
+        self.input.clear();
+        self.input.resize(MAX_PUSH, [0.0; 2]);
+    }
+
+    /// Renders everything still inside the processor after the end of a track,
+    /// including a bounded effect tail. Call [`reset`](Self::reset) before
+    /// processing another track.
+    pub fn flush(&mut self, out: &mut Vec<f32>) {
+        // A change that has not started could no longer be heard.
+        self.pending = None;
+        self.active.end_of_input();
+        if let Some(switch) = &mut self.switch {
+            switch.next.end_of_input();
+        }
+        let source = self.history.end as f64;
+        // Bounds the loops even if an engine stopped producing.
+        let mut rounds = (cal::MAX_TAIL + 4 * HISTORY) / MAX_PUSH;
+
+        // Programme material, delayed by the latency of the final graph.
+        while rounds > 0 {
+            let end = self.timeline.output_at(source);
+            if self.switch.is_none() && self.output.emitted >= end {
+                break;
+            }
+            self.output.limit = if self.switch.is_none() { end } else { u64::MAX };
+            self.silence();
+            self.run(out);
+            rounds -= 1;
+        }
+
+        // Tail, until it is quiet or reaches its bound.
+        let end = self.timeline.output_at(source) + self.active.tail() as u64;
+        self.output.limit = end;
+        let mut quiet = 0;
+        while rounds > 0 && self.output.emitted < end && quiet < cal::QUIET_FRAMES {
+            let before = self.output.emitted;
+            self.output.peak = 0.0;
+            self.silence();
+            self.run(out);
+            if self.output.peak < cal::QUIET_PEAK {
+                quiet += (self.output.emitted - before) as usize;
+            } else {
+                quiet = 0;
+            }
+            rounds -= 1;
+        }
+        self.output.limit = u64::MAX;
+    }
+
+    /// Stop or skip: drops all DSP state and the track information.
+    pub fn reset(&mut self) {
+        self.restart(0);
+        self.output.duration = None;
+    }
+
+    /// Drops all DSP state; the next input frame is `source_frame` of the track.
+    pub fn seek(&mut self, source_frame: u64) {
+        self.restart(source_frame);
+    }
+
+    fn restart(&mut self, origin: u64) {
+        self.switch = None;
+        self.pending = None;
+        self.settle_reservation();
+        self.active = Graph::build(&self.profile);
+        self.timeline = Timeline::new(&self.active);
+        self.history.end = 0;
+        self.output.emitted = 0;
+        self.output.limit = u64::MAX;
+        self.output.origin = origin;
+        self.output.play = if self.output.playing { 1.0 } else { 0.0 };
+    }
+}

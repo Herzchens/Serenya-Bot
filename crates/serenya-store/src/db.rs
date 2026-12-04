@@ -1,0 +1,310 @@
+//! SQLite access on one dedicated thread, driven through a bounded channel.
+
+use std::collections::HashSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::config::{Config, LimitsConfig, VoiceConfig};
+use crate::error::{Error, Result};
+use crate::schema;
+
+const QUEUE_DEPTH: usize = 64;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Host limits enforced by the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreLimits {
+    pub max_queue_size: u32,
+    pub max_playlists_per_user: usize,
+    pub max_playlist_entries: usize,
+    pub playlist_name_max: usize,
+    pub history_per_user: usize,
+    /// Upper bound of the per-guild idle timeout override.
+    pub idle_timeout_seconds: u64,
+    /// Upper bound of the per-guild empty-channel hold override.
+    pub empty_channel_hold_seconds: u64,
+}
+
+impl Default for StoreLimits {
+    fn default() -> Self {
+        Self::from_parts(&LimitsConfig::default(), &VoiceConfig::default())
+    }
+}
+
+impl StoreLimits {
+    pub fn from_config(config: &Config) -> Self {
+        Self::from_parts(&config.limits, &config.voice)
+    }
+
+    fn from_parts(limits: &LimitsConfig, voice: &VoiceConfig) -> Self {
+        Self {
+            max_queue_size: limits.max_queue_size,
+            max_playlists_per_user: limits.max_playlists_per_user,
+            max_playlist_entries: limits.max_playlist_entries,
+            playlist_name_max: limits.playlist_name_max,
+            history_per_user: limits.history_per_user,
+            idle_timeout_seconds: voice.idle_timeout_seconds,
+            empty_channel_hold_seconds: voice.empty_channel_hold_seconds,
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+
+enum Message {
+    Run(Job),
+    Close(oneshot::Sender<Result<()>>),
+}
+
+/// Cheap to clone. All clones share one connection thread.
+///
+/// Operations are queued in order. Dropping a returned future after it was
+/// queued does not cancel the operation: it still commits or fails as a whole.
+#[derive(Clone)]
+pub struct Store {
+    tx: mpsc::Sender<Message>,
+    pub(crate) limits: StoreLimits,
+    pub(crate) imports: Arc<Mutex<HashSet<u64>>>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store")
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Store {
+    /// Opens or creates the database and migrates it to the current schema.
+    /// A database written by a newer version is refused without modification.
+    pub async fn open(path: impl AsRef<Path>, limits: StoreLimits) -> Result<Self> {
+        Self::start(Some(path.as_ref().to_path_buf()), limits).await
+    }
+
+    /// A private, non-persistent database (diagnostics and tests).
+    pub async fn open_in_memory(limits: StoreLimits) -> Result<Self> {
+        Self::start(None, limits).await
+    }
+
+    async fn start(path: Option<PathBuf>, limits: StoreLimits) -> Result<Self> {
+        let (tx, mut rx) = mpsc::channel::<Message>(QUEUE_DEPTH);
+        let (ready_tx, ready_rx) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("serenya-store".into())
+            .spawn(move || {
+                let mut conn = match connect(path.as_deref()) {
+                    Ok(conn) => conn,
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
+                if ready_tx.send(Ok(())).is_err() {
+                    return;
+                }
+                while let Some(message) = rx.blocking_recv() {
+                    match message {
+                        Message::Run(job) => {
+                            // A panicking job drops its transaction (rollback)
+                            // and its reply channel; later jobs keep working.
+                            if catch_unwind(AssertUnwindSafe(|| job(&mut conn))).is_err() {
+                                tracing::error!("store operation panicked");
+                            }
+                        }
+                        Message::Close(reply) => {
+                            rx.close();
+                            let result = conn.close().map_err(|(_, error)| Error::from(error));
+                            let _ = reply.send(result);
+                            return;
+                        }
+                    }
+                }
+            })
+            .map_err(|error| Error::invalid(format!("cannot start store thread: {error}")))?;
+        ready_rx.await.map_err(|_| Error::Closed)??;
+        Ok(Self {
+            tx,
+            limits,
+            imports: Arc::default(),
+        })
+    }
+
+    pub fn limits(&self) -> StoreLimits {
+        self.limits
+    }
+
+    /// Finishes queued operations and closes the database for every clone.
+    pub async fn close(&self) -> Result<()> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Message::Close(reply))
+            .await
+            .map_err(|_| Error::Closed)?;
+        response.await.map_err(|_| Error::Closed)?
+    }
+
+    /// Runs `PRAGMA quick_check` inside a write transaction. Intended for
+    /// startup preflight and diagnostics.
+    pub async fn health_check(&self) -> Result<()> {
+        self.write(|tx| {
+            let status: String = tx.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+            if status != "ok" {
+                return Err(Error::Corrupt("quick_check failed".into()));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn call<T, F>(&self, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        let (reply, response) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            let _ = reply.send(operation(conn));
+        });
+        self.tx
+            .send(Message::Run(job))
+            .await
+            .map_err(|_| Error::Closed)?;
+        response.await.map_err(|_| Error::Closed)?
+    }
+
+    /// Runs `operation` in an immediate transaction; an error rolls back.
+    pub(crate) async fn write<T, F>(&self, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    {
+        self.call(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let value = operation(&tx)?;
+            tx.commit()?;
+            Ok(value)
+        })
+        .await
+    }
+
+    /// Runs `operation` on one consistent snapshot.
+    pub(crate) async fn read<T, F>(&self, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    {
+        self.call(move |conn| {
+            let tx = conn.transaction()?;
+            operation(&tx)
+        })
+        .await
+    }
+}
+
+fn connect(path: Option<&Path>) -> Result<Connection> {
+    let mut conn = match path {
+        Some(path) => Connection::open(path)?,
+        None => Connection::open_in_memory()?,
+    };
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    // Checked before anything that could modify a newer database.
+    schema::check_version(&conn, schema::MIGRATIONS.len())?;
+    let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    if path.is_some() && !mode.eq_ignore_ascii_case("wal") {
+        return Err(Error::invalid(format!(
+            "the database location does not support WAL (journal mode {mode})"
+        )));
+    }
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "trusted_schema", false)?;
+    schema::migrate(&mut conn, schema::MIGRATIONS)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INSERT: &str = "INSERT INTO legacy_imports (item) VALUES ('x')";
+
+    async fn rows(store: &Store) -> i64 {
+        store
+            .read(|tx| Ok(tx.query_row("SELECT count(*) FROM legacy_imports", [], |r| r.get(0))?))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn failed_and_panicking_transactions_roll_back_and_the_store_survives() {
+        let store = Store::open_in_memory(StoreLimits::default()).await.unwrap();
+
+        let failed: Result<()> = store
+            .write(|tx| {
+                tx.execute(INSERT, [])?;
+                Err(Error::invalid("interrupted"))
+            })
+            .await;
+        assert!(matches!(failed, Err(Error::Invalid(_))));
+
+        let panicked: Result<()> = store
+            .write(|tx| {
+                tx.execute(INSERT, [])?;
+                panic!("interrupted");
+            })
+            .await;
+        assert!(matches!(panicked, Err(Error::Closed)));
+
+        assert_eq!(rows(&store).await, 0);
+        store.health_check().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_uncommitted_transaction_is_gone_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = Store::open(&path, StoreLimits::default()).await.unwrap();
+        store.close().await.unwrap();
+
+        // A connection dropped between a write and its commit.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("BEGIN IMMEDIATE; {INSERT};"))
+                .unwrap();
+        }
+
+        let store = Store::open(&path, StoreLimits::default()).await.unwrap();
+        assert_eq!(rows(&store).await, 0);
+    }
+
+    #[tokio::test]
+    async fn connection_pragmas_are_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = Store::open(&path, StoreLimits::default()).await.unwrap();
+        let (mode, keys, timeout): (String, i64, i64) = store
+            .read(|tx| {
+                Ok((
+                    tx.query_row("PRAGMA journal_mode", [], |r| r.get(0))?,
+                    tx.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?,
+                    tx.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!((mode.as_str(), keys, timeout), ("wal", 1, 5000));
+    }
+
+    #[tokio::test]
+    async fn closed_store_rejects_operations() {
+        let store = Store::open_in_memory(StoreLimits::default()).await.unwrap();
+        let clone = store.clone();
+        store.close().await.unwrap();
+        assert!(matches!(clone.health_check().await, Err(Error::Closed)));
+    }
+}

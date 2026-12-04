@@ -1,0 +1,306 @@
+//! HLS delivery: playlists and segments presented as one continuous,
+//! forward-only elementary or fragmented-MP4 stream.
+
+mod playlist;
+mod ts;
+
+use std::io::{self, Read, Seek, SeekFrom};
+use std::time::{Duration, Instant};
+
+use reqwest::Url;
+use symphonia::core::io::MediaSource as SymphoniaSource;
+use tokio::task::JoinHandle;
+
+pub(crate) use self::playlist::Resource;
+use self::playlist::{MediaPlaylist, Playlist, Segment};
+use self::ts::TsDemuxer;
+use crate::error::{AudioError, Fault};
+use crate::http::Fetcher;
+
+const MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SEGMENT_BYTES: usize = 32 * 1024 * 1024;
+/// A live stream starts this many segments behind its edge.
+const LIVE_EDGE_SEGMENTS: usize = 3;
+const MIN_STALL: Duration = Duration::from_secs(15);
+
+/// A resolved media playlist, reusable across seeks.
+#[derive(Debug, Clone)]
+pub(crate) struct HlsSource {
+    url: Url,
+    media: MediaPlaylist,
+}
+
+impl HlsSource {
+    pub fn load(fetch: &Fetcher, url: &Url) -> Result<Self, AudioError> {
+        let mut url = url.clone();
+        // At most master -> media.
+        for _ in 0..3 {
+            let (playlist, final_url) = fetch_playlist(fetch, &url)?;
+            match playlist {
+                Playlist::Master(next) => url = next,
+                Playlist::Media(media) => {
+                    if media.segments.is_empty() && media.ended {
+                        return Err(AudioError::Unsupported("empty HLS playlist".into()));
+                    }
+                    return Ok(Self {
+                        url: final_url,
+                        media,
+                    });
+                }
+            }
+        }
+        Err(AudioError::Unsupported("nested master playlists".into()))
+    }
+
+    pub fn is_live(&self) -> bool {
+        !self.media.ended
+    }
+
+    pub fn duration(&self) -> Option<Duration> {
+        let total: f64 = self.media.segments.iter().map(|s| s.duration).sum();
+        self.media
+            .ended
+            .then(|| Duration::try_from_secs_f64(total).ok())
+            .flatten()
+    }
+
+    /// Segment containing `at` and the time at which it starts.
+    pub fn locate(&self, at: Duration) -> (usize, Duration) {
+        let mut start = 0.0;
+        let mut index = 0;
+        while let Some(segment) = self.media.segments.get(index) {
+            if index + 1 == self.media.segments.len() || at.as_secs_f64() < start + segment.duration
+            {
+                break;
+            }
+            start += segment.duration;
+            index += 1;
+        }
+        (
+            index,
+            Duration::try_from_secs_f64(start).unwrap_or_default(),
+        )
+    }
+}
+
+fn fetch_playlist(fetch: &Fetcher, url: &Url) -> Result<(Playlist, Url), AudioError> {
+    let (body, final_url) = fetch.get_all(url, None, MAX_PLAYLIST_BYTES)?;
+    let text = String::from_utf8_lossy(&body);
+    Ok((playlist::parse(&text, &final_url)?, final_url))
+}
+
+type Prefetch = JoinHandle<Result<(Vec<u8>, Url), AudioError>>;
+
+pub(crate) struct HlsStream {
+    fetch: Fetcher,
+    url: Url,
+    media: MediaPlaylist,
+    next_sequence: u64,
+    buffer: Vec<u8>,
+    cursor: usize,
+    demuxer: TsDemuxer,
+    init: Option<Resource>,
+    prefetch: Option<(Resource, Prefetch)>,
+    last_progress: Instant,
+    fault: Fault,
+}
+
+impl Drop for HlsStream {
+    fn drop(&mut self) {
+        if let Some((_, task)) = self.prefetch.take() {
+            task.abort();
+        }
+    }
+}
+
+impl HlsStream {
+    /// Opens at segment `index` (ignored for live streams) and loads it.
+    pub fn open(
+        fetch: Fetcher,
+        source: &HlsSource,
+        index: usize,
+        fault: Fault,
+    ) -> Result<Self, AudioError> {
+        let segments = &source.media.segments;
+        let index = if source.is_live() {
+            segments.len().saturating_sub(LIVE_EDGE_SEGMENTS)
+        } else {
+            index
+        };
+        let mut stream = Self {
+            fetch,
+            url: source.url.clone(),
+            next_sequence: segments.get(index).map_or(0, |s| s.sequence),
+            media: source.media.clone(),
+            buffer: Vec::new(),
+            cursor: 0,
+            demuxer: TsDemuxer::default(),
+            init: None,
+            prefetch: None,
+            last_progress: Instant::now(),
+            fault,
+        };
+        while stream.buffer.is_empty() {
+            if !stream.advance()? {
+                return Err(AudioError::Unsupported("HLS stream has no audio".into()));
+            }
+        }
+        Ok(stream)
+    }
+
+    /// Container hint for the demuxer, from the buffered first segment.
+    pub fn extension(&self) -> &'static str {
+        if self.init.is_some() {
+            "mp4"
+        } else if self.buffer.len() > 1 && self.buffer[0] == 0xff && self.buffer[1] & 0xf6 == 0xf0 {
+            "aac"
+        } else {
+            "mp3"
+        }
+    }
+
+    fn pending_segment(&mut self) -> Option<Segment> {
+        let next = self.next_sequence;
+        let found = self.media.segments.iter().find(|s| s.sequence >= next)?;
+        Some(found.clone())
+    }
+
+    /// Reloads a live playlist until it has something new.
+    fn refresh(&mut self) -> Result<Option<Segment>, AudioError> {
+        loop {
+            if let Some(segment) = self.pending_segment() {
+                return Ok(Some(segment));
+            }
+            if self.media.ended {
+                return Ok(None);
+            }
+            let target =
+                Duration::try_from_secs_f64(self.media.target_duration).unwrap_or_default();
+            if self.last_progress.elapsed() > (target * 3).max(MIN_STALL) {
+                return Err(AudioError::Network("live playlist stalled".into()));
+            }
+            let pause = (target / 2).clamp(Duration::from_millis(250), Duration::from_secs(10));
+            self.fetch
+                .block_on(async { tokio::time::sleep(pause).await })?;
+            match fetch_playlist(&self.fetch, &self.url)? {
+                (Playlist::Media(media), url) => {
+                    self.media = media;
+                    self.url = url;
+                }
+                (Playlist::Master(_), _) => {
+                    return Err(AudioError::Unsupported("playlist changed type".into()));
+                }
+            }
+        }
+    }
+
+    fn download(&mut self, resource: &Resource) -> Result<Vec<u8>, AudioError> {
+        if let Some((wanted, task)) = self.prefetch.take() {
+            if wanted == *resource {
+                if let Ok(Ok((body, _))) = self.fetch.block_on(task)? {
+                    return Ok(body);
+                }
+                // Retry synchronously so the error is classified once.
+            } else {
+                task.abort();
+            }
+        }
+        let (body, _) = self
+            .fetch
+            .get_all(&resource.url, resource.range, MAX_SEGMENT_BYTES)?;
+        Ok(body)
+    }
+
+    fn prefetch_next(&mut self) {
+        let Some(segment) = self.pending_segment() else {
+            return;
+        };
+        let resource = segment.resource;
+        let fetch = self.fetch.clone();
+        let wanted = resource.clone();
+        let task = self.fetch.handle.spawn(async move {
+            tokio::select! {
+                () = fetch.cancel.cancelled() => Err(AudioError::Stopped),
+                result = fetch.get_all_once(&wanted, MAX_SEGMENT_BYTES) => result,
+            }
+        });
+        self.prefetch = Some((resource, task));
+    }
+
+    /// Loads the next segment into the buffer. `false` at the end of a stream.
+    fn advance(&mut self) -> Result<bool, AudioError> {
+        let (segment, data) = loop {
+            let Some(segment) = self.refresh()? else {
+                return Ok(false);
+            };
+            self.next_sequence = segment.sequence.saturating_add(1);
+            match self.download(&segment.resource) {
+                Ok(data) => break (segment, data),
+                // A live segment can leave the window before it is fetched.
+                Err(AudioError::HttpStatus(404)) if !self.media.ended => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        self.buffer.clear();
+        self.cursor = 0;
+        if let Some(init) = &segment.init {
+            if self.init.as_ref() != Some(init) {
+                if self.init.is_some() {
+                    return Err(AudioError::Unsupported(
+                        "HLS initialisation segment changes mid-stream".into(),
+                    ));
+                }
+                let mut head = self.download(init)?;
+                self.buffer.append(&mut head);
+                self.init = Some(init.clone());
+            }
+            self.buffer.extend_from_slice(&data);
+        } else if ts::is_transport_stream(&data) {
+            self.demuxer.demux(&data, &mut self.buffer)?;
+        } else {
+            let audio = ts::strip_id3(&data);
+            if audio.len() >= 8 && matches!(&audio[4..8], b"ftyp" | b"styp" | b"moof") {
+                return Err(AudioError::Unsupported(
+                    "fragmented MP4 segments without EXT-X-MAP".into(),
+                ));
+            }
+            self.buffer.extend_from_slice(audio);
+        }
+        self.last_progress = Instant::now();
+        self.prefetch_next();
+        Ok(true)
+    }
+}
+
+impl Read for HlsStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.fault.check().map_err(|e| self.fault.set(e))?;
+        while self.cursor >= self.buffer.len() {
+            match self.advance() {
+                Ok(true) => {}
+                Ok(false) => return Ok(0),
+                Err(e) => return Err(self.fault.set(e)),
+            }
+        }
+        let n = buf.len().min(self.buffer.len() - self.cursor);
+        buf[..n].copy_from_slice(&self.buffer[self.cursor..self.cursor + n]);
+        self.cursor += n;
+        Ok(n)
+    }
+}
+
+impl Seek for HlsStream {
+    fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+impl SymphoniaSource for HlsStream {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        None
+    }
+}
