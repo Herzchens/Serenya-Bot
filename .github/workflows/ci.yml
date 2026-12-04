@@ -11,6 +11,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # `.cargo/config.toml` tunes local builds for the builder's CPU. Hosted
+  # runners need portable code, so the flags are cleared here.
+  RUSTFLAGS: ""
   # Link the vendored libopus statically so binaries run without it installed.
   LIBOPUS_BUNDLED: "1"
   LIBOPUS_STATIC: "1"
@@ -34,6 +37,13 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Install pinned cargo-deny
+        run: |
+          if [[ "$(cargo deny --version 2>/dev/null)" != *"0.22.3"* ]]; then
+            cargo install cargo-deny --version 0.22.3 --locked --force
+          fi
+      - run: cargo deny check licenses bans sources
 
       - name: Install pinned cargo-audit
         run: |
