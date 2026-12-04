@@ -11,6 +11,7 @@ use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{Unit, format_time};
 use crate::domain::queue::{NewEntry, SteerPosition};
+use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
 use crate::ui::reply::{Choice, Reply, Row, escape, truncate};
@@ -132,6 +133,7 @@ impl App {
             .await;
         // Neither the query nor the result is logged.
         tracing::info!(ms = asked.elapsed().as_millis(), "query resolved");
+        self.services.timings.record(Stage::Query, asked.elapsed());
         match resolved? {
             Resolution::Track(track) => self.enqueue(caller, vec![*track], mode, None).await,
             Resolution::Collection(collection) => {

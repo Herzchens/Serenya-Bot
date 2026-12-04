@@ -492,6 +492,7 @@ commands! {
     "admin sessions", Administration, "Active sessions", &[], named(&[]), "Bot owner", slash_only;
     "admin preflight", Administration, "Run capability checks", &[], named(&[]), "Bot owner", slash_only;
     "admin maintenance", Administration, "Maintenance mode", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Bot owner", slash_only;
+    "benchmark", Administration, "Measure memory, CPU and speed", &[opt("seconds", "How long to measure, 1-300", Kind::Integer).required()], named(&["seconds"]), "Bot owner", slash_only;
 }
 
 pub fn find(path: &str) -> Option<&'static Command> {

@@ -7,7 +7,7 @@ mod render;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serenity::all::{Command, CommandInteraction};
 use serenity::all::{
@@ -74,10 +74,18 @@ fn addressed<'a>(content: &'a str, bot: u64, prefix: Option<&str>) -> Option<&'a
         .then(|| content[prefix.len()..].trim())
 }
 
+/// Milliseconds since Discord created the interaction with this id. Zero when
+/// the clocks disagree the other way round.
+fn interaction_age(id: u64, now_ms: u128) -> u128 {
+    const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
+    now_ms.saturating_sub(u128::from(id >> 22) + DISCORD_EPOCH_MS)
+}
+
 /// Commands whose answer concerns only the caller, for deferring privately.
 fn usually_private(path: &str) -> bool {
     [
         "admin",
+        "benchmark",
         "diagnostics",
         "filter",
         "history",
@@ -234,12 +242,22 @@ impl Handler {
         let invocation = commands::invocation(&interaction);
         let surface = Surface::Command(&interaction);
         let app = self.app.clone();
+        let received = interaction.id.get();
         match invocation {
             Some(Ok(invocation)) => {
                 let private = usually_private(invocation.command.path);
                 surface
                     .answer(&ctx.http, private, async move {
-                        app.dispatch(caller, invocation).await
+                        let ping = invocation.command.path == "ping";
+                        let mut reply = app.dispatch(caller, invocation).await;
+                        if ping {
+                            let now = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default();
+                            let age = interaction_age(received, now.as_millis());
+                            reply.body = format!("{} Interaction: {age} ms.", reply.body);
+                        }
+                        reply
                     })
                     .await;
             }
@@ -354,7 +372,10 @@ impl EventHandler for Handler {
             return;
         }
         match Command::set_global_commands(&ctx.http, commands::registrations()).await {
-            Ok(registered) => tracing::info!(count = registered.len(), "commands registered"),
+            Ok(registered) => {
+                tracing::info!(count = registered.len(), "commands registered");
+                self.app.mark_ready();
+            }
             Err(error) => {
                 // Try again on the next ready event.
                 self.registered.store(false, Ordering::SeqCst);
@@ -404,6 +425,13 @@ impl EventHandler for Handler {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interaction_age_comes_from_the_snowflake() {
+        let id = 5_000 << 22;
+        assert_eq!(super::interaction_age(id, 1_420_070_405_250), 250);
+        assert_eq!(super::interaction_age(id, 0), 0);
+    }
+
     use super::*;
 
     #[test]

@@ -135,6 +135,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         dsp: config.features.dsp,
         smart_mix: config.features.smart_mix_experimental,
         history: config.features.history,
+        timings: Default::default(),
     })
 }
 
@@ -146,6 +147,7 @@ async fn prepare(config: &Config) -> Result<Services, StartError> {
         return Err(StartError::Preflight(report));
     }
     tracing::info!("preflight passed\n{report}");
+    services.timings.mark_checked();
     Ok(services)
 }
 

@@ -4,6 +4,7 @@
 
 pub mod filters;
 mod smart;
+pub mod timings;
 mod transition;
 pub mod voice;
 
@@ -28,6 +29,7 @@ use crate::domain::queue::{EntryId, NewEntry};
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
 use crate::ui::views::linked_line;
+use timings::Stage;
 use transition::Overlap;
 
 pub use filters::{FilterControl, Filters};
@@ -75,6 +77,7 @@ pub struct Services {
     /// Whether the experimental `smart-mix` may be used.
     pub smart_mix: bool,
     pub history: bool,
+    pub timings: timings::Timings,
 }
 
 impl Services {
@@ -686,12 +689,16 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
             };
             failed(kind, provider, e.to_string())
         })?;
+    let open_ms = asked.elapsed().as_millis() - resolve_ms;
     tracing::info!(
         provider = provider.key(),
         resolve_ms,
-        open_ms = asked.elapsed().as_millis() - resolve_ms,
+        open_ms,
         "stream ready"
     );
+    let millis = |ms: u128| Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX));
+    services.timings.record(Stage::Resolve, millis(resolve_ms));
+    services.timings.record(Stage::Open, millis(open_ms));
     Ok(Loaded {
         pipeline,
         filters: control,

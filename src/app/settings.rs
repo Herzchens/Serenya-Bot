@@ -37,6 +37,7 @@ fn user_reply(settings: &UserSettings) -> Reply {
         )
         .field("History", on(settings.history_enabled))
         .field("Lyrics", lyrics_key(settings.lyrics_format))
+        .field("Autoplay", settings.autoplay.map_or("server default", on))
         .field(
             "Quality",
             settings.quality.map_or("server default", Quality::key),

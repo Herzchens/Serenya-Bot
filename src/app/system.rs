@@ -17,7 +17,8 @@ impl App {
             "invite" => link(&bot.invite_url, "invite"),
             "support" => link(&bot.support_url, "support"),
             "about" => Reply::info(format!(
-                "{} {} · a self-hosted music bot.",
+                "{} {} · a self-hosted music bot by Herzchens.\nBuilt on Resonare, \
+                 Serenity, Songbird, Symphonia and libopus.",
                 bot.display_name,
                 env!("CARGO_PKG_VERSION")
             ))
