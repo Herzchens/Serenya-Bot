@@ -24,6 +24,14 @@ impl App {
             .await;
     }
 
+    /// Discord reports that the bot left voice in `guild`.
+    pub fn bot_left(&self, guild: u64) {
+        if let Some(left) = self.rejoining().get(&guild) {
+            // Kept as a permit if `reconnect` is not waiting yet.
+            left.notify_one();
+        }
+    }
+
     /// The bot itself is now in `channel`, or in none.
     pub async fn bot_voice(&self, guild: u64, channel: Option<u64>) {
         let Some((session, current)) = self.connected(guild).await else {
@@ -39,7 +47,7 @@ impl App {
                 self.listeners_changed(guild).await;
             }
             // `reconnect` leaves on purpose.
-            None if self.rejoining().contains(&guild) => {}
+            None if self.rejoining().contains_key(&guild) => {}
             None => {
                 let _ = session
                     .run(|state, _| state.on_disconnected(Departure::Removed))

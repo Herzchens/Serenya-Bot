@@ -410,6 +410,8 @@ impl EventHandler for Handler {
         }
         self.app.server_muted(guild.get(), new.mute).await;
         if new.channel_id.is_none() {
+            // Songbird has already handled this event, so a new join is safe.
+            self.app.bot_left(guild.get());
             // Moving and rejoining also pass through "no channel".
             tokio::time::sleep(DISCONNECT_GRACE).await;
         }

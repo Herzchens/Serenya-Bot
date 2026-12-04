@@ -136,6 +136,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         smart_mix: config.features.smart_mix_experimental,
         history: config.features.history,
         timings: Default::default(),
+        playing_from: Default::default(),
     })
 }
 
