@@ -1,32 +1,75 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// `serenya [run] [--config <file>]`; anything else is an administration
-/// command.
-fn run_arguments(arguments: &[String]) -> Option<PathBuf> {
-    let rest = match arguments.first().map(String::as_str) {
-        Some("run") => &arguments[1..],
-        _ => arguments,
-    };
-    match rest {
-        [] => Some("config.toml".into()),
-        [flag, path] if flag == "--config" => Some(path.into()),
+#[derive(Debug, PartialEq)]
+enum Action {
+    Run {
+        config: PathBuf,
+    },
+    Import {
+        database: PathBuf,
+        config: PathBuf,
+    },
+    /// Everything else, including mistakes, goes to the credential commands.
+    Credentials,
+}
+
+/// `serenya [run] [--config <file>]` or
+/// `serenya import-legacy <database.yml> [--config <file>]`.
+fn action(arguments: &[String]) -> Action {
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let config = |rest: &[&str]| match rest {
+        [] => Some(PathBuf::from("config.toml")),
+        ["--config", path] => Some(PathBuf::from(path)),
         _ => None,
+    };
+    let parsed = match words.as_slice() {
+        ["import-legacy", database, rest @ ..] => config(rest).map(|config| Action::Import {
+            database: database.into(),
+            config,
+        }),
+        ["run", rest @ ..] => config(rest).map(|config| Action::Run { config }),
+        rest => config(rest).map(|config| Action::Run { config }),
+    };
+    parsed.unwrap_or(Action::Credentials)
+}
+
+async fn run(arguments: &[String]) -> Result<(), String> {
+    match action(arguments) {
+        Action::Run { config } => serenya::startup::run(&config)
+            .await
+            .map_err(|e| e.to_string()),
+        Action::Import { database, config } => {
+            let report = serenya::startup::import_legacy(&database, &config)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!(
+                "Imported {} servers, {} users, {} playlists and {} tracks; \
+                 {} were already present.",
+                report.guilds,
+                report.users,
+                report.playlists,
+                report.tracks,
+                report.skipped_existing
+            );
+            for warning in &report.warnings {
+                println!("warning: {warning}");
+            }
+            if report.suppressed_warnings > 0 {
+                println!("and {} more warnings", report.suppressed_warnings);
+            }
+            Ok(())
+        }
+        Action::Credentials => serenya::credentials::run(arguments)
+            .await
+            .map_err(|e| e.to_string()),
     }
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let result = match run_arguments(&arguments) {
-        Some(config) => serenya::startup::run(&config)
-            .await
-            .map_err(|e| e.to_string()),
-        None => serenya::credentials::run(&arguments)
-            .await
-            .map_err(|e| e.to_string()),
-    };
-    match result {
+    match run(&arguments).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Preflight and configuration errors never contain secrets.

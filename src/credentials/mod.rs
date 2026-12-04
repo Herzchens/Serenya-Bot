@@ -329,6 +329,8 @@ enum Command {
 
 pub const USAGE: &str = "\
 usage:
+  serenya [run] [--config <file>]
+  serenya import-legacy <database.yml> [--config <file>]
   serenya login <provider> [--headless] [--method browser|qr|paste] [--config <file>]
   serenya status [--config <file>]
   serenya logout <provider> [--config <file>]
