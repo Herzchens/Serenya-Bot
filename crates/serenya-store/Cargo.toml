@@ -1,0 +1,29 @@
+[package]
+name = "serenya-store"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "GPL-3.0-only"
+
+[dependencies]
+rand = "0.10"
+resonare.workspace = true
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
+serde.workspace = true
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+tracing.workspace = true
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+rusqlite = { version = "0.43", default-features = false }
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

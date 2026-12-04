@@ -1,0 +1,924 @@
+//! Deterministic per-guild session state machine. Every method is synchronous
+//! and non-blocking; side effects are queued in an outbox and executed by the
+//! actor. Asynchronous results come back tagged with a generation so stale
+//! events are ignored.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use resonare::{ProviderId, TrackInfo};
+
+use crate::domain::perms::{Actor, Denied, Gate, Presence, SkipRight, votes_required};
+use crate::domain::queue::{
+    Ending, Entry, LoopMode, NewEntry, Queue, QueueError, SteerPosition, UserId,
+};
+
+/// Playback attempts for one entry before it is declared failed.
+const ATTEMPTS_PER_ENTRY: u8 = 3;
+
+#[derive(Debug, Clone, Copy)]
+pub struct SessionSettings {
+    pub queue_limit: usize,
+    pub vote_percent: u8,
+    pub empty_hold: Duration,
+    pub idle_timeout: Duration,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self {
+            queue_limit: 1000,
+            vote_percent: 50,
+            empty_hold: Duration::from_secs(10_800),
+            idle_timeout: Duration::from_secs(300),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TimerKind {
+    EmptyChannel,
+    Idle,
+    Sleep,
+}
+
+#[derive(Debug, Clone)]
+pub struct StartRequest {
+    pub entry: Entry,
+    pub position: Duration,
+    pub generation: u64,
+    pub paused: bool,
+    /// Providers whose delivery already failed for this entry.
+    pub exclude: Vec<ProviderId>,
+    /// Drop cached stream addresses before resolving again.
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Effect {
+    Start(Box<StartRequest>),
+    /// Tear down decoder, DSP and media connection.
+    StopAudio,
+    SetPaused(bool),
+    Seek {
+        position: Duration,
+        generation: u64,
+    },
+    /// Reload the current owner's filter profile.
+    Refilter,
+    Disconnect,
+    Arm {
+        kind: TimerKind,
+        after: Duration,
+        token: u64,
+    },
+    Disarm(TimerKind),
+    Autoplay {
+        seed: Box<TrackInfo>,
+        exclude: Vec<TrackInfo>,
+        token: u64,
+    },
+    /// A requested track actually started playing.
+    Played(Box<Entry>),
+    Notice(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Departure {
+    /// Explicit leave or idle policy.
+    Left,
+    /// Removed by an administrator or the channel was deleted.
+    Removed,
+    /// Connection problem; the driver may recover.
+    Lost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// Expired or refused stream address; resolving again may help.
+    Delivery,
+    /// The media cannot be played from this source.
+    Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Denied(#[from] Denied),
+    #[error(transparent)]
+    Queue(#[from] QueueError),
+    #[error("there is nothing playing")]
+    NothingPlaying,
+    #[error("playback is already paused")]
+    AlreadyPaused,
+    #[error("playback is not paused")]
+    NotPaused,
+    #[error("the bot is server muted")]
+    ServerMuted,
+    #[error("this source cannot seek")]
+    NotSeekable,
+    #[error("you already voted")]
+    AlreadyVoted,
+    #[error("only listeners in the channel can vote")]
+    NotEligible,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkipOutcome {
+    Skipped(usize),
+    Voted { have: usize, need: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    /// Paused because the channel is empty; audio resources are released.
+    Held,
+}
+
+#[derive(Debug)]
+pub struct SessionState {
+    pub queue: Queue,
+    pub settings: SessionSettings,
+    pub session_owner: Option<UserId>,
+    pub channel: Option<u64>,
+    pub presence: Presence,
+    pub stay_247: bool,
+    pub autoplay: bool,
+
+    generation: u64,
+    /// Audio resources exist for `generation`.
+    active: bool,
+    loading: bool,
+    paused: bool,
+    held: bool,
+    server_muted: bool,
+    seekable: bool,
+    checkpoint: Duration,
+    attempts: u8,
+    excluded: Vec<ProviderId>,
+    votes: HashSet<UserId>,
+    vote_entry: Option<u64>,
+    empty_token: u64,
+    idle_token: u64,
+    sleep_token: u64,
+    autoplay_token: u64,
+    sleeping: bool,
+    outbox: Vec<Effect>,
+}
+
+impl SessionState {
+    pub fn new(settings: SessionSettings) -> Self {
+        Self {
+            queue: Queue::default(),
+            settings,
+            session_owner: None,
+            channel: None,
+            presence: Presence::default(),
+            stay_247: false,
+            autoplay: false,
+            generation: 0,
+            active: false,
+            loading: false,
+            paused: false,
+            held: false,
+            server_muted: false,
+            seekable: true,
+            checkpoint: Duration::ZERO,
+            attempts: 0,
+            excluded: Vec::new(),
+            votes: HashSet::new(),
+            vote_entry: None,
+            empty_token: 0,
+            idle_token: 0,
+            sleep_token: 0,
+            autoplay_token: 0,
+            sleeping: false,
+            outbox: Vec::new(),
+        }
+    }
+
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    fn emit(&mut self, effect: Effect) {
+        self.outbox.push(effect);
+    }
+
+    pub fn status(&self) -> Status {
+        if self.queue.current().is_none() {
+            Status::Idle
+        } else if self.held {
+            Status::Held
+        } else if self.paused {
+            Status::Paused
+        } else if self.loading {
+            Status::Loading
+        } else {
+            Status::Playing
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Position to resume from when no pipeline exists.
+    pub fn checkpoint(&self) -> Duration {
+        self.checkpoint
+    }
+
+    pub fn is_sleeping(&self) -> bool {
+        self.sleeping
+    }
+
+    /// Playing, paused, buffering, recovering or holding a queue.
+    pub fn is_session_active(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    pub fn gate(&self, actor: Actor) -> Gate<'_> {
+        Gate {
+            actor,
+            session_owner: self.session_owner,
+            presence: &self.presence,
+        }
+    }
+
+    fn current(&self) -> Result<&Entry, SessionError> {
+        self.queue.current().ok_or(SessionError::NothingPlaying)
+    }
+
+    // ---------------------------------------------------------------- audio
+
+    /// Begins (or restarts) the current entry, or goes idle.
+    fn play_current(&mut self, position: Duration, paused: bool, refresh: bool) {
+        self.generation += 1;
+        self.autoplay_token += 1;
+        let Some(entry) = self.queue.current().cloned() else {
+            self.go_idle();
+            return;
+        };
+        self.idle_token += 1;
+        self.emit(Effect::Disarm(TimerKind::Idle));
+        self.checkpoint = position;
+        self.paused = paused;
+        if self.vote_entry != Some(entry.id.0) {
+            self.votes.clear();
+            self.vote_entry = Some(entry.id.0);
+        }
+        if self.held {
+            // Nobody listens: keep the checkpoint, allocate nothing.
+            self.active = false;
+            self.loading = false;
+            self.emit(Effect::StopAudio);
+            return;
+        }
+        self.active = true;
+        self.loading = true;
+        self.emit(Effect::Start(Box::new(StartRequest {
+            entry,
+            position,
+            generation: self.generation,
+            paused: paused || self.server_muted,
+            exclude: self.excluded.clone(),
+            refresh,
+        })));
+    }
+
+    /// Moves to the queue's new current entry from its beginning.
+    fn play_fresh(&mut self) {
+        self.attempts = 0;
+        self.excluded.clear();
+        self.seekable = true;
+        self.play_current(Duration::ZERO, false, false);
+    }
+
+    fn release_audio(&mut self) {
+        if self.active {
+            self.active = false;
+            self.generation += 1;
+            self.emit(Effect::StopAudio);
+        }
+        self.loading = false;
+    }
+
+    fn go_idle(&mut self) {
+        self.release_audio();
+        self.paused = false;
+        self.checkpoint = Duration::ZERO;
+        self.votes.clear();
+        self.vote_entry = None;
+        self.arm_idle();
+    }
+
+    fn arm_idle(&mut self) {
+        self.idle_token += 1;
+        if !self.stay_247 && self.channel.is_some() && self.queue.is_empty() {
+            self.emit(Effect::Arm {
+                kind: TimerKind::Idle,
+                after: self.settings.idle_timeout,
+                token: self.idle_token,
+            });
+        }
+    }
+
+    /// The pipeline for `generation` produced audio.
+    pub fn on_started(&mut self, generation: u64, seekable: bool) {
+        if generation != self.generation {
+            return;
+        }
+        self.loading = false;
+        self.seekable = seekable;
+        if let Some(entry) = self.queue.current()
+            && !entry.autoplay
+            && self.checkpoint.is_zero()
+        {
+            let entry = entry.clone();
+            self.emit(Effect::Played(Box::new(entry)));
+        }
+    }
+
+    pub fn on_finished(&mut self, generation: u64) {
+        if generation != self.generation || self.queue.current().is_none() {
+            return;
+        }
+        self.active = false;
+        let seed = self.queue.current().map(|e| e.track.clone());
+        let next = self.queue.advance(Ending::Natural).is_some();
+        if next {
+            self.play_fresh();
+        } else {
+            self.finish_queue(seed);
+        }
+    }
+
+    fn finish_queue(&mut self, seed: Option<TrackInfo>) {
+        self.generation += 1;
+        self.go_idle();
+        if let Some(seed) = seed
+            && self.autoplay
+            && !self.held
+            && self.channel.is_some()
+        {
+            self.autoplay_token += 1;
+            let exclude = self.queue.history().map(|e| e.track.clone()).collect();
+            self.emit(Effect::Autoplay {
+                seed: Box::new(seed),
+                exclude,
+                token: self.autoplay_token,
+            });
+        }
+    }
+
+    /// A candidate from the autoplay request, or none.
+    pub fn on_autoplay(&mut self, token: u64, entry: Option<NewEntry>) {
+        if token != self.autoplay_token || !self.autoplay || !self.queue.is_empty() {
+            return;
+        }
+        let Some(entry) = entry else {
+            self.emit(Effect::Notice("Autoplay found no suitable track.".into()));
+            return;
+        };
+        if self
+            .queue
+            .push(vec![entry], self.settings.queue_limit)
+            .is_ok()
+        {
+            self.queue.start();
+            self.play_fresh();
+        }
+    }
+
+    pub fn on_failed(
+        &mut self,
+        generation: u64,
+        kind: FailureKind,
+        provider: Option<ProviderId>,
+        position: Duration,
+        reason: &str,
+    ) {
+        if generation != self.generation || self.queue.current().is_none() {
+            return;
+        }
+        self.active = false;
+        self.attempts += 1;
+        if self.attempts < ATTEMPTS_PER_ENTRY {
+            // First retry refreshes the address; afterwards another source.
+            let switch_source = kind == FailureKind::Source || self.attempts > 1;
+            if switch_source
+                && let Some(provider) = provider
+                && !self.excluded.contains(&provider)
+            {
+                self.excluded.push(provider);
+            }
+            let resume = if self.seekable {
+                position
+            } else {
+                Duration::ZERO
+            };
+            let paused = self.paused;
+            self.play_current(resume, paused, true);
+            return;
+        }
+        let title = self
+            .queue
+            .current()
+            .map(|e| e.track.title.clone())
+            .unwrap_or_default();
+        self.emit(Effect::Notice(format!(
+            "Could not play **{title}**: {reason}"
+        )));
+        // Only this song is dropped; a failed entry is never requeued, so a
+        // looping queue of broken songs still drains.
+        self.queue.advance(Ending::Failed);
+        self.play_fresh();
+    }
+
+    // ------------------------------------------------------------- commands
+
+    /// Claims session ownership for the first initiator.
+    pub fn claim(&mut self, user: UserId) {
+        if self.session_owner.is_none() || !self.is_session_active() {
+            self.session_owner = Some(user);
+        }
+    }
+
+    /// Appends entries and starts playback when idle. Returns true if the new
+    /// order starts immediately.
+    pub fn play(&mut self, actor: Actor, entries: Vec<NewEntry>) -> Result<bool, SessionError> {
+        self.gate(actor).play()?;
+        self.claim(actor.user);
+        self.queue.push(entries, self.settings.queue_limit)?;
+        if self.queue.current().is_some() {
+            return Ok(false);
+        }
+        self.queue.start();
+        self.play_fresh();
+        Ok(true)
+    }
+
+    pub fn pause(&mut self, actor: Actor) -> Result<(), SessionError> {
+        let current = self.current()?;
+        self.gate(actor).control_current(current)?;
+        if self.paused || self.held {
+            return Err(SessionError::AlreadyPaused);
+        }
+        self.paused = true;
+        self.emit(Effect::SetPaused(true));
+        Ok(())
+    }
+
+    pub fn resume(&mut self, actor: Actor) -> Result<(), SessionError> {
+        let current = self.current()?;
+        self.gate(actor).control_current(current)?;
+        if !self.paused && !self.held {
+            return Err(SessionError::NotPaused);
+        }
+        if self.server_muted {
+            return Err(SessionError::ServerMuted);
+        }
+        self.held = false;
+        self.paused = false;
+        if self.active {
+            self.emit(Effect::SetPaused(false));
+        } else {
+            let position = self.checkpoint;
+            self.play_current(position, false, false);
+        }
+        Ok(())
+    }
+
+    pub fn stop(&mut self, actor: Actor) -> Result<(), SessionError> {
+        self.gate(actor).manage_session()?;
+        self.stop_internal();
+        Ok(())
+    }
+
+    fn stop_internal(&mut self) {
+        self.queue.stop();
+        self.held = false;
+        self.autoplay_token += 1;
+        self.go_idle();
+    }
+
+    /// Single skip by vote or authority, or an authorised multi-skip.
+    pub fn skip(
+        &mut self,
+        actor: Actor,
+        amount: usize,
+        force: bool,
+    ) -> Result<SkipOutcome, SessionError> {
+        let targets = self.queue.skip_targets(amount)?;
+        let gate = self.gate(actor);
+        if amount > 1 {
+            gate.skip_many(&targets)?;
+        } else {
+            let current = targets[0];
+            if force {
+                gate.force_skip(current)?;
+            } else if gate.skip(current)? == SkipRight::Vote {
+                return self.vote(actor);
+            }
+        }
+        self.do_skip(amount)?;
+        Ok(SkipOutcome::Skipped(amount))
+    }
+
+    fn do_skip(&mut self, amount: usize) -> Result<(), SessionError> {
+        let seed = self.queue.current().map(|e| e.track.clone());
+        if self.queue.skip(amount)?.is_some() {
+            self.play_fresh();
+        } else {
+            self.finish_queue(seed);
+        }
+        Ok(())
+    }
+
+    fn vote(&mut self, actor: Actor) -> Result<SkipOutcome, SessionError> {
+        if !actor.in_channel || !self.presence.contains(actor.user) {
+            return Err(SessionError::NotEligible);
+        }
+        if !self.votes.insert(actor.user) {
+            return Err(SessionError::AlreadyVoted);
+        }
+        if self.tally().is_some() {
+            self.do_skip(1)?;
+            return Ok(SkipOutcome::Skipped(1));
+        }
+        Ok(SkipOutcome::Voted {
+            have: self.votes.len(),
+            need: votes_required(self.presence.count(), self.settings.vote_percent),
+        })
+    }
+
+    /// `Some` when the current votes suffice. Voters who left do not count.
+    fn tally(&mut self) -> Option<()> {
+        self.votes.retain(|v| self.presence.0.contains(v));
+        let need = votes_required(self.presence.count(), self.settings.vote_percent);
+        (!self.votes.is_empty() && self.votes.len() >= need).then_some(())
+    }
+
+    pub fn previous(&mut self, actor: Actor, amount: usize) -> Result<(), SessionError> {
+        match self.queue.current() {
+            // Interrupting follows the same rule as an immediate skip.
+            Some(current) => self.gate(actor).force_skip(current)?,
+            None => self.gate(actor).play()?,
+        }
+        self.queue.previous(amount)?;
+        self.claim(actor.user);
+        self.play_fresh();
+        Ok(())
+    }
+
+    pub fn replay(&mut self, actor: Actor) -> Result<(), SessionError> {
+        match self.queue.current() {
+            Some(current) => self.gate(actor).control_current(current)?,
+            None => self.gate(actor).play()?,
+        }
+        self.queue.replay()?;
+        self.claim(actor.user);
+        self.play_fresh();
+        Ok(())
+    }
+
+    /// Absolute seek. `position_now` supports the paused-checkpoint case.
+    pub fn seek(&mut self, actor: Actor, target: Duration) -> Result<SkipOutcome, SessionError> {
+        let current = self.current()?;
+        self.gate(actor).seek(current)?;
+        if !self.seekable || current.track.live {
+            return Err(SessionError::NotSeekable);
+        }
+        if current.track.duration.is_some_and(|d| target >= d) {
+            // Reaching the end is a skip and needs the same authority.
+            self.gate(actor).force_skip(current)?;
+            self.do_skip(1)?;
+            return Ok(SkipOutcome::Skipped(1));
+        }
+        self.checkpoint = target;
+        if self.active {
+            self.emit(Effect::Seek {
+                position: target,
+                generation: self.generation,
+            });
+        }
+        Ok(SkipOutcome::Skipped(0))
+    }
+
+    pub fn jump(&mut self, actor: Actor, position: usize) -> Result<(), SessionError> {
+        self.queue.at(position)?;
+        let targets = if self.queue.current().is_some() {
+            // The current entry plus the waiting entries before the target.
+            self.queue.skip_targets(position)?
+        } else {
+            self.queue.waiting().take(position).collect()
+        };
+        let gate = self.gate(actor);
+        gate.skip_many(&targets)?;
+        // The entry being started must itself be authorised.
+        gate.mutate(&[self.queue.at(position)?])?;
+        self.queue.jump(position)?;
+        self.play_fresh();
+        Ok(())
+    }
+
+    /// Checks `steer` rights before the (slow) resolution happens.
+    pub fn check_steer(&self, actor: Actor, position: SteerPosition) -> Result<(), SessionError> {
+        let gate = self.gate(actor);
+        match (position, self.queue.current()) {
+            (SteerPosition::Now, Some(current)) => gate.force_skip(current)?,
+            (SteerPosition::Now, None) => gate.play()?,
+            (SteerPosition::Next, _) => {
+                gate.insert_ahead(&self.queue.waiting().collect::<Vec<_>>())?;
+            }
+            (SteerPosition::Index(i), _) => {
+                if i == 0 || i > self.queue.len() + 1 {
+                    return Err(QueueError::OutOfRange(i).into());
+                }
+                gate.insert_ahead(&self.queue.waiting().skip(i - 1).collect::<Vec<_>>())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn steer(
+        &mut self,
+        actor: Actor,
+        entry: NewEntry,
+        position: SteerPosition,
+    ) -> Result<(), SessionError> {
+        self.check_steer(actor, position)?;
+        self.claim(actor.user);
+        let limit = self.settings.queue_limit;
+        if self.queue.steer(entry, position, limit)? {
+            self.held = false;
+            self.play_fresh();
+        } else if self.queue.current().is_none() {
+            self.queue.start();
+            self.play_fresh();
+        }
+        Ok(())
+    }
+
+    /// Positional mutations verify the revision the caller looked at.
+    pub fn remove(
+        &mut self,
+        actor: Actor,
+        positions: &[usize],
+        revision: Option<u64>,
+    ) -> Result<usize, SessionError> {
+        if let Some(revision) = revision {
+            self.queue.check_revision(revision)?;
+        }
+        let affected = self
+            .queue
+            .positions(positions)?
+            .iter()
+            .map(|p| self.queue.at(*p))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.gate(actor).mutate(&affected)?;
+        Ok(self.queue.remove(positions)?.len())
+    }
+
+    pub fn remove_owner(&mut self, actor: Actor, owner: UserId) -> Result<usize, SessionError> {
+        let positions = self.queue.owned_positions(owner);
+        if positions.is_empty() {
+            self.gate(actor).play()?;
+            return Ok(0);
+        }
+        self.remove(actor, &positions, None)
+    }
+
+    pub fn move_entry(&mut self, actor: Actor, from: usize, to: usize) -> Result<(), SessionError> {
+        let entry = self.queue.at(from)?;
+        self.queue.at(to)?;
+        self.gate(actor).mutate(&[entry])?;
+        Ok(self.queue.move_entry(from, to)?)
+    }
+
+    pub fn swap(&mut self, actor: Actor, a: usize, b: usize) -> Result<(), SessionError> {
+        let entries = [self.queue.at(a)?, self.queue.at(b)?];
+        self.gate(actor).mutate(&entries)?;
+        Ok(self.queue.swap(a, b)?)
+    }
+
+    pub fn clear(&mut self, actor: Actor) -> Result<usize, SessionError> {
+        self.gate(actor).manage_session()?;
+        Ok(self.queue.clear())
+    }
+
+    pub fn shuffle(&mut self, actor: Actor) -> Result<(), SessionError> {
+        self.gate(actor).manage_session()?;
+        if self.queue.len() < 2 {
+            return Err(QueueError::Empty.into());
+        }
+        self.queue.shuffle(&mut rand::rng());
+        Ok(())
+    }
+
+    pub fn set_loop(&mut self, actor: Actor, mode: LoopMode) -> Result<(), SessionError> {
+        self.gate(actor).manage_session()?;
+        self.queue.loop_mode = mode;
+        Ok(())
+    }
+
+    pub fn deduplicate(
+        &mut self,
+        actor: Actor,
+        same: impl Fn(&TrackInfo, &TrackInfo) -> bool,
+    ) -> Result<usize, SessionError> {
+        self.gate(actor).manage_session()?;
+        Ok(self.queue.deduplicate(same))
+    }
+
+    pub fn set_autoplay(&mut self, actor: Actor, on: bool) -> Result<(), SessionError> {
+        self.gate(actor).manage_session()?;
+        self.autoplay = on;
+        if !on {
+            self.autoplay_token += 1;
+        }
+        Ok(())
+    }
+
+    pub fn set_sleep(
+        &mut self,
+        actor: Actor,
+        after: Option<Duration>,
+    ) -> Result<bool, SessionError> {
+        self.gate(actor).manage_session()?;
+        self.sleep_token += 1;
+        let was = std::mem::replace(&mut self.sleeping, after.is_some());
+        match after {
+            Some(after) => self.emit(Effect::Arm {
+                kind: TimerKind::Sleep,
+                after,
+                token: self.sleep_token,
+            }),
+            None => self.emit(Effect::Disarm(TimerKind::Sleep)),
+        }
+        Ok(was)
+    }
+
+    /// Apply the persistent 24/7 mode (permission is checked by the caller).
+    pub fn set_247(&mut self, on: bool) {
+        self.stay_247 = on;
+        if on {
+            self.emit(Effect::Disarm(TimerKind::Idle));
+            self.idle_token += 1;
+        } else if self.queue.is_empty() {
+            self.arm_idle();
+        }
+    }
+
+    /// The profile of `user` changed.
+    pub fn filters_changed(&mut self, user: UserId) -> bool {
+        let applies = self.active && self.queue.current().is_some_and(|e| e.owner == user);
+        if applies {
+            self.emit(Effect::Refilter);
+        }
+        applies
+    }
+
+    // ---------------------------------------------------------------- voice
+
+    /// The bot is connected to `channel`. Moving resets votes.
+    pub fn on_connected(&mut self, channel: u64) {
+        if self.channel != Some(channel) {
+            self.votes.clear();
+            self.channel = Some(channel);
+            if self.queue.is_empty() {
+                self.arm_idle();
+            }
+        }
+    }
+
+    /// Explicit leave: disconnect, stop and clear, overriding 24/7.
+    pub fn leave(&mut self, actor: Actor) -> Result<(), SessionError> {
+        if self.is_session_active() {
+            self.gate(actor).manage_session()?;
+        } else {
+            self.gate(actor).play()?;
+        }
+        self.emit(Effect::Disconnect);
+        self.on_disconnected(Departure::Left);
+        Ok(())
+    }
+
+    /// Clears the session, keeping persistent preferences.
+    pub fn reset(&mut self) {
+        self.release_audio();
+        self.queue.reset();
+        self.session_owner = None;
+        self.paused = false;
+        self.held = false;
+        self.sleeping = false;
+        self.checkpoint = Duration::ZERO;
+        self.votes.clear();
+        self.vote_entry = None;
+        self.excluded.clear();
+        self.empty_token += 1;
+        self.idle_token += 1;
+        self.sleep_token += 1;
+        self.autoplay_token += 1;
+        for kind in [TimerKind::EmptyChannel, TimerKind::Idle, TimerKind::Sleep] {
+            self.emit(Effect::Disarm(kind));
+        }
+    }
+
+    pub fn on_disconnected(&mut self, departure: Departure) {
+        match departure {
+            Departure::Left | Departure::Removed => {
+                self.reset();
+                self.channel = None;
+                self.presence = Presence::default();
+            }
+            // The driver reconnects; keep everything.
+            Departure::Lost => {}
+        }
+    }
+
+    /// Humans in the bot's channel changed. `position` is where playback is.
+    pub fn on_presence(&mut self, presence: Presence, position: Duration) {
+        let was_empty = self.presence.count() == 0;
+        self.presence = presence;
+        let empty = self.presence.count() == 0;
+        if self.channel.is_none() {
+            return;
+        }
+        if empty && !was_empty {
+            if self.queue.current().is_some() {
+                if self.active && !self.loading {
+                    self.checkpoint = if self.seekable {
+                        position
+                    } else {
+                        Duration::ZERO
+                    };
+                }
+                self.held = true;
+                self.paused = true;
+                self.release_audio();
+            }
+            if self.is_session_active() || !self.stay_247 {
+                self.empty_token += 1;
+                self.emit(Effect::Arm {
+                    kind: TimerKind::EmptyChannel,
+                    after: self.settings.empty_hold,
+                    token: self.empty_token,
+                });
+            }
+        } else if !empty && was_empty {
+            // Returning listeners cancel expiry; resuming stays manual.
+            self.empty_token += 1;
+            self.emit(Effect::Disarm(TimerKind::EmptyChannel));
+        } else if !empty && !self.votes.is_empty() && self.tally().is_some() {
+            // A departure may satisfy a pending vote.
+            let _ = self.do_skip(1);
+        }
+    }
+
+    /// Server mute pauses; unmuting requires a manual resume.
+    pub fn on_server_mute(&mut self, muted: bool) {
+        let changed = self.server_muted != muted;
+        self.server_muted = muted;
+        if changed && muted && self.queue.current().is_some() && !self.paused {
+            self.paused = true;
+            self.emit(Effect::SetPaused(true));
+            self.emit(Effect::Notice(
+                "Paused because the bot was server muted.".into(),
+            ));
+        }
+    }
+
+    pub fn on_timer(&mut self, kind: TimerKind, token: u64) {
+        match kind {
+            TimerKind::EmptyChannel if token == self.empty_token && self.presence.count() == 0 => {
+                self.stop_internal();
+                self.queue.reset();
+                self.session_owner = None;
+                if !self.stay_247 {
+                    self.emit(Effect::Disconnect);
+                    self.on_disconnected(Departure::Left);
+                }
+            }
+            TimerKind::Idle
+                if token == self.idle_token && self.queue.is_empty() && !self.stay_247 =>
+            {
+                self.emit(Effect::Disconnect);
+                self.on_disconnected(Departure::Left);
+            }
+            TimerKind::Sleep if token == self.sleep_token && self.sleeping => {
+                self.sleeping = false;
+                self.stop_internal();
+                self.emit(Effect::Notice("Sleep timer finished.".into()));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

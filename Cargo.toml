@@ -1,66 +1,45 @@
 [package]
 name = "serenya"
-version = "1.1.4"
+version = "2.0.0"
 edition = "2024"
-rust-version = "1.96.0"
+rust-version = "1.100.1"
 description = "A multi-guild Discord music bot"
+license = "GPL-3.0-only"
+repository = "https://github.com/Herzchens/Serenya-Bot"
+
+[workspace]
+members = ["crates/serenya-audio", "crates/serenya-dsp", "crates/serenya-store"]
+exclude = ["crates/rusty-ytdl", "crates/youtube_resolver", "vendor"]
+resolver = "3"
 
 [workspace.dependencies]
-reqwest = { version = "0.13", default-features = false }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1" }
-tokio = { version = "1", features = ["full"] }
-thiserror = { version = "2" }
-tracing = { version = "0.1" }
-async-trait = { version = "0.1" }
-moka = { version = "0.12", features = ["future"] }
-sha1 = { version = "0.10" }
-rquickjs = { version = "0.6" }
-url = { version = "2" }
-regex = { version = "1" }
-rand = { version = "0.9" }
-mime = { version = "0.3" }
+resonare = { path = "../resonare", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tokio = "1.54"
 
 [dependencies]
-poise = "0.6"
-serenity = { version = "0.12", default-features = false, features = [
-    "client", "gateway", "model", "rustls_backend", "cache", "voice"
-] }
-url = { workspace = true }
-songbird = { version = "0.6", features = ["builtin-queue"] }
-tokio = { workspace = true }
-serde = { workspace = true }
-serde-saphyr = "0.0.28"
-reqwest = { workspace = true, features = ["rustls", "json", "gzip", "brotli"] }
-thiserror = { workspace = true }
-tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-dashmap = "6"
-chrono = { version = "0.4", features = ["serde"] }
-rand = { workspace = true }
-tokio-util = "0.7"
-async-trait = { workspace = true }
-serde_json = { workspace = true }
-hmac = "0.12"
-sha1 = { workspace = true }
-mimalloc = { version = "0.1", default-features = false }
-symphonia = { version = "0.5.2", features = ["aac", "isomp4", "mp3", "mkv", "ogg", "vorbis", "wav"] }
-moka = { workspace = true }
-youtube_resolver = { path = "crates/youtube_resolver" }
-rusty_ytdl = { path = "crates/rusty-ytdl", default-features = false, features = ["rustls", "search"] }
-uuid = "1"
-strsim = "0.11"
-percent-encoding = "2"
-arc-swap = "1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-aho-corasick = "1.1.4"
-dhat = { version = "0.3", optional = true }
+aho-corasick = "1.1.5"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.26.2", default-features = false, features = ["handshake"] }
+toml_edit = "0.25"
+qrcode = { version = "0.14", default-features = false }
+rpassword = "7"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+rand = "0.10.4"
+resonare.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs", "net"] }
 
-[features]
-dhat-heap = ["dep:dhat"]
-# Explicit opt-in for tests that require real external providers or a local ffmpeg binary.
-# Default CI intentionally runs only deterministic tests.
-live-tests = []
+[dev-dependencies]
+serenya-store = { path = "crates/serenya-store" }
+proptest = "1.12"
+tokio = { workspace = true, features = ["full", "test-util"] }
 
 [profile.release]
 opt-level = 3
@@ -77,19 +56,23 @@ strip = false
 inherits = "release"
 strip = true
 
-# Optimize dependencies in dev mode for much faster startup and run times (e.g. rquickjs)
+# Optimised dependencies keep rquickjs and codecs usable in dev builds.
 [profile.dev.package."*"]
 opt-level = 3
 
 [profile.dev]
-debug = 0 # Tắt debug info để link và build siêu nhanh (tạm thời)
+debug = 0
 
 [profile.test]
-debug = 0 # Tắt debug info cho lệnh cargo test
+debug = 0
 
-[workspace]
-members = [
-    "crates/rusty-ytdl", "crates/youtube_resolver",
-]
+# Unoptimised DSP tests run for minutes.
+[profile.dev.package.serenya-dsp]
+opt-level = 2
 
-
+[patch.crates-io]
+serenity = { path = "vendor/serenity" }
+davey = { path = "vendor/davey" }
+hax-lib-macros = { path = "vendor/hax-lib-macros" }
+serde-aux = { path = "vendor/serde-aux" }
+songbird = { path = "vendor/songbird" }

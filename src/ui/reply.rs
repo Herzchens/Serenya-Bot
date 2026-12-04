@@ -1,0 +1,195 @@
+//! Transport-independent response model. The Discord layer renders it for
+//! slash, prefix and component interactions alike.
+
+/// Discord limits applied at construction time.
+pub const DESCRIPTION_LIMIT: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Success,
+    Danger,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    /// Action name interpreted by the pending interaction that owns it.
+    pub action: String,
+    pub label: String,
+    pub style: ButtonStyle,
+    pub disabled: bool,
+}
+
+impl Button {
+    pub fn new(action: impl Into<String>, label: impl Into<String>, style: ButtonStyle) -> Self {
+        Self {
+            action: action.into(),
+            label: label.into(),
+            style,
+            disabled: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    Buttons(Vec<Button>),
+    Select {
+        action: String,
+        placeholder: String,
+        choices: Vec<Choice>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOut {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub tone: Tone,
+    pub title: Option<String>,
+    pub body: String,
+    pub fields: Vec<(String, String)>,
+    pub footer: Option<String>,
+    pub thumbnail: Option<String>,
+    pub rows: Vec<Row>,
+    pub file: Option<FileOut>,
+    /// Visible to the invoking user only, where the surface supports it.
+    pub private: bool,
+}
+
+impl Reply {
+    fn with(tone: Tone, body: impl Into<String>) -> Self {
+        Self {
+            tone,
+            title: None,
+            body: truncate(&body.into(), DESCRIPTION_LIMIT),
+            fields: Vec::new(),
+            footer: None,
+            thumbnail: None,
+            rows: Vec::new(),
+            file: None,
+            private: false,
+        }
+    }
+
+    pub fn info(body: impl Into<String>) -> Self {
+        Self::with(Tone::Info, body)
+    }
+
+    pub fn ok(body: impl Into<String>) -> Self {
+        Self::with(Tone::Success, body)
+    }
+
+    pub fn warn(body: impl Into<String>) -> Self {
+        Self::with(Tone::Warning, body)
+    }
+
+    pub fn error(body: impl Into<String>) -> Self {
+        Self::with(Tone::Error, body).private()
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(truncate(&title.into(), 256));
+        self
+    }
+
+    pub fn field(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        if self.fields.len() < 25 {
+            let value = value.into();
+            let value = if value.is_empty() { "-".into() } else { value };
+            self.fields
+                .push((truncate(&name.into(), 256), truncate(&value, 1024)));
+        }
+        self
+    }
+
+    pub fn footer(mut self, footer: impl Into<String>) -> Self {
+        self.footer = Some(truncate(&footer.into(), 2048));
+        self
+    }
+
+    pub fn thumbnail(mut self, url: Option<String>) -> Self {
+        self.thumbnail = url.filter(|u| u.starts_with("https://"));
+        self
+    }
+
+    pub fn private(mut self) -> Self {
+        self.private = true;
+        self
+    }
+
+    pub fn row(mut self, row: Row) -> Self {
+        if self.rows.len() < 5 {
+            self.rows.push(row);
+        }
+        self
+    }
+}
+
+/// Truncates on a character boundary with an ellipsis.
+pub fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Neutralises Markdown, mentions and masked links in untrusted metadata.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\\' | '*' | '_' | '~' | '`' | '|' | '>' | '[' | ']' | '#'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+        // A zero-width space keeps `@everyone` and `<@id>` inert.
+        if c == '@' {
+            out.push('\u{200b}');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untrusted_titles_cannot_mention_or_format() {
+        let escaped = escape("@everyone **x** [a](http://b)");
+        assert!(!escaped.contains("@everyone"));
+        assert!(escaped.contains("\\*\\*x\\*\\*"));
+        assert!(escaped.contains("\\[a\\]"));
+    }
+
+    #[test]
+    fn limits_are_enforced_on_character_boundaries() {
+        let long = "ữ".repeat(5000);
+        assert_eq!(Reply::info(long).body.chars().count(), DESCRIPTION_LIMIT);
+    }
+}

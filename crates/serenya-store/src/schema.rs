@@ -1,0 +1,199 @@
+//! Versioned migrations tracked in `PRAGMA user_version`.
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use crate::error::{Error, Result};
+
+/// Entry columns shared by playlists and history.
+macro_rules! entry_columns {
+    () => {
+        "provider TEXT NOT NULL,
+         provider_item_id TEXT NOT NULL,
+         url TEXT NOT NULL,
+         title TEXT NOT NULL,
+         artists TEXT NOT NULL,
+         album TEXT,
+         duration_ms INTEGER,
+         isrc TEXT,
+         match_mode TEXT NOT NULL"
+    };
+}
+
+const V1: &str = concat!(
+    "CREATE TABLE guild_settings (
+         guild_id INTEGER PRIMARY KEY,
+         prefix TEXT,
+         announce INTEGER NOT NULL DEFAULT 1,
+         vote_ratio_percent INTEGER,
+         vote_threshold INTEGER,
+         allowed_text_channels TEXT NOT NULL DEFAULT '[]',
+         queue_limit INTEGER,
+         idle_timeout_seconds INTEGER,
+         empty_hold_seconds INTEGER,
+         default_quality TEXT,
+         default_autoplay INTEGER NOT NULL DEFAULT 0,
+         stay_247 INTEGER NOT NULL DEFAULT 0,
+         songs_played INTEGER NOT NULL DEFAULT 0,
+         listening_seconds INTEGER NOT NULL DEFAULT 0
+     ) STRICT;
+
+     CREATE TABLE user_settings (
+         user_id INTEGER PRIMARY KEY,
+         ui_language TEXT,
+         vocal_language TEXT,
+         provider TEXT,
+         match_mode TEXT NOT NULL,
+         filter_profile TEXT,
+         history_enabled INTEGER NOT NULL,
+         lyrics_format TEXT NOT NULL,
+         quality TEXT,
+         autoplay INTEGER
+     ) STRICT;
+
+     CREATE TABLE playlists (
+         id TEXT PRIMARY KEY,
+         owner_id INTEGER NOT NULL,
+         name TEXT NOT NULL,
+         name_key TEXT NOT NULL,
+         visibility TEXT NOT NULL CHECK (visibility IN ('private', 'unlisted', 'public')),
+         kind TEXT NOT NULL CHECK (kind IN ('normal', 'favorites')),
+         revision INTEGER NOT NULL,
+         created_at INTEGER NOT NULL,
+         updated_at INTEGER NOT NULL
+     ) STRICT;
+     CREATE UNIQUE INDEX playlists_owner_name ON playlists (owner_id, name_key)
+         WHERE kind = 'normal';
+     CREATE UNIQUE INDEX playlists_favorites ON playlists (owner_id)
+         WHERE kind = 'favorites';
+     CREATE INDEX playlists_owner ON playlists (owner_id);
+
+     CREATE TABLE playlist_entries (
+         playlist_id TEXT NOT NULL REFERENCES playlists (id) ON DELETE CASCADE,
+         position INTEGER NOT NULL,",
+    entry_columns!(),
+    ",
+         PRIMARY KEY (playlist_id, position)
+     ) STRICT;
+
+     CREATE TABLE history (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         user_id INTEGER NOT NULL,
+         played_at INTEGER NOT NULL,",
+    entry_columns!(),
+    "
+     ) STRICT;
+     CREATE INDEX history_user ON history (user_id, id);
+
+     CREATE TABLE legacy_imports (item TEXT PRIMARY KEY) STRICT;"
+);
+
+/// Append only. Released entries must never change.
+pub(crate) const MIGRATIONS: &[&str] = &[V1];
+
+pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
+    let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let version =
+        usize::try_from(found).map_err(|_| Error::Corrupt("negative schema version".into()))?;
+    if version > supported {
+        return Err(Error::SchemaTooNew {
+            found,
+            supported: supported as i64,
+        });
+    }
+    Ok(version)
+}
+
+/// Applies each pending migration in its own transaction together with its
+/// version number, so a failure leaves the previous version intact.
+pub(crate) fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<()> {
+    loop {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Read under the write lock in case another process migrates too.
+        let version = check_version(&tx, migrations.len())?;
+        let Some(sql) = migrations.get(version) else {
+            return Ok(());
+        };
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", version as i64 + 1)?;
+        tx.commit()?;
+        tracing::info!(version = version + 1, "database schema migrated");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn has_table(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    }
+
+    #[test]
+    fn fresh_database_reaches_the_latest_version_and_is_stable() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(version(&conn), MIGRATIONS.len() as i64);
+        for table in [
+            "guild_settings",
+            "user_settings",
+            "playlists",
+            "playlist_entries",
+            "history",
+            "legacy_imports",
+        ] {
+            assert!(has_table(&conn, table), "{table}");
+        }
+    }
+
+    #[test]
+    fn upgrade_keeps_existing_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+        conn.execute("INSERT INTO legacy_imports (item) VALUES ('kept')", [])
+            .unwrap();
+
+        let upgraded = [V1, "ALTER TABLE legacy_imports ADD COLUMN extra TEXT;"];
+        migrate(&mut conn, &upgraded).unwrap();
+
+        assert_eq!(version(&conn), 2);
+        let item: String = conn
+            .query_row("SELECT item FROM legacy_imports", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(item, "kept");
+    }
+
+    #[test]
+    fn failed_migration_leaves_the_previous_version_intact() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+
+        let broken = [V1, "CREATE TABLE half (x); THIS IS NOT SQL;"];
+        assert!(migrate(&mut conn, &broken).is_err());
+
+        assert_eq!(version(&conn), 1);
+        assert!(!has_table(&conn, "half"));
+    }
+
+    #[test]
+    fn newer_schema_is_refused() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+        assert!(matches!(
+            migrate(&mut conn, MIGRATIONS),
+            Err(Error::SchemaTooNew { found: 99, .. })
+        ));
+        assert!(!has_table(&conn, "playlists"));
+    }
+}

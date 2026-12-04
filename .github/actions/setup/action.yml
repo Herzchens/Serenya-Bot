@@ -1,0 +1,34 @@
+name: Set up build
+description: Check out Resonare beside Serenya and install the toolchain. Expects Serenya in ./serenya.
+
+inputs:
+  components:
+    description: Extra rustup components
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: resonare
+      shell: bash
+      run: |
+        rev="$(tr -d '[:space:]' < serenya/.github/resonare.rev)"
+        [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "resonare.rev must be a full commit SHA" >&2; exit 1; }
+        echo "rev=$rev" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: Herzchens/resonare
+        ref: ${{ steps.resonare.outputs.rev }}
+        path: resonare
+        persist-credentials: false
+
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      with:
+        toolchain: 1.100.1
+        components: ${{ inputs.components }}
+
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: serenya
+        cache-on-failure: true

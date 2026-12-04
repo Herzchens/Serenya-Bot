@@ -1,0 +1,427 @@
+//! Transport failures, safety limits, HLS and lifecycle.
+
+mod common;
+
+use std::io::Read;
+use std::time::{Duration, Instant, SystemTime};
+
+use common::*;
+use resonare::Container;
+use serenya_audio::{AudioError, Engine, EngineConfig, OpenOptions, PipelineEvent};
+use songbird::input::{Input, LiveInput};
+
+fn plain() -> OpenOptions {
+    OpenOptions::default()
+}
+
+async fn webm_server(shape: impl Fn(&Request, Reply) -> Reply + Send + Sync + 'static) -> Server {
+    // Cues at the front, as streaming services serve them, so opening reads
+    // front to back and injected faults hit the transfer under test.
+    let data = fixture("tone_cues_front.webm");
+    Server::start(move |request| shape(request, Reply::ranged(&data, request))).await
+}
+
+async fn open_error(engine: &Engine, server: &Server) -> AudioError {
+    let source = server.source("a.webm", Container::WebM);
+    match engine.open(source, plain()).await {
+        Ok(_) => panic!("open unexpectedly succeeded"),
+        Err(e) => e,
+    }
+}
+
+/// Consumes everything and returns the audio with the final event.
+async fn play(engine: &Engine, server: &Server) -> (f64, PipelineEvent, u64) {
+    let source = server.source("a.webm", Container::WebM);
+    let mut pipeline = engine.open(source, plain()).await.unwrap();
+    let handle = pipeline.handle.clone();
+    let audio = Consumer::new(pipeline.input, handle.clone())
+        .await
+        .rest()
+        .await;
+    let last = drain_events(&mut pipeline.events).pop().unwrap();
+    (seconds(&audio), last, handle.reconnects())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resumes_from_the_current_offset_after_disconnects() {
+    // Regression: a premature connection end must not look like end-of-track.
+    let server = webm_server(|request, mut reply| {
+        if request.hit < 4 {
+            reply.cut_after = Some(5_000);
+        }
+        reply
+    })
+    .await;
+    let (length, last, reconnects) = play(&engine(), &server).await;
+    assert!((length - 3.0).abs() < 0.1, "{length}");
+    assert!(matches!(last, PipelineEvent::Finished { .. }), "{last:?}");
+    assert_eq!(reconnects, 4);
+    let offsets: Vec<u64> = server
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.range.map(|r| r.0))
+        .collect();
+    assert_eq!(offsets[..5], [0, 5_000, 10_000, 15_000, 20_000]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_that_never_completes_fails_instead_of_ending() {
+    // Everything past 12000 bytes comes back as zero bytes.
+    let server = webm_server(|request, mut reply| {
+        let first = request.range.map_or(0, |r| r.0) as usize;
+        reply.cut_after = Some(12_000usize.saturating_sub(first));
+        reply
+    })
+    .await;
+    let (length, last, _) = play(&engine(), &server).await;
+    assert!(length < 2.5, "{length}");
+    let PipelineEvent::Failed { error, position } = last else {
+        panic!("{last:?}");
+    };
+    assert!(
+        matches!(
+            error,
+            AudioError::Truncated {
+                received: 12_000,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(position < Duration::from_millis(2_500));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forbidden_and_gone_are_typed() {
+    let engine = engine();
+    for (status, expected) in [
+        (403, AudioError::Forbidden),
+        (410, AudioError::Gone),
+        (404, AudioError::HttpStatus(404)),
+    ] {
+        let server = Server::start(move |_| Reply::status(status)).await;
+        let error = open_error(&engine, &server).await;
+        assert_eq!(error, expected);
+        assert_eq!(error.needs_reresolve(), status != 404);
+        // Not retried.
+        assert_eq!(server.log.lock().unwrap().len(), 1);
+    }
+    assert_eq!(engine.active_pipelines(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forbidden_mid_stream_fails_at_the_position_reached() {
+    let server = webm_server(|request, mut reply| {
+        if request.hit > 0 {
+            return Reply::status(403);
+        }
+        reply.cut_after = Some(14_000);
+        reply
+    })
+    .await;
+    let (length, last, _) = play(&engine(), &server).await;
+    let PipelineEvent::Failed { error, position } = last else {
+        panic!("{last:?}");
+    };
+    assert_eq!(error, AudioError::Forbidden);
+    assert!(length > 1.0 && length < 2.7, "{length}");
+    assert!((position.as_secs_f64() - length).abs() < 0.1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transient_server_errors_are_retried() {
+    let server = webm_server(|request, reply| {
+        if request.hit < 2 {
+            Reply::status(503)
+        } else {
+            reply
+        }
+    })
+    .await;
+    let (length, last, reconnects) = play(&engine(), &server).await;
+    assert!((length - 3.0).abs() < 0.1);
+    assert!(matches!(last, PipelineEvent::Finished { .. }));
+    assert_eq!(reconnects, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn works_without_range_support() {
+    let data = fixture("tone.webm");
+    let server = Server::start(move |_| Reply::ok(data.clone())).await;
+    let engine = engine();
+    let options = OpenOptions {
+        start: Duration::from_secs(2),
+        ..plain()
+    };
+    let pipeline = engine
+        .open(server.source("a.webm", Container::WebM), options)
+        .await
+        .unwrap();
+    let handle = pipeline.handle.clone();
+    let mut consumer = Consumer::new(pipeline.input, handle.clone()).await;
+    assert_tone(&consumer.take(0.5).await, 0.05, 1320.0);
+    handle.seek(Duration::ZERO).await.unwrap();
+    assert_tone(&consumer.take(0.5).await, 0.05, 440.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_destinations_are_blocked_by_default() {
+    let server = Server::fixtures().await;
+    let engine = Engine::new(EngineConfig::default()).unwrap();
+    for url in [
+        format!("{}/tone.webm", server.base),
+        "http://localhost/a.webm".to_owned(),
+        "file:///etc/passwd".to_owned(),
+    ] {
+        let mut source = server.source("tone.webm", Container::WebM);
+        source.url = url;
+        assert!(matches!(
+            engine.open(source.clone(), plain()).await,
+            Err(AudioError::Blocked(_))
+        ));
+        assert!(matches!(
+            engine.verify_delivery(&source).await,
+            Err(AudioError::Blocked(_))
+        ));
+    }
+    assert!(server.log.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hls_segment_urls_are_guarded_too() {
+    let server = Server::start(|_| {
+        Reply::ok(b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n".to_vec())
+    })
+    .await;
+    let source = server.source("a.m3u8", Container::Unknown);
+    assert!(matches!(
+        engine().open(source, plain()).await,
+        Err(AudioError::Blocked(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expired_sources_are_not_fetched() {
+    let server = Server::fixtures().await;
+    let mut source = server.source("tone.webm", Container::WebM);
+    source.expires_at = Some(SystemTime::now() - Duration::from_secs(1));
+    assert!(matches!(
+        engine().open(source, plain()).await,
+        Err(AudioError::Expired)
+    ));
+    assert!(server.log.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_stream_yields_silence_without_blocking() {
+    let server = webm_server(|_, mut reply| {
+        reply.cut_after = Some(9_000);
+        reply.stall = true;
+        reply
+    })
+    .await;
+    let engine = engine();
+    let pipeline = engine
+        .open(server.source("a.webm", Container::WebM), plain())
+        .await
+        .unwrap();
+    let handle = pipeline.handle.clone();
+    let Input::Live(LiveInput::Raw(mut stream), _) = pipeline.input else {
+        panic!("raw input expected");
+    };
+    let slowest = tokio::task::spawn_blocking(move || {
+        let mut buffer = [0u8; 7_680];
+        let mut slowest = Duration::ZERO;
+        // Five seconds of audio requested from under three seconds delivered.
+        for _ in 0..300 {
+            let started = Instant::now();
+            let read = stream.input.read(&mut buffer).unwrap();
+            slowest = slowest.max(started.elapsed());
+            assert!(read > 0, "silence expected, not end of stream");
+        }
+        slowest
+    })
+    .await
+    .unwrap();
+    assert!(slowest < Duration::from_millis(100), "{slowest:?}");
+    assert!(handle.underruns() > 100);
+    assert!(handle.position() < Duration::from_millis(1_500));
+    // The input was dropped with the closure: the pipeline must wind down.
+    tokio::time::timeout(Duration::from_secs(5), handle.closed())
+        .await
+        .expect("decode thread must exit");
+    assert_eq!(engine.active_pipelines(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_and_cancelled_open_release_threads() {
+    let engine = engine();
+    let silent = Server::start(|_| Reply {
+        silent: true,
+        ..Reply::status(200)
+    })
+    .await;
+    let source = silent.source("a.webm", Container::WebM);
+    let attempt = engine.open(source, plain());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), attempt)
+            .await
+            .is_err()
+    );
+    // A transfer stalled mid-body is interrupted by `stop` as well.
+    let stalled = webm_server(|_, mut reply| {
+        reply.cut_after = Some(9_000);
+        reply.stall = true;
+        reply
+    })
+    .await;
+    let pipeline = engine
+        .open(stalled.source("a.webm", Container::WebM), plain())
+        .await
+        .unwrap();
+    pipeline.handle.stop();
+    tokio::time::timeout(Duration::from_secs(5), pipeline.handle.closed())
+        .await
+        .expect("stop must interrupt network waits");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while engine.active_pipelines() != 0 {
+        assert!(Instant::now() < deadline, "leaked decode thread");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delivery_and_decoding_are_checked_separately() {
+    let report = serenya_audio::self_test().unwrap();
+    assert!(report.encoded_packets >= 15);
+    assert!(report.decoded_frames >= 18_000);
+
+    let server = Server::fixtures().await;
+    let engine = engine();
+    let report = engine
+        .verify_delivery(&server.source("tone.m4a", Container::Mp4))
+        .await
+        .unwrap();
+    assert!(report.seekable && report.decoded_frames > 0 && report.bytes_received > 0);
+    assert_eq!(report.codec, resonare::Codec::Aac);
+    assert_eq!(report.sample_rate, 44_100);
+
+    let refused = Server::start(|_| Reply::status(403)).await;
+    let error = engine
+        .verify_delivery(&refused.source("a.webm", Container::WebM))
+        .await
+        .unwrap_err();
+    assert!(error.is_delivery());
+
+    let garbage = Server::start(|r| Reply::ranged(&[7u8; 4_000], r)).await;
+    let error = engine
+        .verify_delivery(&garbage.source("a.webm", Container::WebM))
+        .await
+        .unwrap_err();
+    assert!(!error.is_delivery(), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hls_master_playlist_and_encryption() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/master.m3u8" => Reply::ok(
+            b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=40000,CODECS=\"mp4a.40.2\"\nhls_ts/index.m3u8\n"
+                .to_vec(),
+        ),
+        "/secret.m3u8" => Reply::ok(
+            b"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n"
+                .to_vec(),
+        ),
+        path => Reply::ranged(&fixture(&path[1..]), request),
+    })
+    .await;
+    let engine = engine();
+    let pipeline = engine
+        .open(server.source("master.m3u8", Container::Unknown), plain())
+        .await
+        .unwrap();
+    let duration = pipeline.handle.duration().unwrap().as_secs_f64();
+    assert!((duration - 3.04).abs() < 0.05, "{duration}");
+    let audio = Consumer::new(pipeline.input, pipeline.handle)
+        .await
+        .rest()
+        .await;
+    assert_tone(&audio, 2.3, 1320.0);
+
+    let error = engine
+        .open(server.source("secret.m3u8", Container::Unknown), plain())
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, AudioError::Unsupported(_)), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_hls_is_refreshed_until_it_ends() {
+    let server = Server::start(|request| {
+        if request.path != "/live.m3u8" {
+            return Reply::ranged(&fixture(&request.path[1..]), request);
+        }
+        // One more segment on each reload.
+        let count = (request.hit + 2).min(4);
+        let mut playlist = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:1\n");
+        for i in 0..count {
+            playlist.push_str(&format!("#EXTINF:1,\nhls_ts/seg{i}.ts\n"));
+        }
+        if count == 4 {
+            playlist.push_str("#EXT-X-ENDLIST\n");
+        }
+        Reply::ok(playlist.into_bytes())
+    })
+    .await;
+    let mut pipeline = engine()
+        .open(server.source("live.m3u8", Container::Unknown), plain())
+        .await
+        .unwrap();
+    let handle = pipeline.handle.clone();
+    assert!(handle.info().live);
+    assert_eq!(handle.duration(), None);
+    assert!(matches!(
+        handle.seek(Duration::from_secs(1)).await,
+        Err(AudioError::NotSeekable)
+    ));
+    let audio = Consumer::new(pipeline.input, handle).await.rest().await;
+    assert!((seconds(&audio) - 3.0).abs() < 0.12, "{}", seconds(&audio));
+    assert_tone(&audio, 2.3, 1320.0);
+    assert!(matches!(
+        drain_events(&mut pipeline.events).last(),
+        Some(PipelineEvent::Finished { .. })
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hls_segment_refusal_is_typed() {
+    let server = Server::start(|request| {
+        if request.path.ends_with("seg2.ts") {
+            return Reply::status(403);
+        }
+        Reply::ranged(&fixture(&request.path[1..]), request)
+    })
+    .await;
+    let mut pipeline = engine()
+        .open(
+            server.source("hls_ts/index.m3u8", Container::Unknown),
+            plain(),
+        )
+        .await
+        .unwrap();
+    let audio = Consumer::new(pipeline.input, pipeline.handle)
+        .await
+        .rest()
+        .await;
+    assert!(seconds(&audio) > 1.5 && seconds(&audio) < 2.2);
+    assert!(matches!(
+        drain_events(&mut pipeline.events).last(),
+        Some(PipelineEvent::Failed {
+            error: AudioError::Forbidden,
+            ..
+        })
+    ));
+}

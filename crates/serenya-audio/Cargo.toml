@@ -1,0 +1,36 @@
+[package]
+name = "serenya-audio"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "GPL-3.0-only"
+description = "FFmpeg-free native audio engine for Serenya"
+
+[dependencies]
+resonare.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-util = "0.7"
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "rustls-no-provider", "stream", "http2",
+] }
+url = "2.5.9"
+bytes = "1.12"
+songbird = { version = "0.6.1", default-features = false, features = [
+    "driver", "rustls", "tungstenite",
+] }
+symphonia = { version = "0.5.5", default-features = false, features = [
+    "aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mkv", "mp1", "mp2",
+    "mp3", "ogg", "pcm", "vorbis", "wav",
+] }
+opus2 = "0.4"
+rubato = "5"
+audioadapter-buffers = "5"
+
+[dev-dependencies]
+tokio = { version = "1.54", features = ["full"] }
+cpu-time = "1"
+
+[lints.rust]
+unsafe_code = "forbid"

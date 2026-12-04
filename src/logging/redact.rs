@@ -3,27 +3,10 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
 const MAX_FIXED_SECRETS: usize = 32;
-const ROTATING_SECRET_HISTORY: usize = 2;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RotatingSecretSlot {
-    SpotifyAccessToken,
-    SpotifyClientToken,
-}
-
-impl RotatingSecretSlot {
-    const fn index(self) -> usize {
-        match self {
-            Self::SpotifyAccessToken => 0,
-            Self::SpotifyClientToken => 1,
-        }
-    }
-}
 
 #[derive(Default)]
 struct RedactorState {
     fixed: VecDeque<String>,
-    rotating: [VecDeque<String>; 2],
     matcher: Option<AhoCorasick>,
 }
 
@@ -51,31 +34,8 @@ impl RedactorState {
         self.rebuild();
     }
 
-    fn set_rotating(&mut self, slot: RotatingSecretSlot, secret: &str) {
-        let Some(secret) = Self::normalize(secret) else {
-            return;
-        };
-        let history = &mut self.rotating[slot.index()];
-        if history.front() == Some(&secret) {
-            return;
-        }
-        history.retain(|value| value != &secret);
-        history.push_front(secret);
-        history.truncate(ROTATING_SECRET_HISTORY);
-        self.rebuild();
-    }
-
     fn rebuild(&mut self) {
-        let patterns: Vec<&str> = self
-            .fixed
-            .iter()
-            .map(String::as_str)
-            .chain(
-                self.rotating
-                    .iter()
-                    .flat_map(|h| h.iter().map(String::as_str)),
-            )
-            .collect();
+        let patterns: Vec<&str> = self.fixed.iter().map(String::as_str).collect();
         self.matcher = if patterns.is_empty() {
             None
         } else {
@@ -121,10 +81,6 @@ pub fn register_secret_to_redact(secret: &str) {
     lock_redactor().register_fixed(secret);
 }
 
-pub fn set_rotating_secret_to_redact(slot: RotatingSecretSlot, secret: &str) {
-    lock_redactor().set_rotating(slot, secret);
-}
-
 pub fn redact_secrets(input: &str) -> String {
     lock_redactor().redact(input)
 }
@@ -160,66 +116,6 @@ impl<'a> tracing_subscriber::fmt::writer::MakeWriter<'a> for MakeRedactingWriter
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rotating_history_is_bounded_after_ten_thousand_unique_rotations() {
-        let mut state = RedactorState::default();
-        for i in 0..10_000 {
-            state.set_rotating(
-                RotatingSecretSlot::SpotifyAccessToken,
-                &format!("access-token-{i:05}"),
-            );
-        }
-        let history = &state.rotating[RotatingSecretSlot::SpotifyAccessToken.index()];
-        assert_eq!(history.len(), ROTATING_SECRET_HISTORY);
-        assert_eq!(state.pattern_count(), ROTATING_SECRET_HISTORY);
-        assert_eq!(
-            state.redact("access-token-09999 access-token-09998"),
-            "[REDACTED] [REDACTED]"
-        );
-        assert_eq!(state.redact("access-token-00001"), "access-token-00001");
-    }
-
-    #[cfg(feature = "dhat-heap")]
-    #[test]
-    fn rotating_history_retained_heap_stays_bounded_after_ten_thousand_unique_rotations() {
-        let _profiler = dhat::Profiler::builder().testing().build();
-        let mut state = RedactorState::default();
-
-        for i in 0..128 {
-            state.set_rotating(
-                RotatingSecretSlot::SpotifyAccessToken,
-                &format!("heap-token-{i:05}"),
-            );
-        }
-        let warm = dhat::HeapStats::get();
-
-        for i in 128..10_000 {
-            state.set_rotating(
-                RotatingSecretSlot::SpotifyAccessToken,
-                &format!("heap-token-{i:05}"),
-            );
-        }
-        let after = dhat::HeapStats::get();
-
-        assert_eq!(
-            state.rotating[RotatingSecretSlot::SpotifyAccessToken.index()].len(),
-            ROTATING_SECRET_HISTORY
-        );
-        assert_eq!(state.pattern_count(), ROTATING_SECRET_HISTORY);
-        dhat::assert!(
-            after.curr_bytes <= warm.curr_bytes.saturating_add(64 * 1024),
-            "retained heap grew from {} to {} bytes",
-            warm.curr_bytes,
-            after.curr_bytes
-        );
-        dhat::assert!(
-            after.curr_blocks <= warm.curr_blocks.saturating_add(128),
-            "retained allocation count grew from {} to {} blocks",
-            warm.curr_blocks,
-            after.curr_blocks
-        );
-    }
 
     #[test]
     fn fixed_registry_is_bounded_and_deduplicated() {

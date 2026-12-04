@@ -1,0 +1,217 @@
+//! One task per active guild owns the [`SessionState`]. Work sent to it is
+//! synchronous; anything slow happens in the backend, which reports back by
+//! posting further work.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use super::state::{Effect, SessionSettings, SessionState, TimerKind};
+
+/// Pending messages per guild before senders wait.
+const MAILBOX: usize = 64;
+
+/// Executes side effects. Implementations must not block.
+pub trait Backend: Send + Sync + 'static {
+    /// Handles every effect except timers.
+    fn execute(&self, session: &SessionHandle, effect: Effect);
+    /// Source position of the audio that has been played.
+    fn position(&self) -> Duration;
+}
+
+type Work = Box<dyn FnOnce(&mut SessionState, Duration) + Send>;
+
+enum Message {
+    Work(Work),
+    Timer(TimerKind, u64),
+    Close,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("the session has ended")]
+pub struct SessionClosed;
+
+/// Cheap handle to a session actor.
+#[derive(Clone)]
+pub struct SessionHandle {
+    tx: mpsc::Sender<Message>,
+}
+
+impl SessionHandle {
+    pub fn spawn(
+        settings: SessionSettings,
+        backend: Arc<dyn Backend>,
+        prepare: impl FnOnce(&mut SessionState),
+    ) -> (Self, JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel(MAILBOX);
+        let handle = Self { tx };
+        let mut state = SessionState::new(settings);
+        prepare(&mut state);
+        // The actor holds only a weak sender so that dropping every external
+        // handle ends it.
+        let weak = handle.tx.downgrade();
+        let task = tokio::spawn(run(state, backend, rx, weak));
+        (handle, task)
+    }
+
+    /// Runs `work` inside the actor and returns its result.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut SessionState, Duration) -> T + Send + 'static,
+    ) -> Result<T, SessionClosed> {
+        let (reply, result) = oneshot::channel();
+        self.tx
+            .send(Message::Work(Box::new(move |state, position| {
+                let _ = reply.send(work(state, position));
+            })))
+            .await
+            .map_err(|_| SessionClosed)?;
+        result.await.map_err(|_| SessionClosed)
+    }
+
+    /// Posts an event without waiting for it to be processed.
+    pub async fn post(
+        &self,
+        work: impl FnOnce(&mut SessionState, Duration) + Send + 'static,
+    ) -> Result<(), SessionClosed> {
+        self.tx
+            .send(Message::Work(Box::new(work)))
+            .await
+            .map_err(|_| SessionClosed)
+    }
+
+    /// Stops the actor after pending work.
+    pub async fn close(&self) {
+        // A closed channel already means there is nothing left to stop.
+        let _ = self.tx.send(Message::Close).await;
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+}
+
+async fn run(
+    mut state: SessionState,
+    backend: Arc<dyn Backend>,
+    mut rx: mpsc::Receiver<Message>,
+    weak: mpsc::WeakSender<Message>,
+) {
+    let mut timers: HashMap<TimerKind, JoinHandle<()>> = HashMap::new();
+    while let Some(message) = rx.recv().await {
+        match message {
+            Message::Work(work) => work(&mut state, backend.position()),
+            Message::Timer(kind, token) => state.on_timer(kind, token),
+            Message::Close => break,
+        }
+        for effect in state.take_effects() {
+            match effect {
+                Effect::Arm { kind, after, token } => {
+                    let weak = weak.clone();
+                    let timer = tokio::spawn(async move {
+                        tokio::time::sleep(after).await;
+                        if let Some(tx) = weak.upgrade() {
+                            // Failure means the session already ended.
+                            let _ = tx.send(Message::Timer(kind, token)).await;
+                        }
+                    });
+                    if let Some(old) = timers.insert(kind, timer) {
+                        old.abort();
+                    }
+                }
+                Effect::Disarm(kind) => {
+                    if let Some(old) = timers.remove(&kind) {
+                        old.abort();
+                    }
+                }
+                other => {
+                    if let Some(tx) = weak.upgrade() {
+                        backend.execute(&SessionHandle { tx }, other);
+                    }
+                }
+            }
+        }
+    }
+    for (_, timer) in timers {
+        timer.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use resonare::{MatchMode, ProviderId, TrackInfo};
+
+    use super::*;
+    use crate::domain::perms::{Actor, Presence};
+    use crate::domain::queue::NewEntry;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<&'static str>>);
+
+    impl Backend for Recorder {
+        fn execute(&self, _: &SessionHandle, effect: Effect) {
+            let name = match effect {
+                Effect::Start(_) => "start",
+                Effect::StopAudio => "stop",
+                Effect::Disconnect => "disconnect",
+                _ => "other",
+            };
+            if let Ok(mut log) = self.0.lock() {
+                log.push(name);
+            }
+        }
+
+        fn position(&self) -> Duration {
+            Duration::from_secs(5)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_channel_expiry_is_event_driven_and_cancellable() {
+        let backend = Arc::new(Recorder::default());
+        let (session, task) =
+            SessionHandle::spawn(SessionSettings::default(), backend.clone(), |_| {});
+        let user = 7;
+        session
+            .run(move |s, _| {
+                s.on_connected(1);
+                s.on_presence(Presence([user].into()), Duration::ZERO);
+                let track = TrackInfo::new(ProviderId::Direct, "a", "https://example.com/", "a");
+                let actor = Actor {
+                    user,
+                    in_channel: true,
+                    ..Actor::default()
+                };
+                s.play(actor, vec![NewEntry::by(user, track, MatchMode::Exact)])
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let leave = |s: &mut SessionState, at| s.on_presence(Presence::default(), at);
+        session.run(leave).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(10_000)).await;
+        session
+            .run(move |s, at| s.on_presence(Presence([user].into()), at))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(10_000)).await;
+        assert!(session.run(|s, _| s.is_session_active()).await.unwrap());
+
+        session.run(leave).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(10_801)).await;
+        assert!(!session.run(|s, _| s.is_session_active()).await.unwrap());
+        assert_eq!(
+            backend.0.lock().map(|l| l.last().copied()).unwrap_or(None),
+            Some("disconnect")
+        );
+
+        session.close().await;
+        task.await.unwrap();
+        assert!(session.run(|_, _| ()).await.is_err());
+    }
+}

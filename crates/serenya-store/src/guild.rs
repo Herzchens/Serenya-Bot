@@ -1,0 +1,297 @@
+//! Per-guild settings and play statistics.
+
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+
+use crate::config::validate_prefix;
+use crate::db::{Store, StoreLimits};
+use crate::error::{Error, Result};
+use crate::types::{Quality, db_i64, db_id, db_u64};
+
+const MAX_CHANNELS: usize = 500;
+
+/// `None` means "use the host default".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildSettings {
+    pub prefix: Option<String>,
+    pub announce: bool,
+    /// Share of eligible listeners needed to skip, 1..=100.
+    pub vote_ratio_percent: Option<u8>,
+    /// Absolute number of votes needed to skip.
+    pub vote_threshold: Option<u32>,
+    /// Empty means every text channel.
+    pub allowed_text_channels: Vec<u64>,
+    pub queue_limit: Option<u32>,
+    pub idle_timeout_seconds: Option<u64>,
+    pub empty_hold_seconds: Option<u64>,
+    pub default_quality: Option<Quality>,
+    pub default_autoplay: bool,
+    pub stay_247: bool,
+}
+
+impl Default for GuildSettings {
+    fn default() -> Self {
+        Self {
+            prefix: None,
+            announce: true,
+            vote_ratio_percent: None,
+            vote_threshold: None,
+            allowed_text_channels: Vec::new(),
+            queue_limit: None,
+            idle_timeout_seconds: None,
+            empty_hold_seconds: None,
+            default_quality: None,
+            default_autoplay: false,
+            stay_247: false,
+        }
+    }
+}
+
+impl GuildSettings {
+    /// The override, never above the current host bound.
+    pub fn effective_queue_limit(&self, limits: &StoreLimits) -> u32 {
+        self.queue_limit
+            .map_or(limits.max_queue_size, |v| v.min(limits.max_queue_size))
+    }
+
+    pub fn effective_idle_timeout_seconds(&self, limits: &StoreLimits) -> u64 {
+        let host = limits.idle_timeout_seconds;
+        self.idle_timeout_seconds.map_or(host, |v| v.min(host))
+    }
+
+    pub fn effective_empty_hold_seconds(&self, limits: &StoreLimits) -> u64 {
+        let host = limits.empty_channel_hold_seconds;
+        self.empty_hold_seconds.map_or(host, |v| v.min(host))
+    }
+
+    /// Validates the fields that differ from `old`, so that a host lowering a
+    /// bound does not block unrelated changes.
+    fn validate_change(&self, old: &Self, limits: &StoreLimits) -> Result<()> {
+        if self.prefix != old.prefix
+            && let Some(prefix) = &self.prefix
+        {
+            validate_prefix(prefix).map_err(Error::invalid)?;
+        }
+        if self.vote_ratio_percent != old.vote_ratio_percent
+            && self
+                .vote_ratio_percent
+                .is_some_and(|v| !(1..=100).contains(&v))
+        {
+            return Err(Error::invalid("vote ratio must be within 1..=100 percent"));
+        }
+        if self.vote_threshold != old.vote_threshold
+            && self
+                .vote_threshold
+                .is_some_and(|v| !(1..=1000).contains(&v))
+        {
+            return Err(Error::invalid("vote threshold must be within 1..=1000"));
+        }
+        if self.allowed_text_channels != old.allowed_text_channels
+            && (self.allowed_text_channels.len() > MAX_CHANNELS
+                || self.allowed_text_channels.contains(&0))
+        {
+            return Err(Error::invalid("too many or invalid text channels"));
+        }
+        if self.queue_limit != old.queue_limit
+            && self
+                .queue_limit
+                .is_some_and(|v| v == 0 || v > limits.max_queue_size)
+        {
+            return Err(Error::invalid(format!(
+                "queue limit must be within 1..={}",
+                limits.max_queue_size
+            )));
+        }
+        for (name, value, previous, max) in [
+            (
+                "idle timeout",
+                self.idle_timeout_seconds,
+                old.idle_timeout_seconds,
+                limits.idle_timeout_seconds,
+            ),
+            (
+                "empty-channel hold",
+                self.empty_hold_seconds,
+                old.empty_hold_seconds,
+                limits.empty_channel_hold_seconds,
+            ),
+        ] {
+            if value != previous && value.is_some_and(|v| v == 0 || v > max) {
+                return Err(Error::invalid(format!("{name} must be within 1..={max}s")));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Lifetime counters, kept when settings are reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GuildStats {
+    pub songs_played: u64,
+    pub listening_seconds: u64,
+}
+
+const COLUMNS: &str = "prefix, announce, vote_ratio_percent, vote_threshold, \
+    allowed_text_channels, queue_limit, idle_timeout_seconds, empty_hold_seconds, \
+    default_quality, default_autoplay, stay_247";
+
+fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
+    let channels: String = row.get(4)?;
+    let quality: Option<String> = row.get(8)?;
+    let seconds = |index: usize| -> Result<Option<u64>> {
+        row.get::<_, Option<i64>>(index)?
+            .map(|v| db_u64(v, "timeout"))
+            .transpose()
+    };
+    Ok(GuildSettings {
+        prefix: row.get(0)?,
+        announce: row.get(1)?,
+        vote_ratio_percent: row.get(2)?,
+        vote_threshold: row.get(3)?,
+        allowed_text_channels: serde_json::from_str(&channels)
+            .map_err(|_| Error::Corrupt("text channel list".into()))?,
+        queue_limit: row.get(5)?,
+        idle_timeout_seconds: seconds(6)?,
+        empty_hold_seconds: seconds(7)?,
+        default_quality: quality
+            .map(|q| {
+                q.parse()
+                    .map_err(|_| Error::Corrupt("quality preset".into()))
+            })
+            .transpose()?,
+        default_autoplay: row.get(9)?,
+        stay_247: row.get(10)?,
+    })
+}
+
+pub(crate) fn load(tx: &Transaction<'_>, guild_id: u64) -> Result<Option<GuildSettings>> {
+    let sql = format!("SELECT {COLUMNS} FROM guild_settings WHERE guild_id = ?1");
+    tx.query_row(&sql, [db_id(guild_id)], |row| Ok(from_row(row)))
+        .optional()?
+        .transpose()
+}
+
+/// An upsert, so the statistics columns are kept.
+pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Result<()> {
+    let channels = serde_json::to_string(&s.allowed_text_channels)
+        .map_err(|_| Error::invalid("text channel list cannot be encoded"))?;
+    let idle = s
+        .idle_timeout_seconds
+        .map(|v| db_i64(v, "idle timeout"))
+        .transpose()?;
+    let hold = s
+        .empty_hold_seconds
+        .map(|v| db_i64(v, "empty-channel hold"))
+        .transpose()?;
+    tx.execute(
+        &format!(
+            "INSERT INTO guild_settings (guild_id, {COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (guild_id) DO UPDATE SET
+                 prefix = ?2, announce = ?3, vote_ratio_percent = ?4, vote_threshold = ?5,
+                 allowed_text_channels = ?6, queue_limit = ?7, idle_timeout_seconds = ?8,
+                 empty_hold_seconds = ?9, default_quality = ?10, default_autoplay = ?11,
+                 stay_247 = ?12"
+        ),
+        params![
+            db_id(guild_id),
+            s.prefix,
+            s.announce,
+            s.vote_ratio_percent,
+            s.vote_threshold,
+            channels,
+            s.queue_limit,
+            idle,
+            hold,
+            s.default_quality.map(Quality::key),
+            s.default_autoplay,
+            s.stay_247,
+        ],
+    )?;
+    Ok(())
+}
+
+impl Store {
+    /// Defaults when the guild has never been configured.
+    pub async fn guild_settings(&self, guild_id: u64) -> Result<GuildSettings> {
+        self.read(move |tx| Ok(load(tx, guild_id)?.unwrap_or_default()))
+            .await
+    }
+
+    /// Atomic read-modify-write. Only changed fields are validated.
+    pub async fn update_guild_settings<F>(&self, guild_id: u64, change: F) -> Result<GuildSettings>
+    where
+        F: FnOnce(&mut GuildSettings) + Send + 'static,
+    {
+        let limits = self.limits;
+        self.write(move |tx| {
+            let old = load(tx, guild_id)?.unwrap_or_default();
+            let mut new = old.clone();
+            change(&mut new);
+            new.allowed_text_channels.sort_unstable();
+            new.allowed_text_channels.dedup();
+            new.validate_change(&old, &limits)?;
+            save(tx, guild_id, &new)?;
+            Ok(new)
+        })
+        .await
+    }
+
+    /// Restores default settings; statistics are kept.
+    pub async fn reset_guild_settings(&self, guild_id: u64) -> Result<()> {
+        self.write(move |tx| save(tx, guild_id, &GuildSettings::default()))
+            .await
+    }
+
+    /// Guilds with 24/7 mode enabled.
+    pub async fn guilds_with_247(&self) -> Result<Vec<u64>> {
+        self.read(|tx| {
+            let mut statement =
+                tx.prepare("SELECT guild_id FROM guild_settings WHERE stay_247 = 1")?;
+            let ids = statement
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .map(|id| id.map(i64::cast_unsigned))
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        })
+        .await
+    }
+
+    pub async fn guild_stats(&self, guild_id: u64) -> Result<GuildStats> {
+        self.read(move |tx| {
+            let row = tx
+                .query_row(
+                    "SELECT songs_played, listening_seconds FROM guild_settings
+                     WHERE guild_id = ?1",
+                    [db_id(guild_id)],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?;
+            let (songs, seconds) = row.unwrap_or_default();
+            Ok(GuildStats {
+                songs_played: db_u64(songs, "song count")?,
+                listening_seconds: db_u64(seconds, "listening time")?,
+            })
+        })
+        .await
+    }
+
+    /// Adds to the counters, saturating at `i64::MAX`.
+    pub async fn add_guild_stats(&self, guild_id: u64, add: GuildStats) -> Result<()> {
+        let songs = i64::try_from(add.songs_played).unwrap_or(i64::MAX);
+        let seconds = i64::try_from(add.listening_seconds).unwrap_or(i64::MAX);
+        self.write(move |tx| {
+            tx.execute(
+                "INSERT INTO guild_settings (guild_id, songs_played, listening_seconds)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT (guild_id) DO UPDATE SET
+                     songs_played = songs_played
+                         + min(?2, 9223372036854775807 - songs_played),
+                     listening_seconds = listening_seconds
+                         + min(?3, 9223372036854775807 - listening_seconds)",
+                params![db_id(guild_id), songs, seconds],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+}

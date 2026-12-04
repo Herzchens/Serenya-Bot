@@ -1,0 +1,239 @@
+//! Engine configuration and pipeline construction.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use resonare::MediaSource;
+use songbird::input::{AudioStream, Input, LiveInput, RawAdapter};
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::demux::OUTPUT_RATE;
+use crate::error::AudioError;
+use crate::http::{Counters, Fetcher, header_map, parse_url};
+use crate::pipeline::{Item, PipelineEvent, PipelineHandle, Reader, Shared, to_frames};
+use crate::plan::Mode;
+use crate::processor::Processor;
+use crate::source::SourceSpec;
+use crate::worker::Worker;
+
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    /// Permits loopback and private destinations. For tests only.
+    pub allow_private_network: bool,
+    /// Limit for receiving response headers.
+    pub connect_timeout: Duration,
+    /// Longest silence tolerated inside a response body.
+    pub read_timeout: Duration,
+    /// Consecutive attempts without progress before giving up.
+    pub max_retries: u32,
+    /// First retry delay, doubled for each further attempt.
+    pub retry_backoff: Duration,
+    /// Decoded audio queued ahead; also the delay of a processor change.
+    pub buffer: Duration,
+    /// Opus packets queued ahead in passthrough mode.
+    pub passthrough_buffer: Duration,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            allow_private_network: false,
+            connect_timeout: Duration::from_secs(10),
+            read_timeout: Duration::from_secs(15),
+            max_retries: 4,
+            retry_backoff: Duration::from_millis(200),
+            buffer: Duration::from_secs(1),
+            passthrough_buffer: Duration::from_secs(4),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct OpenOptions {
+    /// Source position to start from (ignored for live streams).
+    pub start: Duration,
+    /// Usually the result of [`crate::plan`].
+    pub mode: Mode,
+    /// A processor forces transcoding.
+    pub processor: Option<Box<dyn Processor>>,
+}
+
+pub struct Pipeline {
+    /// Hand this to songbird. Dropping it stops the pipeline.
+    pub input: Input,
+    pub handle: PipelineHandle,
+    pub events: mpsc::UnboundedReceiver<PipelineEvent>,
+}
+
+/// Shared factory for pipelines. Cheap to clone.
+#[derive(Clone)]
+pub struct Engine {
+    client: reqwest::Client,
+    config: EngineConfig,
+    runtime: Handle,
+    active: Arc<AtomicUsize>,
+}
+
+/// Counts a decode thread for as long as it lives.
+struct Active(Arc<AtomicUsize>);
+
+impl Active {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+const DCA_METADATA: &str = concat!(
+    r#"{"dca":{"version":1,"tool":{"name":"serenya-audio","version":""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""}},"opus":{"mode":"audio","sample_rate":48000,"frame_size":960,"vbr":true,"channels":2}}"#
+);
+
+fn dca_header() -> Vec<u8> {
+    let mut header = b"DCA1".to_vec();
+    header.extend_from_slice(&(DCA_METADATA.len() as u32).to_le_bytes());
+    header.extend_from_slice(DCA_METADATA.as_bytes());
+    header
+}
+
+impl Engine {
+    /// Must be called inside a tokio runtime, which then drives all media I/O.
+    /// A multi-thread runtime is expected.
+    pub fn new(config: EngineConfig) -> Result<Self, AudioError> {
+        let runtime =
+            Handle::try_current().map_err(|_| AudioError::Internal("no tokio runtime".into()))?;
+        let client = resonare::net::guarded_client_builder(config.allow_private_network)
+            .build()
+            .map_err(|e| AudioError::Internal(e.to_string()))?;
+        Ok(Self {
+            client,
+            config,
+            runtime,
+            active: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// Decode threads currently alive.
+    pub fn active_pipelines(&self) -> usize {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn source(
+        &self,
+        source: &MediaSource,
+        cancel: CancellationToken,
+        counters: Arc<Counters>,
+    ) -> Result<SourceSpec, AudioError> {
+        let config = &self.config;
+        let url = parse_url(&source.url, config.allow_private_network)?;
+        let fetch = Fetcher {
+            client: self.client.clone(),
+            handle: self.runtime.clone(),
+            headers: header_map(&source.headers)?,
+            origin: url.origin(),
+            allow_private: config.allow_private_network,
+            connect_timeout: config.connect_timeout,
+            read_timeout: config.read_timeout,
+            max_retries: config.max_retries,
+            retry_backoff: config.retry_backoff,
+            expires_at: source.expires_at,
+            cancel,
+            counters,
+        };
+        Ok(SourceSpec::new(source, fetch, url))
+    }
+
+    /// Opens a source and returns once the first audio is buffered. Dropping the
+    /// future cancels the attempt.
+    pub async fn open(
+        &self,
+        source: MediaSource,
+        options: OpenOptions,
+    ) -> Result<Pipeline, AudioError> {
+        let cancel = CancellationToken::new();
+        let counters = Arc::new(Counters::default());
+        let spec = self.source(&source, cancel.clone(), counters.clone())?;
+        let (shared, events) = Shared::new(cancel.clone(), counters, to_frames(options.start));
+        let floor = u64::from(OUTPUT_RATE) / 25;
+        let worker = Worker::new(
+            shared.clone(),
+            spec,
+            options.mode,
+            options.processor,
+            to_frames(self.config.buffer).max(floor),
+            to_frames(self.config.passthrough_buffer).max(floor),
+        );
+        let (ready, opened) = oneshot::channel();
+        let abandon = cancel.drop_guard();
+        let active = Active::new(&self.active);
+        let thread_shared = shared.clone();
+        let start = options.start;
+        // Detached on purpose: joining would block the runtime. `exited` is the
+        // completion signal and `cancel` the way to stop the thread.
+        std::thread::Builder::new()
+            .name("serenya-decode".into())
+            .spawn(move || {
+                let run = AssertUnwindSafe(|| worker.run(start, ready));
+                if catch_unwind(run).is_err() {
+                    let error = AudioError::Internal("decoder panicked".into());
+                    thread_shared.lock().queue.push_back(Item::Failed(error));
+                    thread_shared.decode_done.store(true, Ordering::Relaxed);
+                }
+                // Dropping pending seek replies reports `Stopped`.
+                let commands = std::mem::take(&mut thread_shared.lock().commands);
+                drop(commands);
+                drop(active);
+                thread_shared.exited.send_replace(true);
+            })
+            .map_err(|e| AudioError::Internal(format!("cannot start decode thread: {e}")))?;
+        let info = match opened
+            .await
+            .map_err(|_| AudioError::Internal("decoder exited while opening".into()))
+            .and_then(|result| result)
+        {
+            Ok(info) => info,
+            Err(e) => {
+                // Do not report the failure while the thread still holds resources.
+                drop(abandon);
+                let _ = shared.exited.subscribe().wait_for(|done| *done).await;
+                return Err(e);
+            }
+        };
+        // Keep running: the reader and handle own cancellation from here.
+        let _ = abandon.disarm();
+        let input = match info.mode {
+            Mode::Transcode => {
+                let reader = Reader::new(shared.clone(), info.mode, Vec::new());
+                RawAdapter::new(reader, OUTPUT_RATE, 2).into()
+            }
+            Mode::Passthrough => {
+                let reader = Reader::new(shared.clone(), info.mode, dca_header());
+                Input::Live(
+                    LiveInput::Raw(AudioStream {
+                        input: Box::new(reader),
+                    }),
+                    None,
+                )
+            }
+        };
+        Ok(Pipeline {
+            input,
+            handle: PipelineHandle {
+                shared,
+                info: Arc::new(info),
+            },
+            events,
+        })
+    }
+}
