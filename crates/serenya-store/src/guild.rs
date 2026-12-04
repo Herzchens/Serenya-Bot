@@ -16,8 +16,6 @@ pub struct GuildSettings {
     pub announce: bool,
     /// Share of eligible listeners needed to skip, 1..=100.
     pub vote_ratio_percent: Option<u8>,
-    /// Absolute number of votes needed to skip.
-    pub vote_threshold: Option<u32>,
     /// Empty means every text channel.
     pub allowed_text_channels: Vec<u64>,
     pub queue_limit: Option<u32>,
@@ -34,7 +32,6 @@ impl Default for GuildSettings {
             prefix: None,
             announce: true,
             vote_ratio_percent: None,
-            vote_threshold: None,
             allowed_text_channels: Vec::new(),
             queue_limit: None,
             idle_timeout_seconds: None,
@@ -77,13 +74,6 @@ impl GuildSettings {
                 .is_some_and(|v| !(1..=100).contains(&v))
         {
             return Err(Error::invalid("vote ratio must be within 1..=100 percent"));
-        }
-        if self.vote_threshold != old.vote_threshold
-            && self
-                .vote_threshold
-                .is_some_and(|v| !(1..=1000).contains(&v))
-        {
-            return Err(Error::invalid("vote threshold must be within 1..=1000"));
         }
         if self.allowed_text_channels != old.allowed_text_channels
             && (self.allowed_text_channels.len() > MAX_CHANNELS
@@ -130,13 +120,13 @@ pub struct GuildStats {
     pub listening_seconds: u64,
 }
 
-const COLUMNS: &str = "prefix, announce, vote_ratio_percent, vote_threshold, \
+const COLUMNS: &str = "prefix, announce, vote_ratio_percent, \
     allowed_text_channels, queue_limit, idle_timeout_seconds, empty_hold_seconds, \
     default_quality, default_autoplay, stay_247";
 
 fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
-    let channels: String = row.get(4)?;
-    let quality: Option<String> = row.get(8)?;
+    let channels: String = row.get(3)?;
+    let quality: Option<String> = row.get(7)?;
     let seconds = |index: usize| -> Result<Option<u64>> {
         row.get::<_, Option<i64>>(index)?
             .map(|v| db_u64(v, "timeout"))
@@ -146,20 +136,19 @@ fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
         prefix: row.get(0)?,
         announce: row.get(1)?,
         vote_ratio_percent: row.get(2)?,
-        vote_threshold: row.get(3)?,
         allowed_text_channels: serde_json::from_str(&channels)
             .map_err(|_| Error::Corrupt("text channel list".into()))?,
-        queue_limit: row.get(5)?,
-        idle_timeout_seconds: seconds(6)?,
-        empty_hold_seconds: seconds(7)?,
+        queue_limit: row.get(4)?,
+        idle_timeout_seconds: seconds(5)?,
+        empty_hold_seconds: seconds(6)?,
         default_quality: quality
             .map(|q| {
                 q.parse()
                     .map_err(|_| Error::Corrupt("quality preset".into()))
             })
             .transpose()?,
-        default_autoplay: row.get(9)?,
-        stay_247: row.get(10)?,
+        default_autoplay: row.get(8)?,
+        stay_247: row.get(9)?,
     })
 }
 
@@ -185,19 +174,18 @@ pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Re
     tx.execute(
         &format!(
             "INSERT INTO guild_settings (guild_id, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT (guild_id) DO UPDATE SET
-                 prefix = ?2, announce = ?3, vote_ratio_percent = ?4, vote_threshold = ?5,
-                 allowed_text_channels = ?6, queue_limit = ?7, idle_timeout_seconds = ?8,
-                 empty_hold_seconds = ?9, default_quality = ?10, default_autoplay = ?11,
-                 stay_247 = ?12"
+                 prefix = ?2, announce = ?3, vote_ratio_percent = ?4,
+                 allowed_text_channels = ?5, queue_limit = ?6, idle_timeout_seconds = ?7,
+                 empty_hold_seconds = ?8, default_quality = ?9, default_autoplay = ?10,
+                 stay_247 = ?11"
         ),
         params![
             db_id(guild_id),
             s.prefix,
             s.announce,
             s.vote_ratio_percent,
-            s.vote_threshold,
             channels,
             s.queue_limit,
             idle,
