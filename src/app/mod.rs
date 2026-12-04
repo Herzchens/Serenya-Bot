@@ -24,6 +24,7 @@ use serenya_store::{Config, GuildSettings};
 use tokio::sync::{Mutex, Notify};
 
 use crate::commands::invocation::Invocation;
+use crate::commands::registry::find;
 use crate::domain::perms::{Actor, Presence};
 use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
@@ -289,6 +290,9 @@ impl App {
         let result = match self.allowed(caller).await {
             Ok(()) => match action.split_once(':') {
                 Some(("pick", id)) => self.pick(caller, id, values).await,
+                Some(("control", name @ ("pause" | "resume" | "skip" | "stop"))) => {
+                    self.press_control(caller, name).await
+                }
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
                 Some(("toggle", _)) => self.toggle_selected(caller, values).await,
@@ -297,6 +301,14 @@ impl App {
             Err(refused) => Err(refused),
         };
         result.unwrap_or_else(|Failed(message)| Reply::error(message).private())
+    }
+
+    /// A playback button does what its command does, with the same rights.
+    async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
+        let Some(command) = find(name) else {
+            return refuse("That control is no longer available.");
+        };
+        self.transport(caller, &Invocation::new(command)).await
     }
 
     async fn route(&self, caller: Caller, invocation: &Invocation) -> Outcome {

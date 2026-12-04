@@ -232,3 +232,34 @@ async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {
         assert_eq!(request.options.auto_select, auto, "{text}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn now_playing_shows_filters_and_has_playback_controls() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    rig.say(ALICE, "filter speed nightcore on").await;
+    let card = rig.say(ALICE, "np").await;
+    assert!(
+        card.fields
+            .iter()
+            .any(|f| format!("{f:?}").contains("nightcore")),
+        "{:?}",
+        card.fields
+    );
+    let Some(Row::Buttons(buttons)) = card.rows.first() else {
+        panic!("no controls: {:?}", card.rows);
+    };
+    let actions: Vec<&str> = buttons.iter().map(|b| b.action.as_str()).collect();
+    assert_eq!(actions, ["control:resume", "control:skip", "control:stop"]);
+
+    // A button is the command: the same permissions apply.
+    refused(
+        &rig.app.component(caller(BOB), "control:stop", &[]).await,
+        "session owner",
+    );
+    let resumed = rig
+        .app
+        .component(caller(ALICE), "control:resume", &[])
+        .await;
+    assert_eq!(resumed.tone, Tone::Success, "{}", resumed.body);
+}
