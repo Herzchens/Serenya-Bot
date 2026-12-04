@@ -381,6 +381,16 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
     }
 }
 
+#[test]
+fn a_matched_recording_is_part_of_the_now_playing_post() {
+    let track = TrackInfo::new(ProviderId::Deezer, "1", "anthem", "https://example.org/1");
+    let matched = super::now_playing("tag", &track, Some("Deezer"));
+    assert!(matched.starts_with("tag Now playing"), "{matched}");
+    assert!(matched.contains("matched recording"), "{matched}");
+    assert!(matched.contains("Deezer"), "{matched}");
+    assert!(!super::now_playing("tag", &track, None).contains("matched"));
+}
+
 async fn crossfade_for(rig: &Rig, user: u64) {
     transition_for(rig, user, r#"["crossfade"]"#).await;
 }

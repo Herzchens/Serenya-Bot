@@ -377,7 +377,7 @@ impl Worker {
             return;
         };
         if request.position.is_zero() {
-            self.announce_track(&request.entry.track, loaded.provider)
+            self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
                 .await;
         }
         for notice in &loaded.notices {
@@ -389,6 +389,7 @@ impl Worker {
             provider,
             bitrate,
             notices: _,
+            substituted,
         } = loaded;
         match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
@@ -418,6 +419,7 @@ impl Worker {
                     provider,
                     bitrate,
                     notices: Vec::new(),
+                    substituted,
                 };
                 Box::pin(self.play(session, request, loaded)).await;
             }

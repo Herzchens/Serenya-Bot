@@ -224,6 +224,20 @@ struct Loaded {
     provider: ProviderId,
     bitrate: u32,
     notices: Vec<String>,
+    /// Another recording of the track than the requested one is what plays.
+    substituted: bool,
+}
+
+/// The post for a newly started track. `matched_for` names the requested
+/// source when another recording of the track is what plays.
+fn now_playing(tag: &str, track: &TrackInfo, matched_for: Option<&str>) -> String {
+    let mut post = format!("{tag} Now playing {}", linked_line(track));
+    if let Some(requested) = matched_for {
+        post.push_str(&format!(
+            "\n-# matched recording, requested from {requested}"
+        ));
+    }
+    post
 }
 
 struct Failure {
@@ -388,17 +402,18 @@ impl Worker {
     }
 
     /// Posts the new track if the server wants that.
-    async fn announce_track(&mut self, track: &TrackInfo, source: ProviderId) {
+    async fn announce_track(&mut self, track: &TrackInfo, source: ProviderId, substituted: bool) {
         if self.announced.as_deref() == Some(track.url.as_str()) {
             return;
         }
         match self.services.store.guild_settings(self.guild).await {
             Ok(settings) if settings.announce => {
                 self.announced = Some(track.url.clone());
-                (self.announce)(format!(
-                    "{} Now playing {}",
-                    self.services.source_tag(source),
-                    linked_line(track)
+                let requested = substituted.then(|| self.services.source_label(track.provider));
+                (self.announce)(now_playing(
+                    &self.services.source_tag(source),
+                    track,
+                    requested.as_deref(),
                 ));
             }
             Ok(_) => {}
@@ -441,7 +456,7 @@ impl Worker {
         };
         // A later position means a resume or a reopen, not a new track.
         if request.position.is_zero() {
-            self.announce_track(&request.entry.track, loaded.provider)
+            self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
                 .await;
         }
         for notice in std::mem::take(&mut loaded.notices) {
@@ -645,14 +660,8 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let resolve_ms = asked.elapsed().as_millis();
 
     let mut notices = Vec::new();
-    if resolution.substituted {
-        notices.push(format!(
-            "Playing **{}** from a matching recording on {}.",
-            entry.track.title,
-            provider.key()
-        ));
-    }
-    if source.preview {
+    // A reopen at a later position has said this already.
+    if source.preview && request.position.is_zero() {
         notices.push(format!(
             "Only a preview of **{}** is available.",
             entry.track.title
@@ -705,6 +714,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         provider,
         bitrate,
         notices,
+        substituted: resolution.substituted,
     })
 }
 
