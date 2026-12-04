@@ -32,12 +32,20 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 rand = "0.10.4"
-resonare.workspace = true
+resonare = { workspace = true, features = ["all-providers", "lyrics"] }
+serenya-audio = { path = "crates/serenya-audio" }
+serenya-dsp = { path = "crates/serenya-dsp" }
+serenya-store = { path = "crates/serenya-store" }
+songbird = { version = "0.6.1", default-features = false, features = [
+    "driver", "gateway", "serenity", "rustls", "tungstenite",
+] }
+serenity = { version = "0.12.5", default-features = false, features = [
+    "builder", "cache", "client", "gateway", "http", "model", "rustls_backend", "voice",
+] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs", "net"] }
 
 [dev-dependencies]
-serenya-store = { path = "crates/serenya-store" }
 proptest = "1.12"
 tokio = { workspace = true, features = ["full", "test-util"] }
 
