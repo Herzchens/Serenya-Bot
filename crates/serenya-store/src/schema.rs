@@ -25,7 +25,6 @@ const V1: &str = concat!(
          prefix TEXT,
          announce INTEGER NOT NULL DEFAULT 1,
          vote_ratio_percent INTEGER,
-         vote_threshold INTEGER,
          allowed_text_channels TEXT NOT NULL DEFAULT '[]',
          queue_limit INTEGER,
          idle_timeout_seconds INTEGER,
