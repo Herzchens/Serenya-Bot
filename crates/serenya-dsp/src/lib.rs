@@ -57,9 +57,10 @@
 //!
 //! # Not available
 //!
-//! `smart-mix` cannot be enabled yet. Its analysis and planning exist
-//! ([`TrackAnalyzer`], [`smart_plan`]) and are tested on synthetic beats, not
-//! on a labelled music corpus; the beat-aligned mixing is not built.
+//! `smart-mix` cannot be enabled yet. Its analysis, planning and mixing exist
+//! ([`TrackAnalyzer`], [`smart_plan`], [`SmartMixer`]) and are tested on
+//! synthetic signals, not on a labelled music corpus. The player does not yet
+//! align downbeats or stretch the incoming track.
 
 mod admission;
 mod analysis;
@@ -72,6 +73,7 @@ mod nodes;
 mod processor;
 mod profile;
 mod reverb;
+mod smart;
 mod speed;
 mod transition;
 
@@ -80,6 +82,7 @@ pub use analysis::{Analysis, SmartPlan, TrackAnalyzer, smart_plan};
 pub use effect::{Category, Claim, Effect};
 pub use processor::Processor;
 pub use profile::{Profile, ProfileError, Toggle};
+pub use smart::SmartMixer;
 pub use transition::TransitionMixer;
 
 /// Sample rate of all audio, in Hz.

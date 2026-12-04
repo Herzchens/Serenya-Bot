@@ -501,6 +501,9 @@ pub mod transition {
 
 pub mod smart_mix {
     pub const LOW_BAND_HZ: f64 = 150.0;
+    pub const HIGH_BAND_HZ: f64 = 4_000.0;
+    /// Fade between the plain and the band-split mix at either end.
+    pub const EDGE_S: f64 = 0.02;
     pub const WINDOW_S: f64 = 30.0;
     pub const MIN_SECONDS: f64 = 8.0;
     pub const MIN_BPM: f64 = 60.0;
