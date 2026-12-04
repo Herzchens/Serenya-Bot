@@ -33,8 +33,8 @@ mod source;
 mod worker;
 
 pub use check::{DeliveryReport, SelfTestReport, self_test};
-pub use engine::{Engine, EngineConfig, OpenOptions, Pipeline};
+pub use engine::{Engine, EngineConfig, OpenOptions, Pipeline, Prepared};
 pub use error::AudioError;
-pub use pipeline::{PipelineEvent, PipelineHandle, StreamInfo};
+pub use pipeline::{Mixer, PipelineEvent, PipelineHandle, StreamInfo};
 pub use plan::{Mode, plan};
 pub use processor::Processor;

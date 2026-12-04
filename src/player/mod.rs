@@ -3,6 +3,7 @@
 //! effects apply in order and slow loads never block the session.
 
 pub mod filters;
+mod transition;
 pub mod voice;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +13,9 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
-use serenya_audio::{AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, plan};
+use serenya_audio::{
+    AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, plan,
+};
 use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
 use songbird::input::Input;
@@ -23,6 +26,7 @@ use crate::domain::queue::NewEntry;
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
 use crate::ui::views::track_line;
+use transition::Overlap;
 
 pub use filters::{FilterControl, Filters};
 
@@ -108,6 +112,12 @@ fn lock(position: &Shared) -> MutexGuard<'_, Position> {
 enum Message {
     Effect(SessionHandle, Effect),
     Opened(u64, Box<Result<Loaded, Failure>>),
+    /// The playing pipeline of this generation reached its cue.
+    Cue(u64),
+    /// The overlap for this generation finished opening.
+    Prepared(u64, Box<Result<Loaded, Failure>>),
+    /// A jump ended: place the cue again.
+    Rearm(u64),
 }
 
 /// The [`Backend`] of one guild session.
@@ -169,9 +179,7 @@ struct Loading {
 }
 
 struct Loaded {
-    input: Input,
-    pipeline: PipelineHandle,
-    events: mpsc::UnboundedReceiver<PipelineEvent>,
+    pipeline: Prepared,
     filters: Option<FilterControl>,
     provider: ProviderId,
     bitrate: u32,
@@ -190,7 +198,9 @@ struct Current {
     pipeline: PipelineHandle,
     filters: Option<FilterControl>,
     playing: Box<dyn Playing>,
+    bitrate: u32,
     watcher: JoinHandle<()>,
+    overlap: Overlap,
 }
 
 struct Worker {
@@ -215,6 +225,13 @@ impl Worker {
             match message {
                 Message::Effect(session, effect) => self.effect(session, effect).await,
                 Message::Opened(id, result) => self.opened(id, *result).await,
+                Message::Cue(generation) => self.cue(generation).await,
+                Message::Prepared(generation, result) => self.prepared(generation, *result),
+                Message::Rearm(generation) => {
+                    if self.playing(generation) {
+                        self.arm().await;
+                    }
+                }
             }
         }
         self.release();
@@ -349,7 +366,7 @@ impl Worker {
             session, request, ..
         } = loading;
         let generation = request.generation;
-        let loaded = match result {
+        let mut loaded = match result {
             Ok(loaded) => loaded,
             Err(failure) => {
                 let at = request.position;
@@ -372,7 +389,7 @@ impl Worker {
         if request.position.is_zero() {
             self.announce_track(&request.entry.track).await;
         }
-        for notice in loaded.notices {
+        for notice in std::mem::take(&mut loaded.notices) {
             (self.announce)(notice);
         }
         // The previous pipeline of a reopen is still playing until now.
@@ -380,30 +397,57 @@ impl Worker {
             old.watcher.abort();
             old.pipeline.stop();
         }
-        *lock(&self.position) = Position::Live(loaded.pipeline.clone());
+        self.play(session, request, loaded).await;
+    }
+
+    /// Hands a loaded pipeline to the voice connection.
+    async fn play(&mut self, session: SessionHandle, request: StartRequest, loaded: Loaded) {
+        let pipeline = loaded.pipeline.into_pipeline();
+        *lock(&self.position) = Position::Live(pipeline.handle.clone());
         let playing = self
             .voice
-            .play(loaded.input, request.paused, loaded.bitrate)
+            .play(pipeline.input, request.paused, loaded.bitrate)
             .await;
-        let watcher = tokio::spawn(watch(Watch {
-            events: loaded.events,
+        let watcher = self.watcher(
+            &session,
+            &request,
+            &pipeline.handle,
+            pipeline.events,
+            loaded.provider,
+        );
+        self.current = Some(Current {
+            session,
+            request,
+            pipeline: pipeline.handle,
+            filters: loaded.filters,
+            playing,
+            bitrate: loaded.bitrate,
+            watcher,
+            overlap: Overlap::Off,
+        });
+        self.arm().await;
+    }
+
+    fn watcher(
+        &self,
+        session: &SessionHandle,
+        request: &StartRequest,
+        pipeline: &PipelineHandle,
+        events: mpsc::UnboundedReceiver<PipelineEvent>,
+        provider: ProviderId,
+    ) -> JoinHandle<()> {
+        tokio::spawn(watch(Watch {
+            events,
+            inbox: self.inbox.clone(),
             session: session.clone(),
-            generation,
-            seekable: loaded.pipeline.info().seekable,
-            provider: loaded.provider,
+            generation: request.generation,
+            seekable: pipeline.info().seekable,
+            provider,
             started: self.started.clone(),
             services: self.services.clone(),
             guild: self.guild,
             from: request.position,
-        }));
-        self.current = Some(Current {
-            session,
-            request,
-            pipeline: loaded.pipeline,
-            filters: loaded.filters,
-            playing,
-            watcher,
-        });
+        }))
     }
 
     fn seek(&mut self, position: Duration, generation: u64) {
@@ -414,16 +458,24 @@ impl Worker {
             let (session, request) = (loading.session.clone(), loading.request.clone());
             *lock(&self.position) = Position::Fixed(position);
             self.load(session, request);
-        } else if let Some(current) = &self.current
+        } else if let Some(current) = &mut self.current
             && current.request.generation == generation
         {
+            // The old cue must not fire while the position moves.
+            current.pipeline.set_cue(None);
+            current.overlap = Overlap::Off;
             let pipeline = current.pipeline.clone();
             let announce = self.announce.clone();
+            let inbox = self.inbox.clone();
             tokio::spawn(async move {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
                     Err(error) => announce(format!("Could not seek: {error}")),
+                }
+                if let Some(inbox) = inbox.upgrade() {
+                    // The worker is gone only when the session ended.
+                    let _ = inbox.send(Message::Rearm(generation));
                 }
             });
         }
@@ -441,6 +493,7 @@ impl Worker {
         let profile = self.services.profile_of(current.request.entry.owner).await;
         if let Some(control) = &current.filters {
             control.set(profile);
+            self.arm().await;
             return;
         }
         if profile.is_empty() {
@@ -464,6 +517,7 @@ impl Worker {
             }
             Err(error) => (self.announce)(format!("Could not apply filters: {error}")),
         }
+        self.arm().await;
     }
 
     fn autoplay(
@@ -566,18 +620,20 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         mode: plan(&source, bitrate, processor.is_some()),
         processor,
     };
-    let pipeline = services.engine.open(source, options).await.map_err(|e| {
-        let kind = if e.is_delivery() {
-            FailureKind::Delivery
-        } else {
-            FailureKind::Source
-        };
-        failed(kind, provider, e.to_string())
-    })?;
+    let pipeline = services
+        .engine
+        .prepare(source, options)
+        .await
+        .map_err(|e| {
+            let kind = if e.is_delivery() {
+                FailureKind::Delivery
+            } else {
+                FailureKind::Source
+            };
+            failed(kind, provider, e.to_string())
+        })?;
     Ok(Loaded {
-        input: pipeline.input,
-        pipeline: pipeline.handle,
-        events: pipeline.events,
+        pipeline,
         filters: control,
         provider,
         bitrate,
@@ -587,6 +643,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
 
 struct Watch {
     events: mpsc::UnboundedReceiver<PipelineEvent>,
+    inbox: mpsc::WeakUnboundedSender<Message>,
     session: SessionHandle,
     generation: u64,
     seekable: bool,
@@ -603,6 +660,13 @@ async fn watch(mut watch: Watch) {
     while let Some(event) = watch.events.recv().await {
         // A closed session needs no further reports.
         let _ = match event {
+            PipelineEvent::Reached => {
+                if let Some(inbox) = watch.inbox.upgrade() {
+                    // The worker is gone only when the session ended.
+                    let _ = inbox.send(Message::Cue(generation));
+                }
+                continue;
+            }
             PipelineEvent::Started => {
                 if watch.started.swap(generation, Ordering::Relaxed) == generation {
                     continue;
