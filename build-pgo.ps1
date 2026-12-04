@@ -43,13 +43,13 @@ if (Test-Path $PGO_DIR) {
 New-Item -ItemType Directory -Path $PGO_DIR | Out-Null
 
 # 2. Build instrumented binary
-Write-Host "Step 2: Building instrumented binary with target-cpu=native..." -ForegroundColor Green
+Write-Host "Step 2: Building instrumented binary..." -ForegroundColor Green
 if ($VerboseOutput) {
     Write-Host "Running command: cargo build --profile pgo-gen --verbose" -ForegroundColor Gray
 } else {
     Write-Host "Running command: cargo build --profile pgo-gen" -ForegroundColor Gray
 }
-$Env:RUSTFLAGS = "-C profile-generate=$PGO_DIR -C target-cpu=native -C llvm-args=-vp-counters-per-site=6"
+$Env:RUSTFLAGS = "-C profile-generate=$PGO_DIR -C llvm-args=-vp-counters-per-site=6"
 cargo build --profile pgo-gen @CargoFlags
 
 # 3. Start bot to collect profile data
@@ -94,13 +94,13 @@ if ($VerboseOutput) {
 & $LlvmProfData merge -o $MERGED_PROFDATA $PGO_DIR
 
 # 6. Build optimized binary using profile data
-Write-Host "Step 6: Building optimized binary with target-cpu=native..." -ForegroundColor Green
+Write-Host "Step 6: Building optimized binary..." -ForegroundColor Green
 if ($VerboseOutput) {
     Write-Host "Running command: cargo build --profile pgo-use --verbose" -ForegroundColor Gray
 } else {
     Write-Host "Running command: cargo build --profile pgo-use" -ForegroundColor Gray
 }
-$Env:RUSTFLAGS = "-C profile-use=$MERGED_PROFDATA -C target-cpu=native"
+$Env:RUSTFLAGS = "-C profile-use=$MERGED_PROFDATA"
 cargo build --profile pgo-use @CargoFlags
 
 Write-Host "Optimized binary built successfully!" -ForegroundColor Green

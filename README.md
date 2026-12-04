@@ -135,12 +135,10 @@ Use a secondary account where possible. This cookie grants access to your Spotif
 
 ## Running From Source
 
-> [!WARNING]
-> Pre-built release binaries are compiled with `-C target-cpu=native` to maximize performance (accelerating audio decoding and JS execution).
-> If a downloaded release binary crashes or fails to run on your system (e.g., triggering `Illegal Instruction` or `core dumped`), please clone the repository and build the binary yourself on the target machine:
+> [!NOTE]
+> Builds target the baseline CPU of the platform, so a binary runs on any machine of the same architecture. To tune a build for the machine it will run on, opt in explicitly and do not copy the result elsewhere:
 > ```bash
-> cargo build --release
-> # Or compile with Profile-Guided Optimization (PGO) for maximum performance (see the PGO section below)
+> RUSTFLAGS="-C target-cpu=native" cargo build --release
 > ```
 
 ```powershell
@@ -169,7 +167,7 @@ If FFmpeg or `yt-dlp` is missing from `PATH`, the runtime installer will try to 
 
 ## Profile-Guided Optimization (PGO)
 
-To achieve the highest possible runtime performance, Serenya-Bot supports **Profile-Guided Optimization (PGO)** with target CPU optimizations. This process profiles the application under a realistic workload to optimize hot execution paths (such as audio decoding, JS signature solver engine, and JSON parsing).
+To achieve the highest possible runtime performance, Serenya-Bot supports **Profile-Guided Optimization (PGO)**. This process profiles the application under a realistic workload to optimize hot execution paths (such as audio decoding, JS signature solver engine, and JSON parsing).
 
 ### Prerequisites
 Make sure you have the `llvm-tools` component installed via `rustup` since it is required to merge profiling data:
