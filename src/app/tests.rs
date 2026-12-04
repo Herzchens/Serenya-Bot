@@ -1,0 +1,190 @@
+//! Commands as typed, through the real parser, services and session.
+
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use resonare::{ProviderId, TrackInfo};
+use serenya_store::{Config, MatchMode};
+
+use super::{App, Caller, Platform};
+use crate::commands::invocation::parse_prefix;
+use crate::commands::registry::prefix_words;
+use crate::domain::perms::Presence;
+use crate::player::tests::{FakeVoice, serve, services};
+use crate::player::{Announce, Voice};
+use crate::ui::reply::{Reply, Row, Tone};
+
+const OWNER: u64 = 42;
+const ALICE: u64 = 7;
+const BOB: u64 = 8;
+const CAROL: u64 = 9;
+const ROOM: u64 = 100;
+
+struct FakePlatform;
+
+impl Platform for FakePlatform {
+    fn join(&self, _: u64, _: u64) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn listeners(&self, _: u64, _: u64) -> Presence {
+        Presence([ALICE, BOB, CAROL].into())
+    }
+
+    fn voice(&self, _: u64) -> Arc<dyn Voice> {
+        Arc::new(FakeVoice::default())
+    }
+
+    fn announce(&self, _: u64, _: u64) -> Announce {
+        Arc::new(|_| {})
+    }
+}
+
+struct Rig {
+    app: App,
+    base: String,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let config =
+            Config::from_toml(&format!("[bot]\ntoken = \"t\"\nowner_id = {OWNER}\n"), None)
+                .unwrap();
+        Self {
+            app: App::new(Arc::new(config), services().await, Arc::new(FakePlatform)),
+            base: serve(),
+        }
+    }
+
+    async fn say(&self, user: u64, text: &str) -> Reply {
+        let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
+            .unwrap()
+            .unwrap();
+        self.app.dispatch(caller(user), invocation).await
+    }
+
+    /// Queues files slow enough not to matter: playback is paused at once.
+    async fn queue_paused(&self, user: u64, names: &[&str]) {
+        for (index, name) in names.iter().enumerate() {
+            let reply = self
+                .say(user, &format!("play {}/{name}.wav", self.base))
+                .await;
+            assert_eq!(reply.tone, Tone::Success, "{}", reply.body);
+            if index == 0 {
+                assert_eq!(self.say(user, "pause").await.tone, Tone::Success);
+            }
+        }
+    }
+}
+
+fn caller(user: u64) -> Caller {
+    Caller {
+        user,
+        guild: 1,
+        text_channel: 2,
+        voice_channel: Some(ROOM),
+        guild_admin: false,
+    }
+}
+
+fn refused(reply: &Reply, why: &str) {
+    assert_eq!(reply.tone, Tone::Error, "{}", reply.body);
+    assert!(reply.private);
+    assert!(reply.body.contains(why), "{}", reply.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playing_queues_and_shows_tracks() {
+    let rig = Rig::new().await;
+    refused(&rig.say(ALICE, "skip").await, "nothing playing");
+    let outsider = Caller {
+        voice_channel: None,
+        ..caller(ALICE)
+    };
+    let invocation = parse_prefix(&prefix_words().unwrap(), "play song", None)
+        .unwrap()
+        .unwrap();
+    refused(
+        &rig.app.dispatch(outsider, invocation).await,
+        "voice channel",
+    );
+
+    rig.queue_paused(ALICE, &["one", "two", "three"]).await;
+    let queue = rig.say(BOB, "queue").await;
+    for name in ["one", "two", "three"] {
+        assert!(queue.body.contains(name), "{}", queue.body);
+    }
+    let now = rig.say(BOB, "np").await;
+    assert_eq!(now.title.as_deref(), Some("Paused"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_users_cannot_take_over_the_session() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    refused(&rig.say(BOB, "stop").await, "session owner");
+    refused(&rig.say(BOB, "clear").await, "session owner");
+    refused(&rig.say(BOB, "remove 1").await, "another user");
+    refused(&rig.say(BOB, "leave").await, "session owner");
+    refused(&rig.say(BOB, "247 on").await, "admin");
+    // Skipping another listener's track is a vote.
+    let vote = rig.say(BOB, "skip").await;
+    assert!(vote.body.contains("1/"), "{}", vote.body);
+
+    assert_eq!(
+        rig.say(OWNER, "clear").await.body,
+        "Cleared 1 waiting tracks."
+    );
+    assert_eq!(rig.say(ALICE, "stop").await.tone, Tone::Success);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn filters_are_per_user_and_conflicts_ask_first() {
+    let rig = Rig::new().await;
+    refused(
+        &rig.say(ALICE, "filter reverb bassboost on").await,
+        "not a reverb",
+    );
+    refused(
+        &rig.say(ALICE, "filter transition crossfade on").await,
+        "not available",
+    );
+
+    rig.say(ALICE, "filter speed nightcore on").await;
+    let conflict = rig.say(ALICE, "filter speed daycore on").await;
+    assert_eq!(conflict.tone, Tone::Warning, "{}", conflict.body);
+    let Some(Row::Buttons(buttons)) = conflict.rows.first() else {
+        panic!("a confirmation button");
+    };
+    assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["nightcore"]"#);
+    rig.app
+        .component(caller(ALICE), &buttons[0].action, &[])
+        .await;
+    assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["daycore"]"#);
+    assert_eq!(rig_settings(&rig, BOB).await, None);
+    rig.say(ALICE, "filter reset").await;
+    assert_eq!(rig_settings(&rig, ALICE).await, None);
+}
+
+async fn rig_settings(rig: &Rig, user: u64) -> Option<String> {
+    let store = &rig.app.services.store;
+    store.user_settings(user).await.unwrap().filter_profile
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offered_results_belong_to_whoever_searched() {
+    let rig = Rig::new().await;
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let offer = rig.app.offer(caller(ALICE), vec![track], MatchMode::Exact);
+    let Some(Row::Select { action, .. }) = offer.rows.first() else {
+        panic!("a menu");
+    };
+    let picked = vec!["0".to_owned()];
+    let reply = rig.app.component(caller(BOB), action, &picked).await;
+    refused(&reply, "Only the person");
+    let reply = rig.app.component(caller(ALICE), action, &picked).await;
+    assert!(reply.body.contains("found"), "{}", reply.body);
+    let reply = rig.app.component(caller(ALICE), action, &picked).await;
+    refused(&reply, "expired");
+}

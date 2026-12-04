@@ -625,4 +625,4 @@ async fn watch(mut watch: Watch) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
