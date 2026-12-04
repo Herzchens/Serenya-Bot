@@ -122,8 +122,10 @@ impl App {
                 let on = match self.session(caller.guild).await {
                     Some(session) => session.run(|s, _| s.autoplay).await?,
                     None => {
-                        let guild = self.services.store.guild_settings(caller.guild).await?;
-                        guild.default_autoplay
+                        let store = &self.services.store;
+                        let guild = store.guild_settings(caller.guild).await?;
+                        let user = store.user_settings(caller.user).await?;
+                        user.autoplay.unwrap_or(guild.default_autoplay)
                     }
                 };
                 let state = if on { "on" } else { "off" };
