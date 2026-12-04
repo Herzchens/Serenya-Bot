@@ -6,6 +6,8 @@ use resonare::TrackInfo;
 
 use super::reply::{Reply, escape, truncate};
 use crate::commands::registry::{COMMANDS, Group};
+use resonare::ProviderId;
+
 use crate::domain::input::format_time;
 use crate::domain::queue::{Entry, Queue};
 
@@ -25,6 +27,23 @@ pub fn track_line(track: &TrackInfo) -> String {
         track.duration.map_or_else(|| "?".to_owned(), format_time)
     };
     format!("{title}{by} `{length}`")
+}
+
+/// [`track_line`] with the name linking to the recording's page. Direct links
+/// stay unlinked: their addresses can carry access tokens.
+pub fn linked_line(track: &TrackInfo) -> String {
+    let line = track_line(track);
+    let url = track.url.as_str();
+    if track.provider == ProviderId::Direct
+        || !url.starts_with("https://")
+        || url.contains(['>', ' ', '\n'])
+    {
+        return line;
+    }
+    match line.rsplit_once(" `") {
+        Some((name, length)) => format!("[{name}](<{url}>) `{length}"),
+        None => line,
+    }
 }
 
 fn entry_line(entry: &Entry) -> String {
@@ -147,5 +166,22 @@ mod tests {
         let bar = progress_bar(Duration::from_secs(30), Some(Duration::from_secs(60)));
         assert!(bar.starts_with("0:30") && bar.ends_with("1:00"));
         assert!(progress_bar(Duration::from_secs(1), None).contains("live"));
+    }
+
+    #[test]
+    fn only_public_pages_are_linked() {
+        let mut track = TrackInfo::new(
+            ProviderId::YouTube,
+            "id",
+            "https://www.youtube.com/watch?v=abc",
+            "Song [Live]",
+        );
+        assert_eq!(
+            linked_line(&track),
+            r"[Song \[Live\]](<https://www.youtube.com/watch?v=abc>) `?`"
+        );
+        track.provider = ProviderId::Direct;
+        track.url = "https://host/file.mp3?token=secret".into();
+        assert!(!linked_line(&track).contains("secret"));
     }
 }

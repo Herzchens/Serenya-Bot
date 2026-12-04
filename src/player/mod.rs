@@ -7,9 +7,10 @@ mod smart;
 mod transition;
 pub mod voice;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
@@ -26,7 +27,7 @@ use tokio::task::JoinHandle;
 use crate::domain::queue::{EntryId, NewEntry};
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
-use crate::ui::views::track_line;
+use crate::ui::views::linked_line;
 use transition::Overlap;
 
 pub use filters::{FilterControl, Filters};
@@ -68,6 +69,8 @@ pub struct Services {
     pub lyrics: Option<LyricsService>,
     pub default_quality: Quality,
     pub max_active_streams: usize,
+    /// Provider key (or `default`) to the host's emoji for it.
+    pub emojis: RwLock<BTreeMap<String, String>>,
     pub dsp: bool,
     /// Whether the experimental `smart-mix` may be used.
     pub smart_mix: bool,
@@ -75,6 +78,30 @@ pub struct Services {
 }
 
 impl Services {
+    fn emoji(&self, provider: ProviderId) -> Option<String> {
+        let emojis = self.emojis.read().unwrap_or_else(PoisonError::into_inner);
+        emojis
+            .get(provider.key())
+            .or_else(|| emojis.get("default"))
+            .filter(|emoji| !emoji.is_empty())
+            .cloned()
+    }
+
+    /// A provider's name, with the host's emoji for it if one is configured.
+    pub fn source_label(&self, provider: ProviderId) -> String {
+        match self.emoji(provider) {
+            Some(emoji) => format!("{emoji} {}", provider.display_name()),
+            None => provider.display_name().to_owned(),
+        }
+    }
+
+    /// What goes before a track to say who provides it: the emoji alone, or
+    /// the name when there is none.
+    pub fn source_tag(&self, provider: ProviderId) -> String {
+        self.emoji(provider)
+            .unwrap_or_else(|| format!("**{}** ·", provider.display_name()))
+    }
+
     /// The filters `owner` has enabled.
     pub async fn profile_of(&self, owner: u64) -> Profile {
         if !self.dsp {
@@ -358,14 +385,18 @@ impl Worker {
     }
 
     /// Posts the new track if the server wants that.
-    async fn announce_track(&mut self, track: &TrackInfo) {
+    async fn announce_track(&mut self, track: &TrackInfo, source: ProviderId) {
         if self.announced.as_deref() == Some(track.url.as_str()) {
             return;
         }
         match self.services.store.guild_settings(self.guild).await {
             Ok(settings) if settings.announce => {
                 self.announced = Some(track.url.clone());
-                (self.announce)(format!("Now playing {}", track_line(track)));
+                (self.announce)(format!(
+                    "{} Now playing {}",
+                    self.services.source_tag(source),
+                    linked_line(track)
+                ));
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "cannot read server settings"),
@@ -384,6 +415,11 @@ impl Worker {
         let mut loaded = match result {
             Ok(loaded) => loaded,
             Err(failure) => {
+                tracing::warn!(
+                    provider = failure.provider.key(),
+                    reason = failure.reason,
+                    "cannot open a track"
+                );
                 let at = request.position;
                 // A closed session needs no report.
                 let _ = session
@@ -402,7 +438,8 @@ impl Worker {
         };
         // A later position means a resume or a reopen, not a new track.
         if request.position.is_zero() {
-            self.announce_track(&request.entry.track).await;
+            self.announce_track(&request.entry.track, loaded.provider)
+                .await;
         }
         for notice in std::mem::take(&mut loaded.notices) {
             (self.announce)(notice);
@@ -594,6 +631,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     if request.refresh {
         services.resolver.invalidate_audio(&entry.track).await;
     }
+    let asked = Instant::now();
     let resolution = services
         .resolver
         .resolve_audio(&entry.track, entry.mode, &request.exclude)
@@ -601,6 +639,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         .map_err(|e| failed(FailureKind::Source, entry.track.provider, e.to_string()))?;
     let source = resolution.source;
     let provider = source.provider;
+    let resolve_ms = asked.elapsed().as_millis();
 
     let mut notices = Vec::new();
     if resolution.substituted {
@@ -647,6 +686,12 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
             };
             failed(kind, provider, e.to_string())
         })?;
+    tracing::info!(
+        provider = provider.key(),
+        resolve_ms,
+        open_ms = asked.elapsed().as_millis() - resolve_ms,
+        "stream ready"
+    );
     Ok(Loaded {
         pipeline,
         filters: control,
@@ -686,6 +731,7 @@ async fn watch(mut watch: Watch) {
                 if watch.started.swap(generation, Ordering::Relaxed) == generation {
                     continue;
                 }
+                tracing::info!(provider = watch.provider.key(), "audio started");
                 let seekable = watch.seekable;
                 watch
                     .session
@@ -711,6 +757,7 @@ async fn watch(mut watch: Watch) {
                     .await
             }
             PipelineEvent::Failed { error, position } => {
+                tracing::warn!(provider = watch.provider.key(), %error, "playback failed");
                 let kind = if error.is_delivery() {
                     FailureKind::Delivery
                 } else {

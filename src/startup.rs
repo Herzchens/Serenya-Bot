@@ -131,6 +131,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         lyrics,
         default_quality: Quality::default(),
         max_active_streams: config.limits.max_active_streams,
+        emojis: std::sync::RwLock::new(config.emojis.clone()),
         dsp: config.features.dsp,
         smart_mix: config.features.smart_mix_experimental,
         history: config.features.history,

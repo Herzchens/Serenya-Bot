@@ -207,3 +207,22 @@ async fn offered_results_belong_to_whoever_searched() {
 }
 
 mod library;
+
+#[tokio::test]
+async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {
+    let rig = Rig::new().await;
+    for (text, auto) in [
+        ("play some song", false),
+        ("play some song --select manual", false),
+        ("play some song --select auto", true),
+    ] {
+        let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
+            .unwrap()
+            .unwrap();
+        let request = rig.app.request(caller(5), &invocation).await;
+        let Ok(request) = request else {
+            panic!("a query was given");
+        };
+        assert_eq!(request.options.auto_select, auto, "{text}");
+    }
+}

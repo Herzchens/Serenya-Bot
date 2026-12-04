@@ -377,7 +377,8 @@ impl Worker {
             return;
         };
         if request.position.is_zero() {
-            self.announce_track(&request.entry.track).await;
+            self.announce_track(&request.entry.track, loaded.provider)
+                .await;
         }
         for notice in &loaded.notices {
             (self.announce)(notice.clone());
