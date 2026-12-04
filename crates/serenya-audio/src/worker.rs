@@ -266,7 +266,10 @@ impl Worker {
             self.pending_end = end;
             return;
         };
-        dsp.segment_source.get_or_insert(start);
+        if dsp.segment_source.is_none() {
+            dsp.segment_source = Some(start);
+            dsp.processor.begin(start);
+        }
         self.processed.clear();
         dsp.processor.process(block, &mut self.processed);
         dsp.fed += block.len() as u64 / 2;
