@@ -2,6 +2,7 @@
 //! the voice connection is replaced.
 
 use std::io::{Read, Write};
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,6 +54,10 @@ pub(crate) fn serve() -> String {
                     .split_whitespace()
                     .nth(1)
                     .is_some_and(|path| path.contains("beats"));
+                // A source that takes a while, as a real provider does.
+                if request.contains("/beats-two.wav") {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
                 let body: &[u8] = if beats_wanted {
                     &beats
                 } else if long_wanted {
@@ -126,9 +131,12 @@ pub(crate) struct Heard {
     /// Bytes consumed per played input.
     pub(crate) inputs: Vec<usize>,
     stops: usize,
+    /// Bytes of an input that are consumed more slowly.
+    unhurried: Option<Range<usize>>,
 }
 
-/// Consumes each input as fast as it can, like a mixer would.
+/// Consumes each input far faster than a mixer would, except where a test
+/// needs the player to have its usual time to react.
 #[derive(Default)]
 pub(crate) struct FakeVoice(pub(crate) Arc<Mutex<Heard>>);
 
@@ -152,8 +160,14 @@ impl Voice for FakeVoice {
         std::thread::spawn(move || {
             let mut buffer = [0u8; 7_680];
             while let Ok(read @ 1..) = stream.input.read(&mut buffer) {
-                heard.lock().unwrap().inputs[index] += read;
-                std::thread::sleep(Duration::from_millis(1));
+                let pause = {
+                    let mut heard = heard.lock().unwrap();
+                    heard.inputs[index] += read;
+                    let at = heard.inputs[index];
+                    let slow = heard.unhurried.as_ref().is_some_and(|r| r.contains(&at));
+                    if slow { 5 } else { 1 }
+                };
+                std::thread::sleep(Duration::from_millis(pause));
             }
         });
         Box::pin(async { Box::new(Silent) as Box<dyn Playing> })
@@ -428,6 +442,9 @@ async fn a_transition_needs_both_owners_to_have_it() {
 async fn smart_mix_overlaps_two_tracks_with_a_beat() {
     let rig = Rig::new().await;
     transition_for(&rig, USER, r#"["smart-mix"]"#).await;
+    // The next track is opened and analysed from 38 s of the first one on, and
+    // the mix lined up from 48 s: slow that stretch down to give both time.
+    rig.heard.lock().unwrap().unhurried = Some(36 * SECOND_BYTES..52 * SECOND_BYTES);
     rig.play(&["beats-one", "beats-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
