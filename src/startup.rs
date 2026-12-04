@@ -1,6 +1,7 @@
 //! Starting the bot: configuration, logging, services, preflight, gateway.
 //! Nothing here prompts; a problem ends the process with a message.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,7 +10,9 @@ use resonare::lyrics::{LyricsConfig, LyricsService};
 use serenity::Client;
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
-use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits};
+use serenya_store::{
+    Config, ConfigError, LegacyReport, MAX_LEGACY_BYTES, Quality, Secret, Store, StoreLimits,
+};
 use songbird::{SerenityInit, Songbird};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -200,6 +203,26 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let ended = client.start_autosharded().await;
     stop.abort();
     Ok(ended?)
+}
+
+/// Copies a 1.x `database.yml` into the configured 2.0 database. The source is
+/// only read, and running this again adds nothing twice.
+pub async fn import_legacy(database: &Path, config: &Path) -> Result<LegacyReport, StartError> {
+    let config = Config::load(config)?;
+    let unreadable = |e: std::io::Error| {
+        StartError::Internal(format!("cannot read {}: {e}", database.display()))
+    };
+    let mut yaml = String::new();
+    std::fs::File::open(database)
+        .map_err(unreadable)?
+        .take(MAX_LEGACY_BYTES as u64 + 1)
+        .read_to_string(&mut yaml)
+        .map_err(unreadable)?;
+    if yaml.len() > MAX_LEGACY_BYTES {
+        return Err(StartError::Internal("that database is too large".into()));
+    }
+    let store = Store::open(&config.storage.path, StoreLimits::from_config(&config)).await?;
+    Ok(store.import_legacy_database(&yaml).await?)
 }
 
 /// Runs the bot until it is interrupted.

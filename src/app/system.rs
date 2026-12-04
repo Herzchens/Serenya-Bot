@@ -54,7 +54,7 @@ impl App {
         let lines: Vec<String> = statuses
             .iter()
             .map(|status| {
-                let name = status.id.display_name();
+                let name = self.source_label(status.id);
                 match invocation.command.path {
                     "provider list" => name.to_owned(),
                     "provider info" => format!(

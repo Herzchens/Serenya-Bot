@@ -190,7 +190,7 @@ impl App {
                     "`{}.` {} · {}",
                     i + 1,
                     track_line(t),
-                    t.provider.display_name()
+                    self.source_label(t.provider)
                 )
             })
             .collect();
@@ -431,7 +431,7 @@ impl App {
             _ => "Now playing",
         })
         .field("Requested by", format!("<@{}>", entry.requester))
-        .field("Source", track.provider.display_name())
+        .field("Source", self.source_label(track.provider))
         .field("Loop", repeat.label())
         .thumbnail(track.artwork.clone()))
     }

@@ -280,3 +280,24 @@ async fn a_forced_disconnect_ends_the_session() {
     rig.app.bot_voice(1, None).await;
     assert!(!rig.say(ALICE, "queue").await.body.contains("two"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configured_emojis_mark_the_source() {
+    let rig = Rig::new().await;
+    let config = serenya_store::Config::from_toml(
+        "[bot]\ntoken = \"t\"\nowner_id = 42\n[emojis]\ndirect = \"[d]\"\n",
+        None,
+    )
+    .unwrap();
+    rig.app.replace_config(config);
+    let info = rig
+        .say(ALICE, &format!("songinfo {}/anthem.wav", rig.base))
+        .await;
+    assert!(
+        info.fields
+            .iter()
+            .any(|(_, value)| value.starts_with("[d] ")),
+        "{:?}",
+        info.fields
+    );
+}

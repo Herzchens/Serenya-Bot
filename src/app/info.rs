@@ -65,7 +65,7 @@ impl App {
         let track = self.subject(caller, invocation).await?;
         let mut reply = Reply::info(format!("**{}**", escape(&truncate(&track.title, 200))))
             .field("Artists", escape(&track.artist_line()))
-            .field("Source", track.provider.display_name())
+            .field("Source", self.source_label(track.provider))
             .field(
                 "Length",
                 if track.live {

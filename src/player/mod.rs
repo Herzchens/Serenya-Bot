@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 use crate::domain::queue::NewEntry;
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
+use crate::ui::views::track_line;
 
 pub use filters::{FilterControl, Filters};
 
@@ -134,6 +135,7 @@ impl Player {
             loading: None,
             current: None,
             loads: 0,
+            announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
         tokio::spawn(worker.run(messages));
@@ -201,6 +203,8 @@ struct Worker {
     loading: Option<Loading>,
     current: Option<Current>,
     loads: u64,
+    /// Link of the track last announced, so repeats stay quiet.
+    announced: Option<String>,
     /// Generation last reported as started, so a reopen is not a new play.
     started: Arc<AtomicU64>,
 }
@@ -321,6 +325,21 @@ impl Worker {
         });
     }
 
+    /// Posts the new track if the server wants that.
+    async fn announce_track(&mut self, track: &TrackInfo) {
+        if self.announced.as_deref() == Some(track.url.as_str()) {
+            return;
+        }
+        match self.services.store.guild_settings(self.guild).await {
+            Ok(settings) if settings.announce => {
+                self.announced = Some(track.url.clone());
+                (self.announce)(format!("Now playing {}", track_line(track)));
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "cannot read server settings"),
+        }
+    }
+
     async fn opened(&mut self, id: u64, result: Result<Loaded, Failure>) {
         // A superseded load drops its pipeline here, which stops it.
         let Some(loading) = self.loading.take_if(|l| l.id == id) else {
@@ -349,6 +368,10 @@ impl Worker {
                 return;
             }
         };
+        // A later position means a resume or a reopen, not a new track.
+        if request.position.is_zero() {
+            self.announce_track(&request.entry.track).await;
+        }
         for notice in loaded.notices {
             (self.announce)(notice);
         }
