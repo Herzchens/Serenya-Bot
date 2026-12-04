@@ -23,10 +23,12 @@ const WAV: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/ton
 
 /// Serves `/<anything>.wav` with ranges; every other path is missing.
 pub(crate) fn serve() -> String {
+    let long = Arc::new(silence(14));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().flatten() {
+            let long = long.clone();
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
                 let read = socket.read(&mut request).unwrap_or(0);
@@ -41,9 +43,14 @@ pub(crate) fn serve() -> String {
                     );
                     return;
                 }
+                let long_wanted = request
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|path| path.contains("long"));
+                let body: &[u8] = if long_wanted { &long } else { WAV };
                 let range = request.split("range: bytes=").nth(1).and_then(|r| {
                     let (from, to) = r.split_once("\r\n")?.0.split_once('-')?;
-                    let last = WAV.len() - 1;
+                    let last = body.len() - 1;
                     Some((
                         from.parse::<usize>().ok()?,
                         to.parse().unwrap_or(last).min(last),
@@ -51,21 +58,38 @@ pub(crate) fn serve() -> String {
                 });
                 let (status, from, to) = match range {
                     Some((from, to)) if from <= to => ("206 Partial Content", from, to),
-                    _ => ("200 OK", 0, WAV.len() - 1),
+                    _ => ("200 OK", 0, body.len() - 1),
                 };
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\n\
                      Content-Range: bytes {from}-{to}/{}\r\nContent-Length: {}\r\n\
                      Connection: close\r\n\r\n",
-                    WAV.len(),
+                    body.len(),
                     to - from + 1
                 );
                 let _ = socket.write_all(head.as_bytes());
-                let _ = socket.write_all(&WAV[from..=to]);
+                let _ = socket.write_all(&body[from..=to]);
             });
         }
     });
     format!("http://{address}")
+}
+
+/// A mono 8 kHz WAV of the given length.
+fn silence(seconds: u32) -> Vec<u8> {
+    let (rate, data) = (8_000u32, seconds * 16_000);
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + data).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 2).to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    wav.resize(wav.len() + data as usize, 0);
+    wav
 }
 
 #[derive(Default)]
@@ -299,4 +323,56 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
             .count();
         assert_eq!(announced, usize::from(announce), "{notices:?}");
     }
+}
+
+async fn crossfade_for(rig: &Rig, user: u64) {
+    rig.services
+        .store
+        .update_user_settings(user, |s| {
+            s.filter_profile = Some(r#"["crossfade"]"#.into());
+        })
+        .await
+        .unwrap();
+}
+
+/// Bytes of one second of what the voice connection reads.
+const SECOND_BYTES: usize = 48_000 * 2 * 4;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_transition_blends_one_track_into_the_next() {
+    let rig = Rig::new().await;
+    crossfade_for(&rig, USER).await;
+    rig.play(&["long-one", "long-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["long-one", "long-two"]);
+    let heard = rig.heard.lock().unwrap().inputs.clone();
+    // One voice input carried both, five seconds shorter than their sum.
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    let seconds = heard[0] as f64 / SECOND_BYTES as f64;
+    assert!((22.0..24.5).contains(&seconds), "{seconds}");
+    let stats = rig.services.store.guild_stats(1).await.unwrap();
+    assert_eq!(stats.songs_played, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transition_needs_both_owners_to_have_it() {
+    const OTHER: u64 = 8;
+    let rig = Rig::new().await;
+    crossfade_for(&rig, USER).await;
+    rig.play(&["long-one"]).await;
+    let track = format!("{}/long-two.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, track.clone(), track, "long-two");
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.play(actor, vec![NewEntry::by(OTHER, track, MatchMode::Exact)]))
+        .await
+        .unwrap()
+        .unwrap();
+    rig.history_once_idle().await;
+    assert_eq!(rig.heard.lock().unwrap().inputs.len(), 2);
 }

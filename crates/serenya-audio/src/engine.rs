@@ -69,6 +69,60 @@ pub struct Pipeline {
     pub events: mpsc::UnboundedReceiver<PipelineEvent>,
 }
 
+/// An open, buffering pipeline that nothing reads yet. Dropping it stops it.
+pub struct Prepared {
+    parts: Option<(PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>)>,
+    mode: Mode,
+}
+
+impl Prepared {
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub(crate) fn release(mut self) -> (PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>) {
+        // `parts` is only taken here, which consumes `self`.
+        self.parts
+            .take()
+            .expect("a prepared pipeline has its parts")
+    }
+
+    /// Gives the pipeline its own input for songbird.
+    pub fn into_pipeline(self) -> Pipeline {
+        let mode = self.mode;
+        let (handle, events) = self.release();
+        let shared = handle.shared.clone();
+        let input = match mode {
+            Mode::Transcode => {
+                let reader = Reader::new(shared, mode, Vec::new());
+                RawAdapter::new(reader, OUTPUT_RATE, 2).into()
+            }
+            Mode::Passthrough => {
+                let reader = Reader::new(shared, mode, dca_header());
+                Input::Live(
+                    LiveInput::Raw(AudioStream {
+                        input: Box::new(reader),
+                    }),
+                    None,
+                )
+            }
+        };
+        Pipeline {
+            input,
+            handle,
+            events,
+        }
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if let Some((handle, _)) = self.parts.take() {
+            handle.shared.close();
+        }
+    }
+}
+
 /// Shared factory for pipelines. Cheap to clone.
 #[derive(Clone)]
 pub struct Engine {
@@ -161,6 +215,16 @@ impl Engine {
         source: MediaSource,
         options: OpenOptions,
     ) -> Result<Pipeline, AudioError> {
+        Ok(self.prepare(source, options).await?.into_pipeline())
+    }
+
+    /// Like [`open`](Self::open), without an input yet: for a pipeline that
+    /// will be spliced onto a playing one.
+    pub async fn prepare(
+        &self,
+        source: MediaSource,
+        options: OpenOptions,
+    ) -> Result<Prepared, AudioError> {
         let cancel = CancellationToken::new();
         let counters = Arc::new(Counters::default());
         let spec = self.source(&source, cancel.clone(), counters.clone())?;
@@ -212,28 +276,14 @@ impl Engine {
         };
         // Keep running: the reader and handle own cancellation from here.
         let _ = abandon.disarm();
-        let input = match info.mode {
-            Mode::Transcode => {
-                let reader = Reader::new(shared.clone(), info.mode, Vec::new());
-                RawAdapter::new(reader, OUTPUT_RATE, 2).into()
-            }
-            Mode::Passthrough => {
-                let reader = Reader::new(shared.clone(), info.mode, dca_header());
-                Input::Live(
-                    LiveInput::Raw(AudioStream {
-                        input: Box::new(reader),
-                    }),
-                    None,
-                )
-            }
+        let mode = info.mode;
+        let handle = PipelineHandle {
+            shared,
+            info: Arc::new(info),
         };
-        Ok(Pipeline {
-            input,
-            handle: PipelineHandle {
-                shared,
-                info: Arc::new(info),
-            },
-            events,
+        Ok(Prepared {
+            parts: Some((handle, events)),
+            mode,
         })
     }
 }

@@ -369,3 +369,31 @@ fn a_rebuilt_voice_connection_resumes_where_it_was() {
     idle.reconnected(Duration::ZERO);
     assert!(idle.take_effects().is_empty());
 }
+
+#[test]
+fn crossing_over_follows_only_the_queue_as_it_stands() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE), ("c", ALICE)]);
+    let g = s.generation();
+    let b = s.upcoming(g).unwrap().id;
+
+    // Paused audio is not blended.
+    s.pause(actor(ALICE)).unwrap();
+    assert!(s.upcoming(g).is_none());
+    assert!(s.cross_over(g, b).is_none());
+    s.resume(actor(ALICE)).unwrap();
+
+    // The next entry changed after it was prepared.
+    s.swap(actor(ALICE), 1, 2).unwrap();
+    assert!(s.cross_over(g, b).is_none());
+    assert_eq!(current(&s), "a");
+    s.swap(actor(ALICE), 1, 2).unwrap();
+    s.take_effects();
+
+    let request = s.cross_over(g, b).unwrap();
+    assert_eq!(request.entry.track.title, "b");
+    assert_eq!(current(&s), "b");
+    assert!(starts(&s.take_effects()).is_empty(), "the caller blends");
+    // The old track's end arrives later and changes nothing.
+    s.on_finished(g);
+    assert_eq!(current(&s), "b");
+}
