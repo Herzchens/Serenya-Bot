@@ -45,8 +45,8 @@ playlists = true
 import = true
 
 [resolver]
-# Every supported provider. spotify and jamendo stay inactive until their
-# credentials are filled in below; startup says which ones were left out.
+# Every supported provider. jamendo stays inactive until its credential is
+# filled in below, and spotify only reads links (no search) without one.
 providers = [
     "youtube", "youtubemusic", "spotify", "soundcloud", "applemusic", "deezer",
     "netease", "qqmusic", "bilibili", "niconico", "audius", "jamendo",
