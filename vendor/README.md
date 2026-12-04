@@ -35,3 +35,11 @@ Move to the upstream crate once a davey release uses fixed dependencies. davey i
 ## serde-aux 4.7.0
 
 Used by songbird. The optional `chrono` support, on by default, is removed because `chrono` is unmaintained (RUSTSEC-2026-0543). Nothing here used it. MIT; see `serde-aux/LICENSE`.
+
+## songbird 0.6.1
+
+The published crate with two dependency changes: `ringbuf` 0.4 is raised to 0.5.2 (RUSTSEC-2026-0293), and the unmaintained `derivative` (RUSTSEC-2024-0388) is replaced by `Debug` implementations written out in `config.rs` and `shards.rs`. songbird is ISC licensed.
+
+## hax-lib-macros 0.3.7
+
+Used through `libcrux`. Its manifest listed the unmaintained `proc-macro-error2` (RUSTSEC-2026-0173) for `cfg(hax)` builds, which only the hax proof tooling uses. That entry is removed; the sources are unchanged, so this copy cannot be used to run hax. Apache-2.0.

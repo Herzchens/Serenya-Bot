@@ -90,4 +90,6 @@ opt-level = 2
 [patch.crates-io]
 serenity = { path = "vendor/serenity" }
 davey = { path = "vendor/davey" }
+hax-lib-macros = { path = "vendor/hax-lib-macros" }
 serde-aux = { path = "vendor/serde-aux" }
+songbird = { path = "vendor/songbird" }
