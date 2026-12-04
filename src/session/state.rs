@@ -796,6 +796,22 @@ impl SessionState {
         }
     }
 
+    /// The voice connection was rebuilt: play on from `position`.
+    pub fn reconnected(&mut self, position: Duration) {
+        if !self.active || self.queue.current().is_none() {
+            return;
+        }
+        let at = if self.loading {
+            self.checkpoint
+        } else if self.seekable {
+            position
+        } else {
+            Duration::ZERO
+        };
+        let paused = self.paused;
+        self.play_current(at, paused, false);
+    }
+
     /// Explicit leave: disconnect, stop and clear, overriding 24/7.
     pub fn leave(&mut self, actor: Actor) -> Result<(), SessionError> {
         if self.is_session_active() {

@@ -22,7 +22,7 @@ const USER: u64 = 7;
 const WAV: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/tone.wav");
 
 /// Serves `/<anything>.wav` with ranges; every other path is missing.
-fn serve() -> String {
+pub(crate) fn serve() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -69,15 +69,15 @@ fn serve() -> String {
 }
 
 #[derive(Default)]
-struct Heard {
+pub(crate) struct Heard {
     /// Bytes consumed per played input.
-    inputs: Vec<usize>,
+    pub(crate) inputs: Vec<usize>,
     stops: usize,
 }
 
 /// Consumes each input as fast as it can, like a mixer would.
 #[derive(Default)]
-struct FakeVoice(Arc<Mutex<Heard>>);
+pub(crate) struct FakeVoice(pub(crate) Arc<Mutex<Heard>>);
 
 struct Silent;
 
@@ -116,6 +116,34 @@ impl Voice for FakeVoice {
     }
 }
 
+/// The real services, limited to direct links and allowed to reach loopback.
+pub(crate) async fn services() -> Arc<Services> {
+    let resolver = Resonare::new(ResonareConfig {
+        providers: vec![ProviderId::Direct],
+        search_order: Vec::new(),
+        audio_order: Vec::new(),
+        allow_private_networks: true,
+        ..ResonareConfig::default()
+    })
+    .unwrap();
+    let engine = Engine::new(EngineConfig {
+        allow_private_network: true,
+        retry_backoff: Duration::from_millis(5),
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    Arc::new(Services {
+        resolver,
+        engine,
+        store: Store::open_in_memory(StoreLimits::default()).await.unwrap(),
+        budget: Budget::new(1000),
+        default_quality: Quality::Quality,
+        max_active_streams: 4,
+        dsp: true,
+        history: true,
+    })
+}
+
 struct Rig {
     session: SessionHandle,
     services: Arc<Services>,
@@ -126,30 +154,7 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        let resolver = Resonare::new(ResonareConfig {
-            providers: vec![ProviderId::Direct],
-            search_order: Vec::new(),
-            audio_order: Vec::new(),
-            allow_private_networks: true,
-            ..ResonareConfig::default()
-        })
-        .unwrap();
-        let engine = Engine::new(EngineConfig {
-            allow_private_network: true,
-            retry_backoff: Duration::from_millis(5),
-            ..EngineConfig::default()
-        })
-        .unwrap();
-        let services = Arc::new(Services {
-            resolver,
-            engine,
-            store: Store::open_in_memory(StoreLimits::default()).await.unwrap(),
-            budget: Budget::new(1000),
-            default_quality: Quality::Quality,
-            max_active_streams: 4,
-            dsp: true,
-            history: true,
-        });
+        let services = services().await;
         let voice = FakeVoice::default();
         let heard = voice.0.clone();
         let notices = Arc::new(Mutex::new(Vec::new()));

@@ -354,3 +354,18 @@ fn filter_changes_only_touch_the_owner_of_the_current_track() {
     assert!(!s.filters_changed(BOB));
     assert!(s.filters_changed(ALICE));
 }
+
+#[test]
+fn a_rebuilt_voice_connection_resumes_where_it_was() {
+    let mut s = playing(&[ALICE], &[("one", ALICE)]);
+    s.reconnected(Duration::from_secs(42));
+    let restarted = s.take_effects().into_iter().find_map(|e| match e {
+        Effect::Start(request) => Some(request.position),
+        _ => None,
+    });
+    assert_eq!(restarted, Some(Duration::from_secs(42)));
+
+    let mut idle = session(&[ALICE]);
+    idle.reconnected(Duration::ZERO);
+    assert!(idle.take_effects().is_empty());
+}
