@@ -47,6 +47,12 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [dev-dependencies]
+# tests/dave_group.rs; the versions are those of vendor/davey.
+davey = "0.1.5"
+openmls = "=0.10.0-rc.1"
+openmls_basic_credential = "=0.7.0-rc.1"
+openmls_rust_crypto = "=0.7.0-rc.1"
+openmls_traits = "=0.7.0-rc.1"
 proptest = "1.12"
 tokio = { workspace = true, features = ["full", "test-util"] }
 
@@ -83,3 +89,7 @@ opt-level = 2
 # rustls 0.22 and rustls-webpki 0.102. See vendor/README.md.
 [patch.crates-io]
 serenity = { path = "vendor/serenity" }
+davey = { path = "vendor/davey" }
+hax-lib-macros = { path = "vendor/hax-lib-macros" }
+serde-aux = { path = "vendor/serde-aux" }
+songbird = { path = "vendor/songbird" }
