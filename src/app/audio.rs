@@ -8,9 +8,6 @@ use crate::commands::invocation::Invocation;
 use crate::commands::registry::FILTERS;
 use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row};
 
-/// These need two decoded tracks at once, which playback does not do yet.
-const NEEDS_MIXING: [&str; 3] = ["smooth", "crossfade", "smart-mix"];
-
 fn category(name: &str) -> Option<Category> {
     Some(match name {
         "spatial" => Category::Spatial,
@@ -55,7 +52,7 @@ impl App {
         let Some(effect) = Effect::from_key(key) else {
             return refuse(format!("Unknown effect `{}`.", key.escape_default()));
         };
-        if NEEDS_MIXING.contains(&effect.key()) || !effect.validated() {
+        if !effect.validated() {
             return refuse(format!("`{}` is not available yet.", effect.key()));
         }
         if !config.features.effect_allowed(effect.key()) {

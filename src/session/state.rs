@@ -10,7 +10,7 @@ use resonare::{ProviderId, TrackInfo};
 
 use crate::domain::perms::{Actor, Denied, Gate, Presence, SkipRight, votes_required};
 use crate::domain::queue::{
-    Ending, Entry, LoopMode, NewEntry, Queue, QueueError, SteerPosition, UserId,
+    Ending, Entry, EntryId, LoopMode, NewEntry, Queue, QueueError, SteerPosition, UserId,
 };
 
 /// Playback attempts for one entry before it is declared failed.
@@ -341,6 +341,42 @@ impl SessionState {
             let entry = entry.clone();
             self.emit(Effect::Played(Box::new(entry)));
         }
+    }
+
+    /// What may overlap the end of the playing entry, if anything.
+    pub fn upcoming(&self, generation: u64) -> Option<&Entry> {
+        let audible = generation == self.generation
+            && self.active
+            && !(self.loading || self.paused || self.held || self.server_muted);
+        audible.then(|| self.queue.upcoming()).flatten()
+    }
+
+    /// Moves on while the playing entry still sounds. The caller blends the
+    /// audio, so nothing is emitted. `None` if the queue changed meanwhile.
+    pub fn cross_over(&mut self, generation: u64, next: EntryId) -> Option<StartRequest> {
+        if self.upcoming(generation)?.id != next {
+            return None;
+        }
+        let entry = self.queue.advance(Ending::Natural)?.clone();
+        self.generation += 1;
+        self.autoplay_token += 1;
+        self.attempts = 0;
+        self.excluded.clear();
+        self.seekable = true;
+        self.loading = true;
+        self.checkpoint = Duration::ZERO;
+        if self.vote_entry != Some(entry.id.0) {
+            self.votes.clear();
+            self.vote_entry = Some(entry.id.0);
+        }
+        Some(StartRequest {
+            entry,
+            position: Duration::ZERO,
+            generation: self.generation,
+            paused: false,
+            exclude: Vec::new(),
+            refresh: false,
+        })
     }
 
     pub fn on_finished(&mut self, generation: u64) {

@@ -215,6 +215,11 @@ impl Consumer {
         Self { parsed, handle }
     }
 
+    /// Paces reads by `handle` from now on, as after a splice.
+    pub fn follow(&mut self, handle: PipelineHandle) {
+        self.handle = handle;
+    }
+
     /// Waits until reading cannot underrun.
     async fn ready(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);

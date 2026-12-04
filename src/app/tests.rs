@@ -161,7 +161,7 @@ async fn filters_are_per_user_and_conflicts_ask_first() {
         "not a reverb",
     );
     refused(
-        &rig.say(ALICE, "filter transition crossfade on").await,
+        &rig.say(ALICE, "filter transition smart-mix on").await,
         "not available",
     );
 
