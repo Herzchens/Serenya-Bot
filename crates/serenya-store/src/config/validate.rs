@@ -111,9 +111,9 @@ fn resolver(
     let spotify = credentials.spotify_sp_dc.is_some()
         || (credentials.spotify_client_id.is_some() && credentials.spotify_client_secret.is_some());
     let jamendo = credentials.jamendo_client_id.is_some();
-    // Providers that cannot work without credentials.
+    // Providers that cannot work without credentials. Spotify can: its links
+    // are read from public pages, only searching it needs credentials.
     let usable = |id: ProviderId| match id {
-        ProviderId::Spotify => spotify,
         ProviderId::Jamendo => jamendo,
         _ => true,
     };
@@ -134,10 +134,13 @@ fn resolver(
         }
         None => {
             let mut list = defaults.providers.clone();
-            for id in [ProviderId::Spotify, ProviderId::Jamendo] {
-                if usable(id) && !list.contains(&id) {
-                    list.push(id);
-                }
+            // Where the example file lists it.
+            if !list.contains(&ProviderId::Spotify) {
+                let after = list.iter().position(|p| *p == ProviderId::YouTubeMusic);
+                list.insert(after.map_or(0, |i| i + 1), ProviderId::Spotify);
+            }
+            if jamendo && !list.contains(&ProviderId::Jamendo) {
+                list.push(ProviderId::Jamendo);
             }
             list.retain(|id| usable(*id));
             list
@@ -161,11 +164,12 @@ fn resolver(
             .filter(|id| providers.contains(id))
             .collect(),
     };
-    let search_order = order(
+    let mut search_order = order(
         "resolver.search_order",
         raw.search_order,
         &defaults.search_order,
     );
+    search_order.retain(|id| spotify || *id != ProviderId::Spotify);
     let audio_order = order(
         "resolver.audio_order",
         raw.audio_order,

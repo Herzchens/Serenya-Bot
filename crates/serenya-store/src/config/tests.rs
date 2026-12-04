@@ -33,7 +33,8 @@ fn minimal_file_gets_the_documented_defaults() {
     assert_eq!(config.limits.playlist_name_max, 100);
     assert_eq!(config.limits.history_per_user, 500);
     assert!(config.features.import);
-    assert!(!config.resolver.is_enabled(ProviderId::Spotify));
+    // Spotify reads links without credentials; only its search needs them.
+    assert!(config.resolver.is_enabled(ProviderId::Spotify));
     assert!(!config.resolver.is_enabled(ProviderId::Jamendo));
     assert!(!config.resolver.search_order.contains(&ProviderId::Spotify));
 
@@ -169,17 +170,20 @@ fn feature_dependencies_and_effect_keys_are_checked() {
 }
 
 #[test]
-fn spotify_is_enabled_only_with_credentials() {
-    // Listing a provider without credentials leaves it out and says so.
+fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     let config = with(
-        "[resolver]\nproviders = [\"youtube\", \"spotify\"]\n\
-         search_order = [\"spotify\", \"youtube\"]",
+        "[resolver]\nproviders = [\"youtube\", \"spotify\", \"jamendo\"]\n\
+         search_order = [\"spotify\", \"jamendo\", \"youtube\"]",
     )
     .unwrap();
-    assert_eq!(config.resolver.providers, [ProviderId::YouTube]);
+    assert_eq!(
+        config.resolver.providers,
+        [ProviderId::YouTube, ProviderId::Spotify]
+    );
     assert_eq!(config.resolver.search_order, [ProviderId::YouTube]);
-    assert_eq!(config.resolver.skipped, [ProviderId::Spotify]);
-    let message = problems(with("[resolver]\nproviders = [\"spotify\"]"));
+    // Listing a provider that cannot run leaves it out and says so.
+    assert_eq!(config.resolver.skipped, [ProviderId::Jamendo]);
+    let message = problems(with("[resolver]\nproviders = [\"jamendo\"]"));
     assert!(message.contains("at least one provider"), "{message}");
 
     let config = with("[providers.credentials]\nspotify_sp_dc = \"x\"").unwrap();

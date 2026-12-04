@@ -43,6 +43,23 @@ pub fn intents(prefix_enabled: bool) -> GatewayIntents {
     }
 }
 
+/// What the README asks an invite to grant.
+const INVITE_PERMISSIONS: u64 = 3_263_488;
+
+/// Slash commands also work where only the `applications.commands` scope was
+/// granted. The bot then sees nothing of the server, voice states included.
+fn absent(cached: bool, bot: u64) -> Option<Reply> {
+    (!cached).then(|| {
+        let invite = format!(
+            "https://discord.com/oauth2/authorize?client_id={bot}&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}"
+        );
+        Reply::error(format!(
+            "I am not a member of this server (if I just restarted, try again in a moment). An admin can add me: {invite}"
+        ))
+        .private()
+    })
+}
+
 /// The command part of a message addressed to the bot by mention or prefix.
 fn addressed<'a>(content: &'a str, bot: u64, prefix: Option<&str>) -> Option<&'a str> {
     let content = content.trim_start();
@@ -194,6 +211,13 @@ impl Handler {
         let Some(guild) = interaction.guild_id else {
             return;
         };
+        let cached = ctx.cache.guild(guild).is_some();
+        // The cache guard must not be held across an await.
+        let own = ctx.cache.current_user().id.get();
+        if let Some(reply) = absent(cached, own) {
+            let surface = Surface::Command(&interaction);
+            return surface.answer(&ctx.http, true, async { reply }).await;
+        }
         let admin = interaction
             .member
             .as_ref()
@@ -394,6 +418,24 @@ mod tests {
         // With the prefix off only mentions remain.
         assert_eq!(addressed("s.play", 5, None), None);
         assert_eq!(addressed("<@5> play", 5, None), Some("play"));
+    }
+
+    #[test]
+    fn a_server_without_the_bot_gets_an_invite_link_not_a_voice_error() {
+        assert!(absent(true, 5).is_none());
+        let reply = format!("{:?}", absent(false, 5).expect("the bot is not a member"));
+        let wanted = Permissions::VIEW_CHANNEL
+            | Permissions::SEND_MESSAGES
+            | Permissions::EMBED_LINKS
+            | Permissions::ATTACH_FILES
+            | Permissions::READ_MESSAGE_HISTORY
+            | Permissions::CONNECT
+            | Permissions::SPEAK;
+        let url = format!(
+            "client_id=5&scope=bot+applications.commands&permissions={}",
+            wanted.bits()
+        );
+        assert!(reply.contains(&url), "{reply}");
     }
 
     #[test]
