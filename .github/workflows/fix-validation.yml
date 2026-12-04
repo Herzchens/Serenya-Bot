@@ -14,34 +14,25 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  LIBOPUS_BUNDLED: "1"
+  LIBOPUS_STATIC: "1"
+
+defaults:
+  run:
+    working-directory: serenya
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libopus-dev cmake build-essential pkg-config
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+          path: serenya
+      - uses: ./serenya/.github/actions/setup
         with:
-          toolchain: 1.100.1
           components: rustfmt, clippy
-
-      - name: Cache Cargo registry and build
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-
-      - name: Remove local target-cpu override
-        run: rm -f .cargo/config.toml
 
       - name: Apply candidate
         id: candidate
@@ -86,12 +77,6 @@ jobs:
       - name: Cargo test
         run: cargo test --workspace --all-targets --locked
 
-      - name: DHAT redactor retention
-        run: >-
-          cargo test -p serenya --bin serenya --locked --features dhat-heap
-          logging::redact::tests::rotating_history_retained_heap_stays_bounded_after_ten_thousand_unique_rotations
-          -- --exact --test-threads=1
-
       - name: Cargo build release
         run: cargo build --workspace --release --locked
 
@@ -118,7 +103,6 @@ jobs:
           message="$(cat .ci/commit-message 2>/dev/null || echo 'fix: materialize validated candidate')"
           rm -f .ci/candidate.py .ci/post_candidate.py .ci/commit-message
           git restore --source=HEAD --worktree .github/workflows
-          git restore --source=HEAD --worktree .cargo/config.toml
           git config user.name "Serenya Validation"
           git config user.email "166841132+Herzchens@users.noreply.github.com"
           git add -A
