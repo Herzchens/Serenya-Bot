@@ -322,3 +322,164 @@ async fn load_against_ffmpeg() {
         }
     }
 }
+
+const STARTS: usize = 100;
+const BUSY: usize = 50;
+
+fn percentiles(mut times: Vec<Duration>) -> String {
+    times.sort_unstable();
+    let [p50, p95, p99] =
+        [50, 95, 99].map(|p| times[(times.len() - 1) * p / 100].as_secs_f64() * 1e3);
+    format!("{p50:.3} | {p95:.3} | {p99:.3}")
+}
+
+async fn open_native(
+    engine: &Engine,
+    server: &Server,
+    file: &str,
+    container: Container,
+    mode: Mode,
+) -> (Box<dyn Read + Send>, serenya_audio::PipelineHandle) {
+    let options = OpenOptions {
+        mode,
+        ..OpenOptions::default()
+    };
+    let pipeline = engine
+        .open(server.source(file, container), options)
+        .await
+        .unwrap();
+    let Input::Live(LiveInput::Raw(stream), _) = pipeline.input else {
+        panic!("raw input expected");
+    };
+    (Box::new(stream.input), pipeline.handle)
+}
+
+/// Time from asking for a source to holding its first audio.
+async fn native_start(server: &Server, file: &str, container: Container, mode: Mode) -> String {
+    let engine = Engine::new(EngineConfig {
+        allow_private_network: true,
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let mut times = Vec::new();
+    for _ in 0..STARTS {
+        let start = Instant::now();
+        let (input, handle) = open_native(&engine, server, file, container, mode).await;
+        while handle.buffered().is_zero() {
+            tokio::task::yield_now().await;
+        }
+        times.push(start.elapsed());
+        drop(input);
+        handle.closed().await;
+    }
+    percentiles(times)
+}
+
+fn ffmpeg_start(url: &str) -> String {
+    let times = (0..STARTS)
+        .map(|_| {
+            let start = Instant::now();
+            let mut process = legacy(url);
+            process
+                .frames
+                .recv_timeout(Duration::from_secs(30))
+                .expect("ffmpeg output");
+            let elapsed = start.elapsed();
+            drop(process.frames);
+            // Already gone processes are fine.
+            let _ = process.child.kill();
+            let _ = process.child.wait();
+            elapsed
+        })
+        .collect();
+    percentiles(times)
+}
+
+/// What taking one frame costs the thread that feeds Discord, with `BUSY` streams.
+async fn read_times(server: &Server, file: &str, container: Container, mode: Mode) -> String {
+    let engine = Engine::new(EngineConfig {
+        allow_private_network: true,
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let mut streams = Vec::new();
+    for _ in 0..BUSY {
+        streams.push(open_native(&engine, server, file, container, mode).await);
+    }
+    let mut times = Vec::new();
+    tokio::task::block_in_place(|| {
+        let mut buffer = [0u8; 7_680];
+        let start = Instant::now();
+        for tick in 0..SECONDS * 50 {
+            let due = start + TICK * u32::try_from(tick).unwrap();
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            for (input, _) in &mut streams {
+                let before = Instant::now();
+                let _ = input.read(&mut buffer);
+                times.push(before.elapsed());
+            }
+        }
+    });
+    for (input, handle) in streams {
+        drop(input);
+        handle.closed().await;
+    }
+    percentiles(times)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "latency measurement; needs ffmpeg and SERENYA_LOAD_DIR"]
+async fn latency_against_ffmpeg() {
+    let dir =
+        std::path::PathBuf::from(std::env::var("SERENYA_LOAD_DIR").expect("SERENYA_LOAD_DIR"));
+    let opus = std::fs::read(dir.join("opus.webm")).unwrap();
+    let aac = std::fs::read(dir.join("aac.m4a")).unwrap();
+    let server = Server::start(move |request| {
+        let data = if request.path.ends_with(".webm") {
+            &opus
+        } else {
+            &aac
+        };
+        Reply::ranged(data, request)
+    })
+    .await;
+    let paths = [
+        (
+            "Opus",
+            "native decode",
+            "opus.webm",
+            Container::WebM,
+            Mode::Transcode,
+        ),
+        (
+            "Opus",
+            "native passthrough",
+            "opus.webm",
+            Container::WebM,
+            Mode::Passthrough,
+        ),
+        (
+            "AAC",
+            "native decode",
+            "aac.m4a",
+            Container::Mp4,
+            Mode::Transcode,
+        ),
+    ];
+
+    println!("| source | path | start p50 ms | p95 | p99 |");
+    for (label, path, file, container, mode) in paths {
+        let start = native_start(&server, file, container, mode).await;
+        println!("| {label} | {path} | {start} |");
+    }
+    for (label, file) in [("Opus", "opus.webm"), ("AAC", "aac.m4a")] {
+        let url = format!("{}/{file}", server.base);
+        let start = tokio::task::block_in_place(|| ffmpeg_start(&url));
+        println!("| {label} | 1.x ffmpeg | {start} |");
+    }
+    println!("| source | path | frame read p50 ms | p95 | p99 |");
+    for (label, path, file, container, mode) in paths {
+        let read = read_times(&server, file, container, mode).await;
+        println!("| {label} | {path} | {read} |");
+    }
+}
