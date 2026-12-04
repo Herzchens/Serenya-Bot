@@ -230,6 +230,7 @@ impl Handler {
             interaction.channel_id.get(),
             admin,
         );
+        tracing::info!(command = %interaction.data.name, "command received");
         let invocation = commands::invocation(&interaction);
         let surface = Surface::Command(&interaction);
         let app = self.app.clone();

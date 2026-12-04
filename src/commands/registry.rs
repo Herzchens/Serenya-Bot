@@ -191,6 +191,43 @@ pub const VERSIONS: &[&str] = &[
     "slowed",
     "acoustic",
 ];
+/// Vocal languages offered, as code and the name shown for it. Discord allows
+/// at most 25 choices.
+pub const LANGUAGES: [(&str, &str); 24] = [
+    ("vi", "Tiếng Việt (Vietnamese)"),
+    ("en", "English"),
+    ("zh", "中文 普通话 (Mandarin)"),
+    ("yue", "中文 粵語 (Cantonese)"),
+    ("ja", "日本語 (Japanese)"),
+    ("ko", "한국어 (Korean)"),
+    ("th", "ไทย (Thai)"),
+    ("id", "Bahasa Indonesia"),
+    ("ms", "Bahasa Melayu (Malay)"),
+    ("tl", "Filipino"),
+    ("km", "ខ្មែរ (Khmer)"),
+    ("lo", "ລາວ (Lao)"),
+    ("hi", "हिन्दी (Hindi)"),
+    ("es", "Español (Spanish)"),
+    ("pt", "Português (Portuguese)"),
+    ("fr", "Français (French)"),
+    ("de", "Deutsch (German)"),
+    ("it", "Italiano (Italian)"),
+    ("ru", "Русский (Russian)"),
+    ("ar", "العربية (Arabic)"),
+    ("tr", "Türkçe (Turkish)"),
+    ("pl", "Polski (Polish)"),
+    ("nl", "Nederlands (Dutch)"),
+    ("my", "မြန်မာ (Burmese)"),
+];
+const LANGUAGE_CODES: &[&str] = &{
+    let mut codes = [""; LANGUAGES.len()];
+    let mut i = 0;
+    while i < LANGUAGES.len() {
+        codes[i] = LANGUAGES[i].0;
+        i += 1;
+    }
+    codes
+};
 pub const MODES: &[&str] = &["strict", "exact", "best"];
 pub const SELECTS: &[&str] = &["auto", "manual"];
 pub const UNITS: &[&str] = &["second", "minute", "hour"];
@@ -313,14 +350,16 @@ const ALIASES: &[(&str, &[&str])] = &[
 ];
 
 const PROVIDER: Opt = opt("provider", "Source provider", Kind::Text).choices(PROVIDERS);
-const LANGUAGE: Opt = opt(
-    "language",
-    "Original vocal language, e.g. vi, zh, yue, ja",
-    Kind::Text,
-);
+const LANGUAGE: Opt =
+    opt("language", "Original vocal language", Kind::Text).choices(LANGUAGE_CODES);
 const VERSION: Opt = opt("version", "Recording version", Kind::Text).choices(VERSIONS);
 const MODE: Opt = opt("mode", "Matching mode", Kind::Text).choices(MODES);
-const SELECT: Opt = opt("select", "Pick automatically or choose", Kind::Text).choices(SELECTS);
+const SELECT: Opt = opt(
+    "select",
+    "Choose from results (default) or auto-pick",
+    Kind::Text,
+)
+.choices(SELECTS);
 const PAGE: Opt = opt("page", "Page number", Kind::Integer);
 const POSITIONS: Opt = opt("positions", "Positions such as 2,5-8,12", Kind::Text);
 const FROM: Opt = opt("from", "Current position", Kind::Integer).required();
@@ -431,7 +470,7 @@ commands! {
     "autoplay", Automation, "Continue with related tracks", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Session owner, admin";
     "sleep set", Automation, "Stop after a timer", &[opt("amount", "Duration", Kind::Integer).required(), opt("unit", "Unit", Kind::Text).choices(UNITS)], Positional::Time, "Session owner, admin";
     "sleep cancel", Automation, "Cancel the sleep timer", &[], named(&[]), "Session owner, admin";
-    "settings user", Settings, "Your preferences", &[opt("language", "Preferred vocal language", Kind::Text), PROVIDER, MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(QUALITIES), opt("autoplay", "Autoplay preference", Kind::Boolean)], named(&[]), "Everyone";
+    "settings user", Settings, "Your preferences", &[opt("language", "Preferred vocal language", Kind::Text).choices(LANGUAGE_CODES), PROVIDER, MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(QUALITIES), opt("autoplay", "Autoplay preference", Kind::Boolean)], named(&[]), "Everyone";
     "settings guild", Settings, "Server settings", &[opt("prefix", "Command prefix", Kind::Text), opt("announce", "Announce tracks", Kind::Boolean), opt("vote_percent", "Votes needed, percent", Kind::Integer), opt("allowed_channels", "Text channel IDs, or `all`", Kind::Text), opt("queue_limit", "Maximum queue length", Kind::Integer), opt("voice_timeout", "Idle seconds before leaving", Kind::Integer), opt("quality", "Default quality", Kind::Text).choices(QUALITIES), opt("autoplay", "Default autoplay", Kind::Boolean)], named(&[]), "Admin";
     "settings reset", Settings, "Reset settings", &[opt("scope", "user or guild", Kind::Text).choices(&["user", "guild"])], named(&["scope"]), "Own, or admin for guild";
     "provider list", Provider, "Enabled providers", &[], named(&[]), "Everyone";

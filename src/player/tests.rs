@@ -193,6 +193,7 @@ pub(crate) async fn services() -> Arc<Services> {
         lyrics: None,
         default_quality: Quality::Quality,
         max_active_streams: 4,
+        emojis: Default::default(),
         dsp: true,
         smart_mix: true,
         history: true,
@@ -256,13 +257,23 @@ impl Rig {
 
     /// Waits until the queue has drained and returns the played titles.
     async fn history_once_idle(&self) -> Vec<String> {
-        tokio::time::timeout(Duration::from_secs(30), async {
+        let drained = tokio::time::timeout(Duration::from_secs(30), async {
             while self.session.run(|s, _| s.status()).await.unwrap() != Status::Idle {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
-        .await
-        .expect("the queue should drain");
+        .await;
+        if drained.is_err() {
+            // Tell a stuck player from a slow machine.
+            let before = self.heard.lock().unwrap().inputs.clone();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let after = self.heard.lock().unwrap().inputs.clone();
+            let status = self.session.run(|s, _| s.status()).await.unwrap();
+            let notices = self.notices.lock().unwrap().clone();
+            panic!(
+                "the queue should drain: {status:?}, bytes read {before:?} then {after:?}, {notices:?}"
+            );
+        }
         // Bookkeeping follows the state change.
         tokio::time::sleep(Duration::from_millis(100)).await;
         let page = self.services.store.history_page(USER, 1, 10).await.unwrap();
@@ -349,7 +360,7 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
         let notices = rig.notices.lock().unwrap().clone();
         let announced = notices
             .iter()
-            .filter(|n| n.starts_with("Now playing") && n.contains("anthem"))
+            .filter(|n| n.contains("Now playing") && n.contains("anthem"))
             .count();
         assert_eq!(announced, usize::from(announce), "{notices:?}");
     }

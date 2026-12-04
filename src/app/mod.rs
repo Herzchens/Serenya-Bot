@@ -127,15 +127,11 @@ impl App {
 
     /// A provider's name, with the host's emoji for it if one is configured.
     fn source_label(&self, provider: ProviderId) -> String {
-        let config = self.config();
-        let emojis = &config.emojis;
-        match emojis.get(provider.key()).or_else(|| emojis.get("default")) {
-            Some(emoji) => format!("{emoji} {}", provider.display_name()),
-            None => provider.display_name().to_owned(),
-        }
+        self.services.source_label(provider)
     }
 
     fn replace_config(&self, config: Config) {
+        publish_emojis(&self.services, &config);
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
 
@@ -337,6 +333,14 @@ impl App {
             },
         }
     }
+}
+
+fn publish_emojis(services: &Services, config: &Config) {
+    let mut emojis = services
+        .emojis
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    emojis.clone_from(&config.emojis);
 }
 
 fn actor_for(owner: u64, caller: Caller, state: &SessionState) -> Actor {
