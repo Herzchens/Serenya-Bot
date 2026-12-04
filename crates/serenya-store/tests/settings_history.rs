@@ -29,7 +29,6 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
             s.prefix = Some("!".into());
             s.announce = false;
             s.vote_ratio_percent = Some(60);
-            s.vote_threshold = Some(3);
             s.allowed_text_channels = vec![30, 20, 30];
             s.queue_limit = Some(50);
             s.idle_timeout_seconds = Some(60);
@@ -68,13 +67,12 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
 async fn guild_overrides_stay_within_host_bounds() {
     let store = store().await;
     let limits = store.limits();
-    let rejected: [fn(&mut GuildSettings); 8] = [
+    let rejected: [fn(&mut GuildSettings); 7] = [
         |s| s.queue_limit = Some(1001),
         |s| s.queue_limit = Some(0),
         |s| s.idle_timeout_seconds = Some(301),
         |s| s.empty_hold_seconds = Some(10_801),
         |s| s.vote_ratio_percent = Some(101),
-        |s| s.vote_threshold = Some(0),
         |s| s.prefix = Some("a b".into()),
         |s| s.allowed_text_channels = vec![0],
     ];
