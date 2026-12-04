@@ -6,6 +6,10 @@
 /// it: input frames are those passed to [`process`](Self::process), output frames
 /// are those appended by `process` and [`flush`](Self::flush).
 pub trait Processor: Send {
+    /// The next input frame is `source_frame` of the track. Called before the
+    /// first input and again after every jump.
+    fn begin(&mut self, _source_frame: u64) {}
+
     /// Consumes `input` and appends any produced samples to `output`.
     fn process(&mut self, input: &[f32], output: &mut Vec<f32>);
 

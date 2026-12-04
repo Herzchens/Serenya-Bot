@@ -340,3 +340,42 @@ async fn checkpoint_releases_and_reopens() {
         .await;
     assert_near(seconds(&audio), 1.8, "resumed");
 }
+
+/// Identity that records where in the track it was told it is.
+struct Positions(std::sync::Arc<std::sync::Mutex<Vec<u64>>>);
+
+impl serenya_audio::Processor for Positions {
+    fn begin(&mut self, source_frame: u64) {
+        self.0.lock().unwrap().push(source_frame);
+    }
+    fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        output.extend_from_slice(input);
+    }
+    fn flush(&mut self, _: &mut Vec<f32>) {}
+    fn latency_frames(&self) -> u64 {
+        0
+    }
+    fn source_frame(&self, output_frame: u64) -> u64 {
+        output_frame
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn processor_is_told_the_track_position_at_the_start_and_after_seeks() {
+    let server = Server::fixtures().await;
+    let engine = engine();
+    let source = server.source("tone.flac", Container::Flac);
+    let begun = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let options = OpenOptions {
+        start: Duration::from_secs(1),
+        processor: Some(Box::new(Positions(begun.clone()))),
+        ..OpenOptions::default()
+    };
+    let pipeline = engine.open(source, options).await.unwrap();
+    let handle = pipeline.handle.clone();
+    let mut consumer = Consumer::new(pipeline.input, handle.clone()).await;
+    consumer.take(0.1).await;
+    handle.seek(Duration::from_secs(2)).await.unwrap();
+    consumer.take(0.1).await;
+    assert_eq!(*begun.lock().unwrap(), [48_000, 96_000]);
+}
