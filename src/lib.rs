@@ -1,3 +1,4 @@
+pub mod app;
 pub mod commands;
 pub mod credentials;
 pub mod domain;
