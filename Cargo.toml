@@ -9,7 +9,7 @@ repository = "https://github.com/Herzchens/Serenya-Bot"
 
 [workspace]
 members = ["crates/serenya-audio", "crates/serenya-dsp", "crates/serenya-store"]
-exclude = ["crates/rusty-ytdl", "crates/youtube_resolver"]
+exclude = ["crates/rusty-ytdl", "crates/youtube_resolver", "vendor"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -78,3 +78,8 @@ debug = 0
 # Unoptimised DSP tests run for minutes.
 [profile.dev.package.serenya-dsp]
 opt-level = 2
+
+# serenity 0.12.5 with tokio-tungstenite 0.26, which drops the vulnerable
+# rustls 0.22 and rustls-webpki 0.102. See vendor/README.md.
+[patch.crates-io]
+serenity = { path = "vendor/serenity" }
