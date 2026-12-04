@@ -33,3 +33,14 @@ document/
 bin/
 rule.md
 serenya.exe
+
+# Local planning documents
+local_*/
+.idea/
+
+# Secrets and runtime state
+config.toml
+config.toml.tmp
+*.db
+*.db-wal
+*.db-shm
