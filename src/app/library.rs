@@ -23,7 +23,7 @@ fn line(position: usize, entry: &Entry) -> String {
     let by = if artists.is_empty() {
         String::new()
     } else {
-        format!(" — {}", escape(&truncate(&artists, 60)))
+        format!(" · {}", escape(&truncate(&artists, 60)))
     };
     format!(
         "`{position}.` {}{by}{length}",
