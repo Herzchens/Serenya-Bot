@@ -9,10 +9,6 @@ use serenya_dsp::{Effect, Processor, TransitionMixer};
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 
-#[cfg_attr(
-    target_os = "macos",
-    ignore = "historical 3D heap counter is platform-specific"
-)]
 #[test]
 fn steady_state_processing_does_not_allocate() {
     let _profiler = dhat::Profiler::builder().testing().build();

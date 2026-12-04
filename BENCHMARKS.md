@@ -64,3 +64,7 @@ The first takes about eleven minutes. Run nothing else on the machine meanwhile.
 ```sh
 cargo run --release -p serenya-dsp --example bench
 ```
+
+On the same machine, one effect at a time in 20 ms blocks: transitions and stereo effects use at most 0.3 % of one core, most reverbs 0.5 to 2 %, and the heaviest are shimmer (5.3 %, p99 1.6 ms per block), the speed effects (up to 5.1 %, p99 1.6 ms) and lo-fi (4.2 %, p99 1.1 ms). Every p99 is well within the 20 ms block.
+
+The admission table (`Effect::cost_units`, one unit being about 0.1 % of a core) is never below these measurements. Run the benchmark on an idle machine before changing it; other load inflates the figures several times over.
