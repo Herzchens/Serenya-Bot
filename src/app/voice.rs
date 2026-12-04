@@ -1,0 +1,67 @@
+//! What happens to the bot's voice connection outside of commands.
+
+use super::App;
+use crate::session::actor::SessionHandle;
+use crate::session::state::Departure;
+
+impl App {
+    /// The session of `guild` and the channel it believes it is in.
+    async fn connected(&self, guild: u64) -> Option<(SessionHandle, u64)> {
+        let session = self.session(guild).await?;
+        let channel = session.run(|s, _| s.channel).await.ok()??;
+        Some((session, channel))
+    }
+
+    /// Someone entered or left a voice channel of `guild`.
+    pub async fn listeners_changed(&self, guild: u64) {
+        let Some((session, channel)) = self.connected(guild).await else {
+            return;
+        };
+        let presence = self.platform.listeners(guild, channel);
+        // A closed session has nobody left to inform.
+        let _ = session
+            .run(move |state, position| state.on_presence(presence, position))
+            .await;
+    }
+
+    /// The bot itself is now in `channel`, or in none.
+    pub async fn bot_voice(&self, guild: u64, channel: Option<u64>) {
+        let Some((session, current)) = self.connected(guild).await else {
+            return;
+        };
+        match channel {
+            Some(channel) if channel == current => {}
+            // Moved by an administrator; follow.
+            Some(channel) => {
+                let _ = session
+                    .run(move |state, _| state.on_connected(channel))
+                    .await;
+                self.listeners_changed(guild).await;
+            }
+            // `reconnect` leaves on purpose.
+            None if self.rejoining().contains(&guild) => {}
+            None => {
+                let _ = session
+                    .run(|state, _| state.on_disconnected(Departure::Removed))
+                    .await;
+                self.platform.voice(guild).disconnect().await;
+            }
+        }
+    }
+
+    pub async fn server_muted(&self, guild: u64, muted: bool) {
+        if let Some(session) = self.session(guild).await {
+            let _ = session
+                .run(move |state, _| state.on_server_mute(muted))
+                .await;
+        }
+    }
+
+    /// Ends every session and leaves voice, before the process exits.
+    pub async fn shutdown(&self) {
+        for (guild, session) in self.sessions().await {
+            session.close().await;
+            self.platform.voice(guild).disconnect().await;
+        }
+    }
+}

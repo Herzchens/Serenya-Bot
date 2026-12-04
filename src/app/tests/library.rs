@@ -269,3 +269,14 @@ async fn song_information_works_and_disabled_lyrics_say_so() {
     assert!(history.private, "{}", history.body);
     ok(&rig.say(ALICE, "history clear").await);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forced_disconnect_ends_the_session() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    // Being moved keeps the queue.
+    rig.app.bot_voice(1, Some(ROOM + 1)).await;
+    assert!(rig.say(ALICE, "queue").await.body.contains("two"));
+    rig.app.bot_voice(1, None).await;
+    assert!(!rig.say(ALICE, "queue").await.body.contains("two"));
+}
