@@ -499,6 +499,23 @@ pub mod transition {
     pub const GAIN_S: f64 = 0.02;
 }
 
+pub mod smart_mix {
+    pub const LOW_BAND_HZ: f64 = 150.0;
+    pub const WINDOW_S: f64 = 30.0;
+    pub const MIN_SECONDS: f64 = 8.0;
+    pub const MIN_BPM: f64 = 60.0;
+    pub const MAX_BPM: f64 = 200.0;
+    pub const PREFERRED_BPM: f64 = 120.0;
+    /// `c_min`: below this the tempo is not trusted.
+    pub const MIN_CONFIDENCE: f64 = 0.35;
+    /// `s_max`.
+    pub const MAX_STRETCH: f64 = 0.06;
+    /// `N_beats`.
+    pub const BEATS: f64 = 16.0;
+    /// Limit of the loudness match.
+    pub const MAX_GAIN_DB: f64 = 6.0;
+}
+
 /// Runtime graph management.
 pub mod engine {
     /// Crossfade length when swapping graphs.
