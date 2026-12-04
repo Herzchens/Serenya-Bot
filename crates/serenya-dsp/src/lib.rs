@@ -57,10 +57,10 @@
 //!
 //! # Not available
 //!
-//! `smart-mix` cannot be enabled yet. Its analysis, planning and mixing exist
-//! ([`TrackAnalyzer`], [`smart_plan`], [`SmartMixer`]) and are tested on
-//! synthetic signals, not on a labelled music corpus. The player does not yet
-//! align downbeats or stretch the incoming track.
+//! `smart-mix` is experimental: [`Profile::on`] refuses it, and a host opts in
+//! with [`Profile::enable`]. Its parts ([`TrackAnalyzer`], [`smart_plan`],
+//! [`BeatStretch`], [`SmartMixer`]) are tested on synthetic signals, not on a
+//! labelled music corpus.
 
 mod admission;
 mod analysis;
@@ -68,6 +68,7 @@ mod calibration;
 mod dsp;
 mod effect;
 mod graph;
+mod handover;
 mod limiter;
 mod nodes;
 mod processor;
@@ -79,7 +80,8 @@ mod transition;
 
 pub use admission::{AdmissionError, Budget, Reservation};
 pub use analysis::{Analysis, SmartPlan, TrackAnalyzer, smart_plan};
-pub use effect::{Category, Claim, Effect};
+pub use effect::{BEAT_STRETCH_UNITS, Category, Claim, Effect};
+pub use handover::BeatStretch;
 pub use processor::Processor;
 pub use profile::{Profile, ProfileError, Toggle};
 pub use smart::SmartMixer;

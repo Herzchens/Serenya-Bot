@@ -146,7 +146,8 @@ impl App {
     }
 
     fn is_owner(&self, user: u64) -> bool {
-        user == self.config().bot.owner_id
+        // 0 is "no owner configured"; Discord never issues that id.
+        user != 0 && user == self.config().bot.owner_id
     }
 
     fn pending(&self) -> MutexGuard<'_, playback::Pending> {

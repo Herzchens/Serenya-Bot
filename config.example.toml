@@ -1,6 +1,6 @@
 # Serenya 2.0 configuration.
 #
-# Copy this file to config.toml, fill in bot.token and bot.owner_id, and never
+# Copy this file to config.toml, fill in bot.token, and never
 # commit the copy. Unknown keys are rejected. Apart from the two required
 # values, everything shown is the default and may be removed.
 # An empty string means "not set".
@@ -8,7 +8,7 @@
 [bot]
 # Required. The SERENYA_TOKEN environment variable overrides this value.
 token = ""
-# Required. Discord user id of the Bot Owner.
+# Optional. Discord user id of the Bot Owner; 0 means nobody has owner rights.
 owner_id = 0
 # Default text prefix; each guild can set its own.
 prefix = "s."
