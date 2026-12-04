@@ -211,6 +211,7 @@ pub(crate) async fn services() -> Arc<Services> {
         dsp: true,
         smart_mix: true,
         history: true,
+        timings: Default::default(),
     })
 }
 

@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use super::*;
 use crate::commands::invocation::{Attachment, Invocation, Value};
 use crate::commands::registry::find;
+use crate::player::timings::Stage;
 
 /// A slash command, for those without a prefix form.
 async fn slash(rig: &Rig, who: Caller, path: &str, options: &[(&str, &str)]) -> Reply {
@@ -237,6 +238,7 @@ async fn system_commands_check_who_asks() {
         "admin",
     );
     ok(&slash(&rig, admin(ALICE), "diagnostics guild", &[]).await);
+    assert!(rig.say(ALICE, "about").await.body.contains("Herzchens"));
     refused(
         &slash(&rig, admin(ALICE), "admin preflight", &[]).await,
         "owner",
@@ -300,4 +302,51 @@ async fn configured_emojis_mark_the_source() {
         "{:?}",
         info.fields
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_personal_autoplay_preference_applies_to_the_session_one_starts() {
+    let rig = Rig::new().await;
+    let mut invocation = Invocation::new(find("settings user").unwrap());
+    invocation.set("autoplay", Value::Boolean(true)).unwrap();
+    let set = rig.app.dispatch(caller(ALICE), invocation).await;
+    assert!(
+        format!("{:?}", set.fields).contains("Autoplay"),
+        "{:?}",
+        set.fields
+    );
+    assert_eq!(rig.say(ALICE, "autoplay").await.body, "Autoplay is on.");
+    // Others keep the server default until a session says otherwise.
+    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is off.");
+    rig.queue_paused(ALICE, &["one"]).await;
+    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is on.");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_benchmark_is_for_the_owner_and_reports_what_was_played() {
+    let rig = Rig::new().await;
+    let run = |who: Caller, seconds: i64| {
+        let mut invocation = Invocation::new(find("benchmark").unwrap());
+        invocation.set("seconds", Value::Integer(seconds)).unwrap();
+        rig.app.dispatch(who, invocation)
+    };
+    refused(&run(admin(ALICE), 1).await, "owner");
+    refused(&run(caller(OWNER), 0).await, "1 to 300");
+    refused(&run(caller(OWNER), 301).await, "1 to 300");
+    rig.queue_paused(ALICE, &["one"]).await;
+    // The stream opens after the reply to the command.
+    for _ in 0..200 {
+        if rig.app.services.timings.summary(Stage::Open).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let report = run(caller(OWNER), 1).await;
+    ok(&report);
+    assert!(report.private);
+    let fields = format!("{:?}", report.fields);
+    for expected in ["MiB", "average", "1 samples", "x realtime", "Startup"] {
+        assert!(fields.contains(expected), "{expected}: {fields}");
+    }
+    assert!(!fields.contains("nothing played"), "{fields}");
 }
