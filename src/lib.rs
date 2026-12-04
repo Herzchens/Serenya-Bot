@@ -4,5 +4,6 @@ pub mod credentials;
 pub mod domain;
 pub mod logging;
 pub mod player;
+pub mod preflight;
 pub mod session;
 pub mod ui;
