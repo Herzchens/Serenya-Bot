@@ -80,6 +80,68 @@ impl Prepared {
         self.mode
     }
 
+    /// Whether [`seek`](Self::seek) is possible.
+    pub fn seekable(&self) -> bool {
+        self.parts
+            .as_ref()
+            .is_some_and(|(handle, _)| handle.info.seekable)
+    }
+
+    /// Hands at least `frames` frames of decoded audio to `sink`, fewer if the
+    /// source ends first, and discards them: [`seek`](Self::seek) before the
+    /// pipeline is played. Transcoding pipelines only.
+    pub async fn read_ahead(&self, frames: usize, mut sink: impl FnMut(&[f32])) {
+        let (Some((handle, _)), Mode::Transcode) = (&self.parts, self.mode) else {
+            return;
+        };
+        let shared = &handle.shared;
+        let mut read = 0;
+        let mut samples = Vec::new();
+        while read < frames {
+            let chunk = {
+                let mut state = shared.lock();
+                match state.queue.pop_front() {
+                    Some(Item::Audio(chunk)) => {
+                        state.queued_frames -= u64::from(chunk.frames);
+                        Some(chunk)
+                    }
+                    // The end marker stays for whoever reads the queue next.
+                    Some(marker) => {
+                        state.queue.push_front(marker);
+                        return;
+                    }
+                    None if state.closed || *shared.exited.borrow() => return,
+                    None => None,
+                }
+            };
+            let Some(chunk) = chunk else {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                continue;
+            };
+            shared.wake.notify_all();
+            samples.clear();
+            samples.extend(
+                chunk
+                    .data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|bytes| f32::from_le_bytes(*bytes)),
+            );
+            read += samples.len() / 2;
+            sink(&samples);
+            shared.lock().recycle(chunk.data);
+        }
+    }
+
+    /// [`PipelineHandle::seek`] before anything reads the pipeline.
+    pub async fn seek(&self, to: Duration) -> Result<(), AudioError> {
+        match &self.parts {
+            Some((handle, _)) => handle.seek(to).await,
+            None => Err(AudioError::Stopped),
+        }
+    }
+
     pub(crate) fn release(mut self) -> (PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>) {
         // `parts` is only taken here, which consumes `self`.
         self.parts

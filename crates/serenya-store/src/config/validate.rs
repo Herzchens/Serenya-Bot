@@ -364,6 +364,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         playlists: features.playlists,
         import: features.import.unwrap_or(features.playlists),
         dsp_effects: features.dsp_effects,
+        smart_mix_experimental: features.smart_mix_experimental,
     };
 
     let resolver = resolver(raw_resolver, cache, providers.credentials, p);
