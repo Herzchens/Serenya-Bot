@@ -1,17 +1,23 @@
-//! Smooth Transition and Crossfade: open the next entry early and blend it into
-//! the end of the playing one. Both owners must have the same transition on.
+//! Transitions: open the next entry early and blend it into the end of the
+//! playing one. Both owners must have the same transition on. Smart Mix falls
+//! back to the smooth transition when the tracks cannot be beat matched.
 
 use std::time::Duration;
 
 use serenya_audio::{Mixer, Mode};
-use serenya_dsp::{Effect, Profile, SAMPLE_RATE, TransitionMixer};
+use serenya_dsp::{Analysis, Effect, Profile, SAMPLE_RATE, TransitionMixer};
 
+use super::smart::{self, Planned};
 use super::{Current, Failure, Loaded, Message, Position, Worker, lock, open};
 use crate::domain::queue::{Entry, EntryId};
 use crate::session::state::StartRequest;
 
 /// How long before the overlap the next entry starts opening.
 const PREPARE_LEAD: Duration = Duration::from_secs(10);
+/// How long before a Smart Mix overlap the splice is handed to the pipeline.
+const SPLICE_LEAD: Duration = Duration::from_millis(500);
+/// The analysis answers with the next decoded block.
+const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Where the playing entry stands on its way into the next one.
 pub(super) enum Overlap {
@@ -30,7 +36,21 @@ pub(super) enum Overlap {
         effect: Effect,
         next: EntryId,
         loaded: Box<Loaded>,
+        /// Smart Mix: what the start of the next entry sounds like.
+        incoming: Option<Analysis>,
     },
+    /// Smart Mix: the cue marks the moment to hand over to the splice.
+    Aligned {
+        next: EntryId,
+        loaded: Box<Loaded>,
+        planned: Planned,
+    },
+}
+
+/// How an overlap is mixed.
+enum Mix {
+    Fixed(Effect),
+    Smart(Planned),
 }
 
 struct Blend(TransitionMixer);
@@ -46,7 +66,7 @@ impl Mixer for Blend {
 }
 
 fn transition_of(profile: &Profile) -> Option<Effect> {
-    [Effect::Smooth, Effect::Crossfade]
+    [Effect::Smooth, Effect::Crossfade, Effect::SmartMix]
         .into_iter()
         .find(|effect| profile.is_active(*effect))
 }
@@ -86,7 +106,11 @@ impl Worker {
             return;
         };
         // A track shorter than two overlaps would never be heard alone.
-        let Some(overlap) = length(effect).filter(|l| duration >= *l * 2) else {
+        let room = match effect {
+            Effect::SmartMix => (duration >= smart::MIN_DURATION).then_some(smart::ROOM),
+            _ => length(effect).filter(|l| duration >= *l * 2),
+        };
+        let Some(overlap) = room else {
             return;
         };
         if let Some(current) = &mut self.current {
@@ -108,10 +132,28 @@ impl Worker {
         match std::mem::replace(&mut current.overlap, Overlap::Off) {
             Overlap::Waiting { effect, at } => self.prepare(generation, effect, at).await,
             Overlap::Ready {
+                effect: Effect::SmartMix,
+                next,
+                loaded,
+                incoming,
+            } => self.line_up(generation, next, *loaded, incoming),
+            Overlap::Ready {
                 effect,
                 next,
                 loaded,
-            } => self.cross(generation, effect, next, *loaded).await,
+                ..
+            } => {
+                self.cross(generation, next, *loaded, Mix::Fixed(effect))
+                    .await;
+            }
+            Overlap::Aligned {
+                next,
+                loaded,
+                planned,
+            } => {
+                self.cross(generation, next, *loaded, Mix::Smart(planned))
+                    .await;
+            }
             // Still opening, or nothing planned: the track ends normally.
             Overlap::Opening { .. } | Overlap::Off => {}
         }
@@ -157,11 +199,20 @@ impl Worker {
         // A result nobody waits for is dropped, which stops its pipeline.
         tokio::spawn(async move {
             let result = open(&services, guild, &request).await;
-            let _ = inbox.send(Message::Prepared(generation, Box::new(result)));
+            let incoming = match &result {
+                Ok(loaded) if effect == Effect::SmartMix => smart::listen(&loaded.pipeline).await,
+                _ => None,
+            };
+            let _ = inbox.send(Message::Prepared(generation, Box::new(result), incoming));
         });
     }
 
-    pub(super) fn prepared(&mut self, generation: u64, result: Result<Loaded, Failure>) {
+    pub(super) fn prepared(
+        &mut self,
+        generation: u64,
+        result: Result<Loaded, Failure>,
+        incoming: Option<Analysis>,
+    ) {
         if !self.playing(generation) {
             return;
         }
@@ -177,17 +228,125 @@ impl Worker {
                 effect,
                 next,
                 loaded: Box::new(loaded),
+                incoming,
             },
             // A normal start will report whatever is wrong with it.
             _ => Overlap::Off,
         };
     }
 
-    async fn cross(&mut self, generation: u64, effect: Effect, next: EntryId, loaded: Loaded) {
+    /// Smart Mix: asks what the playing track sounds like and plans the mix.
+    fn line_up(
+        &mut self,
+        generation: u64,
+        next: EntryId,
+        loaded: Loaded,
+        incoming: Option<Analysis>,
+    ) {
+        let Some(inbox) = self.inbox.upgrade() else {
+            return;
+        };
+        let Some(current) = &self.current else {
+            return;
+        };
+        let pipeline = current.pipeline.clone();
+        let info = pipeline.info();
+        let Some(duration) = info.duration.or(current.request.entry.track.duration) else {
+            return;
+        };
+        let heard = current.filters.as_ref().map(|filters| filters.analyse());
+        let budget = self.services.budget.clone();
+        tokio::spawn(async move {
+            let heard = match heard {
+                Some(answer) => tokio::time::timeout(ANALYSIS_TIMEOUT, answer)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten(),
+                None => None,
+            };
+            let planned = match &loaded.filters {
+                Some(control) => {
+                    smart::plan(
+                        heard,
+                        incoming,
+                        &loaded.pipeline,
+                        control,
+                        &budget,
+                        duration,
+                        || pipeline.position(),
+                    )
+                    .await
+                }
+                None => None,
+            };
+            let _ = inbox.send(Message::Aligned(
+                generation,
+                next,
+                Box::new(loaded),
+                planned,
+            ));
+        });
+    }
+
+    pub(super) fn aligned(
+        &mut self,
+        generation: u64,
+        next: EntryId,
+        loaded: Loaded,
+        planned: Option<Planned>,
+    ) {
+        if !self.playing(generation) {
+            return;
+        }
+        let Some(current) = &mut self.current else {
+            return;
+        };
+        // A jump or a profile change meanwhile placed a new plan.
+        if !matches!(current.overlap, Overlap::Off) {
+            return;
+        }
+        let duration = current
+            .pipeline
+            .info()
+            .duration
+            .or(current.request.entry.track.duration);
+        match planned {
+            Some(planned) => {
+                let at = planned.at.saturating_sub(SPLICE_LEAD);
+                current.overlap = Overlap::Aligned {
+                    next,
+                    loaded: Box::new(loaded),
+                    planned,
+                };
+                current.pipeline.set_cue(Some(at));
+            }
+            None => {
+                let Some((duration, smooth)) = duration.zip(length(Effect::Smooth)) else {
+                    return;
+                };
+                current.overlap = Overlap::Ready {
+                    effect: Effect::Smooth,
+                    next,
+                    loaded: Box::new(loaded),
+                    incoming: None,
+                };
+                current
+                    .pipeline
+                    .set_cue(Some(duration.saturating_sub(smooth)));
+            }
+        }
+    }
+
+    async fn cross(&mut self, generation: u64, next: EntryId, loaded: Loaded, mix: Mix) {
         let Some(entry) = self.upcoming(generation).await else {
             return;
         };
         let Some(owner) = self.current.as_ref().map(|c| c.request.entry.owner) else {
+            return;
+        };
+        // The setting both owners need; a smooth fallback belongs to Smart Mix.
+        let Some(effect) = transition_of(&self.services.profile_of(owner).await) else {
             return;
         };
         if entry.id != next
@@ -196,8 +355,12 @@ impl Worker {
         {
             return;
         }
-        let Some(mixer) = TransitionMixer::new(effect) else {
-            return;
+        let (mixer, at): (Box<dyn Mixer>, Duration) = match mix {
+            Mix::Smart(planned) => (planned.mixer, planned.at),
+            Mix::Fixed(fixed) => match TransitionMixer::new(fixed) {
+                Some(mixer) => (Box::new(Blend(mixer)), Duration::ZERO),
+                None => return,
+            },
         };
         let Some(current) = &self.current else {
             return;
@@ -226,7 +389,7 @@ impl Worker {
             bitrate,
             notices: _,
         } = loaded;
-        match old.pipeline.splice(pipeline, Box::new(Blend(mixer))) {
+        match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
                 *lock(&self.position) = Position::Live(handle.clone());
                 let watcher = self.watcher(&session, &request, &handle, events, provider);

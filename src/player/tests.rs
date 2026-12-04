@@ -24,11 +24,13 @@ const WAV: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/ton
 /// Serves `/<anything>.wav` with ranges; every other path is missing.
 pub(crate) fn serve() -> String {
     let long = Arc::new(silence(14));
+    let beats = Arc::new(drums(70));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().flatten() {
             let long = long.clone();
+            let beats = beats.clone();
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
                 let read = socket.read(&mut request).unwrap_or(0);
@@ -47,7 +49,17 @@ pub(crate) fn serve() -> String {
                     .split_whitespace()
                     .nth(1)
                     .is_some_and(|path| path.contains("long"));
-                let body: &[u8] = if long_wanted { &long } else { WAV };
+                let beats_wanted = request
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|path| path.contains("beats"));
+                let body: &[u8] = if beats_wanted {
+                    &beats
+                } else if long_wanted {
+                    &long
+                } else {
+                    WAV
+                };
                 let range = request.split("range: bytes=").nth(1).and_then(|r| {
                     let (from, to) = r.split_once("\r\n")?.0.split_once('-')?;
                     let last = body.len() - 1;
@@ -89,6 +101,23 @@ fn silence(seconds: u32) -> Vec<u8> {
     wav.extend(b"data");
     wav.extend(data.to_le_bytes());
     wav.resize(wav.len() + data as usize, 0);
+    wav
+}
+
+/// [`silence`] with a decaying low thump twice a second, every fourth louder.
+fn drums(seconds: u32) -> Vec<u8> {
+    let mut wav = silence(seconds);
+    let samples = &mut wav[44..];
+    for (n, bytes) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let (beat, into) = (n / 4_000, (n % 4_000) as f32 / 8_000.0);
+        let level = if beat.is_multiple_of(4) {
+            20_000.0
+        } else {
+            8_000.0
+        };
+        let tone = (into * 60.0 * std::f32::consts::TAU).sin();
+        *bytes = ((level * tone * (-into * 25.0).exp()) as i16).to_le_bytes();
+    }
     wav
 }
 
@@ -165,6 +194,7 @@ pub(crate) async fn services() -> Arc<Services> {
         default_quality: Quality::Quality,
         max_active_streams: 4,
         dsp: true,
+        smart_mix: true,
         history: true,
     })
 }
@@ -326,10 +356,14 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
 }
 
 async fn crossfade_for(rig: &Rig, user: u64) {
+    transition_for(rig, user, r#"["crossfade"]"#).await;
+}
+
+async fn transition_for(rig: &Rig, user: u64, profile: &'static str) {
     rig.services
         .store
-        .update_user_settings(user, |s| {
-            s.filter_profile = Some(r#"["crossfade"]"#.into());
+        .update_user_settings(user, move |s| {
+            s.filter_profile = Some(profile.into());
         })
         .await
         .unwrap();
@@ -375,4 +409,30 @@ async fn a_transition_needs_both_owners_to_have_it() {
         .unwrap();
     rig.history_once_idle().await;
     assert_eq!(rig.heard.lock().unwrap().inputs.len(), 2);
+}
+
+/// Two seventy second tracks at 120 BPM: the second comes in on a downbeat of
+/// the first, sixteen beats before its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_overlaps_two_tracks_with_a_beat() {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, r#"["smart-mix"]"#).await;
+    rig.play(&["beats-one", "beats-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["beats-one", "beats-two"]);
+    let heard = rig.heard.lock().unwrap().inputs.clone();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(rig.services.budget.used(), 0);
+}
+
+/// Silence has no beat, so the smooth transition is used instead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_without_a_beat_falls_back() {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, r#"["smart-mix"]"#).await;
+    rig.play(&["beats-one", "long-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["beats-one", "long-two"]);
 }

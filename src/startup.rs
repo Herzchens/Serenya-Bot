@@ -132,6 +132,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         default_quality: Quality::default(),
         max_active_streams: config.limits.max_active_streams,
         dsp: config.features.dsp,
+        smart_mix: config.features.smart_mix_experimental,
         history: config.features.history,
     })
 }

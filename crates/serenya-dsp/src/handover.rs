@@ -51,6 +51,11 @@ impl BeatStretch {
         }
     }
 
+    /// Whether the tempo is still being changed.
+    pub fn is_stretching(&self) -> bool {
+        self.engine.is_some()
+    }
+
     /// Source frame heard at `output_frame`, both counted from the start.
     pub fn source_frame(&self, output_frame: u64) -> u64 {
         if output_frame < self.switch {
