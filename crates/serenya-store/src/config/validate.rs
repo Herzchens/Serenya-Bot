@@ -299,7 +299,6 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         !token.chars().any(char::is_whitespace),
         "bot.token must not contain spaces",
     );
-    p.check(bot.owner_id != 0, "bot.owner_id is required");
     if let Err(message) = validate_prefix(&bot.prefix) {
         p.check(false, format!("bot.prefix: {message}"));
     }
