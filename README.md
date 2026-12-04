@@ -63,7 +63,7 @@ Every command exists as a slash command; most also work with the prefix (`s.` by
 | Settings | `settings user\|guild\|reset` |
 | Provider | `provider list\|status\|info` |
 | System | `help` `ping` `stats` `about` `invite` `support` |
-| Administration | `cleanup` `diagnostics guild\|voice` `admin reload\|diagnostics\|provider-test\|cache\|sessions\|preflight\|maintenance` |
+| Administration | `cleanup` `diagnostics guild\|voice` `admin reload\|diagnostics\|provider-test\|cache\|sessions\|preflight\|maintenance` `benchmark` |
 
 Filters belong to the person who chose them and apply to the tracks that person queued.
 

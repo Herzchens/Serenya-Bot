@@ -3,6 +3,7 @@
 
 mod admin;
 mod audio;
+mod benchmark;
 mod info;
 mod library;
 mod playback;
@@ -93,6 +94,8 @@ pub struct App {
     rejoining: SyncMutex<HashSet<u64>>,
     maintenance: AtomicBool,
     started: Instant,
+    /// Held while a benchmark samples, so that two do not disturb each other.
+    benchmarking: Mutex<()>,
 }
 
 impl App {
@@ -114,6 +117,7 @@ impl App {
             rejoining: SyncMutex::default(),
             maintenance: AtomicBool::new(false),
             started: Instant::now(),
+            benchmarking: Mutex::new(()),
         }
     }
 
@@ -206,6 +210,11 @@ impl App {
     }
 
     /// The guild's session, if one exists.
+    /// Discord accepts the commands: startup is over.
+    pub fn mark_ready(&self) {
+        self.services.timings.mark_ready();
+    }
+
     pub async fn session(&self, guild: u64) -> Option<SessionHandle> {
         let sessions = self.sessions.lock().await;
         sessions.get(&guild).filter(|s| !s.is_closed()).cloned()
@@ -328,6 +337,7 @@ impl App {
             "help" | "about" | "invite" | "support" => Ok(self.about(caller, invocation).await),
             "ping" => Ok(self.ping(caller)),
             "stats" => self.stats(caller).await,
+            "benchmark" => self.benchmark(caller, invocation).await,
             "cleanup" => self.cleanup(caller, invocation).await,
             "provider list" | "provider status" | "provider info" => self.provider(invocation),
             _ => match invocation.command.root() {

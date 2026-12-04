@@ -13,9 +13,9 @@ use crate::logging::webhook::dropped_webhook_logs;
 use crate::ui::reply::Reply;
 
 /// CPU share and resident memory of this process and its children.
-struct Usage {
-    cpu_percent: f32,
-    memory: u64,
+pub(super) struct Usage {
+    pub cpu_percent: f32,
+    pub memory: u64,
     processes: usize,
 }
 
@@ -50,12 +50,45 @@ async fn usage() -> Result<Usage, sysinfo::Error> {
     })
 }
 
-fn mebibytes(bytes: u64) -> String {
+/// This process alone, cheap enough to sample every second without showing up
+/// in what it measures. It starts no helper processes.
+pub(super) struct Sampler {
+    system: System,
+    pid: Pid,
+}
+
+impl Sampler {
+    pub fn new() -> Result<Self, sysinfo::Error> {
+        let mut sampler = Self {
+            system: System::new()?,
+            pid: Pid::from_u32(std::process::id()),
+        };
+        sampler.sample();
+        Ok(sampler)
+    }
+
+    /// CPU is the share since the previous sample.
+    pub fn sample(&mut self) -> Usage {
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[self.pid]),
+            false,
+            ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        );
+        let process = self.system.process(self.pid);
+        Usage {
+            cpu_percent: process.map_or(0.0, |p| p.cpu_usage()),
+            memory: process.map_or(0, |p| p.memory()),
+            processes: 1,
+        }
+    }
+}
+
+pub(super) fn mebibytes(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 impl App {
-    fn require_owner(&self, caller: Caller) -> Result<(), Failed> {
+    pub(super) fn require_owner(&self, caller: Caller) -> Result<(), Failed> {
         if self.is_owner(caller.user) {
             Ok(())
         } else {
