@@ -1,6 +1,7 @@
 //! The Discord gateway: turns events into [`App`] calls and renders replies.
 
 mod commands;
+mod fleet;
 mod platform;
 mod render;
 
@@ -20,6 +21,7 @@ use serenity::all::{
 };
 use serenity::async_trait;
 
+pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
@@ -248,14 +250,19 @@ fn stale(sent: i64, now: i64) -> bool {
 
 pub struct Handler {
     app: Arc<App>,
+    fleet: Arc<Fleet>,
+    /// Which account of the fleet this one is.
+    index: usize,
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
 }
 
 impl Handler {
-    pub fn new(app: Arc<App>) -> Result<Self, String> {
+    pub fn new(app: Arc<App>, fleet: Arc<Fleet>, index: usize) -> Result<Self, String> {
         Ok(Self {
             app,
+            fleet,
+            index,
             words: prefix_words()?,
             registered: AtomicBool::new(false),
         })
@@ -426,6 +433,14 @@ impl Handler {
             message.channel_id.get(),
             admin,
         );
+        // A mention names one account; a prefix reaches all of them.
+        if addressed(&message.content, own, None).is_none()
+            && !self
+                .fleet
+                .answers(self.index, message.id.get(), guild, caller.voice_channel)
+        {
+            return;
+        }
         let reply = match parsed {
             Ok(Some(invocation)) => self.app.dispatch(caller, invocation).await,
             // Not one of our words: say nothing.
@@ -465,7 +480,11 @@ fn manages(permissions: Permissions) -> bool {
 #[async_trait]
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
-        tracing::info!(guilds = ready.guilds.len(), "connected to Discord");
+        tracing::info!(
+            instance = self.index + 1,
+            guilds = ready.guilds.len(),
+            "connected to Discord"
+        );
         if self.registered.swap(true, Ordering::SeqCst) {
             return;
         }

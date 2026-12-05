@@ -67,6 +67,12 @@ Every command exists as a slash command; most also work with the prefix (`s.` by
 
 `cleanup` (bot owner) checks the newest 100 messages of the channel, up to 2000 on request, and deletes the bot's messages and the commands that called it by prefix or mention. Messages older than 14 days stay. Deleting other people's messages needs the Manage Messages permission, which the invite link does not ask for.
 
+### Several bots
+
+A bot plays in one voice channel of a server at a time. For more, create further bot accounts in the Discord developer portal, put their tokens in `bot.extra_tokens`, and invite each one. One process runs them all.
+
+Slash commands, buttons and mentions go to the bot they name. A prefix command is answered by one of them: the bot in your voice channel, otherwise the first one that is free. Server settings, playlists, history, maintenance mode and the resource limits are shared; queues and sessions are per bot.
+
 Filters belong to the person who chose them and apply to the tracks that person queued.
 
 ## Building
