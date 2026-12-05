@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serenity::all::{
-    ChannelId, Command, CommandInteraction, CreateInteractionResponseFollowup,
-    EditInteractionResponse, EditMessage, MessageId,
+    ChannelId, Command, CommandInteraction, CreateAutocompleteResponse,
+    CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, MessageId,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
@@ -353,6 +353,25 @@ impl Handler {
         }
     }
 
+    async fn complete(&self, ctx: Context, interaction: CommandInteraction) {
+        let Some((command, option, typed)) = commands::typing(&interaction) else {
+            return;
+        };
+        let offered = self
+            .app
+            .suggest(interaction.user.id.get(), &command, option, typed)
+            .await;
+        let response = offered.into_iter().fold(
+            CreateAutocompleteResponse::new(),
+            |response, (label, value)| response.add_string_choice(label, value),
+        );
+        let response = CreateInteractionResponse::Autocomplete(response);
+        // Discord drops answers to text that has been typed past; not worth a warning.
+        if let Err(error) = interaction.create_response(&ctx.http, response).await {
+            tracing::debug!(%error, "cannot suggest");
+        }
+    }
+
     async fn press(&self, ctx: Context, interaction: ComponentInteraction) {
         let Some(guild) = interaction.guild_id else {
             return;
@@ -505,6 +524,7 @@ impl EventHandler for Handler {
         match interaction {
             Interaction::Command(command) => self.command(ctx, command).await,
             Interaction::Component(component) => self.press(ctx, component).await,
+            Interaction::Autocomplete(typed) => self.complete(ctx, typed).await,
             _ => {}
         }
     }

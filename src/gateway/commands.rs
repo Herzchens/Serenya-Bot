@@ -26,6 +26,15 @@ fn choices(command: &Command, option: &Opt) -> &'static [&'static str] {
     option.choices
 }
 
+/// Options completed from local data while being typed.
+fn suggested(command: &Command, option: &Opt) -> bool {
+    option.name == "playlist"
+        || matches!(
+            (command.path, option.name),
+            ("help", "command") | ("steer", "position")
+        )
+}
+
 fn option(command: &Command, option: &Opt) -> CreateCommandOption {
     let kind = match option.kind {
         Kind::Text => CommandOptionType::String,
@@ -43,7 +52,7 @@ fn option(command: &Command, option: &Opt) -> CreateCommandOption {
             .map_or(*choice, |(_, name)| *name);
         built = built.add_string_choice(shown, *choice);
     }
-    built
+    built.set_autocomplete(suggested(command, option))
 }
 
 /// Discord requires required options first.
@@ -108,6 +117,19 @@ fn value(resolved: &ResolvedValue<'_>) -> Option<Value> {
     })
 }
 
+/// The command path, option name and text of an option being typed.
+pub fn typing(interaction: &CommandInteraction) -> Option<(String, &str, &str)> {
+    let focused = interaction.data.autocomplete()?;
+    let name = &interaction.data.name;
+    let path = match interaction.data.options.first() {
+        Some(first) if matches!(first.value, CommandDataOptionValue::SubCommand(_)) => {
+            format!("{name} {}", first.name)
+        }
+        _ => name.clone(),
+    };
+    Some((path, focused.name, focused.value))
+}
+
 /// `None` for a command this build does not know, e.g. a stale registration.
 fn build<'a>(
     name: &str,
@@ -158,6 +180,24 @@ mod tests {
             .iter()
             .map(|c| serde_json::to_value(c).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn completed_options_are_registered_as_such() {
+        let all = registered();
+        let find = |list: &Json, name: &str| -> Json {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["name"] == name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .clone()
+        };
+        let playlist = find(&Json::Array(all), "playlist");
+        let info = find(&playlist["options"], "info");
+        assert_eq!(find(&info["options"], "playlist")["autocomplete"], true);
+        let create = find(&playlist["options"], "create");
+        assert_ne!(find(&create["options"], "name")["autocomplete"], true);
     }
 
     /// Discord rejects the whole registration if any limit is broken.

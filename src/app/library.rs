@@ -9,6 +9,7 @@ use serenya_store::{
 use super::playback::Purpose;
 use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
+use crate::commands::registry::COMMANDS;
 use crate::domain::input::{format_time, parse_positions};
 use crate::domain::queue::NewEntry;
 use crate::ui::reply::{
@@ -81,6 +82,54 @@ impl App {
             .store
             .get_playlist(caller.user, reference)
             .await?)
+    }
+
+    /// What to offer while `option` of `command` is being typed. Local data
+    /// only: typing never reaches a provider. Pairs of label and value.
+    pub async fn suggest(
+        &self,
+        user: u64,
+        command: &str,
+        option: &str,
+        typed: &str,
+    ) -> Vec<(String, String)> {
+        let typed = typed.trim().to_lowercase();
+        let matches = |text: &str| text.to_lowercase().contains(&typed);
+        let same = |text: String| (text.clone(), text);
+        match (command, option) {
+            ("help", "command") => COMMANDS
+                .iter()
+                .filter(|c| matches(c.path))
+                .take(MENU_LIMIT)
+                .map(|c| same(c.path.to_owned()))
+                .collect(),
+            ("steer", "position") => {
+                let mut offered: Vec<(String, String)> = ["now", "next"]
+                    .iter()
+                    .filter(|word| matches(word))
+                    .map(|word| same((*word).to_owned()))
+                    .collect();
+                if typed.parse::<u32>().is_ok_and(|n| n > 0) {
+                    offered.push(same(typed.clone()));
+                }
+                offered
+            }
+            (_, "playlist") if self.playlists_enabled().is_ok() => {
+                match self.services.store.list_playlists(user, user).await {
+                    Ok(own) => own
+                        .iter()
+                        .filter(|p| matches(&p.name))
+                        .take(MENU_LIMIT)
+                        .map(|p| (truncate(&p.name, 100), p.id.to_string()))
+                        .collect(),
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot suggest playlists");
+                        Vec::new()
+                    }
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The caller's playlists as a menu that answers to `action`.
