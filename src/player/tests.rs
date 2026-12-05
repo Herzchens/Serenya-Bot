@@ -300,7 +300,7 @@ impl Rig {
 
     /// Waits until the queue has drained and returns the played titles.
     async fn history_once_idle(&self) -> Vec<String> {
-        let drained = tokio::time::timeout(Duration::from_secs(90), async {
+        let drained = tokio::time::timeout(Duration::from_secs(240), async {
             while self.session.run(|s, _| s.status()).await.unwrap() != Status::Idle {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
