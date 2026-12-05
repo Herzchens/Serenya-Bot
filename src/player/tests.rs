@@ -173,7 +173,7 @@ impl Voice for FakeVoice {
                     heard.inputs[index] += read;
                     let at = heard.inputs[index];
                     let slow = heard.unhurried.as_ref().is_some_and(|r| r.contains(&at));
-                    if slow { 5 } else { 1 }
+                    if slow { 25 } else { 1 }
                 };
                 std::thread::sleep(Duration::from_millis(pause));
             }
