@@ -392,6 +392,17 @@ impl Handler {
                 .suggest(interaction.user.id.get(), &command, option, typed)
                 .await
         };
+        // Temporary diagnostic for the /join channel suggestions.
+        tracing::info!(
+            %command,
+            option,
+            typed,
+            guild_cached = interaction
+                .guild_id
+                .is_some_and(|guild| ctx.cache.guild(guild).is_some()),
+            offered = offered.len(),
+            "autocomplete"
+        );
         let response = offered.into_iter().fold(
             CreateAutocompleteResponse::new(),
             |response, (label, value)| response.add_string_choice(label, value),
