@@ -8,6 +8,10 @@
 [bot]
 # Required. The SERENYA_TOKEN environment variable overrides this value.
 token = ""
+# Optional. Tokens of further bot accounts (at most 9), run by this same
+# process. Each can play in another voice channel of a server; invite each one.
+# Servers, playlists, settings and the limits below are shared by all of them.
+extra_tokens = []
 # Optional. Discord user id of the Bot Owner; 0 means nobody has owner rights.
 owner_id = 0
 # Default text prefix; each guild can set its own.

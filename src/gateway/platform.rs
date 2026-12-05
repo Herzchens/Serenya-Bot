@@ -11,7 +11,7 @@ use serenity::all::{
 };
 use songbird::Songbird;
 
-use super::addressed;
+use super::{Fleet, addressed};
 use crate::app::{Cleaned, Platform};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
@@ -28,12 +28,14 @@ pub struct Handles {
 pub struct Discord {
     songbird: Arc<Songbird>,
     handles: OnceLock<Handles>,
+    fleet: Arc<Fleet>,
 }
 
 impl Discord {
-    pub fn new(songbird: Arc<Songbird>) -> Self {
+    pub fn new(songbird: Arc<Songbird>, fleet: Arc<Fleet>) -> Self {
         Self {
             songbird,
+            fleet,
             handles: OnceLock::new(),
         }
     }
@@ -139,6 +141,9 @@ impl Platform for Discord {
             };
             let own = handles.cache.current_user().id.get();
             let words = prefix_words()?;
+            // The other accounts of the fleet count as this bot.
+            let mut bots = self.fleet.ids();
+            bots.push(own);
             let channel = ChannelId::new(text_channel);
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -169,7 +174,7 @@ impl Platform for Discord {
                         id: message.author.id.get(),
                         bot: message.author.bot,
                     };
-                    if !removable(own, author, &message.content, prefix.as_deref(), &words) {
+                    if !removable(&bots, author, &message.content, prefix.as_deref(), &words) {
                         continue;
                     }
                     if now - message.timestamp.unix_timestamp() >= BULK_AGE_SECONDS {
@@ -211,22 +216,23 @@ struct Author {
     bot: bool,
 }
 
-/// Whether `cleanup` deletes a message: the bot's own, or a person using the
-/// bot. Chat that merely starts like a command stays.
+/// Whether `cleanup` deletes a message: one of `bots` wrote it, or it is a
+/// person using one. Chat that merely starts like a command stays.
 fn removable(
-    own: u64,
+    bots: &[u64],
     author: Author,
     content: &str,
     prefix: Option<&str>,
     words: &HashMap<&'static str, Word>,
 ) -> bool {
-    if author.id == own {
+    if bots.contains(&author.id) {
         return true;
     }
     if author.bot {
         return false;
     }
-    addressed(content, own, prefix)
+    bots.iter()
+        .find_map(|bot| addressed(content, *bot, prefix))
         .and_then(|text| text.split_whitespace().next())
         .is_some_and(|word| words.contains_key(word.to_lowercase().as_str()))
 }
@@ -239,7 +245,10 @@ mod tests {
     fn cleanup_takes_the_bots_messages_and_the_commands_that_used_it() {
         let words = prefix_words().unwrap();
         let person = Author { id: 7, bot: false };
-        let takes = |content| removable(5, person, content, Some("s."), &words);
+        let takes = |content| removable(&[5, 6], person, content, Some("s."), &words);
+        assert!(takes("<@6> skip"));
+        let sibling = Author { id: 6, bot: true };
+        assert!(removable(&[5, 6], sibling, "", None, &words));
         assert!(takes("s.play song"));
         assert!(takes("S.NP"));
         assert!(takes("<@5> skip"));
@@ -250,11 +259,11 @@ mod tests {
         assert!(!takes("play song"));
         // Its own messages, whatever they say; other bots' never.
         let own = Author { id: 5, bot: true };
-        assert!(removable(5, own, "", None, &words));
+        assert!(removable(&[5], own, "", None, &words));
         let other = Author { id: 9, bot: true };
-        assert!(!removable(5, other, "s.play", Some("s."), &words));
+        assert!(!removable(&[5], other, "s.play", Some("s."), &words));
         // Without a prefix only mentions count.
-        assert!(!removable(5, person, "s.play song", None, &words));
-        assert!(removable(5, person, "<@5> play song", None, &words));
+        assert!(!removable(&[5], person, "s.play song", None, &words));
+        assert!(removable(&[5], person, "<@5> play song", None, &words));
     }
 }

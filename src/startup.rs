@@ -14,13 +14,14 @@ use serenya_store::{
     Config, ConfigError, LegacyReport, MAX_LEGACY_BYTES, Quality, Secret, Store, StoreLimits,
 };
 use songbird::{SerenityInit, Songbird};
+use tokio::task::JoinSet;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::app::App;
-use crate::gateway::{self, Discord, Handler, Handles};
+use crate::gateway::{self, Discord, Fleet, Handler, Handles};
 use crate::logging::webhook::{self, WebhookLayer};
 use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
 use crate::player::Services;
@@ -68,7 +69,8 @@ fn register_secrets(config: &Config) {
         &c.bilibili_cookie,
         &c.soundcloud_client_id,
     ];
-    for secret in optional.into_iter().flatten().chain([&config.bot.token]) {
+    let tokens = std::iter::once(&config.bot.token).chain(&config.bot.extra_tokens);
+    for secret in optional.into_iter().flatten().chain(tokens) {
         register_secret_to_redact(Secret::expose(secret));
     }
 }
@@ -174,40 +176,71 @@ async fn interrupted() {
     }
 }
 
+/// Runs every configured account until interrupted. One of them failing stops
+/// them all, so that a supervisor sees it.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let services = Arc::new(prepare(&config).await?);
-    let songbird = Songbird::serenity();
-    let platform = Arc::new(Discord::new(songbird.clone()));
     let config = Arc::new(config);
-    let app = Arc::new(App::new(
-        config.clone(),
-        Some(path),
-        services,
-        platform.clone(),
-    ));
-    let handler = Handler::new(app.clone()).map_err(StartError::Internal)?;
-    let mut client = Client::builder(
-        config.bot.token.expose(),
-        gateway::intents(config.bot.prefix_enabled),
-    )
-    .event_handler(handler)
-    .register_songbird_with(songbird)
-    .await?;
-    platform.attach(Handles {
-        http: client.http.clone(),
-        cache: client.cache.clone(),
-        shards: client.shard_manager.clone(),
-    });
-    let shards = client.shard_manager.clone();
-    let stop = tokio::spawn(async move {
-        interrupted().await;
-        tracing::info!("shutting down");
+    let tokens: Vec<&Secret> = std::iter::once(&config.bot.token)
+        .chain(&config.bot.extra_tokens)
+        .collect();
+    let fleet = Arc::new(Fleet::new(tokens.len()));
+    let mut apps: Vec<Arc<App>> = Vec::new();
+    let mut clients = Vec::new();
+    for (index, token) in tokens.into_iter().enumerate() {
+        let songbird = Songbird::serenity();
+        let platform = Arc::new(Discord::new(songbird.clone(), fleet.clone()));
+        let app = Arc::new(match apps.first() {
+            Some(first) => first.sibling(platform.clone()),
+            None => App::new(
+                config.clone(),
+                Some(path.clone()),
+                services.clone(),
+                platform.clone(),
+            ),
+        });
+        let handler =
+            Handler::new(app.clone(), fleet.clone(), index).map_err(StartError::Internal)?;
+        let client = Client::builder(token.expose(), gateway::intents(config.bot.prefix_enabled))
+            .event_handler(handler)
+            .register_songbird_with(songbird)
+            .await?;
+        platform.attach(Handles {
+            http: client.http.clone(),
+            cache: client.cache.clone(),
+            shards: client.shard_manager.clone(),
+        });
+        fleet.attach(index, client.cache.clone());
+        apps.push(app);
+        clients.push(client);
+    }
+
+    let shards: Vec<_> = clients.iter().map(|c| c.shard_manager.clone()).collect();
+    let mut running = JoinSet::new();
+    for mut client in clients {
+        running.spawn(async move { client.start_autosharded().await });
+    }
+    let mut ended = tokio::select! {
+        () = interrupted() => {
+            tracing::info!("shutting down");
+            None
+        }
+        first = running.join_next() => first,
+    };
+    for app in &apps {
         app.shutdown().await;
+    }
+    for shards in &shards {
         shards.shutdown_all().await;
-    });
-    let ended = client.start_autosharded().await;
-    stop.abort();
-    Ok(ended?)
+    }
+    while let Some(next) = running.join_next().await {
+        ended.get_or_insert(next);
+    }
+    match ended {
+        Some(Ok(result)) => Ok(result?),
+        Some(Err(error)) => Err(StartError::Internal(error.to_string())),
+        None => Ok(()),
+    }
 }
 
 /// Copies a 1.x `database.yml` into the configured 2.0 database. The source is

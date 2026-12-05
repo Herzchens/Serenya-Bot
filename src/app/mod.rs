@@ -97,7 +97,8 @@ pub(crate) fn provider_id(name: &str) -> Result<ProviderId, Failed> {
 }
 
 pub struct App {
-    config: RwLock<Arc<Config>>,
+    /// Shared with the other accounts of the process, like the next two.
+    config: Arc<RwLock<Arc<Config>>>,
     config_path: Option<PathBuf>,
     pub(crate) services: Arc<Services>,
     pub(crate) platform: Arc<dyn Platform>,
@@ -107,10 +108,10 @@ pub struct App {
     /// Guilds whose connection `reconnect` is rebuilding right now, each with
     /// the signal that Discord has seen the old one end.
     rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
-    maintenance: AtomicBool,
+    maintenance: Arc<AtomicBool>,
     started: Instant,
     /// Held while a benchmark samples, so that two do not disturb each other.
-    benchmarking: Mutex<()>,
+    benchmarking: Arc<Mutex<()>>,
 }
 
 impl App {
@@ -122,7 +123,7 @@ impl App {
         platform: Arc<dyn Platform>,
     ) -> Self {
         Self {
-            config: RwLock::new(config),
+            config: Arc::new(RwLock::new(config)),
             config_path,
             services,
             platform,
@@ -130,9 +131,27 @@ impl App {
             choices: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
-            maintenance: AtomicBool::new(false),
+            maintenance: Arc::default(),
             started: Instant::now(),
-            benchmarking: Mutex::new(()),
+            benchmarking: Arc::default(),
+        }
+    }
+
+    /// The same bot under another account: it has sessions and menus of its
+    /// own, and shares the services, the configuration and maintenance mode.
+    pub fn sibling(&self, platform: Arc<dyn Platform>) -> Self {
+        Self {
+            config: self.config.clone(),
+            config_path: self.config_path.clone(),
+            services: self.services.clone(),
+            platform,
+            sessions: Mutex::default(),
+            choices: SyncMutex::default(),
+            reconnects: SyncMutex::default(),
+            rejoining: SyncMutex::default(),
+            maintenance: self.maintenance.clone(),
+            started: self.started,
+            benchmarking: self.benchmarking.clone(),
         }
     }
 

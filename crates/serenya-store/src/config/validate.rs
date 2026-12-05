@@ -277,6 +277,9 @@ fn resolver(
     resolver
 }
 
+/// Ten accounts in all.
+const MAX_EXTRA_TOKENS: usize = 9;
+
 pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     let mut problems = Problems::default();
     let p = &mut problems;
@@ -302,6 +305,20 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     p.check(
         !token.chars().any(char::is_whitespace),
         "bot.token must not contain spaces",
+    );
+    p.check(
+        bot.extra_tokens.len() <= MAX_EXTRA_TOKENS,
+        format!("bot.extra_tokens takes at most {MAX_EXTRA_TOKENS} tokens"),
+    );
+    let mut seen = std::collections::BTreeSet::from([token]);
+    let usable = bot.extra_tokens.iter().all(|extra| {
+        let extra = extra.expose();
+        !extra.is_empty() && !extra.chars().any(char::is_whitespace) && seen.insert(extra)
+    });
+    // The values are secrets: say which rule, never which token.
+    p.check(
+        usable,
+        "bot.extra_tokens must be non-empty, without spaces, and differ from each other and from bot.token",
     );
     if let Err(message) = validate_prefix(&bot.prefix) {
         p.check(false, format!("bot.prefix: {message}"));
