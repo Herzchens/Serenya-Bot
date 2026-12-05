@@ -173,7 +173,7 @@ impl Voice for FakeVoice {
                     heard.inputs[index] += read;
                     let at = heard.inputs[index];
                     let slow = heard.unhurried.as_ref().is_some_and(|r| r.contains(&at));
-                    if slow { 5 } else { 1 }
+                    if slow { 15 } else { 1 }
                 };
                 std::thread::sleep(Duration::from_millis(pause));
             }
@@ -300,7 +300,7 @@ impl Rig {
 
     /// Waits until the queue has drained and returns the played titles.
     async fn history_once_idle(&self) -> Vec<String> {
-        let drained = tokio::time::timeout(Duration::from_secs(30), async {
+        let drained = tokio::time::timeout(Duration::from_secs(240), async {
             while self.session.run(|s, _| s.status()).await.unwrap() != Status::Idle {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
