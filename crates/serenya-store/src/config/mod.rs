@@ -112,6 +112,9 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 pub struct BotConfig {
     pub token: Secret,
+    /// Further bot accounts run by the same process, each able to play in
+    /// another voice channel of a server.
+    pub extra_tokens: Vec<Secret>,
     pub owner_id: u64,
     /// Default command prefix; guilds may override it.
     pub prefix: String,
@@ -126,6 +129,7 @@ impl Default for BotConfig {
     fn default() -> Self {
         Self {
             token: Secret::default(),
+            extra_tokens: Vec::new(),
             owner_id: 0,
             prefix: "s.".into(),
             prefix_enabled: true,

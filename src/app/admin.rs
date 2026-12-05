@@ -209,7 +209,7 @@ impl App {
         }
         if done.kept > 0 {
             report.push_str(&format!(
-                " Left {} from members: I need Manage Messages to delete those.",
+                " Left {} from others: I need Manage Messages to delete those.",
                 done.kept
             ));
         }

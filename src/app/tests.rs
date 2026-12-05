@@ -201,6 +201,35 @@ async fn filters_are_per_user_and_conflicts_ask_first() {
     assert_eq!(rig_settings(&rig, ALICE).await, None);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_account_has_its_own_session_and_the_same_switches() {
+    let rig = Rig::new().await;
+    let second = rig
+        .app
+        .sibling(Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)))));
+    rig.queue_paused(ALICE, &["one"]).await;
+    assert!(rig.app.session(1).await.is_some());
+    assert!(second.session(1).await.is_none());
+
+    let words = prefix_words().unwrap();
+    let say = |user, text: &str| {
+        let invocation = parse_prefix(&words, text, None).unwrap().unwrap();
+        second.dispatch(caller(user), invocation)
+    };
+    refused(&say(ALICE, "skip").await, "nothing playing");
+    let on = library::slash(
+        &rig,
+        library::admin(OWNER),
+        "admin maintenance",
+        &[("mode", "on")],
+    );
+    assert_ne!(on.await.tone, Tone::Error);
+    refused(
+        &say(ALICE, &format!("play {}/two.wav", rig.base)).await,
+        "maintenance",
+    );
+}
+
 async fn rig_settings(rig: &Rig, user: u64) -> Option<String> {
     let store = &rig.app.services.store;
     store.user_settings(user).await.unwrap().filter_profile

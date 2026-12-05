@@ -8,7 +8,7 @@ use crate::commands::registry::find;
 use crate::player::timings::Stage;
 
 /// A slash command, for those without a prefix form.
-async fn slash(rig: &Rig, who: Caller, path: &str, options: &[(&str, &str)]) -> Reply {
+pub(super) async fn slash(rig: &Rig, who: Caller, path: &str, options: &[(&str, &str)]) -> Reply {
     let mut invocation = Invocation::new(find(path).unwrap());
     for (name, value) in options {
         invocation.set(name, Value::Text((*value).into())).unwrap();
@@ -16,7 +16,7 @@ async fn slash(rig: &Rig, who: Caller, path: &str, options: &[(&str, &str)]) -> 
     rig.app.dispatch(who, invocation).await
 }
 
-fn admin(user: u64) -> Caller {
+pub(super) fn admin(user: u64) -> Caller {
     Caller {
         guild_admin: true,
         ..caller(user)
