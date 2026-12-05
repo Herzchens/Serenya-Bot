@@ -7,6 +7,7 @@ use serenity::all::{
 
 use crate::commands::invocation::{Attachment, Invocation, ParseError, Value};
 use crate::commands::registry::{COMMANDS, Command, FILTERS, Kind, LANGUAGES, Opt, find};
+use serenya_store::config::Features;
 
 /// Discord's limit for command and option descriptions.
 const DESCRIPTION: usize = 100;
@@ -31,7 +32,7 @@ fn suggested(command: &Command, option: &Opt) -> bool {
     option.name == "playlist"
         || matches!(
             (command.path, option.name),
-            ("help", "command") | ("steer", "position")
+            ("help", "command") | ("steer", "position") | ("join", "channel")
         )
 }
 
@@ -62,10 +63,24 @@ fn options(command: &Command) -> impl Iterator<Item = CreateCommandOption> {
     required.chain(optional).map(|o| option(command, o))
 }
 
+/// Whether the host's features let a command exist. Commands that could only
+/// refuse are not offered.
+fn offered(command: &Command, features: &Features) -> bool {
+    match command.root() {
+        "filter" => features.dsp,
+        "lyrics" => features.lyrics,
+        "autoplay" => features.autoplay,
+        "playlist" => features.playlists && (command.path != "playlist import" || features.import),
+        "favorite" => features.playlists,
+        "history" => features.history,
+        _ => true,
+    }
+}
+
 /// One Discord command per root; paths with a second word become subcommands.
-pub fn registrations() -> Vec<CreateCommand> {
+pub fn registrations(features: &Features) -> Vec<CreateCommand> {
     let mut roots: Vec<&str> = Vec::new();
-    for command in COMMANDS {
+    for command in COMMANDS.iter().filter(|c| offered(c, features)) {
         if !roots.contains(&command.root()) {
             roots.push(command.root());
         }
@@ -73,7 +88,10 @@ pub fn registrations() -> Vec<CreateCommand> {
     roots
         .into_iter()
         .map(|root| {
-            let members: Vec<&Command> = COMMANDS.iter().filter(|c| c.root() == root).collect();
+            let members: Vec<&Command> = COMMANDS
+                .iter()
+                .filter(|c| c.root() == root && offered(c, features))
+                .collect();
             let mut built = CreateCommand::new(root).dm_permission(false);
             if let [only] = members.as_slice()
                 && only.sub().is_none()
@@ -175,11 +193,74 @@ mod tests {
 
     use super::*;
 
+    fn features(extra: &str) -> Features {
+        let text = format!(
+            "[bot]
+token = \"t\"
+[features]
+{extra}"
+        );
+        serenya_store::Config::from_toml(&text, None)
+            .unwrap()
+            .features
+    }
+
+    fn names(features: &Features) -> Vec<String> {
+        let all: Vec<Json> = registrations(features)
+            .iter()
+            .map(|c| serde_json::to_value(c).unwrap())
+            .collect();
+        all.iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
     fn registered() -> Vec<Json> {
-        registrations()
+        registrations(&features(""))
             .iter()
             .map(|c| serde_json::to_value(c).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn commands_of_disabled_features_are_not_registered() {
+        let on = names(&features(""));
+        for root in [
+            "filter", "lyrics", "autoplay", "playlist", "favorite", "history",
+        ] {
+            assert!(on.iter().any(|n| n == root), "{root}");
+        }
+        let off = names(&features(
+            "dsp = false
+lyrics = false
+autoplay = false
+playlists = false
+import = false
+history = false
+",
+        ));
+        for root in [
+            "filter", "lyrics", "autoplay", "playlist", "favorite", "history",
+        ] {
+            assert!(!off.iter().any(|n| n == root), "{root}");
+        }
+        assert!(off.iter().any(|n| n == "play") && off.iter().any(|n| n == "quality"));
+        // Import alone is hidden inside an otherwise present playlist group.
+        let all: Vec<Json> = registrations(&features(
+            "import = false
+",
+        ))
+        .iter()
+        .map(|c| serde_json::to_value(c).unwrap())
+        .collect();
+        let playlist = all.iter().find(|c| c["name"] == "playlist").unwrap();
+        let subs: Vec<&str> = playlist["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["name"].as_str().unwrap())
+            .collect();
+        assert!(subs.contains(&"create") && !subs.contains(&"import"));
     }
 
     #[test]

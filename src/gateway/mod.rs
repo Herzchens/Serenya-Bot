@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serenity::all::{
-    ChannelId, Command, CommandInteraction, CreateAutocompleteResponse,
+    ChannelId, ChannelType, Command, CommandInteraction, CreateAutocompleteResponse,
     CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, MessageId,
 };
 use serenity::all::{
@@ -63,6 +63,24 @@ fn absent(cached: bool, bot: u64) -> Option<Reply> {
         ))
         .private()
     })
+}
+
+/// Voice channels whose name contains what was typed, as label and ID. The ID
+/// is the value because names can repeat.
+fn channel_matches<'a>(
+    channels: impl Iterator<Item = (u64, &'a str)>,
+    typed: &str,
+) -> Vec<(String, String)> {
+    let typed = typed.trim().to_lowercase();
+    let mut found: Vec<(u64, &str)> = channels
+        .filter(|(_, name)| name.to_lowercase().contains(&typed))
+        .collect();
+    found.sort_by_key(|(id, _)| *id);
+    found
+        .into_iter()
+        .take(25)
+        .map(|(id, name)| (crate::ui::reply::truncate(name, 100), id.to_string()))
+        .collect()
 }
 
 /// The command part of a message addressed to the bot by mention or prefix.
@@ -357,10 +375,23 @@ impl Handler {
         let Some((command, option, typed)) = commands::typing(&interaction) else {
             return;
         };
-        let offered = self
-            .app
-            .suggest(interaction.user.id.get(), &command, option, typed)
-            .await;
+        let offered = if command == "join" && option == "channel" {
+            interaction
+                .guild_id
+                .and_then(|guild| ctx.cache.guild(guild))
+                .map(|guild| {
+                    let voice = guild
+                        .channels
+                        .values()
+                        .filter(|c| matches!(c.kind, ChannelType::Voice | ChannelType::Stage));
+                    channel_matches(voice.map(|c| (c.id.get(), c.name.as_str())), typed)
+                })
+                .unwrap_or_default()
+        } else {
+            self.app
+                .suggest(interaction.user.id.get(), &command, option, typed)
+                .await
+        };
         let response = offered.into_iter().fold(
             CreateAutocompleteResponse::new(),
             |response, (label, value)| response.add_string_choice(label, value),
@@ -507,7 +538,9 @@ impl EventHandler for Handler {
         if self.registered.swap(true, Ordering::SeqCst) {
             return;
         }
-        match Command::set_global_commands(&ctx.http, commands::registrations()).await {
+        let config = self.app.config();
+        let wanted = commands::registrations(&config.features);
+        match Command::set_global_commands(&ctx.http, wanted).await {
             Ok(registered) => {
                 tracing::info!(count = registered.len(), "commands registered");
                 self.app.mark_ready();
@@ -580,6 +613,22 @@ mod tests {
         assert!(stale(1_000, 1_400));
         // A clock behind Discord's is not an expiry.
         assert!(!stale(1_000, 900));
+    }
+
+    #[test]
+    fn typing_a_channel_name_offers_matching_voice_channels() {
+        let channels = [(3, "Music Room"), (1, "General"), (2, "music 2")];
+        let found = channel_matches(channels.iter().copied(), " MUSIC");
+        assert_eq!(
+            found,
+            [
+                ("music 2".to_owned(), "2".to_owned()),
+                ("Music Room".to_owned(), "3".to_owned())
+            ]
+        );
+        assert_eq!(channel_matches(channels.iter().copied(), "").len(), 3);
+        let many: Vec<(u64, &str)> = (0..40).map(|n| (n, "room")).collect();
+        assert_eq!(channel_matches(many.into_iter(), "").len(), 25);
     }
 
     #[test]

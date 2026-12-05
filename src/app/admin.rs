@@ -389,6 +389,10 @@ impl App {
                 old.smart_mix_experimental != new.smart_mix_experimental,
             ),
             ("history", old.history != new.history),
+            // The commands are registered with Discord once, at startup.
+            ("autoplay", old.autoplay != new.autoplay),
+            ("playlists", old.playlists != new.playlists),
+            ("import", old.import != new.import),
         ]
         .into_iter()
         .filter_map(|(name, changed)| changed.then_some(name))
@@ -410,7 +414,7 @@ impl App {
         }
         self.replace_config(config);
         Ok(Reply::ok(
-            "Reloaded prefix, links, emojis and feature switches. Providers, \
+            "Reloaded prefix, links and emojis. Feature switches, providers, \
              credentials, storage, limits and logging apply after a restart.",
         ))
     }
