@@ -445,6 +445,33 @@ lyrics = false
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typing_is_completed_from_local_data() {
+    let rig = Rig::new().await;
+    rig.say(ALICE, "playlist create Night Drive").await;
+    rig.say(BOB, "playlist create Night Shift").await;
+    let offered = rig
+        .app
+        .suggest(ALICE, "playlist info", "playlist", "night")
+        .await;
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].0, "Night Drive");
+    // The value is the stable ID, which the command accepts.
+    let info = rig
+        .say(ALICE, &format!("playlist info {}", offered[0].1))
+        .await;
+    assert_ne!(info.tone, Tone::Error, "{}", info.body);
+
+    let words =
+        |offered: Vec<(String, String)>| offered.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+    let steer = rig.app.suggest(ALICE, "steer", "position", "n").await;
+    assert_eq!(words(steer), ["now", "next"]);
+    let number = rig.app.suggest(ALICE, "steer", "position", "3").await;
+    assert_eq!(words(number), ["3"]);
+    let help = rig.app.suggest(ALICE, "help", "command", "playlist").await;
+    assert!(words(help).contains(&"playlist create".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_filter_panel_resets_everything() {
     let rig = Rig::new().await;
     rig.say(ALICE, "filter speed nightcore on").await;

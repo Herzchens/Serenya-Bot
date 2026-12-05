@@ -26,6 +26,15 @@ fn choices(command: &Command, option: &Opt) -> &'static [&'static str] {
     option.choices
 }
 
+/// Options completed from local data while being typed.
+fn suggested(command: &Command, option: &Opt) -> bool {
+    option.name == "playlist"
+        || matches!(
+            (command.path, option.name),
+            ("help", "command") | ("steer", "position")
+        )
+}
+
 fn option(command: &Command, option: &Opt) -> CreateCommandOption {
     let kind = match option.kind {
         Kind::Text => CommandOptionType::String,
@@ -43,7 +52,7 @@ fn option(command: &Command, option: &Opt) -> CreateCommandOption {
             .map_or(*choice, |(_, name)| *name);
         built = built.add_string_choice(shown, *choice);
     }
-    built
+    built.set_autocomplete(suggested(command, option))
 }
 
 /// Discord requires required options first.
@@ -106,6 +115,19 @@ fn value(resolved: &ResolvedValue<'_>) -> Option<Value> {
         }),
         _ => return None,
     })
+}
+
+/// The command path, option name and text of an option being typed.
+pub fn typing(interaction: &CommandInteraction) -> Option<(String, &str, &str)> {
+    let focused = interaction.data.autocomplete()?;
+    let name = &interaction.data.name;
+    let path = match interaction.data.options.first() {
+        Some(first) if matches!(first.value, CommandDataOptionValue::SubCommand(_)) => {
+            format!("{name} {}", first.name)
+        }
+        _ => name.clone(),
+    };
+    Some((path, focused.name, focused.value))
 }
 
 /// `None` for a command this build does not know, e.g. a stale registration.
