@@ -10,6 +10,10 @@ pub enum InputError {
     UnitOrder,
     #[error("`{0}` is not a valid position list (example: 2,5-8,12)")]
     Positions(String),
+    #[error("position {0} is out of range (1-{1})")]
+    OutOfRange(usize, usize),
+    #[error("there are no entries to pick from")]
+    NoEntries,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,8 +107,14 @@ pub fn parse_positions(text: &str, max: usize) -> Result<Vec<usize>, InputError>
         let from: usize = from.parse().map_err(|_| bad())?;
         let to: usize = to.parse().map_err(|_| bad())?;
         // The bound also prevents huge ranges from allocating.
-        if from == 0 || to < from || to > max {
+        if from == 0 || to < from {
             return Err(bad());
+        }
+        if max == 0 {
+            return Err(InputError::NoEntries);
+        }
+        if to > max {
+            return Err(InputError::OutOfRange(to, max));
         }
         out.extend(from..=to);
         if out.len() > max * 2 {
@@ -161,6 +171,9 @@ mod tests {
             parse_positions("2,5-8,12, 5", 20),
             Ok(vec![2, 5, 6, 7, 8, 12])
         );
+        let message = |text, max| parse_positions(text, max).unwrap_err().to_string();
+        assert_eq!(message("21", 20), "position 21 is out of range (1-20)");
+        assert_eq!(message("5", 0), "there are no entries to pick from");
         for bad in ["", "0", "3-1", "21", "1-999999999", "a", "1,,2"] {
             assert!(parse_positions(bad, 20).is_err(), "{bad}");
         }

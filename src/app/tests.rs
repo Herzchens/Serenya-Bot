@@ -263,3 +263,65 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
         .await;
     assert_eq!(resumed.tone, Tone::Success, "{}", resumed.body);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_result_offers_play_next_and_save() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    rig.say(ALICE, "playlist create mix").await;
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let results = rig.app.offer(
+        caller(ALICE),
+        vec![track],
+        MatchMode::Exact,
+        Purpose::Search,
+    );
+    let Some(Row::Select { action, .. }) = results.rows.first() else {
+        panic!("no menu: {:?}", results.rows);
+    };
+    let card = rig
+        .app
+        .component(caller(ALICE), action, &["0".to_owned()])
+        .await;
+    let Some(Row::Buttons(buttons)) = card.rows.first() else {
+        panic!("no actions: {:?} {}", card.rows, card.body);
+    };
+    let labels: Vec<&str> = buttons.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["Play", "Next", "Save"]);
+    // Picking alone queues nothing.
+    assert!(!rig.say(ALICE, "queue").await.body.contains("found"));
+
+    let press = |user: u64, index: usize| {
+        let action = buttons[index].action.clone();
+        let app = &rig.app;
+        async move { app.component(caller(user), &action, &[]).await }
+    };
+    refused(&press(BOB, 0).await, "who searched");
+    let next = press(ALICE, 1).await;
+    assert_eq!(next.tone, Tone::Success, "{}", next.body);
+    let queue = rig.say(ALICE, "queue").await.body;
+    assert!(
+        queue.find("found").unwrap() < queue.find("two").unwrap(),
+        "{queue}"
+    );
+
+    let save = press(ALICE, 2).await;
+    let Some(Row::Select {
+        action, choices, ..
+    }) = save.rows.first()
+    else {
+        panic!("no playlists: {:?} {}", save.rows, save.body);
+    };
+    let saved = rig
+        .app
+        .component(caller(ALICE), action, &[choices[0].value.clone()])
+        .await;
+    assert_eq!(saved.tone, Tone::Success, "{}", saved.body);
+    assert!(
+        rig.say(ALICE, "playlist info mix")
+            .await
+            .body
+            .contains("found")
+    );
+}
