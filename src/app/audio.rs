@@ -141,7 +141,19 @@ impl App {
         for row in buttons.chunks(3) {
             reply = reply.row(Row::Buttons(row.to_vec()));
         }
-        Ok(reply)
+        Ok(reply.row(Row::Buttons(vec![Button::new(
+            "panel:reset",
+            "Reset all",
+            ButtonStyle::Danger,
+        )])))
+    }
+
+    /// The panel's button; it only changes the clicker's own profile.
+    pub(super) async fn reset_all_filters(&self, caller: Caller) -> Outcome {
+        let mut profile = self.stored_profile(caller.user).await?;
+        profile.reset();
+        self.save_profile(caller, profile).await?;
+        Ok(Reply::ok(describe(&profile)).private())
     }
 
     /// The effects of one category that this bot offers.

@@ -329,6 +329,7 @@ impl App {
                     self.press_control(caller, name).await
                 }
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
+                Some(("panel", "reset")) => self.reset_all_filters(caller).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
                 Some(("toggle", _)) => self.toggle_selected(caller, values).await,
                 _ => refuse("That control is no longer available."),
