@@ -182,6 +182,24 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn completed_options_are_registered_as_such() {
+        let all = registered();
+        let find = |list: &Json, name: &str| -> Json {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["name"] == name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .clone()
+        };
+        let playlist = find(&Json::Array(all), "playlist");
+        let info = find(&playlist["options"], "info");
+        assert_eq!(find(&info["options"], "playlist")["autocomplete"], true);
+        let create = find(&playlist["options"], "create");
+        assert_ne!(find(&create["options"], "name")["autocomplete"], true);
+    }
+
     /// Discord rejects the whole registration if any limit is broken.
     #[test]
     fn registration_stays_within_discord_limits() {
