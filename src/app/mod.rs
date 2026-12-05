@@ -42,14 +42,27 @@ pub trait Platform: Send + Sync + 'static {
     fn announce(&self, guild: u64, text_channel: u64) -> Announce;
     /// Gateway heartbeat latency, once one has been measured.
     fn latency(&self, guild: u64) -> Option<Duration>;
-    /// Deletes up to `amount` recent messages of this bot in a text channel and
-    /// reports how many.
+    /// Looks at the `scan` newest messages of a text channel and deletes this
+    /// bot's messages and the ones that used it: commands addressed by mention
+    /// or by `prefix`.
     fn cleanup(
         &self,
         guild: u64,
         text_channel: u64,
-        amount: usize,
-    ) -> BoxFuture<'_, Result<usize, String>>;
+        scan: usize,
+        prefix: Option<String>,
+    ) -> BoxFuture<'_, Result<Cleaned, String>>;
+}
+
+/// What a cleanup did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cleaned {
+    pub scanned: usize,
+    pub removed: usize,
+    /// Left because Discord only bulk deletes messages younger than 14 days.
+    pub old: usize,
+    /// Other people's messages left for want of the Manage Messages right.
+    pub kept: usize,
 }
 
 /// Who invoked a command and from where.

@@ -9,7 +9,7 @@ use resonare::{ProviderId, TrackInfo};
 use serenya_store::{Config, MatchMode};
 
 use super::playback::Purpose;
-use super::{App, Caller, Platform};
+use super::{App, Caller, Cleaned, Platform};
 use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::perms::Presence;
@@ -48,8 +48,22 @@ impl Platform for FakePlatform {
         Some(Duration::from_millis(37))
     }
 
-    fn cleanup(&self, _: u64, _: u64, amount: usize) -> BoxFuture<'_, Result<usize, String>> {
-        Box::pin(async move { Ok(amount) })
+    fn cleanup(
+        &self,
+        _: u64,
+        _: u64,
+        scan: usize,
+        prefix: Option<String>,
+    ) -> BoxFuture<'_, Result<Cleaned, String>> {
+        assert_eq!(prefix.as_deref(), Some("s."));
+        Box::pin(async move {
+            Ok(Cleaned {
+                scanned: scan,
+                removed: 1,
+                old: 2,
+                kept: 0,
+            })
+        })
     }
 }
 
@@ -154,7 +168,7 @@ async fn other_users_cannot_take_over_the_session() {
 
     assert_eq!(
         rig.say(OWNER, "clear").await.body,
-        "Cleared 1 waiting tracks."
+        "Cleared 1 waiting track."
     );
     assert_eq!(rig.say(ALICE, "stop").await.tone, Tone::Success);
 }
@@ -323,5 +337,39 @@ async fn a_search_result_offers_play_next_and_save() {
             .await
             .body
             .contains("found")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unused_menus_and_buttons_expire() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    assert_eq!(rig.say(ALICE, "queue").await.expires_in(), None);
+    let card = rig.say(ALICE, "np").await;
+    assert_eq!(card.expires_in(), Some(Duration::from_secs(300)));
+
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let menu = rig.app.offer(
+        caller(ALICE),
+        vec![track],
+        MatchMode::Exact,
+        Purpose::Search,
+    );
+    assert_eq!(menu.expires_in(), Some(Duration::from_secs(120)));
+    let Some(Row::Select { action, .. }) = menu.rows.first() else {
+        panic!("no menu: {:?}", menu.rows);
+    };
+    let picked = ["0".to_owned()];
+    let found = rig.app.component(caller(ALICE), action, &picked).await;
+    // The buttons live only as long as the results behind them.
+    assert!(found.expires_in().unwrap() <= Duration::from_secs(120));
+
+    // Nobody has to search again for the results to be released.
+    rig.app
+        .forget_expired(std::time::Instant::now() + Duration::from_secs(121));
+    refused(
+        &rig.app.component(caller(ALICE), action, &picked).await,
+        "expired",
     );
 }

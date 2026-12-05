@@ -15,7 +15,7 @@ use crate::domain::queue::{NewEntry, SteerPosition};
 use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
-use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, escape, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, counted, escape, truncate};
 use crate::ui::views::{linked_line, progress_bar, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
@@ -171,7 +171,8 @@ impl App {
         let verb = if started { "Playing" } else { "Queued" };
         let body = match collection {
             Some(title) => format!(
-                "{verb} {count} tracks from **{}**.",
+                "{verb} {} from **{}**.",
+                counted(count as u64, "track", "tracks"),
                 escape(&truncate(&title, 100))
             ),
             None => format!(
@@ -234,6 +235,7 @@ impl App {
             tracks,
         });
         Reply::info(body.join("\n"))
+            .lasting(CHOICE_LIFETIME)
             .title("Choose a track")
             .row(Row::Select {
                 action: format!("pick:{id}"),
@@ -243,7 +245,7 @@ impl App {
     }
 
     pub(super) async fn pick(&self, caller: Caller, id: &str, values: &[String]) -> Outcome {
-        let (index, track, mode, purpose) = {
+        let (index, track, mode, purpose, left) = {
             let mut pending = self.pending();
             let found = pending.items.iter().position(|c| {
                 c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
@@ -261,11 +263,14 @@ impl App {
                 return refuse("Pick one of the listed tracks.");
             };
             let (mode, purpose) = (pending.items[index].mode, pending.items[index].purpose);
+            let left = pending.items[index]
+                .expires
+                .saturating_duration_since(Instant::now());
             // Search results stay for the buttons on the picked one.
             if !matches!(purpose, Purpose::Search) {
                 pending.items.remove(index);
             }
-            (choice, track, mode, purpose)
+            (choice, track, mode, purpose, left)
         };
         match purpose {
             Purpose::Play => {
@@ -274,7 +279,7 @@ impl App {
                 self.enter(caller).await?;
                 self.enqueue(caller, vec![track], mode, None).await
             }
-            Purpose::Search => Ok(self.result_card(id, index, &track)),
+            Purpose::Search => Ok(self.result_card(id, index, &track).lasting(left)),
             Purpose::Add(playlist) => {
                 let entry = Entry::from_track(&track, mode);
                 self.add_to(caller, playlist, vec![entry]).await
@@ -299,13 +304,18 @@ impl App {
         ]))
     }
 
+    /// Drops the results nobody can pick from any more.
+    pub fn forget_expired(&self, now: Instant) {
+        self.pending().items.retain(|c| c.expires > now);
+    }
+
     /// A track of a search that `caller` still has open.
     fn found(
         &self,
         caller: Caller,
         id: &str,
         index: &str,
-    ) -> Result<(TrackInfo, MatchMode), super::Failed> {
+    ) -> Result<(TrackInfo, MatchMode, Duration), super::Failed> {
         let pending = self.pending();
         let Some(search) = pending.items.iter().find(|c| {
             c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
@@ -317,7 +327,10 @@ impl App {
         }
         let track = index.parse::<usize>().ok();
         match track.and_then(|i| search.tracks.get(i)) {
-            Some(track) => Ok((track.clone(), search.mode)),
+            Some(track) => {
+                let left = search.expires.saturating_duration_since(Instant::now());
+                Ok((track.clone(), search.mode, left))
+            }
             None => refuse("That control is no longer available."),
         }
     }
@@ -328,7 +341,7 @@ impl App {
         let (Some(id), Some(index), Some(verb)) = (parts.next(), parts.next(), parts.next()) else {
             return refuse("That control is no longer available.");
         };
-        let (track, mode) = self.found(caller, id, index)?;
+        let (track, mode, left) = self.found(caller, id, index)?;
         match verb {
             "play" => {
                 self.accepting(caller)?;
@@ -346,7 +359,10 @@ impl App {
                 .await?;
                 Ok(Reply::ok(format!("Playing next: {line}")))
             }
-            "save" => self.save_menu(caller, &format!("save:{id}:{index}")).await,
+            "save" => {
+                let action = format!("save:{id}:{index}");
+                Ok(self.save_menu(caller, &action).await?.lasting(left))
+            }
             _ => refuse("That control is no longer available."),
         }
     }
@@ -361,7 +377,7 @@ impl App {
         let Some((id, index)) = action.split_once(':') else {
             return refuse("That control is no longer available.");
         };
-        let (track, mode) = self.found(caller, id, index)?;
+        let (track, mode, _) = self.found(caller, id, index)?;
         let Some(playlist) = values.first().and_then(|v| v.parse().ok()) else {
             return refuse("Pick one of the listed playlists.");
         };

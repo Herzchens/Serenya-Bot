@@ -1,6 +1,11 @@
 //! Transport-independent response model. The Discord layer renders it for
 //! slash, prefix and component interactions alike.
 
+use std::time::Duration;
+
+/// How long menus and buttons stay usable unless a reply says otherwise.
+pub const CONTROL_LIFETIME: Duration = Duration::from_secs(300);
+
 /// Discord limits applied at construction time.
 pub const DESCRIPTION_LIMIT: usize = 4096;
 
@@ -75,6 +80,11 @@ pub struct Reply {
     pub file: Option<FileOut>,
     /// Visible to the invoking user only, where the surface supports it.
     pub private: bool,
+    /// Overrides [`CONTROL_LIFETIME`] for this reply's menus and buttons.
+    pub lifetime: Option<Duration>,
+    /// Delete the whole message after this long, where it is not already
+    /// visible to one person only.
+    pub vanish: Option<Duration>,
 }
 
 impl Reply {
@@ -89,6 +99,8 @@ impl Reply {
             rows: Vec::new(),
             file: None,
             private: false,
+            lifetime: None,
+            vanish: None,
         }
     }
 
@@ -138,12 +150,33 @@ impl Reply {
         self
     }
 
+    /// How long this reply's menus and buttons stay usable; `None` when it
+    /// has none.
+    pub fn expires_in(&self) -> Option<Duration> {
+        (!self.rows.is_empty()).then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
+    }
+
+    pub fn vanishing(mut self, after: Duration) -> Self {
+        self.vanish = Some(after);
+        self
+    }
+
+    pub fn lasting(mut self, lifetime: Duration) -> Self {
+        self.lifetime = Some(lifetime);
+        self
+    }
+
     pub fn row(mut self, row: Row) -> Self {
         if self.rows.len() < 5 {
             self.rows.push(row);
         }
         self
     }
+}
+
+/// `1 track`, `2 tracks`.
+pub fn counted(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Truncates on a character boundary with an ellipsis.
