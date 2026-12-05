@@ -32,7 +32,7 @@ fn suggested(command: &Command, option: &Opt) -> bool {
     option.name == "playlist"
         || matches!(
             (command.path, option.name),
-            ("help", "command") | ("steer", "position")
+            ("help", "command") | ("steer", "position") | ("join", "channel")
         )
 }
 
