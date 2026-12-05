@@ -27,6 +27,8 @@ const DEFAULT_JUMP: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Purpose {
     Play,
+    /// Like `Play`, but the pick goes to the position `steer` was given.
+    Steer(SteerPosition),
     Add(PlaylistId),
     /// A search result: picking it offers what to do with it.
     Search,
@@ -279,6 +281,11 @@ impl App {
                 self.enter(caller).await?;
                 self.enqueue(caller, vec![track], mode, None).await
             }
+            Purpose::Steer(position) => {
+                self.accepting(caller)?;
+                self.enter(caller).await?;
+                self.steer_in(caller, track, mode, position).await
+            }
             Purpose::Search => Ok(self.result_card(id, index, &track).lasting(left)),
             Purpose::Add(playlist) => {
                 let entry = Entry::from_track(&track, mode);
@@ -446,10 +453,20 @@ impl App {
         {
             Resolution::Track(track) => *track,
             Resolution::Choices(tracks) => {
-                return Ok(self.offer(caller, tracks, mode, Purpose::Play));
+                return Ok(self.offer(caller, tracks, mode, Purpose::Steer(position)));
             }
             Resolution::Collection(_) => return refuse("`steer` takes a single track."),
         };
+        self.steer_in(caller, track, mode, position).await
+    }
+
+    async fn steer_in(
+        &self,
+        caller: Caller,
+        track: TrackInfo,
+        mode: MatchMode,
+        position: SteerPosition,
+    ) -> Outcome {
         let line = track_line(&track);
         let entry = NewEntry::by(caller.user, track, mode);
         self.control(caller, move |state, actor, _| {
