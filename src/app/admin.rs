@@ -186,7 +186,11 @@ impl App {
             .cleanup(caller.guild, caller.text_channel, amount)
             .await
         {
-            Ok(removed) => Ok(Reply::ok(format!("Deleted {}.", counted(removed as u64, "message", "messages"))).private()),
+            Ok(removed) => Ok(Reply::ok(format!(
+                "Deleted {}.",
+                counted(removed as u64, "message", "messages")
+            ))
+            .private()),
             Err(error) => refuse(format!("Cleanup failed: {error}")),
         }
     }

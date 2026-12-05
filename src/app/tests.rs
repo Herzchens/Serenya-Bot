@@ -325,3 +325,37 @@ async fn a_search_result_offers_play_next_and_save() {
             .contains("found")
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unused_menus_and_buttons_expire() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    assert_eq!(rig.say(ALICE, "queue").await.expires_in(), None);
+    let card = rig.say(ALICE, "np").await;
+    assert_eq!(card.expires_in(), Some(Duration::from_secs(300)));
+
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let menu = rig.app.offer(
+        caller(ALICE),
+        vec![track],
+        MatchMode::Exact,
+        Purpose::Search,
+    );
+    assert_eq!(menu.expires_in(), Some(Duration::from_secs(120)));
+    let Some(Row::Select { action, .. }) = menu.rows.first() else {
+        panic!("no menu: {:?}", menu.rows);
+    };
+    let picked = ["0".to_owned()];
+    let found = rig.app.component(caller(ALICE), action, &picked).await;
+    // The buttons live only as long as the results behind them.
+    assert!(found.expires_in().unwrap() <= Duration::from_secs(120));
+
+    // Nobody has to search again for the results to be released.
+    rig.app
+        .forget_expired(std::time::Instant::now() + Duration::from_secs(121));
+    refused(
+        &rig.app.component(caller(ALICE), action, &picked).await,
+        "expired",
+    );
+}

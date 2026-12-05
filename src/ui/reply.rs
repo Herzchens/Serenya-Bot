@@ -1,6 +1,11 @@
 //! Transport-independent response model. The Discord layer renders it for
 //! slash, prefix and component interactions alike.
 
+use std::time::Duration;
+
+/// How long menus and buttons stay usable unless a reply says otherwise.
+pub const CONTROL_LIFETIME: Duration = Duration::from_secs(300);
+
 /// Discord limits applied at construction time.
 pub const DESCRIPTION_LIMIT: usize = 4096;
 
@@ -75,6 +80,8 @@ pub struct Reply {
     pub file: Option<FileOut>,
     /// Visible to the invoking user only, where the surface supports it.
     pub private: bool,
+    /// Overrides [`CONTROL_LIFETIME`] for this reply's menus and buttons.
+    pub lifetime: Option<Duration>,
 }
 
 impl Reply {
@@ -89,6 +96,7 @@ impl Reply {
             rows: Vec::new(),
             file: None,
             private: false,
+            lifetime: None,
         }
     }
 
@@ -135,6 +143,17 @@ impl Reply {
 
     pub fn private(mut self) -> Self {
         self.private = true;
+        self
+    }
+
+    /// How long this reply's menus and buttons stay usable; `None` when it
+    /// has none.
+    pub fn expires_in(&self) -> Option<Duration> {
+        (!self.rows.is_empty()).then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
+    }
+
+    pub fn lasting(mut self, lifetime: Duration) -> Self {
+        self.lifetime = Some(lifetime);
         self
     }
 

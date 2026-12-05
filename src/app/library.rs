@@ -11,7 +11,9 @@ use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{format_time, parse_positions};
 use crate::domain::queue::NewEntry;
-use crate::ui::reply::{Button, ButtonStyle, Choice, FileOut, Reply, Row, counted, escape, truncate};
+use crate::ui::reply::{
+    Button, ButtonStyle, Choice, FileOut, Reply, Row, counted, escape, truncate,
+};
 
 const PER_PAGE: usize = 10;
 /// Discord allows this many options in one menu.
@@ -581,7 +583,8 @@ impl App {
                 Ok(Reply::ok(format!(
                     "Cleared {}.",
                     counted(removed as u64, "entry", "entries")
-                )).private())
+                ))
+                .private())
             }
         }
     }

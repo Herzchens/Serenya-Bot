@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serenity::all::{Command, CommandInteraction};
+use serenity::all::{
+    ChannelId, Command, CommandInteraction, CreateInteractionResponseFollowup,
+    EditInteractionResponse, EditMessage, MessageId,
+};
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
     CreateInteractionResponseMessage, EventHandler, GatewayIntents, GuildId, Http, Interaction,
@@ -23,7 +26,7 @@ use render::Rendered;
 use crate::app::{App, Caller};
 use crate::commands::invocation::{Attachment, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::Reply;
+use crate::ui::reply::{CONTROL_LIFETIME, Reply};
 
 /// Discord gives three seconds to answer an interaction.
 const ANSWER_WINDOW: Duration = Duration::from_secs(2);
@@ -115,48 +118,63 @@ impl Surface<'_> {
         }
     }
 
+    /// Completes a deferred response. Returns the id of the follow-up when one
+    /// replaced the placeholder.
     async fn finish(
         &self,
         http: &Http,
         reply: Reply,
         deferred_private: bool,
-    ) -> serenity::Result<()> {
+    ) -> serenity::Result<Option<MessageId>> {
         let private = reply.private;
         let rendered = Rendered::from(reply);
         // Visibility is fixed when deferring; replace the placeholder if the
         // answer turned out to need the other one.
         match (self, private == deferred_private) {
-            (Self::Command(i), true) => i.edit_response(http, rendered.edit()).await.map(drop),
-            (Self::Component(i), true) => i.edit_response(http, rendered.edit()).await.map(drop),
+            (Self::Command(i), true) => i.edit_response(http, rendered.edit()).await.map(|_| None),
+            (Self::Component(i), true) => {
+                i.edit_response(http, rendered.edit()).await.map(|_| None)
+            }
             (Self::Command(i), false) => {
                 i.delete_response(http).await?;
                 i.create_followup(http, rendered.followup(private))
                     .await
-                    .map(drop)
+                    .map(|sent| Some(sent.id))
             }
             (Self::Component(i), false) => {
                 i.delete_response(http).await?;
                 i.create_followup(http, rendered.followup(private))
                     .await
-                    .map(drop)
+                    .map(|sent| Some(sent.id))
             }
+        }
+    }
+
+    fn posted(&self, followup: Option<MessageId>) -> Posted {
+        match self {
+            Self::Command(i) => Posted::Command(Box::new((*i).clone()), followup),
+            Self::Component(i) => Posted::Component(Box::new((*i).clone()), followup),
         }
     }
 
     /// Answers directly when the work is quick, otherwise defers first.
     async fn answer(
         &self,
-        http: &Http,
+        http: &Arc<Http>,
+        app: &Arc<App>,
         likely_private: bool,
         work: impl Future<Output = Reply> + Send + 'static,
     ) {
         let mut task = tokio::spawn(work);
+        let expiry;
         let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
             Ok(Ok(reply)) => {
                 let private = reply.private;
+                expiry = reply.expires_in();
                 let response = Rendered::from(reply).response(private);
                 self.create(http, CreateInteractionResponse::Message(response))
                     .await
+                    .map(|()| None)
             }
             Ok(Err(error)) => return tracing::error!(%error, "command task failed"),
             Err(_) => {
@@ -167,15 +185,65 @@ impl Surface<'_> {
                     return tracing::warn!(%error, "cannot acknowledge an interaction");
                 }
                 match task.await {
-                    Ok(reply) => self.finish(http, reply, likely_private).await,
+                    Ok(reply) => {
+                        expiry = reply.expires_in();
+                        self.finish(http, reply, likely_private).await
+                    }
                     Err(error) => return tracing::error!(%error, "command task failed"),
                 }
             }
         };
-        if let Err(error) = sent {
-            tracing::warn!(%error, "cannot answer an interaction");
+        match sent {
+            Ok(followup) => {
+                if let Some(after) = expiry {
+                    retire(http.clone(), app.clone(), self.posted(followup), after);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "cannot answer an interaction"),
         }
     }
+}
+
+/// A sent reply whose menus and buttons will be taken off.
+enum Posted {
+    Command(Box<CommandInteraction>, Option<MessageId>),
+    Component(Box<ComponentInteraction>, Option<MessageId>),
+    Message(ChannelId, MessageId),
+}
+
+/// Once `after` has passed, releases what the controls referred to and removes
+/// them from the message.
+fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, after: Duration) {
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        app.forget_expired(std::time::Instant::now());
+        let none = Vec::new;
+        let followup = || CreateInteractionResponseFollowup::new().components(none());
+        let original = || EditInteractionResponse::new().components(none());
+        let edited = match posted {
+            Posted::Command(i, None) => i.edit_response(&http, original()).await.map(drop),
+            Posted::Command(i, Some(id)) => i.edit_followup(&http, id, followup()).await.map(drop),
+            Posted::Component(i, None) => i.edit_response(&http, original()).await.map(drop),
+            Posted::Component(i, Some(id)) => {
+                i.edit_followup(&http, id, followup()).await.map(drop)
+            }
+            Posted::Message(channel, id) => channel
+                .edit_message(&http, id, EditMessage::new().components(none()))
+                .await
+                .map(drop),
+        };
+        // The message may have been deleted or dismissed meanwhile.
+        if let Err(error) = edited {
+            tracing::debug!(%error, "cannot remove expired controls");
+        }
+    });
+}
+
+/// True for a control on a message too old to still be offering it, which
+/// happens when the bot restarted before removing it.
+fn stale(sent: i64, now: i64) -> bool {
+    const GRACE: u64 = 30;
+    now.saturating_sub(sent) > (CONTROL_LIFETIME.as_secs() + GRACE) as i64
 }
 
 pub struct Handler {
@@ -224,7 +292,9 @@ impl Handler {
         let own = ctx.cache.current_user().id.get();
         if let Some(reply) = absent(cached, own) {
             let surface = Surface::Command(&interaction);
-            return surface.answer(&ctx.http, true, async { reply }).await;
+            return surface
+                .answer(&ctx.http, &self.app, true, async { reply })
+                .await;
         }
         let admin = interaction
             .member
@@ -247,7 +317,7 @@ impl Handler {
             Some(Ok(invocation)) => {
                 let private = usually_private(invocation.command.path);
                 surface
-                    .answer(&ctx.http, private, async move {
+                    .answer(&ctx.http, &self.app, private, async move {
                         let ping = invocation.command.path == "ping";
                         let mut reply = app.dispatch(caller, invocation).await;
                         if ping {
@@ -263,11 +333,15 @@ impl Handler {
             }
             Some(Err(error)) => {
                 let reply = Reply::error(error.to_string());
-                surface.answer(&ctx.http, true, async { reply }).await;
+                surface
+                    .answer(&ctx.http, &self.app, true, async { reply })
+                    .await;
             }
             None => {
                 let reply = Reply::error("That command is not available any more.");
-                surface.answer(&ctx.http, true, async { reply }).await;
+                surface
+                    .answer(&ctx.http, &self.app, true, async { reply })
+                    .await;
             }
         }
     }
@@ -295,8 +369,16 @@ impl Handler {
         let action = interaction.data.custom_id.clone();
         let private = !action.starts_with("pick:");
         let app = self.app.clone();
+        let sent = interaction.message.timestamp.unix_timestamp();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let old = stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
         Surface::Component(&interaction)
-            .answer(&ctx.http, private, async move {
+            .answer(&ctx.http, &self.app, private, async move {
+                if old {
+                    return Reply::error("These controls have expired.");
+                }
                 app.component(caller, &action, &values).await
             })
             .await;
@@ -350,12 +432,19 @@ impl Handler {
             Ok(None) => return,
             Err(error) => Reply::error(error.to_string()),
         };
-        if let Err(error) = message
+        let expiry = reply.expires_in();
+        match message
             .channel_id
             .send_message(&ctx.http, Rendered::from(reply).message())
             .await
         {
-            tracing::warn!(%error, "cannot reply");
+            Ok(sent) => {
+                if let Some(after) = expiry {
+                    let posted = Posted::Message(sent.channel_id, sent.id);
+                    retire(ctx.http.clone(), self.app.clone(), posted, after);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "cannot reply"),
         }
     }
 }
@@ -435,6 +524,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn controls_left_on_old_messages_are_refused() {
+        assert!(!stale(1_000, 1_000));
+        assert!(!stale(1_000, 1_300));
+        assert!(stale(1_000, 1_400));
+        // A clock behind Discord's is not an expiry.
+        assert!(!stale(1_000, 900));
+    }
 
     #[test]
     fn mentions_and_prefixes_address_the_bot() {
