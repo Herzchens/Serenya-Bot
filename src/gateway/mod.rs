@@ -507,7 +507,9 @@ impl EventHandler for Handler {
         if self.registered.swap(true, Ordering::SeqCst) {
             return;
         }
-        match Command::set_global_commands(&ctx.http, commands::registrations()).await {
+        let config = self.app.config();
+        let wanted = commands::registrations(&config.features);
+        match Command::set_global_commands(&ctx.http, wanted).await {
             Ok(registered) => {
                 tracing::info!(count = registered.len(), "commands registered");
                 self.app.mark_ready();
