@@ -81,7 +81,8 @@ fn jump_starts_the_selected_entry() {
 #[test]
 fn previous_does_not_oscillate() {
     let mut q = queue(&["a", "b", "c"]);
-    q.skip(2).unwrap();
+    q.advance(Ending::Natural);
+    q.advance(Ending::Natural);
     assert_eq!(current(&q), "c");
     q.previous(1).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("b", vec!["c"]));
@@ -93,9 +94,29 @@ fn previous_does_not_oscillate() {
 #[test]
 fn previous_multiple_restores_order() {
     let mut q = queue(&["a", "b", "c", "d"]);
-    q.skip(3).unwrap();
+    for _ in 0..3 {
+        q.advance(Ending::Natural);
+    }
     q.previous(3).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("a", vec!["b", "c", "d"]));
+}
+
+#[test]
+fn previous_returns_only_what_actually_played() {
+    // "b" is passed over by the skip without ever being played.
+    let mut q = queue(&["a", "b", "c"]);
+    q.skip(2).unwrap();
+    assert_eq!(current(&q), "c");
+    assert_eq!(q.history().count(), 1);
+    q.previous(1).unwrap();
+    assert_eq!((current(&q), waiting(&q)), ("a", vec!["c"]));
+    assert!(q.previous(1).is_err());
+
+    let mut q = queue(&["a", "b", "c", "d"]);
+    q.jump(2).unwrap();
+    assert_eq!(current(&q), "c");
+    assert_eq!(q.history().count(), 1);
+    assert!(q.previous(2).is_err());
 }
 
 #[test]
