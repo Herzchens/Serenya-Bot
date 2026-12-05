@@ -70,3 +70,27 @@ On the same machine, one effect at a time in 20 ms blocks: transitions and stere
 Build options, compared on the DSP benchmark (geometric mean of speed over all effects, relative to the release profile's fat LTO): thin LTO 1.01, and profile-guided optimisation trained on the benchmark itself 0.97. Neither is a measurable gain, so the release profile stays as it is. A different allocator was not tried: the DSP chain allocates nothing, and the audio path allocates under 200 times per second of audio.
 
 The admission table (`Effect::cost_units`, one unit being about 0.1 % of a core) is never below these measurements. Run the benchmark on an idle machine before changing it; other load inflates the figures several times over.
+
+## Many guilds at once
+
+Whole players, one per guild, each with its own session and a 48 kHz WAV source, read at the pace of a voice connection (one 20 ms frame every 20 ms). Release build on a 12-thread AMD Ryzen 5 7535HS, Windows 11; 5 s warm-up, 30 s measured, one run each, with other programs open. CPU is relative to one core. The process also contains the test HTTP server. A frame counts as late when it is more than one frame period overdue.
+
+| Guilds | Filter | Resident (MiB) | Per guild above idle (MiB) | CPU | Late frames |
+| --- | --- | --- | --- | --- | --- |
+| 1 | none | 23.1 | 4.66 | 1.6 % | 28 of 1534 |
+| 5 | none | 33.1 | 2.92 | 3.0 % | 59 of 7665 |
+| 10 | none | 44.9 | 2.64 | 4.7 % | 330 of 15300 |
+| 25 | none | 77.6 | 2.36 | 7.0 % | 232 of 38550 |
+| 50 | none | 136.0 | 2.35 | 10.8 % | 554 of 76768 |
+| 1 | cathedral | 25.1 | 6.61 | 3.2 % | 23 of 1535 |
+| 5 | cathedral | 43.6 | 5.01 | 10.2 % | 12 of 7615 |
+| 10 | cathedral | 65.0 | 4.64 | 20.2 % | 0 of 15230 |
+| 25 | cathedral | 128.6 | 4.40 | 51.6 % | 41 of 38367 |
+| 50 | cathedral | 235.7 | 4.34 | 81.5 % | 0 of 76570 |
+
+Idle was 18.5 MiB. Late frames do not grow with load (the heavier filtered runs often have none), which points to scheduling noise on a desktop machine rather than the player, but this was not isolated. It leaves out songbird's Opus encoding, voice encryption, the network and the decoding of compressed sources.
+
+```sh
+SERENYA_GUILDS=10 SERENYA_EFFECT=cathedral cargo test --release --lib many_guilds -- --ignored --nocapture
+```
+
