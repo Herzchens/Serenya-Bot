@@ -268,7 +268,7 @@ impl App {
         self.require_owner(caller)?;
         let action = invocation.command.sub().unwrap_or_default();
         let reply = match action {
-            "reload" => self.reload()?,
+            "reload" => self.reload().await?,
             "diagnostics" => {
                 let usage = usage().await?;
                 let cache = self.services.resolver.cache_stats().await;
@@ -372,12 +372,42 @@ impl App {
     }
 
     /// Reads the configuration file again. Only settings read on each use can
-    /// change; the rest needs a restart.
-    fn reload(&self) -> Result<Reply, Failed> {
+    /// change; the rest needs a restart. Nothing is applied if what changed
+    /// was never checked or does not pass its check.
+    async fn reload(&self) -> Result<Reply, Failed> {
         let Some(path) = &self.config_path else {
             return refuse("This instance was started without a configuration file.");
         };
         let config = serenya_store::Config::load(path)?;
+        let (old, new) = (&self.config().features, &config.features);
+        // Built and checked once, at startup.
+        let fixed: Vec<&str> = [
+            ("lyrics", old.lyrics != new.lyrics),
+            ("dsp", old.dsp != new.dsp),
+            (
+                "smart_mix_experimental",
+                old.smart_mix_experimental != new.smart_mix_experimental,
+            ),
+            ("history", old.history != new.history),
+        ]
+        .into_iter()
+        .filter_map(|(name, changed)| changed.then_some(name))
+        .collect();
+        if !fixed.is_empty() {
+            return refuse(format!(
+                "Nothing was reloaded: changing features.{} needs a restart.",
+                fixed.join(", features.")
+            ));
+        }
+        if old.dsp_effects != new.dsp_effects {
+            let report = crate::preflight::run(&config, &self.services).await;
+            if !report.passed() {
+                return refuse(format!(
+                    "Nothing was reloaded:
+{report}"
+                ));
+            }
+        }
         self.replace_config(config);
         Ok(Reply::ok(
             "Reloaded prefix, links, emojis and feature switches. Providers, \

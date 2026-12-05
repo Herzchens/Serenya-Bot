@@ -402,3 +402,44 @@ async fn unused_menus_and_buttons_expire() {
         "expired",
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reload_does_not_switch_on_what_was_never_checked() {
+    let path = std::env::temp_dir().join(format!("serenya-reload-{}.toml", std::process::id()));
+    let text =
+        |extra: &str| format!("[bot]\ntoken = \"t\"\nowner_id = {OWNER}\nprefix = \"s.\"\n{extra}");
+    let off = Config::from_toml(&text("[features]\ndsp = false\n"), None).unwrap();
+    let app = App::new(
+        Arc::new(off),
+        Some(path.clone()),
+        services().await,
+        Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)))),
+    );
+    let reload = || {
+        let command = crate::commands::registry::find("admin reload").unwrap();
+        app.dispatch(
+            library::admin(OWNER),
+            crate::commands::invocation::Invocation::new(command),
+        )
+    };
+    std::fs::write(&path, text("[features]\ndsp = true\n")).unwrap();
+    refused(&reload().await, "restart");
+    assert!(!app.config().features.dsp);
+
+    std::fs::write(&path, text("[features]\ndsp = false\nautoplay = false\n")).unwrap();
+    assert_ne!(reload().await.tone, Tone::Error);
+    assert!(!app.config().features.autoplay);
+    std::fs::write(
+        &path,
+        text(
+            "[features]
+dsp = false
+lyrics = false
+",
+        ),
+    )
+    .unwrap();
+    refused(&reload().await, "lyrics");
+    assert!(app.config().features.lyrics);
+    std::fs::remove_file(&path).unwrap();
+}
