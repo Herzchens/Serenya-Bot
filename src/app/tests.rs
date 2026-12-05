@@ -13,6 +13,7 @@ use super::{App, Caller, Cleaned, Platform};
 use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::perms::Presence;
+use crate::domain::queue::SteerPosition;
 use crate::player::tests::{FakeVoice, serve, services};
 use crate::player::{Announce, Voice};
 use crate::ui::reply::{Reply, Row, Tone};
@@ -253,6 +254,33 @@ async fn offered_results_belong_to_whoever_searched() {
     assert!(reply.body.contains("found"), "{}", reply.body);
     let reply = rig.app.component(caller(ALICE), action, &picked).await;
     refused(&reply, "expired");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two", "three"]).await;
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let offer = rig.app.offer(
+        caller(ALICE),
+        vec![track],
+        MatchMode::Exact,
+        Purpose::Steer(SteerPosition::Index(1)),
+    );
+    let Some(Row::Select { action, .. }) = offer.rows.first() else {
+        panic!("a menu");
+    };
+    let picked = rig
+        .app
+        .component(caller(ALICE), action, &["0".to_owned()])
+        .await;
+    assert_eq!(picked.tone, Tone::Success, "{}", picked.body);
+    let queue = rig.say(ALICE, "queue").await.body;
+    assert!(
+        queue.find("found").unwrap() < queue.find("two").unwrap(),
+        "{queue}"
+    );
 }
 
 mod library;

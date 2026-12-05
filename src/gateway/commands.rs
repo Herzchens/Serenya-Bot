@@ -279,6 +279,11 @@ history = false
         assert_eq!(find(&info["options"], "playlist")["autocomplete"], true);
         let create = find(&playlist["options"], "create");
         assert_ne!(find(&create["options"], "name")["autocomplete"], true);
+        let all = Json::Array(registered());
+        let join = find(&all, "join");
+        assert_eq!(find(&join["options"], "channel")["autocomplete"], true);
+        let steer = find(&all, "steer");
+        assert_eq!(find(&steer["options"], "position")["autocomplete"], true);
     }
 
     /// Discord rejects the whole registration if any limit is broken.

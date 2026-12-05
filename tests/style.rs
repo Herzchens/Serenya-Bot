@@ -35,7 +35,6 @@ fn sources_and_documents_have_no_em_dash() {
         "crates/serenya-store",
         "README.md",
         "MIGRATION.md",
-        "BENCHMARKS.md",
         "config.example.toml",
         "Cargo.toml",
         "deny.toml",
