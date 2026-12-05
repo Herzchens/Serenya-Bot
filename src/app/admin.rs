@@ -12,7 +12,12 @@ use crate::commands::invocation::Invocation;
 use crate::domain::input::format_time;
 use crate::domain::perms::Denied;
 use crate::logging::webhook::dropped_webhook_logs;
-use crate::ui::reply::Reply;
+use crate::ui::reply::{Reply, counted};
+
+/// Messages `cleanup` checks when not told, and at most.
+const CLEANUP_DEFAULT: usize = 100;
+const CLEANUP_MOST: usize = 2000;
+const REPORT_LIFETIME: Duration = Duration::from_secs(10);
 
 /// How long `reconnect` waits for Discord to report the departure.
 const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -158,9 +163,9 @@ impl App {
             .field(
                 "Memory",
                 format!(
-                    "{} · {} processes",
+                    "{} · {}",
                     mebibytes(usage.memory),
-                    usage.processes
+                    counted(usage.processes as u64, "process", "processes")
                 ),
             )
             .field("Uptime", format_time(self.started.elapsed()))
@@ -177,18 +182,39 @@ impl App {
 
     pub(super) async fn cleanup(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         self.require_owner(caller)?;
-        let amount = invocation.integer("amount").unwrap_or(20);
-        if !(1..=100).contains(&amount) {
-            return refuse("Amount must be 1-100.");
+        let amount = invocation.integer("amount").unwrap_or(CLEANUP_DEFAULT);
+        if !(1..=CLEANUP_MOST).contains(&amount) {
+            return refuse(format!("Amount must be 1-{CLEANUP_MOST}."));
         }
-        match self
+        let prefix = if self.config().bot.prefix_enabled {
+            Some(self.prefix(caller.guild).await?)
+        } else {
+            None
+        };
+        let done = match self
             .platform
-            .cleanup(caller.guild, caller.text_channel, amount)
+            .cleanup(caller.guild, caller.text_channel, amount, prefix)
             .await
         {
-            Ok(removed) => Ok(Reply::ok(format!("Deleted {removed} messages.")).private()),
-            Err(error) => refuse(format!("Cleanup failed: {error}")),
+            Ok(done) => done,
+            Err(error) => return refuse(format!("Cleanup failed: {error}")),
+        };
+        let mut report = format!(
+            "Deleted {} out of {} checked.",
+            counted(done.removed as u64, "message", "messages"),
+            done.scanned
+        );
+        if done.old > 0 {
+            report.push_str(&format!(" Left {} older than 14 days.", done.old));
         }
+        if done.kept > 0 {
+            report.push_str(&format!(
+                " Left {} from members: I need Manage Messages to delete those.",
+                done.kept
+            ));
+        }
+        // The report must not become what the next cleanup is for.
+        Ok(Reply::ok(report).private().vanishing(REPORT_LIFETIME))
     }
 
     pub(super) async fn diagnostics(&self, caller: Caller, invocation: &Invocation) -> Outcome {
