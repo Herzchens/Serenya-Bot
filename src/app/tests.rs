@@ -443,3 +443,16 @@ lyrics = false
     assert!(app.config().features.lyrics);
     std::fs::remove_file(&path).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_filter_panel_resets_everything() {
+    let rig = Rig::new().await;
+    rig.say(ALICE, "filter speed nightcore on").await;
+    let panel = rig.say(ALICE, "filter panel").await;
+    let Some(Row::Buttons(last)) = panel.rows.last() else {
+        panic!("buttons");
+    };
+    assert_eq!(last[0].action, "panel:reset");
+    rig.app.component(caller(ALICE), &last[0].action, &[]).await;
+    assert_eq!(rig_settings(&rig, ALICE).await, None);
+}
