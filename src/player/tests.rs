@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use resonare::{MatchMode, ProviderId, Resonare, ResonareConfig, TrackInfo};
@@ -133,6 +133,11 @@ pub(crate) struct Heard {
     stops: usize,
     /// Bytes of an input that are consumed more slowly.
     unhurried: Option<Range<usize>>,
+    /// Consume one 20 ms frame every 20 ms, as a voice connection does.
+    realtime: bool,
+    frames: u64,
+    /// Frames that arrived more than a frame after they were due.
+    late: u64,
 }
 
 /// Consumes each input far faster than a mixer would, except where a test
@@ -159,6 +164,9 @@ impl Voice for FakeVoice {
         };
         std::thread::spawn(move || {
             let mut buffer = [0u8; 7_680];
+            if heard.lock().unwrap().realtime {
+                return consume_as_a_connection_would(&mut stream.input, &heard, index);
+            }
             while let Ok(read @ 1..) = stream.input.read(&mut buffer) {
                 let pause = {
                     let mut heard = heard.lock().unwrap();
@@ -180,6 +188,25 @@ impl Voice for FakeVoice {
 
     fn disconnect(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
+    }
+}
+
+const FRAME: Duration = Duration::from_millis(20);
+
+fn consume_as_a_connection_would(input: &mut impl Read, heard: &Mutex<Heard>, index: usize) {
+    let mut buffer = [0u8; 7_680];
+    // The first frame is the start-up delay, not a missed deadline.
+    let mut due = None;
+    while input.read_exact(&mut buffer).is_ok() {
+        let now = Instant::now();
+        let deadline = *due.get_or_insert(now);
+        let mut heard = heard.lock().unwrap();
+        heard.inputs[index] += buffer.len();
+        heard.frames += 1;
+        heard.late += u64::from(now > deadline + FRAME);
+        drop(heard);
+        due = Some(deadline + FRAME);
+        std::thread::sleep((deadline + FRAME).saturating_duration_since(Instant::now()));
     }
 }
 
@@ -475,4 +502,110 @@ async fn smart_mix_without_a_beat_falls_back() {
     let mut played = rig.history_once_idle().await;
     played.sort();
     assert_eq!(played, ["beats-one", "long-two"]);
+}
+
+/// Resident bytes and accumulated CPU milliseconds of this process.
+fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
+    let pid = sysinfo::Pid::from_u32(std::process::id());
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        false,
+        sysinfo::ProcessRefreshKind::nothing()
+            .with_cpu()
+            .with_memory(),
+    );
+    let process = system.process(pid).unwrap();
+    (process.memory(), process.accumulated_cpu_time())
+}
+
+/// Many guilds playing at once through the real sessions, players and engine.
+/// Songbird's Opus encoding, encryption and network are not part of it.
+///
+/// `cargo test --release --lib many_guilds -- --ignored --nocapture`, with
+/// `SERENYA_GUILDS` and `SERENYA_EFFECT` to choose the load.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, not a check"]
+async fn many_guilds_at_once() {
+    const MEASURED: Duration = Duration::from_secs(30);
+    let guilds: u64 = std::env::var("SERENYA_GUILDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    let effect = std::env::var("SERENYA_EFFECT").ok();
+    let mut services = services().await;
+    // The host limits are not what is measured.
+    let host = Arc::get_mut(&mut services).unwrap();
+    host.budget = Budget::new(100_000);
+    host.max_active_streams = 1_000;
+    if let Some(effect) = effect.clone() {
+        services
+            .store
+            .update_user_settings(USER, move |s| {
+                s.filter_profile = Some(format!(r#"["{effect}"]"#));
+            })
+            .await
+            .unwrap();
+    }
+    let base = serve();
+    let mut system = sysinfo::System::new().unwrap();
+    let (idle, _) = process_cost(&mut system);
+    let voice = FakeVoice::default();
+    voice.0.lock().unwrap().realtime = true;
+    let heard = voice.0.clone();
+    let mut sessions = Vec::new();
+    for guild in 1..=guilds {
+        let player = Player::spawn(
+            services.clone(),
+            Arc::new(FakeVoice(heard.clone())),
+            guild,
+            Arc::new(|_| {}),
+        );
+        let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
+            state.on_connected(1);
+            state.on_presence(Presence([USER].into()), Duration::ZERO);
+        });
+        let url = format!("{base}/beats-{guild}.wav");
+        let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "beats");
+        let actor = Actor {
+            user: USER,
+            in_channel: true,
+            ..Actor::default()
+        };
+        session
+            .run(move |state, _| {
+                state.play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)])
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        sessions.push(session);
+    }
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (_, cpu_before) = process_cost(&mut system);
+    let (frames_before, late_before) = {
+        let heard = heard.lock().unwrap();
+        (heard.frames, heard.late)
+    };
+    let mut memory = Vec::new();
+    let began = Instant::now();
+    while began.elapsed() < MEASURED {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        memory.push(process_cost(&mut system).0);
+    }
+    let (_, cpu_after) = process_cost(&mut system);
+    let heard = heard.lock().unwrap();
+    let average = memory.iter().sum::<u64>() / memory.len() as u64;
+    let mib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+    println!(
+        "guilds {guilds} effect {} | idle {:.1} MiB, playing {:.1} MiB, {:.2} MiB per guild |          CPU {:.1}% of a core | frames {} late {}",
+        effect.as_deref().unwrap_or("none"),
+        mib(idle),
+        mib(average),
+        mib(average.saturating_sub(idle)) / guilds as f64,
+        (cpu_after - cpu_before) as f64 / began.elapsed().as_millis() as f64 * 100.0,
+        heard.frames - frames_before,
+        heard.late - late_before,
+    );
+    assert!(heard.frames > frames_before, "nothing played");
+    drop(sessions);
 }
