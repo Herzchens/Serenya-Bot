@@ -12,7 +12,7 @@ use crate::commands::invocation::Invocation;
 use crate::domain::input::format_time;
 use crate::domain::perms::Denied;
 use crate::logging::webhook::dropped_webhook_logs;
-use crate::ui::reply::Reply;
+use crate::ui::reply::{Reply, counted};
 
 /// How long `reconnect` waits for Discord to report the departure.
 const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -158,9 +158,9 @@ impl App {
             .field(
                 "Memory",
                 format!(
-                    "{} · {} processes",
+                    "{} · {}",
                     mebibytes(usage.memory),
-                    usage.processes
+                    counted(usage.processes as u64, "process", "processes")
                 ),
             )
             .field("Uptime", format_time(self.started.elapsed()))
@@ -186,7 +186,7 @@ impl App {
             .cleanup(caller.guild, caller.text_channel, amount)
             .await
         {
-            Ok(removed) => Ok(Reply::ok(format!("Deleted {removed} messages.")).private()),
+            Ok(removed) => Ok(Reply::ok(format!("Deleted {}.", counted(removed as u64, "message", "messages"))).private()),
             Err(error) => refuse(format!("Cleanup failed: {error}")),
         }
     }

@@ -43,7 +43,7 @@ async fn playlists_are_built_played_and_kept_private() {
         ok(&reply);
     }
     let reply = rig.say(ALICE, "playlist deduplicate mix").await;
-    assert_eq!(reply.body, "Removed 1 duplicates.");
+    assert_eq!(reply.body, "Removed 1 duplicate.");
     ok(&rig.say(ALICE, "playlist swap mix 1 2").await);
     let info = rig.say(ALICE, "playlist info mix").await;
     assert!(
@@ -126,7 +126,7 @@ async fn an_exported_file_imports_and_oversized_files_do_not() {
 
     let imported = import(&rig, json_server(json), 100).await;
     ok(&imported);
-    assert!(imported.body.contains("1 tracks"), "{}", imported.body);
+    assert!(imported.body.contains("1 track."), "{}", imported.body);
 
     // The declared size is refused before downloading, and a lying one after.
     let huge = serenya_store::MAX_IMPORT_BYTES + 1;

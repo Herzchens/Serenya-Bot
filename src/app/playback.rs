@@ -15,7 +15,7 @@ use crate::domain::queue::{NewEntry, SteerPosition};
 use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
-use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, escape, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, counted, escape, truncate};
 use crate::ui::views::{linked_line, progress_bar, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
@@ -171,7 +171,8 @@ impl App {
         let verb = if started { "Playing" } else { "Queued" };
         let body = match collection {
             Some(title) => format!(
-                "{verb} {count} tracks from **{}**.",
+                "{verb} {} from **{}**.",
+                counted(count as u64, "track", "tracks"),
                 escape(&truncate(&title, 100))
             ),
             None => format!(

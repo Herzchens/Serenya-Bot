@@ -154,7 +154,7 @@ async fn other_users_cannot_take_over_the_session() {
 
     assert_eq!(
         rig.say(OWNER, "clear").await.body,
-        "Cleared 1 waiting tracks."
+        "Cleared 1 waiting track."
     );
     assert_eq!(rig.say(ALICE, "stop").await.tone, Tone::Success);
 }

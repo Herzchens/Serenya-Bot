@@ -146,6 +146,11 @@ impl Reply {
     }
 }
 
+/// `1 track`, `2 tracks`.
+pub fn counted(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// Truncates on a character boundary with an ellipsis.
 pub fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
