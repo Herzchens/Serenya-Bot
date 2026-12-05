@@ -11,7 +11,9 @@ use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{format_time, parse_positions};
 use crate::domain::queue::NewEntry;
-use crate::ui::reply::{Button, ButtonStyle, Choice, FileOut, Reply, Row, escape, truncate};
+use crate::ui::reply::{
+    Button, ButtonStyle, Choice, FileOut, Reply, Row, counted, escape, truncate,
+};
 
 const PER_PAGE: usize = 10;
 /// Discord allows this many options in one menu.
@@ -227,9 +229,9 @@ impl App {
                 }
                 let playlist = store.create_playlist(user, name, initial).await?;
                 Ok(Reply::ok(format!(
-                    "Created **{}** with {} tracks.",
+                    "Created **{}** with {}.",
                     shown(&playlist),
-                    playlist.entry_count
+                    counted(playlist.entry_count as u64, "track", "tracks")
                 ))
                 .footer(playlist.id.to_string()))
             }
@@ -243,9 +245,9 @@ impl App {
                     .take(PER_PAGE)
                     .map(|p| {
                         format!(
-                            "**{}** · {} tracks · {} · `{}`",
+                            "**{}** · {} · {} · `{}`",
                             shown(p),
-                            p.entry_count,
+                            counted(p.entry_count as u64, "track", "tracks"),
                             p.visibility.key(),
                             p.id
                         )
@@ -270,10 +272,10 @@ impl App {
                     Reply::info(listing(&items.items, items.page, items.per_page))
                         .title(truncate(&playlist.name, 100))
                         .footer(format!(
-                            "Page {}/{} · {} tracks · {} · {}",
+                            "Page {}/{} · {} · {} · {}",
                             items.page,
                             items.total_pages,
-                            items.total_items,
+                            counted(items.total_items as u64, "track", "tracks"),
                             playlist.visibility.key(),
                             playlist.id
                         )),
@@ -285,9 +287,9 @@ impl App {
                     return refuse("Only the playlist's owner can delete it.");
                 }
                 Ok(Reply::warn(format!(
-                    "Delete **{}** and its {} tracks? This cannot be undone.",
+                    "Delete **{}** and its {}? This cannot be undone.",
                     shown(&playlist),
-                    playlist.entry_count
+                    counted(playlist.entry_count as u64, "track", "tracks")
                 ))
                 .row(Row::Buttons(vec![Button::new(
                     format!("delete:{}", playlist.id),
@@ -346,7 +348,10 @@ impl App {
             "deduplicate" => {
                 let playlist = self.named(caller, invocation).await?;
                 let (_, removed) = store.deduplicate_playlist(user, playlist.id, same).await?;
-                Ok(Reply::ok(format!("Removed {removed} duplicates.")))
+                Ok(Reply::ok(format!(
+                    "Removed {}.",
+                    counted(removed as u64, "duplicate", "duplicates")
+                )))
             }
             "play" => {
                 let playlist = self.named(caller, invocation).await?;
@@ -471,9 +476,9 @@ impl App {
         let name = truncate(&name, self.services.store.limits().playlist_name_max);
         let playlist = guard.commit(&name, entries).await?;
         Ok(Reply::ok(format!(
-            "Imported **{}** with {} tracks.",
+            "Imported **{}** with {}.",
             shown(&playlist),
-            playlist.entry_count
+            counted(playlist.entry_count as u64, "track", "tracks")
         ))
         .footer(playlist.id.to_string()))
     }
@@ -575,7 +580,11 @@ impl App {
             }
             _ => {
                 let removed = store.clear_history(caller.user).await?;
-                Ok(Reply::ok(format!("Cleared {removed} entries.")).private())
+                Ok(Reply::ok(format!(
+                    "Cleared {}.",
+                    counted(removed as u64, "entry", "entries")
+                ))
+                .private())
             }
         }
     }

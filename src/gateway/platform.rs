@@ -1,16 +1,19 @@
 //! The serenity and songbird implementation of [`Platform`].
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use serenity::all::{
-    Cache, ChannelId, CreateAllowedMentions, CreateMessage, GetMessages, GuildId, Http,
+    Cache, ChannelId, CreateAllowedMentions, CreateMessage, GetMessages, GuildId, Http, MessageId,
     ShardManager,
 };
 use songbird::Songbird;
 
-use crate::app::Platform;
+use super::addressed;
+use crate::app::{Cleaned, Platform};
+use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
 use crate::player::voice::SongbirdVoice;
 use crate::player::{Announce, Voice};
@@ -127,27 +130,131 @@ impl Platform for Discord {
         &self,
         _: u64,
         text_channel: u64,
-        amount: usize,
-    ) -> BoxFuture<'_, Result<usize, String>> {
+        scan: usize,
+        prefix: Option<String>,
+    ) -> BoxFuture<'_, Result<Cleaned, String>> {
         Box::pin(async move {
             let Some(handles) = self.handles.get() else {
                 return Err("not connected".into());
             };
-            let own = handles.cache.current_user().id;
+            let own = handles.cache.current_user().id.get();
+            let words = prefix_words()?;
             let channel = ChannelId::new(text_channel);
-            let recent = channel
-                .messages(&handles.http, GetMessages::new().limit(100))
-                .await
-                .map_err(|e| e.to_string())?;
-            let mut removed = 0;
-            for message in recent.iter().filter(|m| m.author.id == own).take(amount) {
-                channel
-                    .delete_message(&handles.http, message.id)
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let now = i64::try_from(now).unwrap_or(i64::MAX);
+
+            let mut done = Cleaned::default();
+            // With who wrote it.
+            let mut doomed: Vec<(MessageId, u64)> = Vec::new();
+            let mut before = None;
+            while done.scanned < scan {
+                let page = (scan - done.scanned).min(PAGE);
+                let mut request = GetMessages::new().limit(u8::try_from(page).unwrap_or(1));
+                if let Some(id) = before {
+                    request = request.before(id);
+                }
+                let messages = channel
+                    .messages(&handles.http, request)
                     .await
-                    .map_err(|e| format!("{e} (after {removed})"))?;
-                removed += 1;
+                    .map_err(|e| e.to_string())?;
+                let Some(oldest) = messages.last() else {
+                    break;
+                };
+                before = Some(oldest.id);
+                done.scanned += messages.len();
+                for message in &messages {
+                    let author = Author {
+                        id: message.author.id.get(),
+                        bot: message.author.bot,
+                    };
+                    if !removable(own, author, &message.content, prefix.as_deref(), &words) {
+                        continue;
+                    }
+                    if now - message.timestamp.unix_timestamp() >= BULK_AGE_SECONDS {
+                        done.old += 1;
+                    } else {
+                        doomed.push((message.id, author.id));
+                    }
+                }
             }
-            Ok(removed)
+
+            for chunk in doomed.chunks(PAGE) {
+                let ids: Vec<MessageId> = chunk.iter().map(|(id, _)| *id).collect();
+                if ids.len() > 1 && channel.delete_messages(&handles.http, &ids).await.is_ok() {
+                    done.removed += ids.len();
+                    continue;
+                }
+                // One by one: the bot may always delete its own.
+                for (id, author) in chunk {
+                    match channel.delete_message(&handles.http, *id).await {
+                        Ok(()) => done.removed += 1,
+                        Err(_) if *author != own => done.kept += 1,
+                        Err(e) => return Err(format!("{e} (after {})", done.removed)),
+                    }
+                }
+            }
+            Ok(done)
         })
+    }
+}
+
+/// Discord's largest page of messages, and largest bulk delete.
+const PAGE: usize = 100;
+/// Bulk deletion refuses anything older.
+const BULK_AGE_SECONDS: i64 = 14 * 24 * 60 * 60;
+
+#[derive(Debug, Clone, Copy)]
+struct Author {
+    id: u64,
+    bot: bool,
+}
+
+/// Whether `cleanup` deletes a message: the bot's own, or a person using the
+/// bot. Chat that merely starts like a command stays.
+fn removable(
+    own: u64,
+    author: Author,
+    content: &str,
+    prefix: Option<&str>,
+    words: &HashMap<&'static str, Word>,
+) -> bool {
+    if author.id == own {
+        return true;
+    }
+    if author.bot {
+        return false;
+    }
+    addressed(content, own, prefix)
+        .and_then(|text| text.split_whitespace().next())
+        .is_some_and(|word| words.contains_key(word.to_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_takes_the_bots_messages_and_the_commands_that_used_it() {
+        let words = prefix_words().unwrap();
+        let person = Author { id: 7, bot: false };
+        let takes = |content| removable(5, person, content, Some("s."), &words);
+        assert!(takes("s.play song"));
+        assert!(takes("S.NP"));
+        assert!(takes("<@5> skip"));
+        assert!(takes("<@!5> queue"));
+        assert!(!takes("s.o.s please help"));
+        assert!(!takes("<@5> you are great"));
+        assert!(!takes("!play song"));
+        assert!(!takes("play song"));
+        // Its own messages, whatever they say; other bots' never.
+        let own = Author { id: 5, bot: true };
+        assert!(removable(5, own, "", None, &words));
+        let other = Author { id: 9, bot: true };
+        assert!(!removable(5, other, "s.play", Some("s."), &words));
+        // Without a prefix only mentions count.
+        assert!(!removable(5, person, "s.play song", None, &words));
+        assert!(removable(5, person, "<@5> play song", None, &words));
     }
 }

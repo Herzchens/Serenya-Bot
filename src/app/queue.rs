@@ -4,7 +4,7 @@ use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{Unit, format_time, parse_positions};
 use crate::domain::queue::LoopMode;
-use crate::ui::reply::Reply;
+use crate::ui::reply::{Reply, counted};
 use crate::ui::views;
 
 impl App {
@@ -68,7 +68,10 @@ impl App {
                 let removed = self
                     .control(caller, |state, actor, _| state.clear(actor))
                     .await?;
-                format!("Cleared {removed} waiting tracks.")
+                format!(
+                    "Cleared {}.",
+                    counted(removed as u64, "waiting track", "waiting tracks")
+                )
             }
             "shuffle" => {
                 self.control(caller, |state, actor, _| state.shuffle(actor))
@@ -84,7 +87,10 @@ impl App {
                         })
                     })
                     .await?;
-                format!("Removed {removed} duplicates.")
+                format!(
+                    "Removed {}.",
+                    counted(removed as u64, "duplicate", "duplicates")
+                )
             }
             _ => {
                 let mode = match invocation.text("mode") {
