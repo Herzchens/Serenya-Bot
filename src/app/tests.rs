@@ -427,8 +427,20 @@ async fn reload_does_not_switch_on_what_was_never_checked() {
     assert!(!app.config().features.dsp);
 
     std::fs::write(&path, text("[features]\ndsp = false\nautoplay = false\n")).unwrap();
+    refused(&reload().await, "autoplay");
+    assert!(app.config().features.autoplay);
+    let moved = format!(
+        "[bot]
+token = \"t\"
+owner_id = {OWNER}
+prefix = \"x.\"
+[features]
+dsp = false
+"
+    );
+    std::fs::write(&path, moved).unwrap();
     assert_ne!(reload().await.tone, Tone::Error);
-    assert!(!app.config().features.autoplay);
+    assert_eq!(app.config().bot.prefix, "x.");
     std::fs::write(
         &path,
         text(
