@@ -11,9 +11,11 @@ use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{format_time, parse_positions};
 use crate::domain::queue::NewEntry;
-use crate::ui::reply::{FileOut, Reply, escape, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Choice, FileOut, Reply, Row, escape, truncate};
 
 const PER_PAGE: usize = 10;
+/// Discord allows this many options in one menu.
+const MENU_LIMIT: usize = 25;
 
 fn line(position: usize, entry: &Entry) -> String {
     let length = entry.duration_ms.map_or_else(String::new, |ms| {
@@ -77,6 +79,46 @@ impl App {
             .store
             .get_playlist(caller.user, reference)
             .await?)
+    }
+
+    /// The caller's playlists as a menu that answers to `action`.
+    pub(super) async fn save_menu(&self, caller: Caller, action: &str) -> Outcome {
+        self.playlists_enabled()?;
+        let own = self
+            .services
+            .store
+            .list_playlists(caller.user, caller.user)
+            .await?;
+        if own.is_empty() {
+            return Ok(Reply::warn("Create a playlist first: `playlist create`.").private());
+        }
+        let choices = own
+            .iter()
+            .take(MENU_LIMIT)
+            .map(|p| Choice {
+                value: p.id.to_string(),
+                label: truncate(&p.name, 100),
+                selected: false,
+            })
+            .collect();
+        Ok(Reply::info("Save to which playlist?")
+            .row(Row::Select {
+                action: action.to_owned(),
+                placeholder: "Pick a playlist".into(),
+                choices,
+            })
+            .private())
+    }
+
+    /// The confirmation of `playlist delete`. The store refuses anyone but
+    /// the owner.
+    pub(super) async fn confirm_delete(&self, caller: Caller, id: &str) -> Outcome {
+        self.playlists_enabled()?;
+        let store = &self.services.store;
+        let id = id.parse::<PlaylistId>()?;
+        let playlist = store.get_playlist(caller.user, PlaylistRef::Id(id)).await?;
+        store.delete_playlist(caller.user, id).await?;
+        Ok(Reply::ok(format!("Deleted **{}**.", shown(&playlist))))
     }
 
     /// Resolves what should be stored; ambiguous queries offer a menu.
@@ -239,8 +281,20 @@ impl App {
             }
             "delete" => {
                 let playlist = self.named(caller, invocation).await?;
-                store.delete_playlist(user, playlist.id).await?;
-                Ok(Reply::ok(format!("Deleted **{}**.", shown(&playlist))))
+                if playlist.owner_id != user {
+                    return refuse("Only the playlist's owner can delete it.");
+                }
+                Ok(Reply::warn(format!(
+                    "Delete **{}** and its {} tracks? This cannot be undone.",
+                    shown(&playlist),
+                    playlist.entry_count
+                ))
+                .row(Row::Buttons(vec![Button::new(
+                    format!("delete:{}", playlist.id),
+                    "Delete",
+                    ButtonStyle::Danger,
+                )]))
+                .private())
             }
             "rename" => {
                 let playlist = self.named(caller, invocation).await?;
