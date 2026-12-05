@@ -220,10 +220,14 @@ async fn system_commands_check_who_asks() {
     let rig = Rig::new().await;
     assert_eq!(rig.say(ALICE, "ping").await.body, "Gateway latency: 37 ms.");
     refused(&rig.say(ALICE, "cleanup 5").await, "owner");
+    let report = rig.say(OWNER, "cleanup").await;
     assert_eq!(
-        rig.say(OWNER, "cleanup 5").await.body,
-        "Deleted 5 messages."
+        report.body,
+        "Deleted 1 message out of 100 checked. Left 2 older than 14 days."
     );
+    assert!(report.private && report.vanish.is_some());
+    ok(&rig.say(OWNER, "cleanup 2000").await);
+    refused(&rig.say(OWNER, "cleanup 2001").await, "1-2000");
     let stats = rig.say(ALICE, "stats").await;
     assert!(
         stats

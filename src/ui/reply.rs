@@ -82,6 +82,9 @@ pub struct Reply {
     pub private: bool,
     /// Overrides [`CONTROL_LIFETIME`] for this reply's menus and buttons.
     pub lifetime: Option<Duration>,
+    /// Delete the whole message after this long, where it is not already
+    /// visible to one person only.
+    pub vanish: Option<Duration>,
 }
 
 impl Reply {
@@ -97,6 +100,7 @@ impl Reply {
             file: None,
             private: false,
             lifetime: None,
+            vanish: None,
         }
     }
 
@@ -150,6 +154,11 @@ impl Reply {
     /// has none.
     pub fn expires_in(&self) -> Option<Duration> {
         (!self.rows.is_empty()).then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
+    }
+
+    pub fn vanishing(mut self, after: Duration) -> Self {
+        self.vanish = Some(after);
+        self
     }
 
     pub fn lasting(mut self, lifetime: Duration) -> Self {

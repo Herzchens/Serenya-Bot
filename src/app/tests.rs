@@ -9,7 +9,7 @@ use resonare::{ProviderId, TrackInfo};
 use serenya_store::{Config, MatchMode};
 
 use super::playback::Purpose;
-use super::{App, Caller, Platform};
+use super::{App, Caller, Cleaned, Platform};
 use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::perms::Presence;
@@ -48,8 +48,22 @@ impl Platform for FakePlatform {
         Some(Duration::from_millis(37))
     }
 
-    fn cleanup(&self, _: u64, _: u64, amount: usize) -> BoxFuture<'_, Result<usize, String>> {
-        Box::pin(async move { Ok(amount) })
+    fn cleanup(
+        &self,
+        _: u64,
+        _: u64,
+        scan: usize,
+        prefix: Option<String>,
+    ) -> BoxFuture<'_, Result<Cleaned, String>> {
+        assert_eq!(prefix.as_deref(), Some("s."));
+        Box::pin(async move {
+            Ok(Cleaned {
+                scanned: scan,
+                removed: 1,
+                old: 2,
+                kept: 0,
+            })
+        })
     }
 }
 

@@ -432,14 +432,23 @@ impl Handler {
             Ok(None) => return,
             Err(error) => Reply::error(error.to_string()),
         };
-        let expiry = reply.expires_in();
+        let (expiry, vanish) = (reply.expires_in(), reply.vanish);
         match message
             .channel_id
             .send_message(&ctx.http, Rendered::from(reply).message())
             .await
         {
             Ok(sent) => {
-                if let Some(after) = expiry {
+                if let Some(after) = vanish {
+                    let http = ctx.http.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(after).await;
+                        // Someone may have deleted it already.
+                        if let Err(error) = sent.delete(&http).await {
+                            tracing::debug!(%error, "cannot delete a passing reply");
+                        }
+                    });
+                } else if let Some(after) = expiry {
                     let posted = Posted::Message(sent.channel_id, sent.id);
                     retire(ctx.http.clone(), self.app.clone(), posted, after);
                 }
