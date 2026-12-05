@@ -8,7 +8,8 @@ use resonare::{MatchMode, TrackInfo};
 
 pub type UserId = u64;
 
-/// Bounded session history used by `previous` and autoplay exclusions.
+/// Bounded session history used by `previous` and autoplay exclusions. It holds
+/// what actually played, not what a skip or jump passed over.
 pub const SESSION_HISTORY_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -283,9 +284,8 @@ impl Queue {
         if let Some(entry) = self.current.take() {
             self.remember(entry);
         }
-        for entry in self.waiting.drain(..amount - 1).collect::<Vec<_>>() {
-            self.remember(entry);
-        }
+        // Passed over, never played: not part of what `previous` goes back to.
+        self.waiting.drain(..amount - 1);
         self.current = self.waiting.pop_front();
         self.touch();
         Ok(self.current.as_ref())
@@ -298,9 +298,7 @@ impl Queue {
             // Passes the current entry plus `position - 1` waiting ones.
             self.skip(position)?;
         } else {
-            for entry in self.waiting.drain(..position - 1).collect::<Vec<_>>() {
-                self.remember(entry);
-            }
+            self.waiting.drain(..position - 1);
             self.current = self.waiting.pop_front();
             self.touch();
         }
