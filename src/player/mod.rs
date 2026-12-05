@@ -212,21 +212,30 @@ impl Backend for Player {
     }
 }
 
-/// Where each guild's current audio really comes from, which is not the
-/// requested source when a matching recording plays.
+/// Where each guild's recent audio really came from, which is not the
+/// requested source when a matching recording plays. Each bot account of a
+/// process may be playing something else in the same guild.
 #[derive(Default)]
-pub struct PlayingFrom(Mutex<HashMap<u64, (String, ProviderId)>>);
+pub struct PlayingFrom(Mutex<HashMap<u64, Vec<(String, ProviderId)>>>);
+
+/// Enough for every account to have a track playing and one on the way.
+const SOURCES_KEPT: usize = 24;
 
 impl PlayingFrom {
     fn set(&self, guild: u64, url: &str, provider: ProviderId) {
-        lock(&self.0).insert(guild, (url.to_owned(), provider));
+        let mut guilds = lock(&self.0);
+        let recent = guilds.entry(guild).or_default();
+        recent.retain(|(playing, _)| playing != url);
+        recent.insert(0, (url.to_owned(), provider));
+        recent.truncate(SOURCES_KEPT);
     }
 
     /// `url` is the current entry's, so that an older track does not answer.
     pub fn of(&self, guild: u64, url: &str) -> Option<ProviderId> {
         lock(&self.0)
-            .get(&guild)
-            .filter(|(playing, _)| playing == url)
+            .get(&guild)?
+            .iter()
+            .find(|(playing, _)| playing == url)
             .map(|(_, provider)| *provider)
     }
 }
@@ -818,3 +827,22 @@ async fn watch(mut watch: Watch) {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod playing_from_tests {
+    use super::*;
+
+    #[test]
+    fn two_accounts_in_a_guild_do_not_forget_each_other() {
+        let from = PlayingFrom::default();
+        from.set(1, "a", ProviderId::Direct);
+        from.set(1, "b", ProviderId::SoundCloud);
+        assert_eq!(from.of(1, "a"), Some(ProviderId::Direct));
+        assert_eq!(from.of(1, "b"), Some(ProviderId::SoundCloud));
+        assert_eq!(from.of(2, "a"), None);
+        for n in 0..SOURCES_KEPT {
+            from.set(1, &n.to_string(), ProviderId::Direct);
+        }
+        assert_eq!(from.of(1, "a"), None);
+    }
+}

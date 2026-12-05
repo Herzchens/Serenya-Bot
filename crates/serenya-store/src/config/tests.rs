@@ -247,3 +247,27 @@ fn load_reports_a_missing_file() {
     let error = Config::load("does/not/exist.toml").unwrap_err();
     assert!(matches!(error, ConfigError::Io { .. }));
 }
+
+#[test]
+fn extra_bot_accounts_need_their_own_tokens() {
+    let load = |extra: &str| {
+        Config::from_toml(
+            &format!("[bot]\ntoken = \"one\"\nextra_tokens = {extra}\n"),
+            None,
+        )
+    };
+    let config = load("[\"two\", \"three\"]").unwrap();
+    assert_eq!(config.bot.extra_tokens.len(), 2);
+    for bad in [
+        "[\"one\"]",
+        "[\"two\", \"two\"]",
+        "[\"\"]",
+        "[\"SECRET X\"]",
+    ] {
+        let error = load(bad).unwrap_err().to_string();
+        assert!(error.contains("bot.extra_tokens"), "{error}");
+        assert!(!error.contains("SECRET"), "{error}");
+    }
+    let many: Vec<String> = (0..10).map(|n| format!("\"t{n}\"")).collect();
+    assert!(load(&format!("[{}]", many.join(","))).is_err());
+}
