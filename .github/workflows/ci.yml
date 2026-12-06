@@ -54,7 +54,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        # macos-latest follows GitHub; if no latest runner is available, use macos-15 or macos-14.
+        os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
