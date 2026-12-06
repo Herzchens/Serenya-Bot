@@ -1,5 +1,6 @@
 //! Per-user filter profiles and output quality.
 
+use crate::tr;
 use serenya_dsp::{Category, Effect, Profile, ProfileError};
 use serenya_store::Quality;
 
@@ -30,21 +31,21 @@ fn toggle(profile: &mut Profile, effect: Effect, experimental: bool) -> Result<(
 fn describe(profile: &Profile) -> String {
     let names: Vec<&str> = profile.effects().map(Effect::key).collect();
     if names.is_empty() {
-        "No filters active.".to_owned()
+        tr!("filters.none")
     } else {
-        format!("Active: {}.", names.join(", "))
+        tr!("filters.active", names = names.join(", "))
     }
 }
 
 fn conflict(effect: Effect, others: &[&str]) -> Reply {
-    Reply::warn(format!(
-        "`{}` cannot be combined with {}. Replace?",
-        effect.key(),
-        others.join(", ")
+    Reply::warn(tr!(
+        "filters.conflict",
+        effect = effect.key(),
+        others = others.join(", ")
     ))
     .row(Row::Buttons(vec![Button::new(
         format!("replace:{}", effect.key()),
-        "Replace",
+        tr!("filters.replace"),
         ButtonStyle::Primary,
     )]))
     .private()
@@ -54,17 +55,17 @@ impl App {
     fn effect(&self, key: &str) -> Result<Effect, Failed> {
         let config = self.config();
         if !config.features.dsp {
-            return refuse("Filters are disabled on this bot.");
+            return refuse(tr!("filters.off"));
         }
         let Some(effect) = Effect::from_key(key) else {
-            return refuse(format!("Unknown effect `{}`.", key.escape_default()));
+            return refuse(tr!("filters.unknown_effect", effect = key.escape_default()));
         };
         let experimental = config.features.smart_mix_experimental && effect.experimental();
         if !effect.validated() && !experimental {
-            return refuse(format!("`{}` is not available yet.", effect.key()));
+            return refuse(tr!("filters.not_yet", effect = effect.key()));
         }
         if !config.features.effect_allowed(effect.key()) {
-            return refuse(format!("`{}` is disabled on this bot.", effect.key()));
+            return refuse(tr!("filters.effect_off", effect = effect.key()));
         }
         Ok(effect)
     }
@@ -82,7 +83,7 @@ impl App {
         // Refuse what the host could not process rather than downgrade later.
         let capacity = self.services.budget.capacity();
         if profile.cost_units() > capacity {
-            return refuse("That combination is more than this host can process.");
+            return refuse(tr!("filters.too_heavy"));
         }
         let json = serde_json::to_string(&profile)?;
         let stored = (!profile.is_empty()).then_some(json);
@@ -102,7 +103,11 @@ impl App {
         let group = invocation.command.sub().unwrap_or_default();
         let effect = self.effect(invocation.text("effect").unwrap_or_default())?;
         if category(group) != Some(effect.category()) {
-            return refuse(format!("`{}` is not a {group} effect.", effect.key()));
+            return refuse(tr!(
+                "filters.wrong_group",
+                effect = effect.key(),
+                group = group
+            ));
         }
         let mut profile = self.stored_profile(caller.user).await?;
         let experimental = self.services.smart_mix;
@@ -130,20 +135,22 @@ impl App {
     /// One button per effect category.
     pub(super) async fn filter_panel(&self, caller: Caller) -> Outcome {
         if !self.config().features.dsp {
-            return refuse("Filters are disabled on this bot.");
+            return refuse(tr!("filters.off"));
         }
         let profile = self.stored_profile(caller.user).await?;
         let buttons: Vec<Button> = FILTERS
             .iter()
             .map(|(name, _)| Button::new(format!("panel:{name}"), *name, ButtonStyle::Secondary))
             .collect();
-        let mut reply = Reply::info(describe(&profile)).title("Filters").private();
+        let mut reply = Reply::info(describe(&profile))
+            .title(tr!("filters.title"))
+            .private();
         for row in buttons.chunks(3) {
             reply = reply.row(Row::Buttons(row.to_vec()));
         }
         Ok(reply.row(Row::Buttons(vec![Button::new(
             "panel:reset",
-            "Reset all",
+            tr!("filters.reset_all"),
             ButtonStyle::Danger,
         )])))
     }
@@ -159,7 +166,7 @@ impl App {
     /// The effects of one category that this bot offers.
     pub(super) async fn filter_menu(&self, caller: Caller, name: &str) -> Outcome {
         let Some((_, effects)) = FILTERS.iter().find(|(category, _)| *category == name) else {
-            return refuse("Unknown filter category.");
+            return refuse(tr!("filters.unknown_category"));
         };
         let profile = self.stored_profile(caller.user).await?;
         let choices: Vec<Choice> = effects
@@ -172,13 +179,13 @@ impl App {
             })
             .collect();
         if choices.is_empty() {
-            return Ok(Reply::warn("No filters of this kind are available.").private());
+            return Ok(Reply::warn(tr!("filters.none_of_kind")).private());
         }
         Ok(Reply::info(describe(&profile))
-            .title(format!("Filters: {name}"))
+            .title(tr!("filters.category_title", name = name))
             .row(Row::Select {
                 action: format!("toggle:{name}"),
-                placeholder: "Turn an effect on or off".into(),
+                placeholder: tr!("filters.toggle_hint"),
                 choices,
             })
             .private())
@@ -229,10 +236,10 @@ impl App {
                 .quality
                 .or(guild.default_quality)
                 .unwrap_or(self.services.default_quality);
-            return Ok(Reply::info(format!(
-                "Quality: {} ({} kbps).",
-                quality.key(),
-                quality.bitrate_kbps()
+            return Ok(Reply::info(tr!(
+                "quality.current",
+                preset = quality.key(),
+                kbps = quality.bitrate_kbps()
             ))
             .private());
         };
@@ -241,10 +248,10 @@ impl App {
             .store
             .update_user_settings(caller.user, move |s| s.quality = Some(quality))
             .await?;
-        Ok(Reply::ok(format!(
-            "Quality set to {} ({} kbps). It applies from the next track you own.",
-            quality.key(),
-            quality.bitrate_kbps()
+        Ok(Reply::ok(tr!(
+            "quality.set",
+            preset = quality.key(),
+            kbps = quality.bitrate_kbps()
         ))
         .private())
     }

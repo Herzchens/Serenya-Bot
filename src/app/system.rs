@@ -2,6 +2,7 @@
 
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
+use crate::tr;
 use crate::ui::reply::Reply;
 use crate::ui::views;
 
@@ -11,16 +12,15 @@ impl App {
         let bot = &config.bot;
         let link = |url: &Option<String>, what: &str| match url {
             Some(url) => Reply::info(format!("<{url}>")),
-            None => Reply::warn(format!("No {what} link is configured.")),
+            None => Reply::warn(tr!("system.no_link", what = what)),
         };
         match invocation.command.path {
-            "invite" => link(&bot.invite_url, "invite"),
-            "support" => link(&bot.support_url, "support"),
-            "about" => Reply::info(format!(
-                "{} {} · a self-hosted music bot by Herzchens.\nBuilt on Resonare, \
-                 Serenity, Songbird, Symphonia and libopus.",
-                bot.display_name,
-                env!("CARGO_PKG_VERSION")
+            "invite" => link(&bot.invite_url, &tr!("system.invite")),
+            "support" => link(&bot.support_url, &tr!("system.support")),
+            "about" => Reply::info(tr!(
+                "system.about",
+                name = bot.display_name,
+                version = env!("CARGO_PKG_VERSION")
             ))
             .footer("GPL-3.0"),
             _ => {
@@ -50,7 +50,7 @@ impl App {
             .filter(|s| wanted.is_none_or(|id| s.id == id))
             .collect();
         if statuses.is_empty() {
-            return refuse("That provider is not enabled.");
+            return refuse(tr!("system.provider_off"));
         }
         let lines: Vec<String> = statuses
             .iter()
@@ -58,29 +58,31 @@ impl App {
                 let name = self.source_label(status.id);
                 match invocation.command.path {
                     "provider list" => name.to_owned(),
-                    "provider info" => format!(
-                        "{name}: search {}, audio {}, related {}",
-                        yes(status.capabilities.search),
-                        yes(status.capabilities.audio),
-                        yes(status.capabilities.related)
+                    "provider info" => tr!(
+                        "system.provider_info",
+                        name = name,
+                        search = yes(status.capabilities.search),
+                        audio = yes(status.capabilities.audio),
+                        related = yes(status.capabilities.related)
                     ),
-                    _ => format!(
-                        "{name}: {} ({} ok, {} failed)",
-                        if status.health.is_available() {
-                            "available"
+                    _ => tr!(
+                        "system.provider_status",
+                        name = name,
+                        state = if status.health.is_available() {
+                            tr!("system.available")
                         } else {
-                            "paused after errors"
+                            tr!("system.paused")
                         },
-                        status.health.successes,
-                        status.health.failures
+                        ok = status.health.successes,
+                        failed = status.health.failures
                     ),
                 }
             })
             .collect();
-        Ok(Reply::info(lines.join("\n")).title("Providers"))
+        Ok(Reply::info(lines.join("\n")).title(tr!("system.providers")))
     }
 }
 
-fn yes(flag: bool) -> &'static str {
-    if flag { "yes" } else { "no" }
+fn yes(flag: bool) -> String {
+    if flag { tr!("yes") } else { tr!("no") }
 }

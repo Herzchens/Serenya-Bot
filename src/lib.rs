@@ -3,6 +3,7 @@ pub mod commands;
 pub mod credentials;
 pub mod domain;
 pub mod gateway;
+pub mod language;
 pub mod logging;
 pub mod player;
 pub mod preflight;

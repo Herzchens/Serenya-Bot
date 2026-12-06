@@ -4,6 +4,7 @@ use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{Unit, format_time, parse_positions};
 use crate::domain::queue::LoopMode;
+use crate::tr;
 use crate::ui::reply::{Reply, counted};
 use crate::ui::views;
 
@@ -13,7 +14,7 @@ impl App {
         if command == "queue" {
             let page = invocation.integer("page").unwrap_or(1);
             let Some(session) = self.session(caller.guild).await else {
-                return Ok(Reply::info("The queue is empty."));
+                return Ok(Reply::info(tr!("queue.empty")));
             };
             return Ok(session
                 .run(move |state, _| views::queue(&state.queue, page))
@@ -28,11 +29,11 @@ impl App {
                             state.remove_owner(actor, owner)
                         })
                         .await?;
-                    format!("Removed {removed}.")
+                    tr!("queue.removed", what = removed)
                 } else {
                     let text = invocation.text("positions").unwrap_or_default().to_owned();
                     let Some(session) = self.session(caller.guild).await else {
-                        return refuse("The queue is empty.");
+                        return refuse(tr!("queue.empty"));
                     };
                     let length = session.run(|s, _| s.queue.len()).await?;
                     let positions = parse_positions(&text, length)?;
@@ -41,7 +42,7 @@ impl App {
                             state.remove(actor, &positions, None)
                         })
                         .await?;
-                    format!("Removed {removed}.")
+                    tr!("queue.removed", what = removed)
                 }
             }
             "move" => {
@@ -50,33 +51,33 @@ impl App {
                     state.move_entry(actor, from, to)
                 })
                 .await?;
-                format!("Moved {from} to {to}.")
+                tr!("queue.moved", from = from, to = to)
             }
             "swap" => {
                 let (a, b) = (number("position1"), number("position2"));
                 self.control(caller, move |state, actor, _| state.swap(actor, a, b))
                     .await?;
-                format!("Swapped {a} and {b}.")
+                tr!("queue.swapped", a = a, b = b)
             }
             "jump" => {
                 let position = number("position");
                 self.control(caller, move |state, actor, _| state.jump(actor, position))
                     .await?;
-                format!("Jumped to {position}.")
+                tr!("queue.jumped", position = position)
             }
             "clear" => {
                 let removed = self
                     .control(caller, |state, actor, _| state.clear(actor))
                     .await?;
-                format!(
-                    "Cleared {}.",
-                    counted(removed as u64, "waiting track", "waiting tracks")
+                tr!(
+                    "queue.cleared",
+                    what = counted(removed as u64, "waiting_track")
                 )
             }
             "shuffle" => {
                 self.control(caller, |state, actor, _| state.shuffle(actor))
                     .await?;
-                "Shuffled.".to_owned()
+                tr!("queue.shuffled")
             }
             "deduplicate" => {
                 let removed = self
@@ -87,10 +88,7 @@ impl App {
                         })
                     })
                     .await?;
-                format!(
-                    "Removed {}.",
-                    counted(removed as u64, "duplicate", "duplicates")
-                )
+                tr!("queue.removed", what = counted(removed as u64, "duplicate"))
             }
             _ => {
                 let mode = match invocation.text("mode") {
@@ -111,7 +109,7 @@ impl App {
                             .await?
                     }
                 };
-                format!("Loop: {}.", mode.label())
+                tr!("queue.loop", mode = mode.label())
             }
         };
         Ok(Reply::ok(body))
@@ -119,7 +117,7 @@ impl App {
 
     pub(super) async fn autoplay(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         if !self.config().features.autoplay {
-            return refuse("Autoplay is disabled on this bot.");
+            return refuse(tr!("queue.autoplay_off"));
         }
         let on = match invocation.text("mode") {
             Some("on") => true,
@@ -134,20 +132,24 @@ impl App {
                         user.autoplay.unwrap_or(guild.default_autoplay)
                     }
                 };
-                let state = if on { "on" } else { "off" };
-                return Ok(Reply::info(format!("Autoplay is {state}.")));
+                let state = if on { tr!("on") } else { tr!("off") };
+                return Ok(Reply::info(tr!("queue.autoplay_is", state = state)));
             }
         };
         self.control(caller, move |state, actor, _| state.set_autoplay(actor, on))
             .await?;
-        Ok(Reply::ok(if on { "Autoplay on." } else { "Autoplay off." }))
+        Ok(Reply::ok(if on {
+            tr!("queue.autoplay_on")
+        } else {
+            tr!("queue.autoplay_set_off")
+        }))
     }
 
     pub(super) async fn sleep(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let after = if invocation.command.path == "sleep set" {
             match invocation.duration(Unit::Minute)? {
                 Some(after) if !after.is_zero() => Some(after),
-                _ => return refuse("Give a duration, for example `sleep set 30`."),
+                _ => return refuse(tr!("queue.sleep_usage")),
             }
         } else {
             None
@@ -156,9 +158,9 @@ impl App {
             .control(caller, move |state, actor, _| state.set_sleep(actor, after))
             .await?;
         Ok(Reply::ok(match after {
-            Some(after) => format!("Stopping in {}.", format_time(after)),
-            None if had => "Sleep timer cancelled.".to_owned(),
-            None => "There was no sleep timer.".to_owned(),
+            Some(after) => tr!("queue.sleep_in", time = format_time(after)),
+            None if had => tr!("queue.sleep_cancelled"),
+            None => tr!("queue.sleep_none"),
         }))
     }
 }

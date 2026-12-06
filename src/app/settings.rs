@@ -1,5 +1,6 @@
 //! Personal and server preferences.
 
+use crate::tr;
 use serenya_store::{GuildSettings, LyricsFormat, Quality, UserSettings};
 
 use super::playback::match_mode;
@@ -8,8 +9,8 @@ use crate::commands::invocation::Invocation;
 use crate::domain::perms::Denied;
 use crate::ui::reply::Reply;
 
-fn on(flag: bool) -> &'static str {
-    if flag { "on" } else { "off" }
+fn on(flag: bool) -> String {
+    if flag { tr!("on") } else { tr!("off") }
 }
 
 fn lyrics_key(format: LyricsFormat) -> &'static str {
@@ -22,32 +23,42 @@ fn lyrics_key(format: LyricsFormat) -> &'static str {
 
 fn user_reply(settings: &UserSettings) -> Reply {
     Reply::info("")
-        .title("Your settings")
+        .title(tr!("settings.your"))
         .field(
-            "Vocal language",
+            tr!("settings.vocal_language"),
             settings.vocal_language.clone().unwrap_or_default(),
         )
         .field(
-            "Provider",
-            settings.provider.map_or("automatic", |p| p.display_name()),
+            tr!("settings.provider"),
+            settings.provider.map_or_else(
+                || tr!("settings.automatic"),
+                |p| p.display_name().to_owned(),
+            ),
         )
         .field(
-            "Matching",
+            tr!("settings.matching"),
             format!("{:?}", settings.match_mode).to_lowercase(),
         )
-        .field("History", on(settings.history_enabled))
-        .field("Lyrics", lyrics_key(settings.lyrics_format))
-        .field("Autoplay", settings.autoplay.map_or("server default", on))
+        .field(tr!("settings.history"), on(settings.history_enabled))
+        .field(tr!("settings.lyrics"), lyrics_key(settings.lyrics_format))
         .field(
-            "Quality",
-            settings.quality.map_or("server default", Quality::key),
+            tr!("settings.autoplay"),
+            settings
+                .autoplay
+                .map_or_else(|| tr!("settings.server_default"), on),
+        )
+        .field(
+            tr!("settings.quality"),
+            settings
+                .quality
+                .map_or_else(|| tr!("settings.server_default"), |q| q.key().to_owned()),
         )
         .private()
 }
 
 fn guild_reply(settings: &GuildSettings, prefix: &str) -> Reply {
     let channels = if settings.allowed_text_channels.is_empty() {
-        "all".to_owned()
+        tr!("settings.all")
     } else {
         settings
             .allowed_text_channels
@@ -56,29 +67,32 @@ fn guild_reply(settings: &GuildSettings, prefix: &str) -> Reply {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let or_default = |value: Option<String>| value.unwrap_or_else(|| "default".into());
+    let or_default = |value: Option<String>| value.unwrap_or_else(|| tr!("settings.default"));
     Reply::info("")
-        .title("Server settings")
-        .field("Prefix", settings.prefix.clone().unwrap_or(prefix.into()))
-        .field("Announce", on(settings.announce))
+        .title(tr!("settings.server"))
         .field(
-            "Vote percent",
+            tr!("settings.prefix"),
+            settings.prefix.clone().unwrap_or(prefix.into()),
+        )
+        .field(tr!("settings.announce"), on(settings.announce))
+        .field(
+            tr!("settings.vote_percent"),
             or_default(settings.vote_ratio_percent.map(|v| v.to_string())),
         )
-        .field("Channels", channels)
+        .field(tr!("settings.channels"), channels)
         .field(
-            "Queue limit",
+            tr!("settings.queue_limit"),
             or_default(settings.queue_limit.map(|v| v.to_string())),
         )
         .field(
-            "Idle timeout",
+            tr!("settings.idle_timeout"),
             or_default(settings.idle_timeout_seconds.map(|v| format!("{v} s"))),
         )
         .field(
-            "Quality",
+            tr!("settings.quality"),
             or_default(settings.default_quality.map(|q| q.key().into())),
         )
-        .field("Autoplay", on(settings.default_autoplay))
+        .field(tr!("settings.autoplay"), on(settings.default_autoplay))
 }
 
 /// `all`, or IDs and mentions separated by spaces or commas.
@@ -157,14 +171,14 @@ impl App {
         let vote = match invocation.integer("vote_percent") {
             Some(v) => match u8::try_from(v) {
                 Ok(v @ 1..=100) => Some(v),
-                _ => return refuse("Vote percent must be 1-100."),
+                _ => return refuse(tr!("settings.vote_range")),
             },
             None => None,
         };
         let allowed = match invocation.text("allowed_channels") {
             Some(text) => match channels(text) {
                 Some(ids) => Some(ids),
-                None => return refuse("Give channel IDs or mentions, or `all`."),
+                None => return refuse(tr!("settings.channels_usage")),
             },
             None => None,
         };
@@ -220,9 +234,9 @@ impl App {
                 .await?;
             let current = self.services.store.guild_settings(caller.guild).await?;
             self.apply_settings(caller.guild, &current).await?;
-            return Ok(Reply::ok("Server settings reset."));
+            return Ok(Reply::ok(tr!("settings.server_reset")));
         }
         self.services.store.reset_user_settings(caller.user).await?;
-        Ok(Reply::ok("Your settings are reset.").private())
+        Ok(Reply::ok(tr!("settings.your_reset")).private())
     }
 }

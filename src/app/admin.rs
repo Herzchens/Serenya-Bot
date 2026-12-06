@@ -165,7 +165,7 @@ impl App {
                 format!(
                     "{} · {}",
                     mebibytes(usage.memory),
-                    counted(usage.processes as u64, "process", "processes")
+                    counted(usage.processes as u64, "process")
                 ),
             )
             .field("Uptime", format_time(self.started.elapsed()))
@@ -201,7 +201,7 @@ impl App {
         };
         let mut report = format!(
             "Deleted {} out of {} checked.",
-            counted(done.removed as u64, "message", "messages"),
+            counted(done.removed as u64, "message"),
             done.scanned
         );
         if done.old > 0 {
@@ -412,6 +412,7 @@ impl App {
                 ));
             }
         }
+        crate::language::use_configured(&config.bot)?;
         self.replace_config(config);
         Ok(Reply::ok(
             "Reloaded prefix, links and emojis. Feature switches, providers, \

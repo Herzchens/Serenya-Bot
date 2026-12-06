@@ -22,7 +22,7 @@ pub fn track_line(track: &TrackInfo) -> String {
         format!(" · {}", escape(&truncate(&artists, 60)))
     };
     let length = if track.live {
-        "live".to_owned()
+        crate::tr!("info.live")
     } else {
         track.duration.map_or_else(|| "?".to_owned(), format_time)
     };
@@ -48,7 +48,7 @@ pub fn linked_line(track: &TrackInfo) -> String {
 
 fn entry_line(entry: &Entry) -> String {
     let who = if entry.autoplay {
-        "autoplay".to_owned()
+        crate::tr!("queue.by_autoplay")
     } else {
         format!("<@{}>", entry.owner)
     };
@@ -66,25 +66,29 @@ pub fn queue(queue: &Queue, page: usize) -> Reply {
     let (page, pages, skip) = page_bounds(queue.len(), page);
     let mut body = String::new();
     match queue.current() {
-        Some(current) => body.push_str(&format!("**Now** {}\n\n", entry_line(current))),
-        None => body.push_str("Nothing is playing.\n\n"),
+        Some(current) => body.push_str(&crate::tr!("queue.now", track = entry_line(current))),
+        None => body.push_str(&crate::tr!("queue.nothing_playing")),
     }
     for (index, entry) in queue.waiting().enumerate().skip(skip).take(PAGE_SIZE) {
         body.push_str(&format!("`{}.` {}\n", index + 1, entry_line(entry)));
     }
     let total: Duration = queue.waiting().filter_map(|e| e.track.duration).sum();
-    Reply::info(body).title("Queue").footer(format!(
-        "Page {page}/{pages} · {} waiting · {} · loop {}",
-        queue.len(),
-        format_time(total),
-        queue.loop_mode.label()
-    ))
+    Reply::info(body)
+        .title(crate::tr!("queue.title"))
+        .footer(crate::tr!(
+            "queue.footer",
+            page = page,
+            pages = pages,
+            waiting = queue.len(),
+            time = format_time(total),
+            mode = queue.loop_mode.label()
+        ))
 }
 
 pub fn progress_bar(position: Duration, duration: Option<Duration>) -> String {
     const WIDTH: usize = 18;
     let Some(duration) = duration.filter(|d| !d.is_zero()) else {
-        return format!("{} · live", format_time(position));
+        return crate::tr!("queue.live_position", time = format_time(position));
     };
     let ratio = (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
     let at = ((ratio * WIDTH as f64) as usize).min(WIDTH - 1);
@@ -101,11 +105,8 @@ pub fn progress_bar(position: Duration, duration: Option<Duration>) -> String {
 /// Help generated from the registry.
 pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
     let Some(name) = filter.map(|f| f.trim().trim_start_matches('/').to_ascii_lowercase()) else {
-        let mut reply = Reply::info(format!(
-            "Use `/help command:<name>` for details. Prefix: `{}`",
-            escape(prefix)
-        ))
-        .title("Commands");
+        let mut reply = Reply::info(crate::tr!("help.intro", prefix = escape(prefix)))
+            .title(crate::tr!("help.title"));
         for group in Group::ALL {
             let names: Vec<String> = COMMANDS
                 .iter()
@@ -121,19 +122,19 @@ pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
         .filter(|c| c.path == name || c.root() == name)
         .collect();
     if matches.is_empty() {
-        return Reply::error(format!("No command called `{}`.", escape(&name)));
+        return Reply::error(crate::tr!("help.unknown", name = escape(&name)));
     }
     let mut body = String::new();
     for command in matches {
-        body.push_str(&format!(
-            "`/{}`: {}\nPermission: {}{}\n",
-            command.syntax(),
-            command.description,
-            command.permission,
-            if command.slash_only {
-                " · slash only"
+        body.push_str(&crate::tr!(
+            "help.entry",
+            syntax = command.syntax(),
+            description = command.description,
+            permission = command.permission,
+            slash_only = if command.slash_only {
+                crate::tr!("help.slash_only")
             } else {
-                ""
+                String::new()
             }
         ));
     }

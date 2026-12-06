@@ -39,6 +39,8 @@ pub enum StartError {
     Audio(#[from] serenya_audio::AudioError),
     #[error("logging: {0}")]
     Logging(String),
+    #[error("language: {0}")]
+    Language(#[from] crate::language::LanguageError),
     #[error("preflight failed:\n{0}")]
     Preflight(preflight::Report),
     #[error("Discord: {0}")]
@@ -267,6 +269,7 @@ pub async fn import_legacy(database: &Path, config: &Path) -> Result<LegacyRepor
 pub async fn run(path: &Path) -> Result<(), StartError> {
     let config = Config::load(path)?;
     init_logging(&config)?;
+    crate::language::use_configured(&config.bot)?;
     let result = serve(config, path.to_path_buf()).await;
     if let Err(error) = &result {
         tracing::error!(%error, "stopped");
