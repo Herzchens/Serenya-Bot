@@ -23,6 +23,10 @@ display_name = "Serenya"
 # Used by /invite and /support.
 invite_url = ""
 support_url = ""
+# Language of the bot's messages: the name of a file in language_dir without
+# ".toml". "en" is built in; copy language/en.toml to add or reword a language.
+language = "en"
+language_dir = "language"
 
 [logging]
 # trace | debug | info | warn | error

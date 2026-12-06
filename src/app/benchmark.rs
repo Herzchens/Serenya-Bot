@@ -1,5 +1,6 @@
 //! `/benchmark`: what this host costs and how fast it answers.
 
+use crate::tr;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -28,20 +29,20 @@ fn spread(samples: &[f64]) -> (f64, f64) {
 
 fn stage(summary: Option<Summary>) -> String {
     let Some(s) = summary else {
-        return "nothing played yet".to_owned();
+        return tr!("benchmark.nothing_yet");
     };
-    format!(
-        "median {} ms · p95 {} ms\nfirst {} ms · {} samples",
-        s.median.as_millis(),
-        s.p95.as_millis(),
-        s.first.as_millis(),
-        s.count
+    tr!(
+        "benchmark.stage",
+        median = s.median.as_millis(),
+        p95 = s.p95.as_millis(),
+        first = s.first.as_millis(),
+        samples = s.count
     )
 }
 
 fn since_start(time: Option<Duration>) -> String {
     time.map_or_else(
-        || "not reached".to_owned(),
+        || tr!("benchmark.not_reached"),
         |t| format!("{:.1} s", t.as_secs_f64()),
     )
 }
@@ -68,10 +69,10 @@ impl App {
         self.require_owner(caller)?;
         let seconds = match invocation.integer("seconds") {
             Some(n @ 1..=LONGEST) => n,
-            _ => return refuse(format!("Give a duration of 1 to {LONGEST} seconds.")),
+            _ => return refuse(tr!("benchmark.duration", longest = LONGEST)),
         };
         let Ok(_running) = self.benchmarking.try_lock() else {
-            return refuse("A benchmark is already running.");
+            return refuse(tr!("benchmark.running"));
         };
 
         let mut sampler = Sampler::new()?;
@@ -102,49 +103,62 @@ impl App {
                 tokio::time::timeout(PROBE_TIMEOUT, self.services.resolver.health_check(id)).await;
             let took = began.elapsed().as_millis();
             let result = match checked {
-                Ok(Ok(())) => format!("{took} ms"),
-                Ok(Err(_)) => format!("failed after {took} ms"),
-                Err(_) => "timed out".to_owned(),
+                Ok(Ok(())) => tr!("benchmark.probe_ok", ms = took),
+                Ok(Err(_)) => tr!("benchmark.probe_failed", ms = took),
+                Err(_) => tr!("benchmark.probe_timeout"),
             };
             probes.push(format!("{}: {result}", id.display_name()));
         }
         let dsp = match tokio::task::spawn_blocking(dsp_speed).await? {
-            Ok(speed) => format!("{speed:.0}x realtime"),
+            Ok(speed) => tr!("benchmark.realtime", speed = format!("{speed:.0}")),
             Err(error) => error,
         };
 
         let timings = &self.services.timings;
         let mut reply = Reply::info("")
-            .title(format!("Benchmark over {seconds} s"))
+            .title(tr!("benchmark.title", seconds = seconds))
             .field(
-                "Memory",
-                format!(
-                    "average {}\npeak {}",
-                    mebibytes(memory as u64),
-                    mebibytes(memory_peak as u64)
+                tr!("benchmark.memory"),
+                tr!(
+                    "benchmark.average_peak",
+                    average = mebibytes(memory as u64),
+                    peak = mebibytes(memory_peak as u64)
                 ),
             )
-            .field("CPU", format!("average {cpu:.1}%\npeak {cpu_peak:.1}%"))
-            .field("Streams", format!("up to {streams}"))
             .field(
-                "Startup",
-                format!(
-                    "checks {}\nDiscord {}",
-                    since_start(timings.checked()),
-                    since_start(timings.ready())
+                "CPU",
+                tr!(
+                    "benchmark.average_peak",
+                    average = format!("{cpu:.1}%"),
+                    peak = format!("{cpu_peak:.1}%")
                 ),
             )
-            .field("Search query", stage(timings.summary(Stage::Query)))
-            .field("Stream lookup", stage(timings.summary(Stage::Resolve)))
-            .field("Stream open", stage(timings.summary(Stage::Open)))
+            .field(
+                tr!("benchmark.streams"),
+                tr!("benchmark.up_to", count = streams),
+            )
+            .field(
+                tr!("benchmark.startup"),
+                tr!(
+                    "benchmark.startup_times",
+                    checks = since_start(timings.checked()),
+                    discord = since_start(timings.ready())
+                ),
+            )
+            .field(tr!("benchmark.query"), stage(timings.summary(Stage::Query)))
+            .field(
+                tr!("benchmark.lookup"),
+                stage(timings.summary(Stage::Resolve)),
+            )
+            .field(tr!("benchmark.open"), stage(timings.summary(Stage::Open)))
             .field(format!("DSP ({DSP_EFFECT})"), dsp);
         if !probes.is_empty() {
-            reply = reply.field("Provider probe", probes.join("\n"));
+            reply = reply.field(tr!("benchmark.probe"), probes.join("\n"));
         }
         let note = if self.maintenance.load(Ordering::Relaxed) {
-            "Maintenance mode is on."
+            tr!("benchmark.maintenance")
         } else {
-            "Query and stream times cover this run of the bot."
+            tr!("benchmark.note")
         };
         Ok(reply.footer(note).private())
     }
