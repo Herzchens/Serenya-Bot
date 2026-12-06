@@ -59,9 +59,7 @@ fn absent(cached: bool, bot: u64) -> Option<Reply> {
         let invite = format!(
             "https://discord.com/oauth2/authorize?client_id={bot}&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}"
         );
-        Reply::error(format!(
-            "I am not a member of this server (if I just restarted, try again in a moment). An admin can add me: {invite}"
-        ))
+        Reply::error(crate::tr!("gateway.not_a_member", invite = invite))
         .private()
     })
 }
@@ -364,7 +362,7 @@ impl Handler {
                     .await;
             }
             None => {
-                let reply = Reply::error(tr!("mod.that_command_is_not_available"));
+                let reply = Reply::error(tr!("gateway.that_command_is_not_available"));
                 surface
                     .answer(&ctx.http, &self.app, true, async { reply })
                     .await;
@@ -435,7 +433,7 @@ impl Handler {
         Surface::Component(&interaction)
             .answer(&ctx.http, &self.app, private, async move {
                 if old {
-                    return Reply::error(tr!("mod.these_controls_have_expired"));
+                    return Reply::error(tr!("gateway.these_controls_have_expired"));
                 }
                 app.component(caller, &action, &values).await
             })
