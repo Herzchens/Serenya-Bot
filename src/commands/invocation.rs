@@ -31,21 +31,21 @@ pub struct Invocation {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
-    #[error("unknown flag `--{0}`")]
+    #[error("{}", crate::tr!("syntax.unknown_flag", flag = .0))]
     UnknownFlag(String),
-    #[error("`{0}` was given twice")]
+    #[error("{}", crate::tr!("syntax.twice", option = .0))]
     Duplicate(String),
-    #[error("`{0}` needs a value")]
+    #[error("{}", crate::tr!("syntax.needs_value", option = .0))]
     MissingValue(String),
-    #[error("`{value}` is not valid for `{option}`")]
+    #[error("{}", crate::tr!("syntax.invalid", value = .value, option = .option))]
     Invalid { option: String, value: String },
-    #[error("missing `{0}`")]
+    #[error("{}", crate::tr!("syntax.missing", option = .0))]
     Missing(&'static str),
-    #[error("unexpected argument `{0}`")]
+    #[error("{}", crate::tr!("syntax.unexpected", argument = .0))]
     Unexpected(String),
-    #[error("unterminated quote")]
+    #[error("{}", crate::tr!("syntax.quote"))]
     Quote,
-    #[error("choose a subcommand: {0}")]
+    #[error("{}", crate::tr!("syntax.subcommand", choices = .0))]
     Subcommand(String),
     #[error("{0}")]
     Input(#[from] input::InputError),

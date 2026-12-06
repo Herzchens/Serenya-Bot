@@ -4,15 +4,15 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InputError {
-    #[error("`{0}` is not a valid time (examples: 90s, 1m30s, 1h2m)")]
+    #[error("{}", crate::tr!("error.time", text = .0))]
     Time(String),
-    #[error("time units must be distinct and in descending order")]
+    #[error("{}", crate::tr!("error.time_units"))]
     UnitOrder,
-    #[error("`{0}` is not a valid position list (example: 2,5-8,12)")]
+    #[error("{}", crate::tr!("error.positions", text = .0))]
     Positions(String),
-    #[error("position {0} is out of range (1-{1})")]
+    #[error("{}", crate::tr!("error.position_range", position = .0, max = .1))]
     OutOfRange(usize, usize),
-    #[error("there are no entries to pick from")]
+    #[error("{}", crate::tr!("error.no_entries"))]
     NoEntries,
 }
 

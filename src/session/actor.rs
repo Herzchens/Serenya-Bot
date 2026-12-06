@@ -31,7 +31,7 @@ enum Message {
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("the session has ended")]
+#[error("{}", crate::tr!("error.session_ended"))]
 pub struct SessionClosed;
 
 /// Cheap handle to a session actor.

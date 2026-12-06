@@ -114,3 +114,40 @@ fn the_english_file_and_the_code_agree_on_the_keys() {
         "in language/en.toml but not used: {unused:?}"
     );
 }
+
+/// Every catalog shipped in `language/` applies cleanly: no stray key, no
+/// placeholder the English message does not have.
+#[test]
+fn the_shipped_catalogs_are_valid() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("language");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "toml") {
+            let mut catalog = Catalog::english();
+            let loaded = catalog
+                .apply(
+                    &path.display().to_string(),
+                    &std::fs::read_to_string(&path).unwrap(),
+                )
+                .unwrap();
+            assert!(
+                loaded.unknown.is_empty(),
+                "{}: {:?}",
+                path.display(),
+                loaded.unknown
+            );
+        }
+    }
+}
+
+#[test]
+fn a_catalog_file_in_the_folder_changes_the_messages() {
+    let dir = std::env::temp_dir().join(format!("serenya-language-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("xx.toml"), "queue.shuffled = \"Mixed.\"\n").unwrap();
+    let (catalog, loaded) = Catalog::load(&dir, "xx").unwrap();
+    assert_eq!(loaded.last().unwrap().replaced, 1);
+    assert_eq!(catalog.render("queue.shuffled", &[]), "Mixed.");
+    assert_eq!(catalog.render("queue.empty", &[]), "The queue is empty.");
+    std::fs::remove_dir_all(&dir).ok();
+}

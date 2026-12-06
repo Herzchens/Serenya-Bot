@@ -1,5 +1,6 @@
 //! Playlists, favorites and listening history.
 
+use crate::tr;
 use resonare::{ProviderId, Resolution, TrackInfo};
 use serenya_store::{
     Entry, ExportFormat, MAX_IMPORT_BYTES, MatchMode, Playlist, PlaylistId, PlaylistRef,
@@ -44,7 +45,7 @@ fn listing(entries: &[Entry], page: usize, per_page: usize) -> String {
         .map(|(i, e)| line(first + i, e))
         .collect();
     if lines.is_empty() {
-        "Empty.".to_owned()
+        tr!("library.empty")
     } else {
         lines.join("\n")
     }
@@ -63,7 +64,7 @@ impl App {
         if self.config().features.playlists {
             Ok(())
         } else {
-            refuse("Playlists are disabled on this bot.")
+            refuse(tr!("library.playlists_are_disabled_on_this"))
         }
     }
 
@@ -141,7 +142,7 @@ impl App {
             .list_playlists(caller.user, caller.user)
             .await?;
         if own.is_empty() {
-            return Ok(Reply::warn("Create a playlist first: `playlist create`.").private());
+            return Ok(Reply::warn(tr!("library.create_a_playlist_first_playlist")).private());
         }
         let choices = own
             .iter()
@@ -152,10 +153,10 @@ impl App {
                 selected: false,
             })
             .collect();
-        Ok(Reply::info("Save to which playlist?")
+        Ok(Reply::info(tr!("library.save_to_which_playlist"))
             .row(Row::Select {
                 action: action.to_owned(),
-                placeholder: "Pick a playlist".into(),
+                placeholder: tr!("library.pick_playlist"),
                 choices,
             })
             .private())
@@ -169,7 +170,7 @@ impl App {
         let id = id.parse::<PlaylistId>()?;
         let playlist = store.get_playlist(caller.user, PlaylistRef::Id(id)).await?;
         store.delete_playlist(caller.user, id).await?;
-        Ok(Reply::ok(format!("Deleted **{}**.", shown(&playlist))))
+        Ok(Reply::ok(tr!("library.deleted", name = shown(&playlist))))
     }
 
     /// Resolves what should be stored; ambiguous queries offer a menu.
@@ -211,7 +212,7 @@ impl App {
         label: &str,
     ) -> Outcome {
         if entries.is_empty() {
-            return refuse("There is nothing to play.");
+            return refuse(tr!("library.there_is_nothing_to_play"));
         }
         if shuffle {
             use rand::seq::SliceRandom;
@@ -240,14 +241,14 @@ impl App {
             }
         }
         if queued.is_empty() {
-            return refuse("None of the entries could be found.");
+            return refuse(tr!("library.none_of_the_entries_could"));
         }
         let count = queued.len();
         self.control(caller, move |state, actor, _| state.play(actor, queued))
             .await?;
-        let mut body = format!("Queued {count} from {label}.");
+        let mut body = tr!("library.queued", count = count, label = label);
         if missed > 0 {
-            body.push_str(&format!(" {missed} could not be found."));
+            body.push_str(&tr!("library.missed", count = missed));
         }
         Ok(Reply::ok(body))
     }
@@ -277,10 +278,10 @@ impl App {
                         .await?;
                 }
                 let playlist = store.create_playlist(user, name, initial).await?;
-                Ok(Reply::ok(format!(
-                    "Created **{}** with {}.",
-                    shown(&playlist),
-                    counted(playlist.entry_count as u64, "track")
+                Ok(Reply::ok(tr!(
+                    "library.created",
+                    name = shown(&playlist),
+                    tracks = counted(playlist.entry_count as u64, "track")
                 ))
                 .footer(playlist.id.to_string()))
             }
@@ -293,23 +294,23 @@ impl App {
                     .skip(skip)
                     .take(PER_PAGE)
                     .map(|p| {
-                        format!(
-                            "**{}** · {} · {} · `{}`",
-                            shown(p),
-                            counted(p.entry_count as u64, "track"),
-                            p.visibility.key(),
-                            p.id
+                        tr!(
+                            "library.list_line",
+                            name = shown(p),
+                            tracks = counted(p.entry_count as u64, "track"),
+                            visibility = p.visibility.key(),
+                            id = p.id
                         )
                     })
                     .collect();
                 let body = if lines.is_empty() {
-                    "No playlists.".to_owned()
+                    tr!("library.no_playlists")
                 } else {
                     lines.join("\n")
                 };
                 Ok(Reply::info(body)
-                    .title("Playlists")
-                    .footer(format!("Page {page}/{pages}"))
+                    .title(tr!("library.playlists"))
+                    .footer(tr!("page", page = page, pages = pages))
                     .private())
             }
             "info" => {
@@ -320,29 +321,29 @@ impl App {
                 Ok(
                     Reply::info(listing(&items.items, items.page, items.per_page))
                         .title(truncate(&playlist.name, 100))
-                        .footer(format!(
-                            "Page {}/{} · {} · {} · {}",
-                            items.page,
-                            items.total_pages,
-                            counted(items.total_items as u64, "track"),
-                            playlist.visibility.key(),
-                            playlist.id
+                        .footer(tr!(
+                            "library.info_footer",
+                            page = items.page,
+                            pages = items.total_pages,
+                            tracks = counted(items.total_items as u64, "track"),
+                            visibility = playlist.visibility.key(),
+                            id = playlist.id
                         )),
                 )
             }
             "delete" => {
                 let playlist = self.named(caller, invocation).await?;
                 if playlist.owner_id != user {
-                    return refuse("Only the playlist's owner can delete it.");
+                    return refuse(tr!("library.only_the_playlist_s_owner"));
                 }
-                Ok(Reply::warn(format!(
-                    "Delete **{}** and its {}? This cannot be undone.",
-                    shown(&playlist),
-                    counted(playlist.entry_count as u64, "track")
+                Ok(Reply::warn(tr!(
+                    "library.confirm_delete",
+                    name = shown(&playlist),
+                    tracks = counted(playlist.entry_count as u64, "track")
                 ))
                 .row(Row::Buttons(vec![Button::new(
                     format!("delete:{}", playlist.id),
-                    "Delete",
+                    tr!("library.delete"),
                     ButtonStyle::Danger,
                 )]))
                 .private())
@@ -351,7 +352,7 @@ impl App {
                 let playlist = self.named(caller, invocation).await?;
                 let name = invocation.text("name").unwrap_or_default();
                 let renamed = store.rename_playlist(user, playlist.id, name).await?;
-                Ok(Reply::ok(format!("Renamed to **{}**.", shown(&renamed))))
+                Ok(Reply::ok(tr!("library.renamed", name = shown(&renamed))))
             }
             "add" => {
                 let playlist = self.named(caller, invocation).await?;
@@ -371,7 +372,7 @@ impl App {
                 let (_, removed) = store
                     .remove_entries(user, playlist.id, playlist.revision, positions)
                     .await?;
-                Ok(Reply::ok(format!("Removed {removed}.")))
+                Ok(Reply::ok(tr!("queue.removed", what = removed)))
             }
             "move" | "swap" => {
                 let playlist = self.named(caller, invocation).await?;
@@ -387,19 +388,19 @@ impl App {
                         .swap_entries(user, playlist.id, playlist.revision, a, b)
                         .await?;
                 }
-                Ok(Reply::ok(format!("Reordered **{}**.", shown(&playlist))))
+                Ok(Reply::ok(tr!("library.reordered", name = shown(&playlist))))
             }
             "shuffle" => {
                 let playlist = self.named(caller, invocation).await?;
                 store.shuffle_playlist(user, playlist.id).await?;
-                Ok(Reply::ok(format!("Shuffled **{}**.", shown(&playlist))))
+                Ok(Reply::ok(tr!("library.shuffled", name = shown(&playlist))))
             }
             "deduplicate" => {
                 let playlist = self.named(caller, invocation).await?;
                 let (_, removed) = store.deduplicate_playlist(user, playlist.id, same).await?;
-                Ok(Reply::ok(format!(
-                    "Removed {}.",
-                    counted(removed as u64, "duplicate")
+                Ok(Reply::ok(tr!(
+                    "queue.removed",
+                    what = counted(removed as u64, "duplicate")
                 )))
             }
             "play" => {
@@ -419,12 +420,11 @@ impl App {
                 let export = store
                     .export_playlist(user, playlist.id.into(), format)
                     .await?;
-                let mut reply = Reply::ok(format!("Exported **{}**.", shown(&playlist))).private();
+                let mut reply =
+                    Reply::ok(tr!("library.exported", name = shown(&playlist))).private();
                 if export.withheld_links > 0 {
-                    reply = reply.footer(format!(
-                        "{} expiring links were left out.",
-                        export.withheld_links
-                    ));
+                    reply =
+                        reply.footer(tr!("library.links_left_out", count = export.withheld_links));
                 }
                 reply.file = Some(FileOut {
                     name: format!("playlist-{}.{extension}", playlist.id),
@@ -437,7 +437,7 @@ impl App {
                 let copy = store
                     .clone_playlist(user, source.id.into(), invocation.text("name"))
                     .await?;
-                Ok(Reply::ok(format!("Copied to **{}**.", shown(&copy)))
+                Ok(Reply::ok(tr!("library.copied", name = shown(&copy)))
                     .footer(copy.id.to_string()))
             }
             "visibility" => {
@@ -447,24 +447,24 @@ impl App {
                     Some("unlisted") => Visibility::Unlisted,
                     Some("public") => Visibility::Public,
                     _ => {
-                        return Ok(Reply::info(format!(
-                            "**{}** is {}.",
-                            shown(&playlist),
-                            playlist.visibility.key()
+                        return Ok(Reply::info(tr!(
+                            "library.visibility_is",
+                            name = shown(&playlist),
+                            visibility = playlist.visibility.key()
                         )));
                     }
                 };
                 store
                     .set_playlist_visibility(user, playlist.id, visibility)
                     .await?;
-                Ok(Reply::ok(format!(
-                    "**{}** is now {}.",
-                    shown(&playlist),
-                    visibility.key()
+                Ok(Reply::ok(tr!(
+                    "library.visibility_now",
+                    name = shown(&playlist),
+                    visibility = visibility.key()
                 )))
             }
             "import" => self.import(caller, invocation).await,
-            _ => refuse("Unknown playlist action."),
+            _ => refuse(tr!("library.unknown_playlist_action")),
         }
     }
 
@@ -481,22 +481,22 @@ impl App {
             .add_entries(caller.user, playlist, entries)
             .await?;
         let name = match playlist.kind {
-            serenya_store::PlaylistKind::Favorites => "your favorites".to_owned(),
+            serenya_store::PlaylistKind::Favorites => tr!("library.your_favorites"),
             serenya_store::PlaylistKind::Normal => format!("**{}**", shown(&playlist)),
         };
-        Ok(Reply::ok(format!("Added {count} to {name}.")))
+        Ok(Reply::ok(tr!("library.added", count = count, name = name)))
     }
 
     async fn import(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         if !self.config().features.import {
-            return refuse("Importing is disabled on this bot.");
+            return refuse(tr!("library.importing_is_disabled_on_this"));
         }
         // One import per user at a time, held while fetching.
         let guard = self.services.store.begin_import(caller.user)?;
         let name = invocation.text("name");
         let (name, entries) = if let Some(file) = invocation.attachment("attachment") {
             if file.size > MAX_IMPORT_BYTES as u64 {
-                return refuse("That file is too large.");
+                return refuse(tr!("library.that_file_is_too_large"));
             }
             let bytes = self.download(&file.url, MAX_IMPORT_BYTES).await?;
             let document = parse_playlist_json(&bytes, &self.services.store.limits())?;
@@ -504,7 +504,7 @@ impl App {
         } else {
             let link = invocation.text("link").unwrap_or_default();
             if !link.starts_with("https://") && !link.starts_with("http://") {
-                return refuse("Give a playlist link.");
+                return refuse(tr!("library.give_a_playlist_link"));
             }
             let Resolution::Collection(found) = self
                 .services
@@ -512,7 +512,7 @@ impl App {
                 .resolve(link, &Default::default())
                 .await?
             else {
-                return refuse("That link is not a playlist or album.");
+                return refuse(tr!("library.that_link_is_not_a"));
             };
             let entries = found
                 .tracks
@@ -524,10 +524,10 @@ impl App {
         };
         let name = truncate(&name, self.services.store.limits().playlist_name_max);
         let playlist = guard.commit(&name, entries).await?;
-        Ok(Reply::ok(format!(
-            "Imported **{}** with {}.",
-            shown(&playlist),
-            counted(playlist.entry_count as u64, "track")
+        Ok(Reply::ok(tr!(
+            "library.imported",
+            name = shown(&playlist),
+            tracks = counted(playlist.entry_count as u64, "track")
         ))
         .footer(playlist.id.to_string()))
     }
@@ -544,7 +544,7 @@ impl App {
             .map_err(|e| Failed::from(e.without_url()))?
         {
             if chunk.len() > limit - bytes.len() {
-                return refuse("That file is too large.");
+                return refuse(tr!("library.that_file_is_too_large"));
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -572,7 +572,7 @@ impl App {
                 let (_, removed) = store
                     .remove_entries(caller.user, favorites.id, favorites.revision, positions)
                     .await?;
-                Ok(Reply::ok(format!("Removed {removed}.")))
+                Ok(Reply::ok(tr!("queue.removed", what = removed)))
             }
             "list" => {
                 let page = invocation.integer("page").unwrap_or(1).max(1);
@@ -581,8 +581,8 @@ impl App {
                     .await?;
                 Ok(
                     Reply::info(listing(&items.items, items.page, items.per_page))
-                        .title("Favorites")
-                        .footer(format!("Page {}/{}", items.page, items.total_pages))
+                        .title(tr!("library.favorites"))
+                        .footer(tr!("page", page = items.page, pages = items.total_pages))
                         .private(),
                 )
             }
@@ -591,7 +591,7 @@ impl App {
                     .load_playlist(caller.user, favorites.id.into())
                     .await?;
                 let shuffle = invocation.boolean("shuffle").unwrap_or(false);
-                self.play_stored(caller, entries, shuffle, "your favorites")
+                self.play_stored(caller, entries, shuffle, &tr!("library.your_favorites"))
                     .await
             }
         }
@@ -599,7 +599,7 @@ impl App {
 
     pub(super) async fn history(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         if !self.config().features.history {
-            return refuse("History is disabled on this bot.");
+            return refuse(tr!("library.history_is_disabled_on_this"));
         }
         let store = &self.services.store;
         match invocation.command.sub().unwrap_or_default() {
@@ -612,24 +612,33 @@ impl App {
                     .map(|i| format!("{} · <t:{}:R>", line(i.position, &i.entry), i.played_at))
                     .collect();
                 let body = if lines.is_empty() {
-                    "Nothing here yet.".to_owned()
+                    tr!("library.nothing_yet")
                 } else {
                     lines.join("\n")
                 };
                 Ok(Reply::info(body)
-                    .title("History")
-                    .footer(format!("Page {}/{}", items.page, items.total_pages))
+                    .title(tr!("settings.history"))
+                    .footer(tr!("page", page = items.page, pages = items.total_pages))
                     .private())
             }
             "replay" => {
                 let position = invocation.integer("position").unwrap_or(0);
                 let item = store.history_get(caller.user, position).await?;
-                self.play_stored(caller, vec![item.entry], false, "your history")
-                    .await
+                self.play_stored(
+                    caller,
+                    vec![item.entry],
+                    false,
+                    &tr!("library.your_history"),
+                )
+                .await
             }
             _ => {
                 let removed = store.clear_history(caller.user).await?;
-                Ok(Reply::ok(format!("Cleared {}.", counted(removed as u64, "entry"))).private())
+                Ok(Reply::ok(tr!(
+                    "queue.cleared",
+                    what = counted(removed as u64, "entry")
+                ))
+                .private())
             }
         }
     }

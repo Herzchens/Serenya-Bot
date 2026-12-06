@@ -1,5 +1,6 @@
 //! Queueing, transport controls and voice membership.
 
+use crate::tr;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -78,7 +79,7 @@ impl App {
         ) {
             (Some(query), _) => query.to_owned(),
             (None, Some(file)) => file.url.clone(),
-            (None, None) => return refuse("Give a search query, link or file."),
+            (None, None) => return refuse(tr!("playback.give_a_search_query_link")),
         };
         let user = self.services.store.user_settings(caller.user).await?;
         let provider = match invocation.text("provider") {
@@ -106,12 +107,12 @@ impl App {
     /// checks that the caller may queue.
     pub(super) async fn enter(&self, caller: Caller) -> Result<SessionHandle, super::Failed> {
         let Some(channel) = caller.voice_channel else {
-            return refuse("Join a voice channel first.");
+            return refuse(tr!("playback.join_a_voice_channel_first"));
         };
         let session = self.open_session(caller).await?;
         if session.run(|s, _| s.channel).await?.is_none() {
             if let Err(error) = self.platform.join(caller.guild, channel).await {
-                return refuse(format!("Could not join: {error}"));
+                return refuse(tr!("playback.join_failed", error = error));
             }
             let presence = self.platform.listeners(caller.guild, channel);
             session
@@ -160,7 +161,7 @@ impl App {
         collection: Option<String>,
     ) -> Outcome {
         let Some(first) = tracks.first().cloned() else {
-            return refuse("Nothing playable was found.");
+            return refuse(tr!("playback.nothing_playable_was_found"));
         };
         let count = tracks.len();
         let entries: Vec<NewEntry> = tracks
@@ -170,18 +171,25 @@ impl App {
         let started = self
             .control(caller, move |state, actor, _| state.play(actor, entries))
             .await?;
-        let verb = if started { "Playing" } else { "Queued" };
         let body = match collection {
-            Some(title) => format!(
-                "{verb} {} from **{}**.",
-                counted(count as u64, "track"),
-                escape(&truncate(&title, 100))
-            ),
-            None => format!(
-                "{} {verb} {}",
-                self.services.source_tag(first.provider),
-                linked_line(&first)
-            ),
+            Some(title) => {
+                let tracks = counted(count as u64, "track");
+                let title = escape(&truncate(&title, 100));
+                if started {
+                    tr!("playback.playing_from", tracks = tracks, title = title)
+                } else {
+                    tr!("playback.queued_from", tracks = tracks, title = title)
+                }
+            }
+            None => {
+                let source = self.services.source_tag(first.provider);
+                let track = linked_line(&first);
+                if started {
+                    tr!("playback.playing_one", source = source, track = track)
+                } else {
+                    tr!("playback.queued_one", source = source, track = track)
+                }
+            }
         };
         Ok(Reply::ok(body).thumbnail(first.artwork))
     }
@@ -196,7 +204,7 @@ impl App {
     ) -> Reply {
         tracks.truncate(CHOICES);
         if tracks.is_empty() {
-            return Reply::warn("No results.");
+            return Reply::warn(tr!("info.no_results"));
         }
         let body: Vec<String> = tracks
             .iter()
@@ -238,10 +246,10 @@ impl App {
         });
         Reply::info(body.join("\n"))
             .lasting(CHOICE_LIFETIME)
-            .title("Choose a track")
+            .title(tr!("playback.choose_a_track"))
             .row(Row::Select {
                 action: format!("pick:{id}"),
-                placeholder: "Pick one".into(),
+                placeholder: tr!("playback.pick_one"),
                 choices,
             })
     }
@@ -253,16 +261,16 @@ impl App {
                 c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
             });
             let Some(index) = found else {
-                return refuse("These results have expired.");
+                return refuse(tr!("playback.these_results_have_expired"));
             };
             if pending.items[index].user != caller.user {
-                return refuse("Only the person who searched can pick.");
+                return refuse(tr!("playback.only_the_person_who_searched"));
             }
             let choice = values.first().and_then(|v| v.parse::<usize>().ok());
             let Some((choice, track)) =
                 choice.and_then(|i| Some((i, pending.items[index].tracks.get(i).cloned()?)))
             else {
-                return refuse("Pick one of the listed tracks.");
+                return refuse(tr!("playback.pick_one_of_the_listed"));
             };
             let (mode, purpose) = (pending.items[index].mode, pending.items[index].purpose);
             let left = pending.items[index]
@@ -295,7 +303,7 @@ impl App {
     }
 
     fn result_card(&self, id: &str, index: usize, track: &TrackInfo) -> Reply {
-        let button = |verb: &str, label: &str, style| {
+        let button = |verb: &str, label: String, style| {
             Button::new(format!("found:{id}:{index}:{verb}"), label, style)
         };
         Reply::info(format!(
@@ -305,9 +313,9 @@ impl App {
         ))
         .thumbnail(track.artwork.clone())
         .row(Row::Buttons(vec![
-            button("play", "Play", ButtonStyle::Success),
-            button("next", "Next", ButtonStyle::Secondary),
-            button("save", "Save", ButtonStyle::Secondary),
+            button("play", tr!("playback.play"), ButtonStyle::Success),
+            button("next", tr!("playback.next"), ButtonStyle::Secondary),
+            button("save", tr!("playback.save"), ButtonStyle::Secondary),
         ]))
     }
 
@@ -327,10 +335,10 @@ impl App {
         let Some(search) = pending.items.iter().find(|c| {
             c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
         }) else {
-            return refuse("These results have expired.");
+            return refuse(tr!("playback.these_results_have_expired"));
         };
         if search.user != caller.user {
-            return refuse("Only the person who searched can pick.");
+            return refuse(tr!("playback.only_the_person_who_searched"));
         }
         let track = index.parse::<usize>().ok();
         match track.and_then(|i| search.tracks.get(i)) {
@@ -338,7 +346,7 @@ impl App {
                 let left = search.expires.saturating_duration_since(Instant::now());
                 Ok((track.clone(), search.mode, left))
             }
-            None => refuse("That control is no longer available."),
+            None => refuse(tr!("app.control_gone")),
         }
     }
 
@@ -346,7 +354,7 @@ impl App {
     pub(super) async fn found_action(&self, caller: Caller, action: &str) -> Outcome {
         let mut parts = action.splitn(3, ':');
         let (Some(id), Some(index), Some(verb)) = (parts.next(), parts.next(), parts.next()) else {
-            return refuse("That control is no longer available.");
+            return refuse(tr!("app.control_gone"));
         };
         let (track, mode, left) = self.found(caller, id, index)?;
         match verb {
@@ -364,13 +372,13 @@ impl App {
                     state.steer(actor, entry, SteerPosition::Next)
                 })
                 .await?;
-                Ok(Reply::ok(format!("Playing next: {line}")))
+                Ok(Reply::ok(tr!("playback.playing_next", track = line)))
             }
             "save" => {
                 let action = format!("save:{id}:{index}");
                 Ok(self.save_menu(caller, &action).await?.lasting(left))
             }
-            _ => refuse("That control is no longer available."),
+            _ => refuse(tr!("app.control_gone")),
         }
     }
 
@@ -382,11 +390,11 @@ impl App {
         values: &[String],
     ) -> Outcome {
         let Some((id, index)) = action.split_once(':') else {
-            return refuse("That control is no longer available.");
+            return refuse(tr!("app.control_gone"));
         };
         let (track, mode, _) = self.found(caller, id, index)?;
         let Some(playlist) = values.first().and_then(|v| v.parse().ok()) else {
-            return refuse("Pick one of the listed playlists.");
+            return refuse(tr!("playback.pick_one_of_the_listed_2"));
         };
         let entry = Entry::from_track(&track, mode);
         self.add_to(caller, playlist, vec![entry]).await
@@ -420,10 +428,10 @@ impl App {
         }
         if tracks.is_empty() {
             if others.is_empty() {
-                return Ok(Reply::warn("No results."));
+                return Ok(Reply::warn(tr!("info.no_results")));
             }
             others.truncate(CHOICES);
-            return Ok(Reply::info(others.join("\n")).title("Search results"));
+            return Ok(Reply::info(others.join("\n")).title(tr!("playback.search_results")));
         }
         Ok(self.offer(caller, tracks, request.options.mode, Purpose::Search))
     }
@@ -434,7 +442,7 @@ impl App {
             "next" => SteerPosition::Next,
             other => match other.parse() {
                 Ok(index) => SteerPosition::Index(index),
-                Err(_) => return refuse("Position must be `now`, `next` or a queue number."),
+                Err(_) => return refuse(tr!("playback.position_must_be_now_next")),
             },
         };
         let request = self.request(caller, invocation).await?;
@@ -455,7 +463,7 @@ impl App {
             Resolution::Choices(tracks) => {
                 return Ok(self.offer(caller, tracks, mode, Purpose::Steer(position)));
             }
-            Resolution::Collection(_) => return refuse("`steer` takes a single track."),
+            Resolution::Collection(_) => return refuse(tr!("playback.steer_takes_a_single_track")),
         };
         self.steer_in(caller, track, mode, position).await
     }
@@ -473,7 +481,7 @@ impl App {
             state.steer(actor, entry, position)
         })
         .await?;
-        Ok(Reply::ok(format!("Added {line}")))
+        Ok(Reply::ok(tr!("playback.added", track = line)))
     }
 
     pub(super) async fn transport(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -483,19 +491,17 @@ impl App {
         let body = self
             .control(caller, move |state, actor, _| {
                 Ok(match command {
-                    "pause" => state.pause(actor).map(|()| "Paused.".to_owned())?,
-                    "resume" => state.resume(actor).map(|()| "Resumed.".to_owned())?,
-                    "stop" => state
-                        .stop(actor)
-                        .map(|()| "Stopped and cleared the queue.".to_owned())?,
+                    "pause" => state.pause(actor).map(|()| tr!("playback.paused"))?,
+                    "resume" => state.resume(actor).map(|()| tr!("playback.resumed"))?,
+                    "stop" => state.stop(actor).map(|()| tr!("playback.stopped"))?,
                     "previous" => state
                         .previous(actor, amount)
-                        .map(|()| "Going back.".to_owned())?,
-                    "replay" => state.replay(actor).map(|()| "Replaying.".to_owned())?,
+                        .map(|()| tr!("playback.going_back"))?,
+                    "replay" => state.replay(actor).map(|()| tr!("playback.replaying"))?,
                     _ => match state.skip(actor, amount, force)? {
-                        SkipOutcome::Skipped(n) => format!("Skipped {n}."),
+                        SkipOutcome::Skipped(n) => tr!("playback.skipped", count = n),
                         SkipOutcome::Voted { have, need } => {
-                            format!("Vote to skip: {have}/{need}.")
+                            tr!("playback.vote", have = have, need = need)
                         }
                     },
                 })
@@ -508,7 +514,7 @@ impl App {
         let command = invocation.command.path;
         let given = invocation.duration(Unit::Second)?;
         let offset = match (command, given) {
-            ("seek", None) => return refuse("Give a time, for example `seek 1m30s`."),
+            ("seek", None) => return refuse(tr!("playback.give_a_time_for_example")),
             (_, given) => given.unwrap_or(DEFAULT_JUMP),
         };
         let (target, skipped) = self
@@ -529,14 +535,14 @@ impl App {
             })
             .await?;
         Ok(Reply::ok(if skipped {
-            "Past the end: skipped.".to_owned()
+            tr!("playback.past_end")
         } else {
-            format!("Now at {}.", format_time(target))
+            tr!("playback.now_at", time = format_time(target))
         }))
     }
 
     pub(super) async fn now_playing(&self, caller: Caller) -> Outcome {
-        let nothing = || Ok(Reply::info("Nothing is playing."));
+        let nothing = || Ok(Reply::info(tr!("playback.nothing_is_playing")));
         let Some(session) = self.session(caller.guild).await else {
             return nothing();
         };
@@ -566,8 +572,16 @@ impl App {
         let profile = self.services.profile_of(entry.owner).await;
         let filters: Vec<&str> = profile.effects().map(Effect::key).collect();
         let toggle = match status {
-            Status::Paused => Button::new("control:resume", "Resume", ButtonStyle::Success),
-            _ => Button::new("control:pause", "Pause", ButtonStyle::Secondary),
+            Status::Paused => Button::new(
+                "control:resume",
+                tr!("playback.resume"),
+                ButtonStyle::Success,
+            ),
+            _ => Button::new(
+                "control:pause",
+                tr!("playback.pause"),
+                ButtonStyle::Secondary,
+            ),
         };
         let mut card = Reply::info(format!(
             "{}\n{}",
@@ -575,24 +589,30 @@ impl App {
             progress_bar(position, track.duration.filter(|_| !track.live))
         ))
         .title(match status {
-            Status::Paused | Status::Held => "Paused",
-            Status::Loading => "Loading",
-            _ => "Now playing",
+            Status::Paused | Status::Held => tr!("playback.state_paused"),
+            Status::Loading => tr!("playback.state_loading"),
+            _ => tr!("playback.state_playing"),
         })
-        .field("Requested by", format!("<@{}>", entry.requester))
-        .field("Source", self.source_label(source))
-        .field("Loop", repeat.label())
+        .field(
+            tr!("playback.requested_by"),
+            format!("<@{}>", entry.requester),
+        )
+        .field(tr!("info.source"), self.source_label(source))
+        .field(tr!("playback.loop"), repeat.label())
         .thumbnail(track.artwork.clone())
         .row(Row::Buttons(vec![
             toggle,
-            Button::new("control:skip", "Skip", ButtonStyle::Secondary),
-            Button::new("control:stop", "Stop", ButtonStyle::Danger),
+            Button::new("control:skip", tr!("playback.skip"), ButtonStyle::Secondary),
+            Button::new("control:stop", tr!("playback.stop"), ButtonStyle::Danger),
         ]));
         if source != track.provider {
-            card = card.field("Requested from", self.source_label(track.provider));
+            card = card.field(
+                tr!("playback.requested_from"),
+                self.source_label(track.provider),
+            );
         }
         if !filters.is_empty() {
-            card = card.field("Filters", filters.join(", "));
+            card = card.field(tr!("filters.title"), filters.join(", "));
         }
         Ok(card)
     }
@@ -601,11 +621,11 @@ impl App {
         let channel = match invocation.text("channel") {
             Some(text) => match channel_id(text) {
                 Some(id) => id,
-                None => return refuse("Give a voice channel ID, mention or link."),
+                None => return refuse(tr!("playback.give_a_voice_channel_id")),
             },
             None => match caller.voice_channel {
                 Some(id) => id,
-                None => return refuse("Join a voice channel first."),
+                None => return refuse(tr!("playback.join_a_voice_channel_first")),
             },
         };
         let session = self.open_session(caller).await?;
@@ -613,7 +633,7 @@ impl App {
             .run(|s, _| (s.channel, s.is_session_active()))
             .await?;
         if current == Some(channel) {
-            return Ok(Reply::info("Already there."));
+            return Ok(Reply::info(tr!("playback.already_there")));
         }
         let owner = self.config().bot.owner_id;
         if current.is_some() {
@@ -625,7 +645,7 @@ impl App {
                 .await??;
         }
         if let Err(error) = self.platform.join(caller.guild, channel).await {
-            return refuse(format!("Could not join: {error}"));
+            return refuse(tr!("playback.join_failed", error = error));
         }
         let presence = self.platform.listeners(caller.guild, channel);
         // Without `keep_session` a move starts over.
@@ -639,13 +659,13 @@ impl App {
                 state.on_presence(presence, position);
             })
             .await?;
-        Ok(Reply::ok(format!("Joined <#{channel}>.")))
+        Ok(Reply::ok(tr!("playback.joined", channel = channel)))
     }
 
     pub(super) async fn leave(&self, caller: Caller) -> Outcome {
         self.control(caller, |state, actor, _| state.leave(actor))
             .await?;
-        Ok(Reply::ok("Left the channel and cleared the session."))
+        Ok(Reply::ok(tr!("playback.left_the_channel_and_cleared")))
     }
 
     pub(super) async fn stay(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -659,8 +679,8 @@ impl App {
             Some("on") => true,
             Some("off") => false,
             _ => {
-                let state = if current { "on" } else { "off" };
-                return Ok(Reply::info(format!("24/7 mode is {state}.")));
+                let state = if current { tr!("on") } else { tr!("off") };
+                return Ok(Reply::info(tr!("playback.stay_is", state = state)));
             }
         };
         if !caller.guild_admin && !self.is_owner(caller.user) {
@@ -674,9 +694,9 @@ impl App {
             session.run(move |state, _| state.set_247(on)).await?;
         }
         Ok(Reply::ok(if on {
-            "24/7 mode enabled."
+            tr!("playback.stay_enabled")
         } else {
-            "24/7 mode disabled."
+            tr!("playback.stay_disabled")
         }))
     }
 }

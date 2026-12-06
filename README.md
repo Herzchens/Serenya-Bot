@@ -75,6 +75,18 @@ Slash commands, buttons and mentions go to the bot they name. A prefix command i
 
 Filters belong to the person who chose them and apply to the tracks that person queued.
 
+## Languages
+
+The bot's messages come from `language/<code>.toml`; English is built in. To
+translate or reword it, copy `language/en.toml` to `language/<code>.toml`
+(for example `vi.toml`), change the text on the right of each `=` and set
+`language = "<code>"` in the `[bot]` section of `config.toml`. Messages you
+leave out fall back to English. Keep every `{placeholder}` the English text
+has, add none of your own, and write `{{` or `}}` for a literal brace. A file
+that breaks these rules stops the bot from starting (or `/admin reload` from
+applying it), with the file and key named. Slash command names and
+descriptions are not translated yet.
+
 ## Building
 
 Requirements: Rust 1.100.1, a C toolchain and CMake (libopus is built from source), and Resonare checked out next to this repository.

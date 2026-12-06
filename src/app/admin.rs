@@ -1,5 +1,6 @@
 //! Voice recovery, statistics, diagnostics and Bot Owner administration.
 
+use crate::tr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -108,10 +109,10 @@ impl App {
 
     pub(super) async fn reconnect(&self, caller: Caller) -> Outcome {
         let Some(session) = self.session(caller.guild).await else {
-            return refuse("There is no voice session.");
+            return refuse(tr!("admin.there_is_no_voice_session"));
         };
         let Some(channel) = session.run(|s, _| s.channel).await? else {
-            return refuse("There is no voice session.");
+            return refuse(tr!("admin.there_is_no_voice_session"));
         };
         self.control(caller, |state, actor, _| {
             Ok(state.gate(actor).manage_session()?)
@@ -125,7 +126,7 @@ impl App {
             if let Some(last) = recent.get(&caller.guild)
                 && now.duration_since(*last) < cooldown
             {
-                return refuse("A reconnect was just attempted; wait a moment.");
+                return refuse(tr!("admin.a_reconnect_was_just_attempted"));
             }
             recent.insert(caller.guild, now);
         }
@@ -139,18 +140,18 @@ impl App {
         let joined = self.platform.join(caller.guild, channel).await;
         self.rejoining().remove(&caller.guild);
         if let Err(error) = joined {
-            return refuse(format!("Could not reconnect: {error}"));
+            return refuse(tr!("admin.reconnect_failed", error = error));
         }
         session
             .run(move |state, _| state.reconnected(position))
             .await?;
-        Ok(Reply::ok("Reconnected."))
+        Ok(Reply::ok(tr!("admin.reconnected")))
     }
 
     pub(super) fn ping(&self, caller: Caller) -> Reply {
         match self.platform.latency(caller.guild) {
-            Some(latency) => Reply::info(format!("Gateway latency: {} ms.", latency.as_millis())),
-            None => Reply::info("Pong. Latency is not measured yet."),
+            Some(latency) => Reply::info(tr!("admin.latency", ms = latency.as_millis())),
+            None => Reply::info(tr!("admin.pong_latency_is_not_measured")),
         }
     }
 
@@ -158,24 +159,24 @@ impl App {
         let usage = usage().await?;
         let guild = self.services.store.guild_stats(caller.guild).await?;
         Ok(Reply::info("")
-            .title("Statistics")
+            .title(tr!("admin.statistics"))
             .field("CPU", format!("{:.1}%", usage.cpu_percent))
             .field(
-                "Memory",
+                tr!("benchmark.memory"),
                 format!(
                     "{} · {}",
                     mebibytes(usage.memory),
                     counted(usage.processes as u64, "process")
                 ),
             )
-            .field("Uptime", format_time(self.started.elapsed()))
+            .field(tr!("admin.uptime"), format_time(self.started.elapsed()))
             .field(
-                "Active streams",
+                tr!("admin.active_streams"),
                 self.services.engine.active_pipelines().to_string(),
             )
-            .field("Songs played here", guild.songs_played.to_string())
+            .field(tr!("admin.songs_here"), guild.songs_played.to_string())
             .field(
-                "Listening time here",
+                tr!("admin.listening_here"),
                 format_time(Duration::from_secs(guild.listening_seconds)),
             ))
     }
@@ -184,7 +185,7 @@ impl App {
         self.require_owner(caller)?;
         let amount = invocation.integer("amount").unwrap_or(CLEANUP_DEFAULT);
         if !(1..=CLEANUP_MOST).contains(&amount) {
-            return refuse(format!("Amount must be 1-{CLEANUP_MOST}."));
+            return refuse(tr!("admin.amount_range", most = CLEANUP_MOST));
         }
         let prefix = if self.config().bot.prefix_enabled {
             Some(self.prefix(caller.guild).await?)
@@ -197,21 +198,18 @@ impl App {
             .await
         {
             Ok(done) => done,
-            Err(error) => return refuse(format!("Cleanup failed: {error}")),
+            Err(error) => return refuse(tr!("admin.cleanup_failed", error = error)),
         };
-        let mut report = format!(
-            "Deleted {} out of {} checked.",
-            counted(done.removed as u64, "message"),
-            done.scanned
+        let mut report = tr!(
+            "admin.cleanup_done",
+            removed = counted(done.removed as u64, "message"),
+            scanned = done.scanned
         );
         if done.old > 0 {
-            report.push_str(&format!(" Left {} older than 14 days.", done.old));
+            report.push_str(&tr!("admin.cleanup_old", count = done.old));
         }
         if done.kept > 0 {
-            report.push_str(&format!(
-                " Left {} from others: I need Manage Messages to delete those.",
-                done.kept
-            ));
+            report.push_str(&tr!("admin.cleanup_kept", count = done.kept));
         }
         // The report must not become what the next cleanup is for.
         Ok(Reply::ok(report).private().vanishing(REPORT_LIFETIME))
@@ -224,22 +222,22 @@ impl App {
         let session = self.session(caller.guild).await;
         if invocation.command.sub() == Some("voice") {
             let Some(session) = session else {
-                return Ok(Reply::info("No voice session.").private());
+                return Ok(Reply::info(tr!("admin.no_voice_session")).private());
             };
             let (channel, listeners, status, owner) = session
                 .run(|s, _| (s.channel, s.presence.count(), s.status(), s.session_owner))
                 .await?;
             return Ok(Reply::info("")
-                .title("Voice diagnostics")
+                .title(tr!("admin.voice_diagnostics"))
                 .field(
-                    "Channel",
-                    channel.map_or_else(|| "none".into(), |c| format!("<#{c}>")),
+                    tr!("admin.channel"),
+                    channel.map_or_else(|| tr!("admin.none"), |c| format!("<#{c}>")),
                 )
-                .field("Listeners", listeners.to_string())
-                .field("State", format!("{status:?}"))
+                .field(tr!("admin.listeners"), listeners.to_string())
+                .field(tr!("admin.state"), format!("{status:?}"))
                 .field(
-                    "Session owner",
-                    owner.map_or_else(|| "none".into(), |u| format!("<@{u}>")),
+                    tr!("admin.session_owner"),
+                    owner.map_or_else(|| tr!("admin.none"), |u| format!("<@{u}>")),
                 )
                 .private());
         }
@@ -253,12 +251,19 @@ impl App {
             Err(error) => error.to_string(),
         };
         Ok(Reply::info("")
-            .title("Server diagnostics")
-            .field("Database", database)
-            .field("Queued", queued.to_string())
-            .field("24/7", if guild.stay_247 { "on" } else { "off" })
+            .title(tr!("admin.server_diagnostics"))
+            .field(tr!("admin.database"), database)
+            .field(tr!("admin.queued"), queued.to_string())
             .field(
-                "Providers",
+                "24/7",
+                if guild.stay_247 {
+                    tr!("on")
+                } else {
+                    tr!("off")
+                },
+            )
+            .field(
+                tr!("system.providers"),
                 self.services.resolver.status().len().to_string(),
             )
             .private())
@@ -273,16 +278,19 @@ impl App {
                 let usage = usage().await?;
                 let cache = self.services.resolver.cache_stats().await;
                 Reply::info("")
-                    .title("Host diagnostics")
-                    .field("Memory", mebibytes(usage.memory))
+                    .title(tr!("admin.host_diagnostics"))
+                    .field(tr!("benchmark.memory"), mebibytes(usage.memory))
                     .field("CPU", format!("{:.1}%", usage.cpu_percent))
-                    .field("Sessions", self.sessions().await.len().to_string())
                     .field(
-                        "Streams",
+                        tr!("admin.sessions"),
+                        self.sessions().await.len().to_string(),
+                    )
+                    .field(
+                        tr!("benchmark.streams"),
                         self.services.engine.active_pipelines().to_string(),
                     )
                     .field(
-                        "DSP units",
+                        tr!("admin.dsp_units"),
                         format!(
                             "{}/{}",
                             self.services.budget.used(),
@@ -290,10 +298,17 @@ impl App {
                         ),
                     )
                     .field(
-                        "Cached",
-                        format!("search {} · streams {}", cache.search, cache.stream),
+                        tr!("admin.cached"),
+                        tr!(
+                            "admin.cache_short",
+                            search = cache.search,
+                            streams = cache.stream
+                        ),
                     )
-                    .field("Dropped webhook logs", dropped_webhook_logs().to_string())
+                    .field(
+                        tr!("admin.dropped_logs"),
+                        dropped_webhook_logs().to_string(),
+                    )
             }
             "provider-test" => {
                 let wanted = match invocation.text("provider") {
@@ -309,7 +324,7 @@ impl App {
                     .filter(|id| wanted.is_none_or(|w| w == *id))
                     .collect();
                 if ids.is_empty() {
-                    return refuse("That provider is not enabled.");
+                    return refuse(tr!("system.provider_off"));
                 }
                 let mut lines = Vec::new();
                 for id in ids {
@@ -319,17 +334,20 @@ impl App {
                     };
                     lines.push(format!("{}: {result}", id.display_name()));
                 }
-                Reply::info(lines.join("\n")).title("Provider test")
+                Reply::info(lines.join("\n")).title(tr!("admin.provider_test"))
             }
             "cache" => {
                 if invocation.text("action") == Some("clear") {
                     self.services.resolver.clear_caches();
-                    Reply::ok("Caches cleared.")
+                    Reply::ok(tr!("admin.caches_cleared"))
                 } else {
                     let c = self.services.resolver.cache_stats().await;
-                    Reply::info(format!(
-                        "search {} · metadata {} · streams {} · negative {}",
-                        c.search, c.metadata, c.stream, c.negative
+                    Reply::info(tr!(
+                        "admin.cache_long",
+                        search = c.search,
+                        metadata = c.metadata,
+                        streams = c.stream,
+                        negative = c.negative
                     ))
                 }
             }
@@ -337,10 +355,15 @@ impl App {
                 let mut lines = Vec::new();
                 for (guild, session) in self.sessions().await {
                     let (status, queued) = session.run(|s, _| (s.status(), s.queue.len())).await?;
-                    lines.push(format!("`{guild}` {status:?} · {queued} queued"));
+                    lines.push(tr!(
+                        "admin.session_line",
+                        guild = guild,
+                        status = format!("{status:?}"),
+                        queued = queued
+                    ));
                 }
                 Reply::info(if lines.is_empty() {
-                    "No sessions.".to_owned()
+                    tr!("admin.no_sessions")
                 } else {
                     lines.join("\n")
                 })
@@ -352,7 +375,7 @@ impl App {
                 } else {
                     Reply::warn(report.to_string())
                 };
-                reply.title("Preflight")
+                reply.title(tr!("admin.preflight"))
             }
             "maintenance" => {
                 match invocation.text("mode") {
@@ -361,12 +384,12 @@ impl App {
                     _ => {}
                 }
                 Reply::info(if self.maintenance.load(Ordering::Relaxed) {
-                    "Maintenance mode is on: playback continues, new requests are refused."
+                    tr!("admin.maintenance_on")
                 } else {
-                    "Maintenance mode is off."
+                    tr!("admin.maintenance_off")
                 })
             }
-            _ => return refuse("Unknown administration action."),
+            _ => return refuse(tr!("admin.unknown_administration_action")),
         };
         Ok(reply.private())
     }
@@ -376,7 +399,7 @@ impl App {
     /// was never checked or does not pass its check.
     async fn reload(&self) -> Result<Reply, Failed> {
         let Some(path) = &self.config_path else {
-            return refuse("This instance was started without a configuration file.");
+            return refuse(tr!("admin.this_instance_was_started_without"));
         };
         let config = serenya_store::Config::load(path)?;
         let (old, new) = (&self.config().features, &config.features);
@@ -398,25 +421,19 @@ impl App {
         .filter_map(|(name, changed)| changed.then_some(name))
         .collect();
         if !fixed.is_empty() {
-            return refuse(format!(
-                "Nothing was reloaded: changing features.{} needs a restart.",
-                fixed.join(", features.")
+            return refuse(tr!(
+                "admin.reload_needs_restart",
+                features = fixed.join(", features.")
             ));
         }
         if old.dsp_effects != new.dsp_effects {
             let report = crate::preflight::run(&config, &self.services).await;
             if !report.passed() {
-                return refuse(format!(
-                    "Nothing was reloaded:
-{report}"
-                ));
+                return refuse(tr!("admin.reload_preflight", report = report));
             }
         }
         crate::language::use_configured(&config.bot)?;
         self.replace_config(config);
-        Ok(Reply::ok(
-            "Reloaded prefix, links and emojis. Feature switches, providers, \
-             credentials, storage, limits and logging apply after a restart.",
-        ))
+        Ok(Reply::ok(tr!("admin.reloaded")))
     }
 }

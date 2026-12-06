@@ -93,17 +93,17 @@ pub enum SteerPosition {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum QueueError {
-    #[error("there is nothing playing")]
+    #[error("{}", crate::tr!("error.nothing_playing"))]
     NothingPlaying,
-    #[error("the queue is empty")]
+    #[error("{}", crate::tr!("error.queue_empty"))]
     Empty,
-    #[error("position {0} is out of range")]
+    #[error("{}", crate::tr!("error.position_out", position = .0))]
     OutOfRange(usize),
-    #[error("only {available} entries can be skipped or restored")]
+    #[error("{}", crate::tr!("error.skip_limit", available = .available))]
     NotEnough { available: usize },
-    #[error("the queue is full (limit {0})")]
+    #[error("{}", crate::tr!("error.queue_full", limit = .0))]
     Full(usize),
-    #[error("the queue changed; run the command again")]
+    #[error("{}", crate::tr!("error.queue_changed"))]
     Stale,
 }
 
