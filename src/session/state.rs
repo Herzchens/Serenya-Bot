@@ -107,19 +107,19 @@ pub enum SessionError {
     Denied(#[from] Denied),
     #[error(transparent)]
     Queue(#[from] QueueError),
-    #[error("there is nothing playing")]
+    #[error("{}", crate::tr!("error.nothing_playing"))]
     NothingPlaying,
-    #[error("playback is already paused")]
+    #[error("{}", crate::tr!("error.already_paused"))]
     AlreadyPaused,
-    #[error("playback is not paused")]
+    #[error("{}", crate::tr!("error.not_paused"))]
     NotPaused,
-    #[error("the bot is server muted")]
+    #[error("{}", crate::tr!("error.server_muted"))]
     ServerMuted,
-    #[error("this source cannot seek")]
+    #[error("{}", crate::tr!("error.cannot_seek"))]
     NotSeekable,
-    #[error("you already voted")]
+    #[error("{}", crate::tr!("error.already_voted"))]
     AlreadyVoted,
-    #[error("only listeners in the channel can vote")]
+    #[error("{}", crate::tr!("error.only_listeners"))]
     NotEligible,
 }
 
@@ -417,7 +417,7 @@ impl SessionState {
             return;
         }
         let Some(entry) = entry else {
-            self.emit(Effect::Notice("Autoplay found no suitable track.".into()));
+            self.emit(Effect::Notice(crate::tr!("notice.autoplay_none")));
             return;
         };
         if self
@@ -466,8 +466,10 @@ impl SessionState {
             .current()
             .map(|e| e.track.title.clone())
             .unwrap_or_default();
-        self.emit(Effect::Notice(format!(
-            "Could not play **{title}**: {reason}"
+        self.emit(Effect::Notice(crate::tr!(
+            "notice.play_failed",
+            title = title,
+            reason = reason
         )));
         // Only this song is dropped; a failed entry is never requeued, so a
         // looping queue of broken songs still drains.
@@ -939,9 +941,7 @@ impl SessionState {
         if changed && muted && self.queue.current().is_some() && !self.paused {
             self.paused = true;
             self.emit(Effect::SetPaused(true));
-            self.emit(Effect::Notice(
-                "Paused because the bot was server muted.".into(),
-            ));
+            self.emit(Effect::Notice(crate::tr!("notice.muted")));
         }
     }
 
@@ -965,7 +965,7 @@ impl SessionState {
             TimerKind::Sleep if token == self.sleep_token && self.sleeping => {
                 self.sleeping = false;
                 self.stop_internal();
-                self.emit(Effect::Notice("Sleep timer finished.".into()));
+                self.emit(Effect::Notice(crate::tr!("notice.sleep_done")));
             }
             _ => {}
         }
