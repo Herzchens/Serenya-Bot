@@ -320,6 +320,19 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         usable,
         "bot.extra_tokens must be non-empty, without spaces, and differ from each other and from bot.token",
     );
+    // A file name inside language_dir, never a path.
+    p.check(
+        (1..=32).contains(&bot.language.len())
+            && bot
+                .language
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "bot.language takes 1 to 32 letters, digits, '-' or '_'",
+    );
+    p.check(
+        !bot.language_dir.trim().is_empty(),
+        "bot.language_dir must not be empty",
+    );
     if let Err(message) = validate_prefix(&bot.prefix) {
         p.check(false, format!("bot.prefix: {message}"));
     }

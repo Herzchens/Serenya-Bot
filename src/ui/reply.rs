@@ -175,8 +175,9 @@ impl Reply {
 }
 
 /// `1 track`, `2 tracks`.
-pub fn counted(n: u64, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+pub fn counted(n: u64, noun: &str) -> String {
+    let form = if n == 1 { "one" } else { "other" };
+    crate::language::text(&format!("count.{noun}.{form}"), &[("n", n.to_string())])
 }
 
 /// Truncates on a character boundary with an ellipsis.

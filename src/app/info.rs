@@ -1,5 +1,6 @@
 //! Recording details and lyrics.
 
+use crate::tr;
 use resonare::lyrics::{Lyrics, LyricsProvider, LyricsRequest, RequestedFormat};
 use resonare::{Resolution, TrackInfo};
 use serenya_store::LyricsFormat;
@@ -41,7 +42,7 @@ impl App {
             };
             return match current {
                 Some(track) => Ok(track),
-                None => refuse("Nothing is playing; give a query."),
+                None => refuse(tr!("info.nothing_playing")),
             };
         }
         // `provider` of `lyrics` names a lyrics catalog, so only the query counts.
@@ -55,49 +56,49 @@ impl App {
             Resolution::Track(track) => Ok(*track),
             Resolution::Choices(tracks) => match tracks.into_iter().next() {
                 Some(track) => Ok(track),
-                None => refuse("No results."),
+                None => refuse(tr!("info.no_results")),
             },
-            Resolution::Collection(_) => refuse("Give a single track."),
+            Resolution::Collection(_) => refuse(tr!("info.single_track")),
         }
     }
 
     pub(super) async fn song_info(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let track = self.subject(caller, invocation).await?;
         let mut reply = Reply::info(format!("**{}**", escape(&truncate(&track.title, 200))))
-            .field("Artists", escape(&track.artist_line()))
-            .field("Source", self.source_label(track.provider))
+            .field(tr!("info.artists"), escape(&track.artist_line()))
+            .field(tr!("info.source"), self.source_label(track.provider))
             .field(
-                "Length",
+                tr!("info.length"),
                 if track.live {
-                    "live".to_owned()
+                    tr!("info.live")
                 } else {
                     track.duration.map(format_time).unwrap_or_default()
                 },
             )
             .thumbnail(track.artwork.clone());
         for (name, value) in [
-            ("Album", track.album.as_deref()),
-            ("ISRC", track.isrc.as_deref()),
-            ("Vocal language", track.language.as_deref()),
+            (tr!("info.album"), track.album.as_deref()),
+            (tr!("info.isrc"), track.isrc.as_deref()),
+            (tr!("info.vocal_language"), track.language.as_deref()),
         ] {
             if let Some(value) = value {
                 reply = reply.field(name, escape(value));
             }
         }
         if track.url.starts_with("https://") && track.provider != resonare::ProviderId::Direct {
-            reply = reply.field("Link", format!("<{}>", track.url));
+            reply = reply.field(tr!("info.link"), format!("<{}>", track.url));
         }
         Ok(reply)
     }
 
     pub(super) async fn lyrics(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let Some(service) = &self.services.lyrics else {
-            return refuse("Lyrics are disabled on this bot.");
+            return refuse(tr!("info.lyrics_off"));
         };
         let provider = match invocation.text("provider") {
             Some(name) => match name.parse::<LyricsProvider>() {
                 Ok(provider) => Some(provider),
-                Err(_) => return refuse("Unknown lyrics provider."),
+                Err(_) => return refuse(tr!("info.lyrics_provider")),
             },
             None => None,
         };
@@ -125,7 +126,7 @@ impl App {
             .await?;
         let title = truncate(&lyrics.matched.title, 200);
         if lyrics.instrumental {
-            return Ok(Reply::info("This recording is instrumental.").title(title));
+            return Ok(Reply::info(tr!("info.instrumental")).title(title));
         }
         let text = if format == RequestedFormat::Synced {
             timed(&lyrics)
@@ -134,9 +135,9 @@ impl App {
         };
         let escaped = escape(&text);
         let long = escaped.chars().count() > DESCRIPTION_LIMIT;
-        let mut reply = Reply::info(escaped).title(title).footer(format!(
-            "{} · matched recording",
-            lyrics.provider.display_name()
+        let mut reply = Reply::info(escaped).title(title).footer(tr!(
+            "info.matched",
+            provider = lyrics.provider.display_name()
         ));
         if long {
             reply.file = Some(FileOut {

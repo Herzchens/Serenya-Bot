@@ -280,7 +280,7 @@ impl App {
                 Ok(Reply::ok(format!(
                     "Created **{}** with {}.",
                     shown(&playlist),
-                    counted(playlist.entry_count as u64, "track", "tracks")
+                    counted(playlist.entry_count as u64, "track")
                 ))
                 .footer(playlist.id.to_string()))
             }
@@ -296,7 +296,7 @@ impl App {
                         format!(
                             "**{}** · {} · {} · `{}`",
                             shown(p),
-                            counted(p.entry_count as u64, "track", "tracks"),
+                            counted(p.entry_count as u64, "track"),
                             p.visibility.key(),
                             p.id
                         )
@@ -324,7 +324,7 @@ impl App {
                             "Page {}/{} · {} · {} · {}",
                             items.page,
                             items.total_pages,
-                            counted(items.total_items as u64, "track", "tracks"),
+                            counted(items.total_items as u64, "track"),
                             playlist.visibility.key(),
                             playlist.id
                         )),
@@ -338,7 +338,7 @@ impl App {
                 Ok(Reply::warn(format!(
                     "Delete **{}** and its {}? This cannot be undone.",
                     shown(&playlist),
-                    counted(playlist.entry_count as u64, "track", "tracks")
+                    counted(playlist.entry_count as u64, "track")
                 ))
                 .row(Row::Buttons(vec![Button::new(
                     format!("delete:{}", playlist.id),
@@ -399,7 +399,7 @@ impl App {
                 let (_, removed) = store.deduplicate_playlist(user, playlist.id, same).await?;
                 Ok(Reply::ok(format!(
                     "Removed {}.",
-                    counted(removed as u64, "duplicate", "duplicates")
+                    counted(removed as u64, "duplicate")
                 )))
             }
             "play" => {
@@ -527,7 +527,7 @@ impl App {
         Ok(Reply::ok(format!(
             "Imported **{}** with {}.",
             shown(&playlist),
-            counted(playlist.entry_count as u64, "track", "tracks")
+            counted(playlist.entry_count as u64, "track")
         ))
         .footer(playlist.id.to_string()))
     }
@@ -629,11 +629,7 @@ impl App {
             }
             _ => {
                 let removed = store.clear_history(caller.user).await?;
-                Ok(Reply::ok(format!(
-                    "Cleared {}.",
-                    counted(removed as u64, "entry", "entries")
-                ))
-                .private())
+                Ok(Reply::ok(format!("Cleared {}.", counted(removed as u64, "entry"))).private())
             }
         }
     }

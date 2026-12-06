@@ -174,7 +174,7 @@ impl App {
         let body = match collection {
             Some(title) => format!(
                 "{verb} {} from **{}**.",
-                counted(count as u64, "track", "tracks"),
+                counted(count as u64, "track"),
                 escape(&truncate(&title, 100))
             ),
             None => format!(
