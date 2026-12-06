@@ -123,6 +123,10 @@ pub struct BotConfig {
     pub display_name: String,
     pub invite_url: Option<String>,
     pub support_url: Option<String>,
+    /// Message language: the code of a file in `language_dir` (`en` is built in).
+    pub language: String,
+    /// Folder with message catalogs, `<code>.toml`.
+    pub language_dir: String,
 }
 
 impl Default for BotConfig {
@@ -137,6 +141,8 @@ impl Default for BotConfig {
             display_name: "Serenya".into(),
             invite_url: None,
             support_url: None,
+            language: "en".into(),
+            language_dir: "language".into(),
         }
     }
 }

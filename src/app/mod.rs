@@ -12,6 +12,7 @@ mod settings;
 mod system;
 mod voice;
 
+use crate::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,8 +31,6 @@ use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionError, SessionSettings, SessionState};
 use crate::ui::reply::Reply;
-
-const MAINTENANCE: &str = "The bot is in maintenance: new requests are refused for now.";
 
 /// What the handlers need from the chat platform.
 pub trait Platform: Send + Sync + 'static {
@@ -93,7 +92,7 @@ pub(crate) fn refuse<T>(message: impl Into<String>) -> Result<T, Failed> {
 
 pub(crate) fn provider_id(name: &str) -> Result<ProviderId, Failed> {
     name.parse()
-        .or_else(|()| refuse(format!("Unknown provider `{}`.", name.escape_default())))
+        .or_else(|()| refuse(tr!("app.unknown_provider", name = name.escape_default())))
 }
 
 pub struct App {
@@ -230,14 +229,14 @@ impl App {
         if channels.is_empty() || channels.contains(&caller.text_channel) {
             Ok(())
         } else {
-            refuse("Commands are not allowed in this channel.")
+            refuse(tr!("app.channel_denied"))
         }
     }
 
     /// While in maintenance nothing new is accepted from anyone but the owner.
     fn accepting(&self, caller: Caller) -> Result<(), Failed> {
         if self.maintenance.load(Ordering::Relaxed) && !self.is_owner(caller.user) {
-            refuse(MAINTENANCE)
+            refuse(tr!("app.maintenance"))
         } else {
             Ok(())
         }
@@ -332,7 +331,7 @@ impl App {
                 Some(("panel", "reset")) => self.reset_all_filters(caller).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
                 Some(("toggle", _)) => self.toggle_selected(caller, values).await,
-                _ => refuse("That control is no longer available."),
+                _ => refuse(tr!("app.control_gone")),
             },
             Err(refused) => Err(refused),
         };
@@ -342,7 +341,7 @@ impl App {
     /// A playback button does what its command does, with the same rights.
     async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
         let Some(command) = find(name) else {
-            return refuse("That control is no longer available.");
+            return refuse(tr!("app.control_gone"));
         };
         self.transport(caller, &Invocation::new(command)).await
     }
@@ -396,7 +395,7 @@ impl App {
                 "history" => self.history(caller, invocation).await,
                 "diagnostics" => self.diagnostics(caller, invocation).await,
                 "admin" => self.admin(caller, invocation).await,
-                _ => refuse(format!("`{command}` is not available yet.")),
+                _ => refuse(tr!("app.not_yet", command = command)),
             },
         }
     }
