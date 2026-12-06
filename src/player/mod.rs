@@ -260,11 +260,9 @@ struct Loaded {
 /// The post for a newly started track. `matched_for` names the requested
 /// source when another recording of the track is what plays.
 fn now_playing(tag: &str, track: &TrackInfo, matched_for: Option<&str>) -> String {
-    let mut post = format!("{tag} Now playing {}", linked_line(track));
+    let mut post = crate::tr!("notice.now_playing", tag = tag, track = linked_line(track));
     if let Some(requested) = matched_for {
-        post.push_str(&format!(
-            "\n-# matched recording, requested from {requested}"
-        ));
+        post.push_str(&crate::tr!("notice.matched_from", source = requested));
     }
     post
 }
@@ -573,7 +571,7 @@ impl Worker {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
-                    Err(error) => announce(format!("Could not seek: {error}")),
+                    Err(error) => announce(crate::tr!("notice.seek_failed", error = error)),
                 }
                 if let Some(inbox) = inbox.upgrade() {
                     // The worker is gone only when the session ended.
@@ -614,10 +612,12 @@ impl Worker {
             Ok((filters, control)) => {
                 match current.pipeline.set_processor(Some(Box::new(filters))) {
                     Ok(()) => current.filters = Some(control),
-                    Err(error) => (self.announce)(format!("Could not apply filters: {error}")),
+                    Err(error) => {
+                        (self.announce)(crate::tr!("notice.filters_failed", error = error));
+                    }
                 }
             }
-            Err(error) => (self.announce)(format!("Could not apply filters: {error}")),
+            Err(error) => (self.announce)(crate::tr!("notice.filters_failed", error = error)),
         }
         self.arm().await;
     }
@@ -694,10 +694,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let mut notices = Vec::new();
     // A reopen at a later position has said this already.
     if source.preview && request.position.is_zero() {
-        notices.push(format!(
-            "Only a preview of **{}** is available.",
-            entry.track.title
-        ));
+        notices.push(crate::tr!("notice.preview", title = entry.track.title));
     }
 
     let bitrate = services.bitrate(guild, entry.owner).await;
@@ -710,7 +707,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
                 processor = Some(Box::new(filters) as Box<dyn serenya_audio::Processor>);
                 control = Some(handle);
             }
-            Err(error) => notices.push(format!("Playing without filters: {error}")),
+            Err(error) => notices.push(crate::tr!("notice.no_filters", error = error)),
         }
     }
     let options = OpenOptions {

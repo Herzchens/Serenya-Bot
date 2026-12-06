@@ -35,19 +35,19 @@ impl Presence {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Denied {
-    #[error("join the bot's voice channel first")]
+    #[error("{}", crate::tr!("error.join_voice"))]
     NotInChannel,
-    #[error("only the track owner, session owner or a server admin can do that")]
+    #[error("{}", crate::tr!("error.track_owner"))]
     NotTrackController,
-    #[error("only the session owner or a server admin can do that")]
+    #[error("{}", crate::tr!("error.session_owner"))]
     NotSessionManager,
-    #[error("that affects another user's tracks")]
+    #[error("{}", crate::tr!("error.others_tracks"))]
     ForeignEntries,
-    #[error("only the bot owner can move an active session to another channel")]
+    #[error("{}", crate::tr!("error.owner_move"))]
     OwnerOnlyMove,
-    #[error("only a server admin can do that")]
+    #[error("{}", crate::tr!("error.admin_only"))]
     AdminOnly,
-    #[error("only the bot owner can do that")]
+    #[error("{}", crate::tr!("error.owner_only"))]
     BotOwnerOnly,
 }
 
