@@ -5,6 +5,7 @@ mod fleet;
 mod platform;
 mod render;
 
+use crate::tr;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -363,7 +364,7 @@ impl Handler {
                     .await;
             }
             None => {
-                let reply = Reply::error("That command is not available any more.");
+                let reply = Reply::error(tr!("mod.that_command_is_not_available"));
                 surface
                     .answer(&ctx.http, &self.app, true, async { reply })
                     .await;
@@ -434,7 +435,7 @@ impl Handler {
         Surface::Component(&interaction)
             .answer(&ctx.http, &self.app, private, async move {
                 if old {
-                    return Reply::error("These controls have expired.");
+                    return Reply::error(tr!("mod.these_controls_have_expired"));
                 }
                 app.component(caller, &action, &values).await
             })
