@@ -3,6 +3,8 @@
 //! actor. Asynchronous results come back tagged with a generation so stale
 //! events are ignored.
 
+use crate::ui::events::Event;
+use crate::ui::reply::Reply;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -80,7 +82,7 @@ pub enum Effect {
     },
     /// A requested track actually started playing.
     Played(Box<Entry>),
-    Notice(String),
+    Notice(Reply),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +170,8 @@ pub struct SessionState {
     autoplay_token: u64,
     sleeping: bool,
     outbox: Vec<Effect>,
+    /// Told whether the audio that was being prepared started.
+    settled: Vec<tokio::sync::oneshot::Sender<bool>>,
 }
 
 impl SessionState {
@@ -198,6 +202,7 @@ impl SessionState {
             autoplay_token: 0,
             sleeping: false,
             outbox: Vec::new(),
+            settled: Vec::new(),
         }
     }
 
@@ -206,9 +211,28 @@ impl SessionState {
     }
 
     /// A message the session posts on its own, and its trace in the log.
-    fn tell(&mut self, event: &'static str, text: String) {
-        tracing::info!(event, channel = self.channel, "session notice");
-        self.emit(Effect::Notice(text));
+    fn tell(&mut self, kind: &'static str, event: Event, text: String) {
+        tracing::info!(event = kind, channel = self.channel, "session notice");
+        self.emit(Effect::Notice(event.card(text)));
+    }
+
+    /// Resolves when the audio being prepared has started or failed.
+    pub fn when_settled(&mut self) -> tokio::sync::oneshot::Receiver<bool> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        if self.active && !self.loading {
+            // The receiver is held right here, so the value cannot be lost.
+            let _ = sender.send(true);
+        } else {
+            self.settled.push(sender);
+        }
+        receiver
+    }
+
+    fn settle(&mut self, started: bool) {
+        for waiter in self.settled.drain(..) {
+            // Nobody listening just means the message is gone.
+            let _ = waiter.send(started);
+        }
     }
 
     fn emit(&mut self, effect: Effect) {
@@ -288,7 +312,7 @@ impl SessionState {
         self.loading = true;
         if self.server_muted && !self.paused {
             self.paused = true;
-            self.tell("muted", crate::tr!("notice.muted"));
+            self.tell("muted", Event::Muted, crate::tr!("notice.muted"));
         }
         self.emit(Effect::Start(Box::new(StartRequest {
             entry,
@@ -302,6 +326,7 @@ impl SessionState {
 
     /// Moves to the queue's new current entry from its beginning.
     fn play_fresh(&mut self) {
+        self.settled.clear();
         self.attempts = 0;
         self.excluded.clear();
         self.seekable = true;
@@ -318,6 +343,8 @@ impl SessionState {
     }
 
     fn go_idle(&mut self) {
+        // Dropping the senders reports that the wait was overtaken.
+        self.settled.clear();
         self.release_audio();
         self.paused = false;
         self.checkpoint = Duration::ZERO;
@@ -343,6 +370,7 @@ impl SessionState {
             return;
         }
         self.loading = false;
+        self.settle(true);
         self.seekable = seekable;
         if let Some(entry) = self.queue.current()
             && !entry.autoplay
@@ -419,7 +447,11 @@ impl SessionState {
                 token: self.autoplay_token,
             });
         } else if self.channel.is_some() {
-            self.tell("queue_ended", crate::tr!("notice.queue_ended"));
+            self.tell(
+                "queue_ended",
+                Event::QueueEnded,
+                crate::tr!("notice.queue_ended"),
+            );
         }
     }
 
@@ -429,7 +461,11 @@ impl SessionState {
             return;
         }
         let Some(entry) = entry else {
-            self.tell("autoplay_none", crate::tr!("notice.autoplay_none"));
+            self.tell(
+                "autoplay_none",
+                Event::QueueEnded,
+                crate::tr!("notice.autoplay_none"),
+            );
             return;
         };
         if self
@@ -478,8 +514,10 @@ impl SessionState {
             .current()
             .map(|e| e.track.title.clone())
             .unwrap_or_default();
+        self.settle(false);
         self.tell(
             "play_failed",
+            Event::PlaybackFailed,
             crate::tr!("notice.play_failed", title = title, reason = reason),
         );
         // Only this song is dropped; a failed entry is never requeued, so a
@@ -503,15 +541,25 @@ impl SessionState {
     /// Appends entries and starts playback when idle. Returns true if the new
     /// order starts immediately.
     pub fn play(&mut self, actor: Actor, entries: Vec<NewEntry>) -> Result<bool, SessionError> {
+        self.play_batch(actor, entries).map(|(started, _)| started)
+    }
+
+    /// [`play`](Self::play), also returning the IDs the entries were given.
+    pub fn play_batch(
+        &mut self,
+        actor: Actor,
+        entries: Vec<NewEntry>,
+    ) -> Result<(bool, Vec<u64>), SessionError> {
         self.gate(actor).play()?;
         self.claim(actor.user);
-        self.queue.push(entries, self.settings.queue_limit)?;
+        let ids = self.queue.push(entries, self.settings.queue_limit)?;
+        let ids = ids.into_iter().map(|id| id.0).collect();
         if self.queue.current().is_some() {
-            return Ok(false);
+            return Ok((false, ids));
         }
         self.queue.start();
         self.play_fresh();
-        Ok(true)
+        Ok((true, ids))
     }
 
     pub fn pause(&mut self, actor: Actor) -> Result<(), SessionError> {
@@ -850,14 +898,26 @@ impl SessionState {
 
     /// An administrator moved the bot; the session follows.
     pub fn on_moved(&mut self, channel: u64) {
-        self.tell("moved", crate::tr!("notice.moved", channel = channel));
+        self.tell(
+            "moved",
+            Event::Moved,
+            crate::tr!(
+                "notice.moved",
+                old = self.channel.unwrap_or(channel),
+                new = channel
+            ),
+        );
         self.on_connected(channel);
     }
 
     /// The voice driver gave up. The queue stays, for `reconnect`.
     pub fn on_voice_lost(&mut self) {
         if self.channel.is_some() {
-            self.tell("voice_lost", crate::tr!("notice.voice_lost"));
+            self.tell(
+                "voice_lost",
+                Event::VoiceLost,
+                crate::tr!("notice.voice_lost"),
+            );
         }
     }
 
@@ -866,7 +926,11 @@ impl SessionState {
     pub fn on_shutdown(&mut self) -> bool {
         let playing = self.channel.is_some() && self.queue.current().is_some();
         if playing {
-            self.tell("restarting", crate::tr!("notice.restarting"));
+            self.tell(
+                "restarting",
+                Event::Disconnected,
+                crate::tr!("notice.restarting"),
+            );
         }
         playing
     }
@@ -924,7 +988,7 @@ impl SessionState {
         match departure {
             Departure::Left | Departure::Removed => {
                 if departure == Departure::Removed && self.channel.is_some() {
-                    self.tell("removed", crate::tr!("notice.removed"));
+                    self.tell("removed", Event::Disconnected, crate::tr!("notice.removed"));
                 }
                 self.reset();
                 self.channel = None;
@@ -955,7 +1019,11 @@ impl SessionState {
                 self.held = true;
                 self.paused = true;
                 self.release_audio();
-                self.tell("room_empty", crate::tr!("notice.room_empty"));
+                self.tell(
+                    "room_empty",
+                    Event::HeldPaused,
+                    crate::tr!("notice.room_empty"),
+                );
             }
             if self.is_session_active() || !self.stay_247 {
                 self.empty_token += 1;
@@ -982,7 +1050,7 @@ impl SessionState {
         if changed && muted && self.queue.current().is_some() && !self.paused {
             self.paused = true;
             self.emit(Effect::SetPaused(true));
-            self.tell("muted", crate::tr!("notice.muted"));
+            self.tell("muted", Event::Muted, crate::tr!("notice.muted"));
         }
     }
 
@@ -995,10 +1063,18 @@ impl SessionState {
                 self.session_owner = None;
                 if self.stay_247 {
                     if had_music {
-                        self.tell("cleared_empty", crate::tr!("notice.cleared_empty"));
+                        self.tell(
+                            "cleared_empty",
+                            Event::EmptyRoom,
+                            crate::tr!("notice.cleared_empty"),
+                        );
                     }
                 } else {
-                    self.tell("left_empty", crate::tr!("notice.left_empty"));
+                    self.tell(
+                        "left_empty",
+                        Event::EmptyRoom,
+                        crate::tr!("notice.left_empty"),
+                    );
                     self.emit(Effect::Disconnect);
                     self.on_disconnected(Departure::Left);
                 }
@@ -1006,14 +1082,25 @@ impl SessionState {
             TimerKind::Idle
                 if token == self.idle_token && self.queue.is_empty() && !self.stay_247 =>
             {
-                self.tell("left_idle", crate::tr!("notice.left_idle"));
+                self.tell(
+                    "left_idle",
+                    Event::Idle,
+                    crate::tr!(
+                        "notice.left_idle",
+                        duration = crate::domain::input::format_time(self.settings.idle_timeout)
+                    ),
+                );
                 self.emit(Effect::Disconnect);
                 self.on_disconnected(Departure::Left);
             }
             TimerKind::Sleep if token == self.sleep_token && self.sleeping => {
                 self.sleeping = false;
                 self.stop_internal();
-                self.tell("sleep_done", crate::tr!("notice.sleep_done"));
+                self.tell(
+                    "sleep_done",
+                    Event::SleepDone,
+                    crate::tr!("notice.sleep_done"),
+                );
             }
             _ => {}
         }

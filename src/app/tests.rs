@@ -111,7 +111,12 @@ impl Rig {
         let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
             .unwrap()
             .unwrap();
-        self.app.dispatch(caller(user), invocation).await
+        let reply = self.app.dispatch(caller(user), invocation).await;
+        // A loading card is followed to what it is edited into.
+        match &reply.then {
+            Some(settling) => settling.wait().await.unwrap_or(reply),
+            None => reply,
+        }
     }
 
     /// Queues files slow enough not to matter: playback is paused at once.
@@ -120,7 +125,11 @@ impl Rig {
             let reply = self
                 .say(user, &format!("play {}/{name}.wav", self.base))
                 .await;
-            assert_eq!(reply.tone, Tone::Success, "{}", reply.body);
+            assert!(
+                matches!(reply.tone, Tone::Success | Tone::Info),
+                "{}",
+                reply.body
+            );
             if index == 0 {
                 assert_eq!(self.say(user, "pause").await.tone, Tone::Success);
             }
@@ -139,7 +148,11 @@ fn caller(user: u64) -> Caller {
 }
 
 fn refused(reply: &Reply, why: &str) {
-    assert_eq!(reply.tone, Tone::Error, "{}", reply.body);
+    assert!(
+        matches!(reply.tone, Tone::Error | Tone::Warning),
+        "{}",
+        reply.body
+    );
     assert!(reply.private);
     assert!(reply.body.contains(why), "{}", reply.body);
 }
@@ -147,7 +160,7 @@ fn refused(reply: &Reply, why: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn playing_queues_and_shows_tracks() {
     let rig = Rig::new().await;
-    refused(&rig.say(ALICE, "skip").await, "nothing playing");
+    refused(&rig.say(ALICE, "skip").await, "no track currently playing");
     let outsider = Caller {
         voice_channel: None,
         ..caller(ALICE)
@@ -182,10 +195,8 @@ async fn other_users_cannot_take_over_the_session() {
     let vote = rig.say(BOB, "skip").await;
     assert!(vote.body.contains("1/"), "{}", vote.body);
 
-    assert_eq!(
-        rig.say(OWNER, "clear").await.body,
-        "Cleared 1 waiting track."
-    );
+    let cleared = rig.say(OWNER, "clear").await.body;
+    assert!(cleared.starts_with("Cleared 1 waiting track."), "{cleared}");
     assert_eq!(rig.say(ALICE, "stop").await.tone, Tone::Success);
 }
 
@@ -234,7 +245,7 @@ async fn another_account_has_its_own_session_and_the_same_switches() {
         let invocation = parse_prefix(&words, text, None).unwrap().unwrap();
         second.dispatch(caller(user), invocation)
     };
-    refused(&say(ALICE, "skip").await, "nothing playing");
+    refused(&say(ALICE, "skip").await, "no track currently playing");
     let on = library::slash(
         &rig,
         library::admin(OWNER),
@@ -268,6 +279,10 @@ async fn offered_results_belong_to_whoever_searched() {
     let reply = rig.app.component(caller(BOB), action, &picked).await;
     refused(&reply, "Only the person");
     let reply = rig.app.component(caller(ALICE), action, &picked).await;
+    let reply = match &reply.then {
+        Some(settling) => settling.wait().await.unwrap(),
+        None => reply,
+    };
     assert!(reply.body.contains("found"), "{}", reply.body);
     let reply = rig.app.component(caller(ALICE), action, &picked).await;
     refused(&reply, "expired");
@@ -552,13 +567,54 @@ async fn a_request_with_no_bot_to_spare_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_request_that_starts_the_music_shows_the_queue() {
+async fn added_tracks_get_a_compact_card_with_their_place() {
     let rig = Rig::new().await;
-    let first = rig.say(ALICE, &format!("play {}/one.wav", rig.base)).await;
-    assert_eq!(first.title, Some(crate::tr!("queue.title")), "{first:?}");
-    assert!(first.footer.is_some(), "{first:?}");
+    let line = format!("play {}/one.wav", rig.base);
+    let invocation = parse_prefix(&prefix_words().unwrap(), &line, None)
+        .unwrap()
+        .unwrap();
+    let first = rig.app.dispatch(caller(ALICE), invocation).await;
+    assert!(first.thumbnail.is_none(), "{first:?}");
+    assert_eq!(first.title.as_deref(), Some("Finding the Rhythm"));
+    assert_eq!(first.body, "Preparing audio playback...");
+    let first = first.then.clone().unwrap().wait().await.unwrap();
+    assert_eq!(first.title.as_deref(), Some("A New Melody"));
+    let Some(Row::Buttons(buttons)) = first.rows.first() else {
+        panic!("a queue button: {first:?}");
+    };
+    assert_eq!(buttons[0].action, "view:queue");
     let second = rig.say(ALICE, &format!("play {}/two.wav", rig.base)).await;
-    assert_eq!(second.title, None, "{second:?}");
+    assert!(second.rows.is_empty(), "{second:?}");
+    assert_eq!(second.title.as_deref(), Some("Another Melody Awaits"));
+    assert!(
+        second.body.contains("Queue Position: #1"),
+        "{}",
+        second.body
+    );
+    assert!(second.body.contains("Estimated Wait"), "{}", second.body);
+    let queue = rig.app.component(caller(ALICE), "view:queue", &[]).await;
+    assert!(queue.private && queue.body.contains("two"), "{queue:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_control_answers_with_more_than_one_word() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let resumed = rig.say(ALICE, "resume").await;
+    assert_eq!(resumed.title.as_deref(), Some("The Melody Returns"));
+    assert_eq!(resumed.body, "Playback resumed.");
+    // Title and one direct line, nothing else.
+    assert!(resumed.footer.is_none() && resumed.thumbnail.is_none());
+    let refused = rig.say(ALICE, "resume").await;
+    assert_eq!(refused.tone, Tone::Warning);
+}
+
+#[test]
+fn every_event_has_an_approved_title() {
+    for event in crate::ui::events::Event::ALL {
+        let title = event.title();
+        assert!(!title.is_empty() && !title.contains("event."), "{event:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

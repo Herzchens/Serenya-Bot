@@ -94,6 +94,60 @@ pub struct Reply {
     pub embed: bool,
     /// Replaces the message whose control was used.
     pub in_place: bool,
+    /// What the message becomes once the work it announces is over.
+    pub then: Option<Settling>,
+}
+
+/// A loading card that is edited into its outcome.
+#[derive(Debug, Clone)]
+pub struct Settling(std::sync::Arc<std::sync::Mutex<Option<Pending>>>);
+
+#[derive(Debug)]
+struct Pending {
+    outcome: tokio::sync::oneshot::Receiver<bool>,
+    done: Reply,
+    failed: Reply,
+    overtaken: Reply,
+}
+
+impl PartialEq for Settling {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Settling {}
+
+impl Settling {
+    pub fn new(
+        outcome: tokio::sync::oneshot::Receiver<bool>,
+        done: Reply,
+        failed: Reply,
+        overtaken: Reply,
+    ) -> Self {
+        let pending = Pending {
+            outcome,
+            done,
+            failed,
+            overtaken,
+        };
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(pending))))
+    }
+
+    /// The card to show once the outcome is known. Answers once.
+    pub async fn wait(&self) -> Option<Reply> {
+        let pending = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        Some(match pending.outcome.await {
+            Ok(true) => pending.done,
+            Ok(false) => pending.failed,
+            // Skipped or stopped before it was heard.
+            Err(_) => pending.overtaken,
+        })
+    }
 }
 
 impl Reply {
@@ -112,6 +166,7 @@ impl Reply {
             vanish: None,
             embed: false,
             in_place: false,
+            then: None,
         }
     }
 
@@ -158,6 +213,11 @@ impl Reply {
 
     pub fn embed(mut self) -> Self {
         self.embed = true;
+        self
+    }
+
+    pub fn then(mut self, settling: Settling) -> Self {
+        self.then = Some(settling);
         self
     }
 

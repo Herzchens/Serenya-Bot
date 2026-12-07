@@ -28,6 +28,8 @@ use tokio::task::JoinHandle;
 use crate::domain::queue::{EntryId, NewEntry};
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
+use crate::ui::events::Event;
+use crate::ui::reply::Reply;
 use crate::ui::views::linked_line;
 use timings::Stage;
 use transition::Overlap;
@@ -59,7 +61,7 @@ pub trait Playing: Send + Sync {
 }
 
 /// Posts a message where the session was started from.
-pub type Announce = Arc<dyn Fn(String) + Send + Sync>;
+pub type Announce = Arc<dyn Fn(Reply) + Send + Sync>;
 
 /// Shared by every guild.
 pub struct Services {
@@ -252,7 +254,7 @@ struct Loaded {
     filters: Option<FilterControl>,
     provider: ProviderId,
     bitrate: u32,
-    notices: Vec<String>,
+    notices: Vec<Reply>,
     /// Another recording of the track than the requested one is what plays.
     substituted: bool,
 }
@@ -397,7 +399,7 @@ impl Worker {
                     tracing::warn!(%error, "cannot record statistics");
                 }
             }
-            Effect::Notice(text) => (self.announce)(text),
+            Effect::Notice(card) => (self.announce)(card),
             // Timers belong to the session actor.
             Effect::Arm { .. } | Effect::Disarm(_) => {}
         }
@@ -439,11 +441,11 @@ impl Worker {
                 self.announced = Some(track.url.clone());
                 let requested = substituted
                     .then(|| self.services.source_label(self.application, track.provider));
-                (self.announce)(now_playing(
+                (self.announce)(Reply::info(now_playing(
                     &self.services.source_tag(self.application, source),
                     track,
                     requested.as_deref(),
-                ));
+                )));
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "cannot read server settings"),
@@ -575,7 +577,8 @@ impl Worker {
                     Ok(()) | Err(AudioError::Stopped) => {}
                     Err(error) => {
                         tracing::warn!(%error, "cannot seek");
-                        announce(crate::tr!("notice.seek_failed", error = error));
+                        tracing::warn!(%error, "cannot seek");
+                        announce(Event::PlaybackFailed.card(crate::tr!("notice.seek_failed")));
                     }
                 }
                 if let Some(inbox) = inbox.upgrade() {
@@ -619,13 +622,17 @@ impl Worker {
                     Ok(()) => current.filters = Some(control),
                     Err(error) => {
                         tracing::warn!(%error, "cannot apply filters");
-                        (self.announce)(crate::tr!("notice.filters_failed", error = error));
+                        tracing::warn!(%error, "cannot apply filters");
+                        (self.announce)(
+                            Event::EffectFailed.card(crate::tr!("notice.filters_failed")),
+                        );
                     }
                 }
             }
             Err(error) => {
                 tracing::warn!(%error, "cannot apply filters");
-                (self.announce)(crate::tr!("notice.filters_failed", error = error));
+                tracing::warn!(%error, "cannot apply filters");
+                (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
             }
         }
         self.arm().await;
@@ -703,7 +710,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let mut notices = Vec::new();
     // A reopen at a later position has said this already.
     if source.preview && request.position.is_zero() {
-        notices.push(crate::tr!("notice.preview", title = entry.track.title));
+        notices.push(Event::Fallback.card(crate::tr!("notice.preview", title = entry.track.title)));
     }
 
     let bitrate = services.bitrate(guild, entry.owner).await;
@@ -718,7 +725,8 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
             }
             Err(error) => {
                 tracing::warn!(%error, "playing without filters");
-                notices.push(crate::tr!("notice.no_filters", error = error));
+                tracing::warn!(%error, "playing without filters");
+                notices.push(Event::EffectFailed.card(crate::tr!("notice.no_filters")));
             }
         }
     }

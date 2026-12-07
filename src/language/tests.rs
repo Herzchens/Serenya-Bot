@@ -107,7 +107,7 @@ fn the_english_file_and_the_code_agree_on_the_keys() {
     let unused: Vec<_> = catalog
         .messages
         .keys()
-        .filter(|k| !k.starts_with("count.") && !used.contains(*k))
+        .filter(|k| !k.starts_with("count.") && !k.starts_with("event.") && !used.contains(*k))
         .collect();
     assert!(
         unused.is_empty(),
