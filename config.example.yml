@@ -157,7 +157,8 @@ limits:
   max-playlist-entries: 5000
   # 8..=100.
   playlist-name-max: 100
-  history-per-user: 500
+  # 1..=100 listening entries kept per user; the oldest make room.
+  history-per-user: 100
   max-active-streams: 50
   # Admission budget for audio effects.
   dsp-budget-units: 100

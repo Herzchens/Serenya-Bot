@@ -38,6 +38,9 @@ pub const UI_EMOJIS: [&str; 9] = [
     "bar_cursor",
 ];
 
+/// Most listening history kept per user; a host may keep less.
+pub const HISTORY_CAP: usize = 100;
+
 pub const INSTANCE_SLOTS: u8 = 9;
 
 /// Environment variable that overrides `bot.instance-<slot>`.
@@ -388,7 +391,7 @@ impl Default for LimitsConfig {
             max_playlists_per_user: 50,
             max_playlist_entries: 5000,
             playlist_name_max: 100,
-            history_per_user: 500,
+            history_per_user: HISTORY_CAP,
             max_active_streams: 50,
             dsp_budget_units: 100,
         }
