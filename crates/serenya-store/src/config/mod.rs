@@ -17,7 +17,7 @@ use resonare::{ProviderId, ResonareConfig};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-pub use edit::{credential_names, set_credentials};
+pub use edit::{credential_names, set_application_emojis, set_credentials};
 pub use migrate::{Migrated, from_toml_text as migrate_toml};
 pub use secret::Secret;
 pub use validate::validate_prefix;
@@ -25,6 +25,19 @@ pub use validate::validate_prefix;
 /// Environment variable that overrides `bot.bot-token`.
 pub const TOKEN_ENV: &str = "SERENYA_TOKEN";
 /// Auxiliary accounts a host can add to the primary one.
+/// Emojis the bot can show besides one per provider.
+pub const UI_EMOJIS: [&str; 9] = [
+    "stay",
+    "autoplay",
+    "bar_start_full",
+    "bar_start_empty",
+    "bar_mid_full",
+    "bar_mid_empty",
+    "bar_end_full",
+    "bar_end_empty",
+    "bar_cursor",
+];
+
 pub const INSTANCE_SLOTS: u8 = 9;
 
 /// Environment variable that overrides `bot.instance-<slot>`.
@@ -117,7 +130,9 @@ pub struct Config {
     pub startup: StartupConfig,
     pub storage: StorageConfig,
     /// Provider key (or `default`) to emoji.
-    pub emojis: BTreeMap<String, String>,
+    /// Application ID to the emojis that application uploaded; written by
+    /// `serenya sync-emojis`.
+    pub application_emojis: BTreeMap<u64, BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -428,7 +443,7 @@ struct RawConfig {
     limits: LimitsConfig,
     startup: StartupConfig,
     storage: StorageConfig,
-    emojis: BTreeMap<String, String>,
+    application_emojis: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]

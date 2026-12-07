@@ -300,12 +300,10 @@ fn partial_cache_tables_keep_the_other_defaults() {
 }
 
 #[test]
-fn webhook_and_emojis_are_validated() {
+fn webhook_is_validated() {
     assert!(problems(with("logging:\n  webhook-enabled: true\n")).contains("webhook-url"));
-    with("emojis:\n  youtube: x\n  default: y\n").unwrap();
-    let config = with("emojis:\n  youtube: \"\"\n  default: y\n").unwrap();
-    assert_eq!(config.emojis.keys().collect::<Vec<_>>(), ["default"]);
-    assert!(problems(with("emojis:\n  zing: x\n")).contains("zing"));
+    // Emojis are recorded per application now.
+    assert!(with("emojis:\n  youtube: x\n").is_err());
 }
 
 #[test]
@@ -351,7 +349,7 @@ fn the_toml_example_converts_to_the_same_settings() {
         .replace("extra_tokens = []", "extra_tokens = [\"u\", \"v\"]")
         .replace("youtube_cookie = \"\"", "youtube_cookie = 'a\"b # c'");
     let migrated = migrate_toml(&old).unwrap();
-    assert_eq!(migrated.notes.len(), 2, "{:?}", migrated.notes);
+    assert_eq!(migrated.notes.len(), 3, "{:?}", migrated.notes);
     let converted = Config::from_yaml(&migrated.yaml, None).unwrap();
     let example = Config::from_yaml_with(EXAMPLE, |name| match name {
         "SERENYA_TOKEN" => Some("t".into()),

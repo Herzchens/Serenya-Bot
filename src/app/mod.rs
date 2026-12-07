@@ -44,6 +44,9 @@ pub trait Platform: Send + Sync + 'static {
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool;
     /// The name Discord knows this account by.
     fn account_name(&self) -> String;
+
+    /// The Discord application this account belongs to, 0 before it connects.
+    fn application_id(&self) -> u64;
     /// Gateway heartbeat latency, once one has been measured.
     fn latency(&self, guild: u64) -> Option<Duration>;
     /// Looks at the `scan` newest messages of a text channel and deletes this
@@ -178,8 +181,14 @@ impl App {
     }
 
     /// A provider's name, with the host's emoji for it if one is configured.
+    fn source_tag(&self, provider: ProviderId) -> String {
+        self.services
+            .source_tag(self.platform.application_id(), provider)
+    }
+
     fn source_label(&self, provider: ProviderId) -> String {
-        self.services.source_label(provider)
+        self.services
+            .source_label(self.platform.application_id(), provider)
     }
 
     fn replace_config(&self, config: Config) {
@@ -281,6 +290,7 @@ impl App {
             self.services.clone(),
             self.platform.voice(caller.guild),
             caller.guild,
+            self.platform.application_id(),
             self.platform.announce(caller.guild, caller.text_channel),
         );
         // The one who starts the session decides, if they have a preference.
@@ -427,7 +437,7 @@ fn publish_emojis(services: &Services, config: &Config) {
         .emojis
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    emojis.clone_from(&config.emojis);
+    emojis.clone_from(&config.application_emojis);
 }
 
 fn actor_for(owner: u64, caller: Caller, state: &SessionState) -> Actor {

@@ -15,6 +15,9 @@ pub enum Tone {
     Success,
     Warning,
     Error,
+    /// Nothing is wrong and nothing happened: idle, empty, left.
+    Neutral,
+    Loading,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,8 @@ pub enum ButtonStyle {
     Secondary,
     Success,
     Danger,
+    /// Opens the page named by the button's action.
+    Link,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +90,10 @@ pub struct Reply {
     /// Delete the whole message after this long, where it is not already
     /// visible to one person only.
     pub vanish: Option<Duration>,
+    /// A dense panel rendered as an embed rather than a card.
+    pub embed: bool,
+    /// Replaces the message whose control was used.
+    pub in_place: bool,
 }
 
 impl Reply {
@@ -101,6 +110,8 @@ impl Reply {
             private: false,
             lifetime: None,
             vanish: None,
+            embed: false,
+            in_place: false,
         }
     }
 
@@ -142,6 +153,21 @@ impl Reply {
 
     pub fn thumbnail(mut self, url: Option<String>) -> Self {
         self.thumbnail = url.filter(|u| u.starts_with("https://"));
+        self
+    }
+
+    pub fn embed(mut self) -> Self {
+        self.embed = true;
+        self
+    }
+
+    pub fn in_place(mut self) -> Self {
+        self.in_place = true;
+        self
+    }
+
+    pub fn toned(mut self, tone: Tone) -> Self {
+        self.tone = tone;
         self
     }
 

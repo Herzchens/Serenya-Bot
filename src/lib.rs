@@ -2,6 +2,7 @@ pub mod app;
 pub mod commands;
 pub mod credentials;
 pub mod domain;
+pub mod emoji_sync;
 pub mod gateway;
 pub mod language;
 pub mod logging;

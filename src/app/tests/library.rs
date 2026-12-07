@@ -307,7 +307,7 @@ async fn a_forced_disconnect_ends_the_session() {
 async fn configured_emojis_mark_the_source() {
     let rig = Rig::new().await;
     let config = serenya_store::Config::from_yaml(
-        "bot:\n  bot-token: t\n  owner-id: 42\nemojis:\n  direct: \"[d]\"\n",
+        "bot:\n  bot-token: t\n  owner-id: 42\napplication-emojis:\n  \"7\":\n    direct: \"[d]\"\n",
         None,
     )
     .unwrap();

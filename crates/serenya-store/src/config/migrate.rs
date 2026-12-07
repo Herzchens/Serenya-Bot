@@ -59,6 +59,9 @@ pub fn from_toml_text(text: &str) -> Result<Migrated, ConfigError> {
             }
         }
     }
+    if document.remove("emojis").is_some() {
+        notes.push("emojis was dropped: run `serenya sync-emojis` instead".into());
+    }
     let mut yaml = String::from(
         "# Converted from config.toml. See config.example.yml for what each key does.\n",
     );

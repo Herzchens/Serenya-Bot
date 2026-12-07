@@ -262,6 +262,7 @@ impl Rig {
             services.clone(),
             Arc::new(voice),
             1,
+            0,
             Arc::new(move |text| sink.lock().unwrap().push(text)),
         );
         let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
@@ -558,6 +559,7 @@ async fn many_guilds_at_once() {
             services.clone(),
             Arc::new(FakeVoice(heard.clone())),
             guild,
+            0,
             Arc::new(|_| {}),
         );
         let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {

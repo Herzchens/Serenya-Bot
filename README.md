@@ -45,6 +45,16 @@ Without a provider name it walks through the enabled providers that still lack a
 
 On a desktop this opens a temporary, empty browser profile. On a server (`--headless`) it uses a QR code (bilibili, netease) or hidden input; scripts can pipe one value per line. `serenya status` shows what is configured and `serenya logout <provider>` removes it. Values are written to the configuration file, so protect it like a password.
 
+### Emojis
+
+Put PNG or GIF files named after what they show (a provider key such as `youtube`, or `stay`, `autoplay`, `bar_start_full`, `bar_mid_empty`, `bar_cursor` and so on) in a folder and run:
+
+```powershell
+serenya sync-emojis emoji --config config.yml
+```
+
+Every bot account gets the ones it lacks as application emojis, and their IDs are written to `config.yml`. Running it again changes nothing; nothing is ever deleted. An emoji the bot does not have is simply left out.
+
 ## Commands
 
 Every command exists as a slash command; most also work with the prefix (`s.` by default) or by mentioning the bot. `/help` shows options and permissions.

@@ -291,7 +291,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         limits,
         startup,
         storage,
-        emojis,
+        application_emojis,
     } = raw;
 
     // The values are secrets: name the key, never the token.
@@ -486,19 +486,24 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         "storage.path must not be empty",
     );
 
-    // An empty value means "use the default".
-    let mut emojis = emojis;
-    for (key, emoji) in &emojis {
+    let mut owned = std::collections::BTreeMap::new();
+    for (application, mut set) in application_emojis {
+        let id = application.parse::<u64>().ok().filter(|&id| id != 0);
         p.check(
-            key == "default" || ProviderId::ALL.iter().any(|id| id.key() == key),
-            format!("emojis: unknown key `{key}`"),
+            id.is_some(),
+            "application-emojis: keys must be application IDs",
         );
-        p.check(
-            emoji.chars().count() <= 100,
-            format!("emojis.{key} must be at most 100 characters"),
-        );
+        for (name, emoji) in &set {
+            p.check(
+                emoji_name(name) && emoji.chars().count() <= 100,
+                format!("application-emojis: unknown or oversized entry `{name}`"),
+            );
+        }
+        set.retain(|_, emoji| !emoji.trim().is_empty());
+        if let Some(id) = id {
+            owned.insert(id, set);
+        }
     }
-    emojis.retain(|_, emoji| !emoji.trim().is_empty());
 
     if !problems.0.is_empty() {
         return Err(ConfigError::Invalid(problems.0));
@@ -512,6 +517,10 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         limits,
         startup,
         storage,
-        emojis,
+        application_emojis: owned,
     })
+}
+
+fn emoji_name(name: &str) -> bool {
+    super::UI_EMOJIS.contains(&name) || ProviderId::ALL.iter().any(|id| id.key() == name)
 }
