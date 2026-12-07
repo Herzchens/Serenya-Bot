@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use toml::{Table, Value};
 
-use super::{ConfigError, INSTANCE_SLOTS};
+use super::{ConfigError, HISTORY_CAP, INSTANCE_SLOTS};
 
 #[derive(Debug)]
 pub struct Migrated {
@@ -61,6 +61,15 @@ pub fn from_toml_text(text: &str) -> Result<Migrated, ConfigError> {
     }
     if document.remove("emojis").is_some() {
         notes.push("emojis was dropped: run `serenya sync-emojis` instead".into());
+    }
+    if let Some(Value::Table(limits)) = document.get_mut("limits")
+        && let Some(Value::Integer(kept)) = limits.get_mut("history_per_user")
+        && *kept > HISTORY_CAP as i64
+    {
+        *kept = HISTORY_CAP as i64;
+        notes.push(format!(
+            "limits.history_per_user was lowered to {HISTORY_CAP}: older entries are removed as new ones are recorded"
+        ));
     }
     let mut yaml = String::from(
         "# Converted from config.toml. See config.example.yml for what each key does.\n",
