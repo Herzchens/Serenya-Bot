@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use resonare::provider::SearchHit;
 use resonare::{EntityKind, Resolution, ResolveOptions, TrackInfo};
-use serenya_dsp::Effect;
 use serenya_store::{Entry, MatchMode, PlaylistId};
 
 use super::{App, Caller, Outcome, refuse};
@@ -600,7 +599,7 @@ impl App {
             .of(caller.guild, &track.url)
             .unwrap_or(track.provider);
         let profile = self.services.profile_of(entry.owner).await;
-        let filters: Vec<&str> = profile.effects().map(Effect::key).collect();
+        let filters = super::audio::labels(&profile);
         let toggle = match status {
             Status::Paused => Button::new(
                 "control:resume",

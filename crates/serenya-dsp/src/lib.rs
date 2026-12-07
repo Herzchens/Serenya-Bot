@@ -37,7 +37,7 @@
 //!   `swap`, `mono`: matrices.
 //! * `small`, `medium`, `large`, `bathroom`, `church`, `cathedral`, `vocal`:
 //!   image-source reflections, diffusion and the shared FDN-16.
-//! * `tempo` (1.10x, SD05 engine), `pitch` (+2 semitones, RV09 pitch shifter),
+//! * `tempo` (0.1x to 3x, 1.10x where no speed is given, SD05 engine), `pitch` (+2 semitones, RV09 pitch shifter),
 //!   `slowed-reverb` (SD03 followed by an FDN reverb).
 //! * `fade-in`, `fade-out`: raised-cosine gains on source time.
 //!   `crossfade`: equal power. `smooth`: equal power with the specification's
@@ -85,7 +85,7 @@ pub use analysis::{Analysis, SmartPlan, TrackAnalyzer, smart_plan};
 pub use effect::{BEAT_STRETCH_UNITS, Category, Claim, Effect};
 pub use handover::BeatStretch;
 pub use processor::Processor;
-pub use profile::{Profile, ProfileError, Toggle};
+pub use profile::{Profile, ProfileError, TEMPO_RANGE, Toggle};
 pub use smart::SmartMixer;
 pub use transition::TransitionMixer;
 

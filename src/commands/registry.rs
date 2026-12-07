@@ -381,6 +381,16 @@ const SEEK: &[Opt] = &[
     opt("amount3", "Third amount", Kind::Integer),
     opt("unit3", "Third unit", Kind::Text).choices(UNITS),
 ];
+/// `tempo` takes a number where the others take a switch.
+const SPEED_FILTER: &[Opt] = &[
+    opt("effect", "Effect", Kind::Text).required(),
+    opt(
+        "mode",
+        "on, off, toggle; for tempo a speed from 0.1 to 3.0",
+        Kind::Text,
+    ),
+];
+
 const FILTER: &[Opt] = &[
     // The effect choices are filled per category at registration.
     opt("effect", "Effect", Kind::Text).required(),
@@ -436,7 +446,7 @@ commands! {
     "filter enhanced", Audio, "Enhancement effects", FILTER, named(&["effect", "mode"]), "Own profile";
     "filter reverb", Audio, "Reverb effects", FILTER, named(&["effect", "mode"]), "Own profile";
     "filter stereo", Audio, "Stereo effects", FILTER, named(&["effect", "mode"]), "Own profile";
-    "filter speed", Audio, "Speed and pitch effects", FILTER, named(&["effect", "mode"]), "Own profile";
+    "filter speed", Audio, "Speed and pitch effects", SPEED_FILTER, named(&["effect", "mode"]), "Own profile";
     "filter transition", Audio, "Transitions", FILTER, named(&["effect", "mode"]), "Own profile";
     "filter panel", Audio, "Open the filter panel", &[], named(&[]), "Own profile";
     "filter reset", Audio, "Reset your filters", &[opt("category", "Only this category", Kind::Text).choices(&["spatial", "enhanced", "reverb", "stereo", "speed", "transition"])], named(&["category"]), "Own profile";
