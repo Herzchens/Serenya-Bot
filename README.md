@@ -13,7 +13,7 @@ The `smart-mix` transition is not offered yet. `smooth` and `crossfade` overlap 
 ## Setup
 
 1. Create an application in the Discord developer portal and add a bot.
-2. If you want the text prefix, enable the **Message Content** intent. Without it, set `prefix_enabled = false`; slash commands and mentions still work.
+2. If you want the text prefix, enable the **Message Content** intent. Without it, set `bot.prefix-enabled: false`; slash commands and mentions still work.
 3. Invite it with the `bot` and `applications.commands` scopes and these permissions: View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Connect, Speak.
 4. Copy the example configuration and set `bot.bot-token` (or the `SERENYA_TOKEN` environment variable) and, if you want owner rights, `bot.owner-id`:
 
