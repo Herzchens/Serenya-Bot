@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RustSec/advisory-db
-          ref: c3bc49d6e15567a54597cb9be2abb292001b7f6e
+          ref: 3fb8d8a3cefedbe6f98a6ecea0b2af55080e800b
           path: advisory-db
           persist-credentials: false
       - uses: ./serenya/.github/actions/setup
@@ -78,7 +78,7 @@ jobs:
           if [[ "$(cargo audit --version 2>/dev/null)" != *"0.23.0"* ]]; then
             cargo install cargo-audit --version 0.23.0 --locked --force
           fi
-      - name: Audit dependencies (pinned RustSec DB c3bc49d6e1)
+      - name: Audit dependencies (pinned RustSec DB 3fb8d8a3ce)
         run: cargo audit --db ../advisory-db --no-fetch --stale --no-yanked
       - run: cargo tree -d --locked
 

@@ -73,7 +73,7 @@ A bot plays in one voice channel of a server at a time. For more, create further
 
 Slash commands, buttons and mentions go to the bot they name. A prefix command is answered by one of them: the bot already in your voice channel, otherwise the first free one in the order `bot-token`, `instance-1`, `instance-2`, and so on. When every bot is in another channel, you are told so. Server settings, playlists, history, maintenance mode and the resource limits are shared; queues and sessions are per bot.
 
-Filters belong to the person who chose them and apply to the tracks that person queued.
+Filters belong to the person who chose them and apply to the tracks that person queued. `filter speed tempo 1.25` sets the speed without changing the pitch (0.1 to 3.0); without a number it returns to normal.
 
 ## Languages
 
