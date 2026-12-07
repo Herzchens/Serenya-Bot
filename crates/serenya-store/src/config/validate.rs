@@ -449,7 +449,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         "limits.history-per-user",
         limits.history_per_user,
         1,
-        10_000,
+        super::HISTORY_CAP,
     );
     p.range(
         "limits.max-active-streams",
