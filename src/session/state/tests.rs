@@ -462,3 +462,11 @@ fn what_the_bot_does_on_its_own_is_announced() {
     s.leave(actor(ALICE)).unwrap();
     assert!(notices(&s.take_effects()).is_empty());
 }
+
+#[test]
+fn a_lost_voice_connection_is_reported_and_keeps_the_queue() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    s.on_voice_lost();
+    told(&mut s, "notice.voice_lost");
+    assert_eq!(current(&s), "a");
+}

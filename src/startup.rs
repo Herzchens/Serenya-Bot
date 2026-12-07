@@ -119,7 +119,12 @@ fn init_logging(config: &Config) -> Result<(), StartError> {
         .with(console)
         .with(remote)
         .try_init()
-        .map_err(|e| StartError::Logging(e.to_string()))
+        .map_err(|e| StartError::Logging(e.to_string()))?;
+    // A panic in a task would otherwise reach only stderr, unredacted.
+    std::panic::set_hook(Box::new(|panic| {
+        tracing::error!(%panic, "a task panicked");
+    }));
+    Ok(())
 }
 
 /// Builds what the configuration enables. Disabled features allocate nothing.
@@ -245,6 +250,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
                 platform.clone(),
             ),
         });
+        platform.report_to(Arc::downgrade(&app));
         let handler =
             Handler::new(app.clone(), fleet.clone(), index, key).map_err(StartError::Internal)?;
         let client = Client::builder(token.expose(), gateway::intents(config.bot.prefix_enabled))
@@ -271,7 +277,10 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
             tracing::info!("shutting down");
             None
         }
-        first = running.join_next() => first,
+        first = running.join_next() => {
+            tracing::error!(result = ?first, "a gateway connection ended; shutting down");
+            first
+        }
     };
     for app in &apps {
         app.shutdown().await;

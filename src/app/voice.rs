@@ -24,6 +24,26 @@ impl App {
             .await;
     }
 
+    /// The voice driver gave up on the connection in `guild`.
+    pub async fn voice_lost(&self, guild: u64) {
+        if let Some(session) = self.session(guild).await {
+            // A closed session has nobody left to inform.
+            let _ = session.run(|state, _| state.on_voice_lost()).await;
+        }
+    }
+
+    /// The bot was removed from `guild`: nothing of its session can go on.
+    pub async fn guild_removed(&self, guild: u64) {
+        if let Some(session) = self.session(guild).await {
+            tracing::info!(
+                guild_id = guild,
+                "removed from a server; ending its session"
+            );
+            session.close().await;
+            self.platform.voice(guild).disconnect().await;
+        }
+    }
+
     /// Discord reports that the bot left voice in `guild`.
     pub fn bot_left(&self, guild: u64) {
         if let Some(left) = self.rejoining().get(&guild) {

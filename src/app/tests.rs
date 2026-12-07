@@ -556,3 +556,12 @@ async fn the_request_that_starts_the_music_shows_the_queue() {
     let second = rig.say(ALICE, &format!("play {}/two.wav", rig.base)).await;
     assert_eq!(second.title, None, "{second:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn being_removed_from_a_server_ends_its_session() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    let session = rig.app.session(1).await.unwrap();
+    rig.app.guild_removed(1).await;
+    assert!(session.run(|_, _| ()).await.is_err());
+}

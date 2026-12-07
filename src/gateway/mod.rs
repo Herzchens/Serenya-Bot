@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serenity::all::{
     ChannelId, ChannelType, Command, CommandInteraction, CreateAutocompleteResponse,
-    CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, MessageId,
+    CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, Guild, MessageId,
+    ResumedEvent, UnavailableGuild,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
@@ -200,7 +201,15 @@ impl Surface<'_> {
                     .await
                     .map(|()| None)
             }
-            Ok(Err(error)) => return tracing::error!(%error, "command task failed"),
+            Ok(Err(error)) => {
+                tracing::error!(%error, "command task failed");
+                expiry = None;
+                let reply = Reply::error(tr!("gateway.command_failed"));
+                let response = Rendered::from(reply).response(true);
+                self.create(http, CreateInteractionResponse::Message(response))
+                    .await
+                    .map(|()| None)
+            }
             Err(_) => {
                 let defer = CreateInteractionResponse::Defer(
                     CreateInteractionResponseMessage::new().ephemeral(likely_private),
@@ -213,7 +222,12 @@ impl Surface<'_> {
                         expiry = reply.expires_in();
                         self.finish(http, reply, likely_private).await
                     }
-                    Err(error) => return tracing::error!(%error, "command task failed"),
+                    Err(error) => {
+                        tracing::error!(%error, "command task failed");
+                        expiry = None;
+                        let reply = Reply::error(tr!("gateway.command_failed"));
+                        self.finish(http, reply, likely_private).await
+                    }
                 }
             }
         };
@@ -509,7 +523,10 @@ impl Handler {
             return;
         }
         let reply = match parsed {
-            Ok(Some(invocation)) => self.app.dispatch(caller, invocation).await,
+            Ok(Some(invocation)) => {
+                tracing::info!(command = invocation.command.path, "prefix command received");
+                self.app.dispatch(caller, invocation).await
+            }
             // Not one of our words: say nothing.
             Ok(None) => return,
             Err(error) => Reply::error(error.to_string()),
@@ -584,6 +601,18 @@ impl EventHandler for Handler {
         self.text(ctx, message).await;
     }
 
+    async fn resume(&self, _: Context, _: ResumedEvent) {
+        tracing::info!(account = %self.key, "gateway connection resumed");
+    }
+
+    async fn guild_delete(&self, _: Context, guild: UnavailableGuild, _: Option<Guild>) {
+        if guild.unavailable {
+            tracing::warn!(guild_id = %guild.id, "a server is unavailable");
+        } else {
+            self.app.guild_removed(guild.id.get()).await;
+        }
+    }
+
     async fn voice_state_update(&self, ctx: Context, old: Option<VoiceState>, new: VoiceState) {
         let Some(guild) = new.guild_id else {
             return;
@@ -596,7 +625,10 @@ impl EventHandler for Handler {
             }
             return;
         }
-        self.app.server_muted(guild.get(), new.mute).await;
+        // On a stage a bot that is not a speaker is silent too.
+        self.app
+            .server_muted(guild.get(), new.mute || new.suppress)
+            .await;
         if new.channel_id.is_none() {
             // Songbird has already handled this event, so a new join is safe.
             self.app.bot_left(guild.get());

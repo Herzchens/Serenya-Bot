@@ -91,6 +91,16 @@ impl<E: std::fmt::Display> From<E> for Failed {
 
 pub(crate) type Outcome = Result<Reply, Failed>;
 
+/// A command or button that ended in an error.
+fn refused(caller: Caller, what: &str, why: &str) {
+    tracing::info!(
+        guild_id = caller.guild,
+        command = what,
+        why,
+        "request refused"
+    );
+}
+
 pub(crate) fn refuse<T>(message: impl Into<String>) -> Result<T, Failed> {
     Err(Failed(message.into()))
 }
@@ -317,7 +327,10 @@ impl App {
     pub async fn dispatch(&self, caller: Caller, invocation: Invocation) -> Reply {
         match self.route(caller, &invocation).await {
             Ok(reply) => reply,
-            Err(Failed(message)) => Reply::error(message),
+            Err(Failed(message)) => {
+                refused(caller, invocation.command.path, &message);
+                Reply::error(message)
+            }
         }
     }
 
@@ -340,7 +353,10 @@ impl App {
             },
             Err(refused) => Err(refused),
         };
-        result.unwrap_or_else(|Failed(message)| Reply::error(message).private())
+        result.unwrap_or_else(|Failed(message)| {
+            refused(caller, action, &message);
+            Reply::error(message).private()
+        })
     }
 
     /// A playback button does what its command does, with the same rights.
