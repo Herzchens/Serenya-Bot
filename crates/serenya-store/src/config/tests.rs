@@ -25,11 +25,11 @@ fn minimal_file_gets_the_documented_defaults() {
     assert_eq!(config.voice.empty_channel_hold_seconds, 10_800);
     assert_eq!(config.voice.idle_timeout_seconds, 300);
     assert_eq!(config.limits.max_queue_size, 1000);
-    assert_eq!(config.limits.max_collection_import, 500);
+    assert_eq!(config.limits.max_collection_import, 100);
     assert_eq!(config.limits.max_playlists_per_user, 50);
     assert_eq!(config.limits.max_playlist_entries, 5000);
     assert_eq!(config.limits.playlist_name_max, 100);
-    assert_eq!(config.limits.history_per_user, 500);
+    assert_eq!(config.limits.history_per_user, 100);
     assert!(config.features.import);
     // Spotify reads links without credentials; only its search needs them.
     assert!(config.resolver.is_enabled(ProviderId::Spotify));
@@ -349,7 +349,7 @@ fn the_toml_example_converts_to_the_same_settings() {
         .replace("extra_tokens = []", "extra_tokens = [\"u\", \"v\"]")
         .replace("youtube_cookie = \"\"", "youtube_cookie = 'a\"b # c'");
     let migrated = migrate_toml(&old).unwrap();
-    assert_eq!(migrated.notes.len(), 3, "{:?}", migrated.notes);
+    assert_eq!(migrated.notes.len(), 4, "{:?}", migrated.notes);
     let converted = Config::from_yaml(&migrated.yaml, None).unwrap();
     let example = Config::from_yaml_with(EXAMPLE, |name| match name {
         "SERENYA_TOKEN" => Some("t".into()),
@@ -419,4 +419,28 @@ fn credentials_are_edited_without_touching_the_rest() {
     let flow = "providers: {credentials: {youtube-cookie: SECRET}}\n";
     let error = set_credentials(flow, &[("youtube-cookie", "x".into())]).unwrap_err();
     assert!(!error.to_string().contains("SECRET"));
+}
+
+#[test]
+fn history_can_be_kept_shorter_but_not_longer_than_the_cap() {
+    let with = |n: u32| {
+        let text = format!(
+            "bot:
+  bot-token: t
+limits:
+  history-per-user: {n}
+"
+        );
+        Config::from_yaml_with(&text, |_| None)
+    };
+    let default = Config::from_yaml_with(
+        "bot:
+  bot-token: t
+",
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(default.limits.history_per_user, 100);
+    assert_eq!(with(10).unwrap().limits.history_per_user, 10);
+    assert!(with(101).is_err());
 }
