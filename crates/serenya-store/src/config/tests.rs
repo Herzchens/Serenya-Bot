@@ -25,7 +25,7 @@ fn minimal_file_gets_the_documented_defaults() {
     assert_eq!(config.voice.empty_channel_hold_seconds, 10_800);
     assert_eq!(config.voice.idle_timeout_seconds, 300);
     assert_eq!(config.limits.max_queue_size, 1000);
-    assert_eq!(config.limits.max_collection_import, 100);
+    assert_eq!(config.limits.max_collection_import, 500);
     assert_eq!(config.limits.max_playlists_per_user, 50);
     assert_eq!(config.limits.max_playlist_entries, 5000);
     assert_eq!(config.limits.playlist_name_max, 100);
