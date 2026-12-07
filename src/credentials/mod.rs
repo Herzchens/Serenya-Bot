@@ -335,6 +335,7 @@ pub const USAGE: &str = "\
 usage:
   serenya [run] [--config <file>]
   serenya import-legacy <database.yml> [--config <file>]
+  serenya sync-emojis <folder> [--config <config.yml>]
   serenya migrate-config [<config.toml>] [--config <config.yml>]
   serenya login [--headless] [--config <file>]
   serenya login <provider> [--headless] [--method browser|qr|paste] [--config <file>]

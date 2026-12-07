@@ -1,149 +1,303 @@
-//! [`Reply`] as Discord objects.
+//! [`Reply`] as the JSON Discord takes. Cards use Components V2, which the
+//! vendored serenity has no builders for; the dense panels stay embeds.
 
-use serenity::all::{
-    ButtonStyle, Colour, CreateActionRow, CreateAllowedMentions, CreateAttachment, CreateButton,
-    CreateEmbed, CreateEmbedFooter, CreateInteractionResponseFollowup,
-    CreateInteractionResponseMessage, CreateMessage, CreateSelectMenu, CreateSelectMenuKind,
-    CreateSelectMenuOption, EditInteractionResponse,
-};
+use serde_json::{Value, json};
+use serenity::all::CreateAttachment;
 
-use crate::ui::reply::{self, Reply, Row, Tone, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Reply, Row, Tone, truncate};
 
-pub struct Rendered {
-    embed: CreateEmbed,
-    rows: Vec<CreateActionRow>,
-    file: Option<CreateAttachment>,
-}
+const EPHEMERAL: u64 = 1 << 6;
+const COMPONENTS_V2: u64 = 1 << 15;
+/// Discord's cap on the text of one V2 message.
+const CARD_TEXT: usize = 4_000;
 
-fn colour(tone: Tone) -> Colour {
-    Colour::new(match tone {
-        Tone::Info => 0x5865F2,
-        Tone::Success => 0x57F287,
-        Tone::Warning => 0xFEE75C,
-        Tone::Error => 0xED4245,
-    })
-}
+const ACTION_ROW: u8 = 1;
+const BUTTON: u8 = 2;
+const STRING_SELECT: u8 = 3;
+const SECTION: u8 = 9;
+const TEXT: u8 = 10;
+const THUMBNAIL: u8 = 11;
+const FILE: u8 = 13;
+const CONTAINER: u8 = 17;
 
-fn style(style: reply::ButtonStyle) -> ButtonStyle {
-    match style {
-        reply::ButtonStyle::Primary => ButtonStyle::Primary,
-        reply::ButtonStyle::Secondary => ButtonStyle::Secondary,
-        reply::ButtonStyle::Success => ButtonStyle::Success,
-        reply::ButtonStyle::Danger => ButtonStyle::Danger,
+fn colour(tone: Tone) -> u32 {
+    match tone {
+        Tone::Info => 0xF5B8D0,
+        Tone::Success => 0x85D6A7,
+        Tone::Warning => 0xF2CB79,
+        Tone::Error => 0xE66D80,
+        Tone::Neutral => 0x9395A5,
+        Tone::Loading => 0xB7A5E4,
     }
 }
 
-fn row(row: Row) -> CreateActionRow {
-    match row {
-        Row::Buttons(buttons) => CreateActionRow::Buttons(
-            buttons
-                .into_iter()
-                .take(5)
-                .map(|b| {
-                    CreateButton::new(b.action)
-                        .label(truncate(&b.label, 80))
-                        .style(style(b.style))
-                        .disabled(b.disabled)
-                })
-                .collect(),
-        ),
+fn button(button: &Button, expired: bool) -> Value {
+    let label = truncate(&button.label, 80);
+    let style = match button.style {
+        ButtonStyle::Primary => 1,
+        ButtonStyle::Secondary => 2,
+        ButtonStyle::Success => 3,
+        ButtonStyle::Danger => 4,
+        // A link opens a page; there is nothing that could expire.
+        ButtonStyle::Link => {
+            return json!({"type": BUTTON, "style": 5, "label": label, "url": button.action});
+        }
+    };
+    json!({
+        "type": BUTTON,
+        "style": style,
+        "label": label,
+        "custom_id": button.action,
+        "disabled": button.disabled || expired,
+    })
+}
+
+fn row(row: &Row, expired: bool) -> Value {
+    let components = match row {
+        Row::Buttons(buttons) => buttons.iter().take(5).map(|b| button(b, expired)).collect(),
         Row::Select {
             action,
             placeholder,
             choices,
         } => {
-            let options = choices
-                .into_iter()
+            let options: Vec<Value> = choices
+                .iter()
                 .take(25)
                 .map(|c| {
-                    CreateSelectMenuOption::new(truncate(&c.label, 100), c.value)
-                        .default_selection(c.selected)
+                    json!({
+                        "label": truncate(&c.label, 100),
+                        "value": c.value,
+                        "default": c.selected,
+                    })
                 })
                 .collect();
-            CreateActionRow::SelectMenu(
-                CreateSelectMenu::new(action, CreateSelectMenuKind::String { options })
-                    .placeholder(truncate(&placeholder, 150)),
-            )
+            vec![json!({
+                "type": STRING_SELECT,
+                "custom_id": action,
+                "placeholder": truncate(placeholder, 150),
+                "options": options,
+                "disabled": expired,
+            })]
         }
-    }
+    };
+    json!({"type": ACTION_ROW, "components": components})
 }
 
-/// Track metadata is untrusted: nothing in a reply may ping anyone.
-fn silent() -> CreateAllowedMentions {
-    CreateAllowedMentions::new()
+fn card(reply: &Reply, expired: bool) -> Value {
+    let mut left = CARD_TEXT;
+    let mut text = |content: String| -> Option<Value> {
+        if content.is_empty() || left == 0 {
+            return None;
+        }
+        let content = truncate(&content, left);
+        left -= content.chars().count().min(left);
+        Some(json!({"type": TEXT, "content": content}))
+    };
+    // The footer is reserved first so that a long body cannot push it out.
+    let footer = reply
+        .footer
+        .as_ref()
+        .and_then(|f| text(format!("-# {}", f.replace('\n', "\n-# "))));
+    let title = reply.title.as_ref().and_then(|t| text(format!("### {t}")));
+    let fields: Vec<String> = reply
+        .fields
+        .iter()
+        .map(|(name, value)| format!("**{name}** · {value}"))
+        .collect();
+    let head: Vec<Value> = [title, text(reply.body.clone()), text(fields.join("\n"))]
+        .into_iter()
+        .flatten()
+        .collect();
+
+    let mut parts = Vec::new();
+    match &reply.thumbnail {
+        Some(url) if !head.is_empty() => parts.push(json!({
+            "type": SECTION,
+            "components": head,
+            "accessory": {"type": THUMBNAIL, "media": {"url": url}},
+        })),
+        _ => parts.extend(head),
+    }
+    if let Some(file) = &reply.file {
+        parts.push(json!({"type": FILE, "file": {"url": format!("attachment://{}", file.name)}}));
+    }
+    parts.extend(footer);
+    parts.extend(reply.rows.iter().map(|r| row(r, expired)));
+    json!({"type": CONTAINER, "accent_color": colour(reply.tone), "components": parts})
+}
+
+fn embed(reply: &Reply) -> Value {
+    let mut embed = json!({"color": colour(reply.tone)});
+    if let Some(title) = &reply.title {
+        embed["title"] = json!(title);
+    }
+    if !reply.body.is_empty() {
+        embed["description"] = json!(reply.body);
+    }
+    if !reply.fields.is_empty() {
+        let fields: Vec<Value> = reply
+            .fields
+            .iter()
+            .map(|(name, value)| json!({"name": name, "value": value, "inline": true}))
+            .collect();
+        embed["fields"] = json!(fields);
+    }
+    if let Some(footer) = &reply.footer {
+        embed["footer"] = json!({"text": footer});
+    }
+    if let Some(url) = &reply.thumbnail {
+        embed["thumbnail"] = json!({"url": url});
+    }
+    embed
+}
+
+pub struct Rendered {
+    reply: Reply,
 }
 
 impl From<Reply> for Rendered {
     fn from(reply: Reply) -> Self {
-        let mut embed = CreateEmbed::new().colour(colour(reply.tone));
-        if let Some(title) = reply.title {
-            embed = embed.title(title);
-        }
-        if !reply.body.is_empty() {
-            embed = embed.description(reply.body);
-        }
-        for (name, value) in reply.fields {
-            embed = embed.field(name, value, true);
-        }
-        if let Some(footer) = reply.footer {
-            embed = embed.footer(CreateEmbedFooter::new(footer));
-        }
-        if let Some(url) = reply.thumbnail {
-            embed = embed.thumbnail(url);
-        }
-        Self {
-            embed,
-            rows: reply.rows.into_iter().map(row).collect(),
-            file: reply.file.map(|f| CreateAttachment::bytes(f.bytes, f.name)),
-        }
+        Self { reply }
     }
 }
 
 impl Rendered {
-    pub fn response(self, private: bool) -> CreateInteractionResponseMessage {
-        let message = CreateInteractionResponseMessage::new()
-            .embed(self.embed)
-            .components(self.rows)
-            .allowed_mentions(silent())
-            .ephemeral(private);
-        match self.file {
-            Some(file) => message.add_file(file),
-            None => message,
+    /// The message object, for sending or editing. `private` asks for a reply
+    /// only the caller sees, where the endpoint has such a thing.
+    pub fn data(&self, private: bool) -> Value {
+        self.build(private, false)
+    }
+
+    /// The same message with its controls switched off.
+    pub fn expired(&self) -> Value {
+        self.build(false, true)
+    }
+
+    fn build(&self, private: bool, expired: bool) -> Value {
+        let mut flags = if private { EPHEMERAL } else { 0 };
+        // Track metadata is untrusted: nothing in a reply may ping anyone.
+        let mut data = json!({"allowed_mentions": {"parse": []}});
+        if self.reply.embed {
+            data["embeds"] = json!([embed(&self.reply)]);
+            let rows: Vec<Value> = self.reply.rows.iter().map(|r| row(r, expired)).collect();
+            data["components"] = json!(rows);
+        } else {
+            flags |= COMPONENTS_V2;
+            data["components"] = json!([card(&self.reply, expired)]);
+        }
+        data["flags"] = json!(flags);
+        data
+    }
+
+    pub fn files(&self) -> Vec<CreateAttachment> {
+        self.reply
+            .file
+            .iter()
+            .map(|f| CreateAttachment::bytes(f.bytes.clone(), f.name.clone()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::reply::{Choice, FileOut};
+
+    fn texts(value: &Value, into: &mut Vec<String>) {
+        if value["type"] == TEXT {
+            into.push(value["content"].as_str().unwrap().to_owned());
+        }
+        for child in value["components"].as_array().into_iter().flatten() {
+            texts(child, into);
         }
     }
 
-    /// Completes a deferred response.
-    pub fn edit(self) -> EditInteractionResponse {
-        let message = EditInteractionResponse::new()
-            .embed(self.embed)
-            .components(self.rows)
-            .allowed_mentions(silent());
-        match self.file {
-            Some(file) => message.new_attachment(file),
-            None => message,
-        }
+    fn full() -> Reply {
+        let mut reply = Reply::ok("x".repeat(5_000))
+            .title("Title")
+            .field("name", "value")
+            .footer("foot")
+            .thumbnail(Some("https://example.com/a.png".into()))
+            .row(Row::Buttons(vec![
+                Button::new("go", "Go", ButtonStyle::Primary),
+                Button::new("https://example.com/", "Docs", ButtonStyle::Link),
+            ]))
+            .row(Row::Select {
+                action: "pick:1".into(),
+                placeholder: "Pick".into(),
+                choices: vec![Choice {
+                    value: "0".into(),
+                    label: "zero".into(),
+                    selected: false,
+                }],
+            });
+        reply.file = Some(FileOut {
+            name: "a.txt".into(),
+            bytes: b"a".to_vec(),
+        });
+        reply
     }
 
-    pub fn followup(self, private: bool) -> CreateInteractionResponseFollowup {
-        let message = CreateInteractionResponseFollowup::new()
-            .embed(self.embed)
-            .components(self.rows)
-            .allowed_mentions(silent())
-            .ephemeral(private);
-        match self.file {
-            Some(file) => message.add_file(file),
-            None => message,
-        }
+    #[test]
+    fn a_card_is_one_container_within_discord_limits() {
+        let data = Rendered::from(full()).data(true);
+        assert_eq!(data["flags"], json!(COMPONENTS_V2 | EPHEMERAL));
+        // V2 refuses messages that also carry the legacy parts.
+        assert!(data.get("embeds").is_none() && data.get("content").is_none());
+        let container = &data["components"][0];
+        assert_eq!(container["accent_color"], json!(0x85D6A7));
+        let mut said = Vec::new();
+        texts(container, &mut said);
+        let total: usize = said.iter().map(|t| t.chars().count()).sum();
+        assert!(total <= CARD_TEXT, "{total}");
+        assert!(said.iter().any(|t| t == "-# foot"), "the footer survives");
+        assert_eq!(container["components"][0]["type"], json!(SECTION));
+        assert_eq!(data["allowed_mentions"], json!({"parse": []}));
     }
 
-    pub fn message(self) -> CreateMessage {
-        let message = CreateMessage::new()
-            .embed(self.embed)
-            .components(self.rows)
-            .allowed_mentions(silent());
-        match self.file {
-            Some(file) => message.add_file(file),
-            None => message,
-        }
+    #[test]
+    fn expiry_switches_controls_off_and_keeps_the_content() {
+        let rendered = Rendered::from(full());
+        let (live, dead) = (rendered.data(false), rendered.expired());
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        texts(&live["components"][0], &mut before);
+        texts(&dead["components"][0], &mut after);
+        assert_eq!(before, after);
+        let parts = dead["components"][0]["components"].as_array().unwrap();
+        let rows: Vec<&Value> = parts.iter().filter(|p| p["type"] == ACTION_ROW).collect();
+        assert_eq!(rows[0]["components"][0]["disabled"], json!(true));
+        assert!(rows[0]["components"][1].get("disabled").is_none(), "a link");
+        assert_eq!(rows[1]["components"][0]["disabled"], json!(true));
+    }
+
+    #[test]
+    fn dense_panels_stay_embeds() {
+        let reply = Reply::info("body").field("a", "b").embed();
+        let data = Rendered::from(reply).data(false);
+        assert_eq!(data["flags"], json!(0));
+        assert_eq!(data["embeds"][0]["color"], json!(0xF5B8D0));
+        assert_eq!(data["embeds"][0]["fields"][0]["inline"], json!(true));
+    }
+
+    /// Discord sends the card back with prefix replies and with every press
+    /// on it; serenity must read it although it does not know the types.
+    #[test]
+    fn serenity_reads_a_message_that_carries_a_card() {
+        let data = Rendered::from(full()).data(false);
+        let message = json!({
+            "id": "1", "channel_id": "2", "content": "", "type": 0,
+            "author": {"id": "3", "username": "s", "discriminator": "0000", "avatar": null},
+            "timestamp": "2026-01-01T00:00:00Z", "edited_timestamp": null, "tts": false,
+            "mention_everyone": false, "mentions": [], "mention_roles": [],
+            "attachments": [], "embeds": [], "pinned": false,
+            "flags": data["flags"], "components": data["components"],
+        });
+        let read: serenity::all::Message = serde_json::from_value(message).unwrap();
+        assert!(read.components.is_empty());
+        let plain = json!({"type": ACTION_ROW, "components": [
+            {"type": BUTTON, "style": 1, "label": "a", "custom_id": "a"}]});
+        let old: serenity::all::ActionRow = serde_json::from_value(plain).unwrap();
+        assert_eq!(old.components.len(), 1);
     }
 }
