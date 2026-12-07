@@ -571,7 +571,10 @@ impl Worker {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
-                    Err(error) => announce(crate::tr!("notice.seek_failed", error = error)),
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot seek");
+                        announce(crate::tr!("notice.seek_failed", error = error));
+                    }
                 }
                 if let Some(inbox) = inbox.upgrade() {
                     // The worker is gone only when the session ended.
@@ -613,11 +616,15 @@ impl Worker {
                 match current.pipeline.set_processor(Some(Box::new(filters))) {
                     Ok(()) => current.filters = Some(control),
                     Err(error) => {
+                        tracing::warn!(%error, "cannot apply filters");
                         (self.announce)(crate::tr!("notice.filters_failed", error = error));
                     }
                 }
             }
-            Err(error) => (self.announce)(crate::tr!("notice.filters_failed", error = error)),
+            Err(error) => {
+                tracing::warn!(%error, "cannot apply filters");
+                (self.announce)(crate::tr!("notice.filters_failed", error = error));
+            }
         }
         self.arm().await;
     }
@@ -639,7 +646,7 @@ impl Worker {
                         .any(|old| old.provider == track.provider && old.id == track.id)
                 }),
                 Err(error) => {
-                    tracing::debug!(%error, "autoplay lookup failed");
+                    tracing::warn!(%error, "autoplay lookup failed");
                     None
                 }
             };
@@ -707,7 +714,10 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
                 processor = Some(Box::new(filters) as Box<dyn serenya_audio::Processor>);
                 control = Some(handle);
             }
-            Err(error) => notices.push(crate::tr!("notice.no_filters", error = error)),
+            Err(error) => {
+                tracing::warn!(%error, "playing without filters");
+                notices.push(crate::tr!("notice.no_filters", error = error));
+            }
         }
     }
     let options = OpenOptions {

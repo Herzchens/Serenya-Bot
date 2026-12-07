@@ -5,8 +5,8 @@ use resonare::{ProviderId, ResonareConfig};
 use url::Url;
 
 use super::{
-    Config, ConfigError, Credentials, EFFECT_KEYS, Features, RawCache, RawConfig, RawResolver,
-    ResolverConfig, Secret,
+    BotConfig, Config, ConfigError, Credentials, EFFECT_KEYS, Features, Instance, RawCache,
+    RawConfig, RawResolver, ResolverConfig, Secret,
 };
 
 const MAX_PREFIX_CHARS: usize = 16;
@@ -95,7 +95,7 @@ fn credentials(mut c: Credentials, problems: &mut Problems) -> Credentials {
     }
     problems.check(
         c.spotify_client_id.is_some() == c.spotify_client_secret.is_some(),
-        "providers.credentials: spotify_client_id and spotify_client_secret must be set together",
+        "providers.credentials: spotify-client-id and spotify-client-secret must be set together",
     );
     c
 }
@@ -165,13 +165,13 @@ fn resolver(
             .collect(),
     };
     let mut search_order = order(
-        "resolver.search_order",
+        "resolver.search-order",
         raw.search_order,
         &defaults.search_order,
     );
     search_order.retain(|id| spotify || *id != ProviderId::Spotify);
     let audio_order = order(
-        "resolver.audio_order",
+        "resolver.audio-order",
         raw.audio_order,
         &defaults.audio_order,
     );
@@ -194,7 +194,7 @@ fn resolver(
     ] {
         problems.check(
             settings.capacity == 0 || settings.ttl_seconds > 0,
-            format!("cache.{name}.ttl_seconds must be positive (set capacity = 0 to disable)"),
+            format!("cache.{name}.ttl-seconds must be positive (set capacity: 0 to disable)"),
         );
         problems.range(
             &format!("cache.{name}.capacity"),
@@ -203,13 +203,13 @@ fn resolver(
             1_000_000,
         );
         problems.range(
-            &format!("cache.{name}.ttl_seconds"),
+            &format!("cache.{name}.ttl-seconds"),
             settings.ttl_seconds,
             0,
             30 * 24 * 3600,
         );
         problems.range(
-            &format!("cache.{name}.idle_seconds"),
+            &format!("cache.{name}.idle-seconds"),
             settings.idle_seconds,
             0,
             30 * 24 * 3600,
@@ -251,25 +251,25 @@ fn resolver(
         cache,
     };
     problems.range(
-        "resolver.request_timeout_ms",
+        "resolver.request-timeout-ms",
         resolver.request_timeout_ms,
         100,
         MAX_TIMEOUT_MS,
     );
     problems.range(
-        "resolver.search_timeout_ms",
+        "resolver.search-timeout-ms",
         resolver.search_timeout_ms,
         100,
         MAX_TIMEOUT_MS,
     );
     problems.range(
-        "resolver.max_concurrent_requests",
+        "resolver.max-concurrent-requests",
         resolver.max_concurrent_requests,
         1,
         256,
     );
     problems.range(
-        "resolver.max_response_bytes",
+        "resolver.max-response-bytes",
         resolver.max_response_bytes,
         64 * 1024,
         64 * 1024 * 1024,
@@ -277,14 +277,11 @@ fn resolver(
     resolver
 }
 
-/// Ten accounts in all.
-const MAX_EXTRA_TOKENS: usize = 9;
-
 pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     let mut problems = Problems::default();
     let p = &mut problems;
     let RawConfig {
-        mut bot,
+        bot: mut raw_bot,
         mut logging,
         features,
         resolver: raw_resolver,
@@ -297,29 +294,46 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         emojis,
     } = raw;
 
-    let token = bot.token.expose();
+    // The values are secrets: name the key, never the token.
+    let mut seen = std::collections::BTreeMap::<String, String>::new();
+    let mut check_token = |p: &mut Problems, key: String, token: &str| {
+        p.check(
+            token.bytes().all(|b| b.is_ascii_graphic()),
+            format!("bot.{key} must not contain spaces or other characters a token cannot have"),
+        );
+        if let Some(other) = seen.insert(token.to_owned(), key.clone()) {
+            p.check(false, format!("bot.{key} repeats the token of bot.{other}"));
+        }
+    };
+    let token = raw_bot.bot_token.clone();
     p.check(
-        !token.is_empty(),
-        "bot.token is required (or set the SERENYA_TOKEN environment variable)",
+        !token.expose().is_empty(),
+        "bot.bot-token is required (or set the SERENYA_TOKEN environment variable)",
     );
-    p.check(
-        !token.chars().any(char::is_whitespace),
-        "bot.token must not contain spaces",
-    );
-    p.check(
-        bot.extra_tokens.len() <= MAX_EXTRA_TOKENS,
-        format!("bot.extra_tokens takes at most {MAX_EXTRA_TOKENS} tokens"),
-    );
-    let mut seen = std::collections::BTreeSet::from([token]);
-    let usable = bot.extra_tokens.iter().all(|extra| {
-        let extra = extra.expose();
-        !extra.is_empty() && !extra.chars().any(char::is_whitespace) && seen.insert(extra)
-    });
-    // The values are secrets: say which rule, never which token.
-    p.check(
-        usable,
-        "bot.extra_tokens must be non-empty, without spaces, and differ from each other and from bot.token",
-    );
+    if !token.expose().is_empty() {
+        check_token(p, "bot-token".into(), token.expose());
+    }
+    let mut instances = Vec::new();
+    for (slot, secret) in (1..).zip(raw_bot.slots()) {
+        if !secret.expose().is_empty() {
+            check_token(p, format!("instance-{slot}"), secret.expose());
+            instances.push(Instance {
+                slot,
+                token: secret.clone(),
+            });
+        }
+    }
+    let mut bot = BotConfig {
+        token,
+        instances,
+        owner_id: raw_bot.owner_id,
+        prefix: raw_bot.prefix,
+        prefix_enabled: raw_bot.prefix_enabled,
+        invite_url: raw_bot.invite_url,
+        support_url: raw_bot.support_url,
+        language: raw_bot.language,
+        language_dir: raw_bot.language_dir,
+    };
     // A file name inside language_dir, never a path.
     p.check(
         (1..=32).contains(&bot.language.len())
@@ -331,26 +345,14 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     );
     p.check(
         !bot.language_dir.trim().is_empty(),
-        "bot.language_dir must not be empty",
+        "bot.language-dir must not be empty",
     );
     if let Err(message) = validate_prefix(&bot.prefix) {
         p.check(false, format!("bot.prefix: {message}"));
     }
-    p.check(
-        (1..=64).contains(&bot.instance_id.len())
-            && bot
-                .instance_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "bot.instance_id must be 1..=64 letters, digits, `-` or `_`",
-    );
-    p.check(
-        !bot.display_name.trim().is_empty() && bot.display_name.chars().count() <= 100,
-        "bot.display_name must be 1..=100 characters",
-    );
     for (name, value) in [
-        ("bot.invite_url", &mut bot.invite_url),
-        ("bot.support_url", &mut bot.support_url),
+        ("bot.invite-url", &mut bot.invite_url),
+        ("bot.support-url", &mut bot.support_url),
     ] {
         unset_if_blank(value);
         p.check(
@@ -363,7 +365,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     if logging.webhook_enabled {
         p.check(
             logging.webhook_url.is_some(),
-            "logging.webhook_url is required when the webhook is enabled",
+            "logging.webhook-url is required when the webhook is enabled",
         );
     }
     p.check(
@@ -371,18 +373,18 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
             .webhook_url
             .as_ref()
             .is_none_or(|u| is_web_url(u.expose(), true)),
-        "logging.webhook_url must be an https URL",
+        "logging.webhook-url must be an https URL",
     );
 
     let mut seen = Vec::new();
     for effect in &features.dsp_effects {
         p.check(
             EFFECT_KEYS.contains(&effect.as_str()),
-            format!("features.dsp_effects: unknown effect `{effect}`"),
+            format!("features.dsp-effects: unknown effect `{effect}`"),
         );
         p.check(
             !seen.contains(&effect),
-            format!("features.dsp_effects lists `{effect}` twice"),
+            format!("features.dsp-effects lists `{effect}` twice"),
         );
         seen.push(effect);
     }
@@ -404,79 +406,79 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     let resolver = resolver(raw_resolver, cache, providers.credentials, p);
 
     p.range(
-        "voice.empty_channel_hold_seconds",
+        "voice.empty-channel-hold-seconds",
         voice.empty_channel_hold_seconds,
         1,
         WEEK_SECONDS,
     );
     p.range(
-        "voice.idle_timeout_seconds",
+        "voice.idle-timeout-seconds",
         voice.idle_timeout_seconds,
         1,
         WEEK_SECONDS,
     );
     p.range(
-        "voice.reconnect_cooldown_seconds",
+        "voice.reconnect-cooldown-seconds",
         voice.reconnect_cooldown_seconds,
         1,
         3600,
     );
 
-    p.range("limits.max_queue_size", limits.max_queue_size, 1, 100_000);
+    p.range("limits.max-queue-size", limits.max_queue_size, 1, 100_000);
     p.range(
-        "limits.max_collection_import",
+        "limits.max-collection-import",
         limits.max_collection_import,
         1,
         10_000,
     );
     p.range(
-        "limits.max_playlists_per_user",
+        "limits.max-playlists-per-user",
         limits.max_playlists_per_user,
         1,
         1000,
     );
     p.range(
-        "limits.max_playlist_entries",
+        "limits.max-playlist-entries",
         limits.max_playlist_entries,
         1,
         20_000,
     );
     // Discord limits choice names to 100 characters.
-    p.range("limits.playlist_name_max", limits.playlist_name_max, 8, 100);
+    p.range("limits.playlist-name-max", limits.playlist_name_max, 8, 100);
     p.range(
-        "limits.history_per_user",
+        "limits.history-per-user",
         limits.history_per_user,
         1,
         10_000,
     );
     p.range(
-        "limits.max_active_streams",
+        "limits.max-active-streams",
         limits.max_active_streams,
         1,
         10_000,
     );
     p.range(
-        "limits.dsp_budget_units",
+        "limits.dsp-budget-units",
         limits.dsp_budget_units,
         1,
         1_000_000,
     );
 
     p.range(
-        "startup.check_timeout_ms",
+        "startup.check-timeout-ms",
         startup.check_timeout_ms,
         1000,
         MAX_TIMEOUT_MS,
     );
     p.range(
-        "startup.total_timeout_ms",
+        "startup.total-timeout-ms",
         startup.total_timeout_ms,
         1000,
         MAX_TIMEOUT_MS,
     );
     p.check(
         startup.total_timeout_ms >= startup.check_timeout_ms,
-        "startup.total_timeout_ms must not be shorter than startup.check_timeout_ms",
+        "startup.total-timeout-ms must not be shorter than startup.check-timeout-ms",
     );
 
     p.check(

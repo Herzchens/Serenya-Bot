@@ -79,8 +79,8 @@ fn piped_input_supplies_every_key_without_prompting() {
     assert_eq!(
         values,
         [
-            ("spotify_client_id", "id123".to_owned()),
-            ("spotify_client_secret", "secret456".to_owned()),
+            ("spotify-client-id", "id123".to_owned()),
+            ("spotify-client-secret", "secret456".to_owned()),
         ]
     );
     assert!(matches!(
@@ -118,7 +118,7 @@ fn arguments_are_parsed_strictly_and_not_echoed() {
         let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
         parse(&words)
     };
-    let (command, config) = run(&["login", "spotify", "--headless", "--config", "x.toml"]).unwrap();
+    let (command, config) = run(&["login", "spotify", "--headless", "--config", "x.yml"]).unwrap();
     assert_eq!(
         command,
         Command::Login {
@@ -127,9 +127,9 @@ fn arguments_are_parsed_strictly_and_not_echoed() {
             headless: true,
         }
     );
-    assert_eq!(config, Path::new("x.toml"));
+    assert_eq!(config, Path::new("x.yml"));
     assert_eq!(run(&["status"]).unwrap().0, Command::Status);
-    assert_eq!(run(&["status"]).unwrap().1, Path::new("config.toml"));
+    assert_eq!(run(&["status"]).unwrap().1, Path::new("config.yml"));
     assert_eq!(
         run(&["login", "--headless"]).unwrap().0,
         Command::Guided { headless: true }
@@ -146,14 +146,14 @@ fn arguments_are_parsed_strictly_and_not_echoed() {
     }
 }
 
-const MINIMAL: &str = "# keep me\n[bot]\ntoken = \"t\"\nowner_id = 1 # mine\n";
+const MINIMAL: &str = "# keep me\nbot:\n  bot-token: t\n  owner-id: 1 # mine\n";
 
 #[test]
 fn saved_credentials_load_in_the_bot_and_keep_the_file_intact() {
-    let after = set_values(MINIMAL, &[("spotify_sp_dc", "a\"b".into())]).unwrap();
+    let after = set_values(MINIMAL, &[("spotify-sp-dc", "a\"b".into())]).unwrap();
     assert!(after.contains("# keep me") && after.contains("# mine"));
     // What the bot reads at its next start.
-    let config = serenya_store::Config::from_toml(&after, None).unwrap();
+    let config = serenya_store::Config::from_yaml(&after, None).unwrap();
     assert_eq!(
         config
             .resonare_config()
@@ -162,14 +162,14 @@ fn saved_credentials_load_in_the_bot_and_keep_the_file_intact() {
             .as_deref(),
         Some("a\"b")
     );
-    let error = set_values("secret = \"hunter2", &[("k", "v".into())]).unwrap_err();
+    let error = set_values("secret: \"hunter2", &[("k", "v".into())]).unwrap_err();
     assert!(!error.to_string().contains("hunter2"));
 }
 
 fn scratch_config(content: &str) -> PathBuf {
     let directory = std::env::temp_dir().join(format!("serenya-test-{:x}", rand::random::<u64>()));
     std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("config.toml");
+    let path = directory.join("config.yml");
     std::fs::write(&path, content).unwrap();
     path
 }
@@ -180,8 +180,8 @@ async fn status_and_logout_work_without_a_terminal() {
     store::update(
         &path,
         &[
-            ("spotify_client_id", "id".into()),
-            ("youtube_cookie", "SAPISID=hunter2".into()),
+            ("spotify-client-id", "id".into()),
+            ("youtube-cookie", "SAPISID=hunter2".into()),
         ],
     )
     .unwrap();
@@ -205,8 +205,8 @@ async fn status_and_logout_work_without_a_terminal() {
     run(&arguments).await.unwrap();
     let after = std::fs::read_to_string(&path).unwrap();
     assert!(!after.contains("hunter2"));
-    assert!(after.contains("spotify_client_id = \"id\""));
-    assert!(!path.with_extension("toml.tmp").exists());
+    assert!(after.contains("spotify-client-id: \"id\""));
+    assert!(!path.with_extension("yml.tmp").exists());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -218,7 +218,7 @@ async fn status_and_logout_work_without_a_terminal() {
 
 #[tokio::test]
 async fn a_missing_config_fails_before_any_sign_in() {
-    let missing = std::env::temp_dir().join("serenya-no-such-dir/config.toml");
+    let missing = std::env::temp_dir().join("serenya-no-such-dir/config.yml");
     let result = login(of("youtube"), None, SCRIPT, &missing).await;
     assert!(
         matches!(result, Err(CredentialError::Config(_))),
@@ -238,27 +238,27 @@ fn offered(document: &str) -> Vec<&'static str> {
 fn only_enabled_providers_still_missing_a_credential_are_offered() {
     // Everything on by default, the ones that matter first. A token is not
     // needed to set providers up.
-    let all = offered("[bot]\n");
+    let all = offered("bot:\n");
     assert_eq!(all[..4], ["jamendo", "spotify-app", "spotify", "qqmusic"]);
     assert_eq!(all.len(), TARGETS.len());
 
-    let some = "[resolver]\nproviders = [\"youtubemusic\", \"jamendo\"]\n";
+    let some = "resolver:\n  providers: [youtubemusic, jamendo]\n";
     assert_eq!(offered(some), ["jamendo", "youtube"]);
 
     // Either kind of Spotify credential is enough; half a pair is not.
-    let spotify = "[resolver]\nproviders = [\"spotify\"]\n";
+    let spotify = "resolver:\n  providers: [spotify]\n";
     let set = |keys: &[&'static str]| {
         let values: Vec<_> = keys.iter().map(|k| (*k, "x".to_owned())).collect();
         offered(&set_values(spotify, &values).unwrap())
     };
-    assert_eq!(set(&["spotify_sp_dc"]), Vec::<&str>::new());
+    assert_eq!(set(&["spotify-sp-dc"]), Vec::<&str>::new());
     assert_eq!(
-        set(&["spotify_client_id", "spotify_client_secret"]),
+        set(&["spotify-client-id", "spotify-client-secret"]),
         Vec::<&str>::new()
     );
-    assert_eq!(set(&["spotify_client_id"]), ["spotify-app", "spotify"]);
+    assert_eq!(set(&["spotify-client-id"]), ["spotify-app", "spotify"]);
 
-    let error = missing("[resolver]\nproviders = [\"hunter2\"]\n").unwrap_err();
+    let error = missing("resolver:\n  providers: [hunter2]\n").unwrap_err();
     assert!(matches!(error, CredentialError::Config(_)));
 }
 
@@ -278,7 +278,7 @@ fn account_cookies_are_skipped_unless_asked_for() {
 
 #[tokio::test]
 async fn the_guide_goes_on_after_a_skip_or_a_failure() {
-    let steps = missing("[bot]\n").unwrap();
+    let steps = missing("bot:\n").unwrap();
     let mut asked = Vec::new();
     let mut run = Vec::new();
     let outcome = guide(

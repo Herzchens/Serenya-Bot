@@ -13,25 +13,25 @@ The `smart-mix` transition is not offered yet. `smooth` and `crossfade` overlap 
 ## Setup
 
 1. Create an application in the Discord developer portal and add a bot.
-2. If you want the text prefix, enable the **Message Content** intent. Without it, set `prefix_enabled = false`; slash commands and mentions still work.
+2. If you want the text prefix, enable the **Message Content** intent. Without it, set `bot.prefix-enabled: false`; slash commands and mentions still work.
 3. Invite it with the `bot` and `applications.commands` scopes and these permissions: View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Connect, Speak.
-4. Copy the example configuration and set `bot.token` (or the `SERENYA_TOKEN` environment variable) and, if you want owner rights, `bot.owner_id`:
+4. Copy the example configuration and set `bot.bot-token` (or the `SERENYA_TOKEN` environment variable) and, if you want owner rights, `bot.owner-id`:
 
 ```powershell
-Copy-Item config.example.toml config.toml
+Copy-Item config.example.yml config.yml
 ```
 
 5. Start it:
 
 ```powershell
-serenya run --config config.toml
+serenya run --config config.yml
 ```
 
 Slash commands are registered globally when the bot connects.
 
 ### Startup checks
 
-Before connecting, every enabled feature does real work once: codecs, database, each permitted audio filter, each listed provider (including fetching and decoding a short piece of audio where it can search), and at least one lyrics catalog. A failure stops the start with a list of what failed; there is no flag to skip it. Remove a provider or disable a feature in `config.toml` if you do not want it checked.
+Before connecting, every enabled feature does real work once: codecs, database, each permitted audio filter, each listed provider (including fetching and decoding a short piece of audio where it can search), and at least one lyrics catalog. A failure stops the start with a list of what failed; there is no flag to skip it. Remove a provider or disable a feature in `config.yml` if you do not want it checked.
 
 ### Provider credentials
 
@@ -69,9 +69,9 @@ Every command exists as a slash command; most also work with the prefix (`s.` by
 
 ### Several bots
 
-A bot plays in one voice channel of a server at a time. For more, create further bot accounts in the Discord developer portal, put their tokens in `bot.extra_tokens`, and invite each one. One process runs them all.
+A bot plays in one voice channel of a server at a time. For more, create further bot accounts in the Discord developer portal, put their tokens in `bot.instance-1` to `bot.instance-9` (gaps are fine; `SERENYA_TOKEN_1` to `SERENYA_TOKEN_9` also work), and invite each one. One process runs them all, and the start fails if any token does not sign in or two belong to one account.
 
-Slash commands, buttons and mentions go to the bot they name. A prefix command is answered by one of them: the bot in your voice channel, otherwise the first one that is free. Server settings, playlists, history, maintenance mode and the resource limits are shared; queues and sessions are per bot.
+Slash commands, buttons and mentions go to the bot they name. A prefix command is answered by one of them: the bot already in your voice channel, otherwise the first free one in the order `bot-token`, `instance-1`, `instance-2`, and so on. When every bot is in another channel, you are told so. Server settings, playlists, history, maintenance mode and the resource limits are shared; queues and sessions are per bot.
 
 Filters belong to the person who chose them and apply to the tracks that person queued.
 
@@ -80,7 +80,7 @@ Filters belong to the person who chose them and apply to the tracks that person 
 The bot's messages come from `language/<code>.toml`; English is built in. To
 translate or reword it, copy `language/en.toml` to `language/<code>.toml`
 (for example `vi.toml`), change the text on the right of each `=` and set
-`language = "<code>"` in the `[bot]` section of `config.toml`. Messages you
+`language: <code>` under `bot:` of `config.yml`. Messages you
 leave out fall back to English. Keep every `{placeholder}` the English text
 has, add none of your own, and write `{{` or `}}` for a literal brace. A file
 that breaks these rules stops the bot from starting (or `/admin reload` from

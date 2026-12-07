@@ -15,9 +15,9 @@ fn serenya(arguments: &[&str]) -> (bool, String) {
 
 #[test]
 fn a_missing_configuration_ends_with_a_message() {
-    let (ok, error) = serenya(&["run", "--config", "does-not-exist.toml"]);
+    let (ok, error) = serenya(&["run", "--config", "does-not-exist.yml"]);
     assert!(!ok);
-    assert!(error.contains("does-not-exist.toml"), "{error}");
+    assert!(error.contains("does-not-exist.yml"), "{error}");
 }
 
 #[test]
@@ -32,12 +32,12 @@ fn a_1x_database_is_imported_once() {
     let directory = std::env::temp_dir().join(format!("serenya-import-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let database = directory.join("database.yml");
-    let config = directory.join("config.toml");
+    let config = directory.join("config.yml");
     std::fs::write(&database, "guild_settings:\n  \"1\":\n    prefix: \"!\"\n").unwrap();
     std::fs::write(
         &config,
         format!(
-            "[bot]\ntoken = \"t\"\nowner_id = 1\n[storage]\npath = '{}'\n",
+            "bot:\n  bot-token: t\n  owner-id: 1\nstorage:\n  path: '{}'\n",
             directory.join("bot.db").display()
         ),
     )
@@ -61,5 +61,23 @@ fn a_1x_database_is_imported_once() {
     assert!(first.contains("1 servers"), "{first}");
     let again = run();
     assert!(again.contains("0 servers"), "{again}");
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn an_earlier_toml_configuration_is_converted_by_command() {
+    let directory = std::env::temp_dir().join(format!("serenya-migrate-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let (old, new) = (directory.join("config.toml"), directory.join("config.yml"));
+    std::fs::write(&old, "[bot]\ntoken = \"SECRET\"\n").unwrap();
+    let (old_path, new_path) = (old.to_str().unwrap(), new.to_str().unwrap());
+    let (ok, error) = serenya(&["run", "--config", old_path]);
+    assert!(!ok && error.contains("migrate-config"), "{error}");
+    let (ok, error) = serenya(&["migrate-config", old_path, "--config", new_path]);
+    assert!(ok, "{error}");
+    assert!(std::fs::read_to_string(&new).unwrap().contains("bot-token"));
+    // Running it again must not replace the file.
+    let (ok, error) = serenya(&["migrate-config", old_path, "--config", new_path]);
+    assert!(!ok && !error.contains("SECRET"), "{error}");
     std::fs::remove_dir_all(&directory).unwrap();
 }

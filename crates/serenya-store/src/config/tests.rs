@@ -1,15 +1,13 @@
 use super::*;
 
-const EXAMPLE: &str = include_str!("../../../../config.example.toml");
+const EXAMPLE: &str = include_str!("../../../../config.example.yml");
+/// The last TOML example, as a host may still have it.
+const OLD_EXAMPLE: &str = include_str!("pre_yaml_example.toml");
 
-const MINIMAL: &str = r#"
-[bot]
-token = "TOKEN-SECRET"
-owner_id = 42
-"#;
+const MINIMAL: &str = "bot:\n  bot-token: TOKEN-SECRET\n  owner-id: 42\n";
 
 fn with(extra: &str) -> Result<Config, ConfigError> {
-    Config::from_toml(&format!("{MINIMAL}\n{extra}"), None)
+    Config::from_yaml(&format!("{MINIMAL}{extra}"), None)
 }
 
 fn problems(result: Result<Config, ConfigError>) -> String {
@@ -46,12 +44,12 @@ fn minimal_file_gets_the_documented_defaults() {
 
 #[test]
 fn shipped_example_is_a_placeholder_that_parses_once_filled_in() {
-    let unfilled = problems(Config::from_toml(EXAMPLE, None));
-    assert!(unfilled.contains("bot.token"), "{unfilled}");
-    assert!(!unfilled.contains("bot.owner_id"), "{unfilled}");
+    let unfilled = problems(Config::from_yaml(EXAMPLE, None));
+    assert!(unfilled.contains("bot.bot-token"), "{unfilled}");
+    assert!(!unfilled.contains("bot.owner-id"), "{unfilled}");
 
     // The owner id is optional: the token is all a first start needs.
-    let config = Config::from_toml(EXAMPLE, Some("t")).unwrap();
+    let config = Config::from_yaml(EXAMPLE, Some("t")).unwrap();
     assert_eq!(config.bot.owner_id, 0);
     let defaults = with("").unwrap();
     // The example documents the real defaults.
@@ -64,30 +62,54 @@ fn shipped_example_is_a_placeholder_that_parses_once_filled_in() {
 }
 
 #[test]
-fn environment_token_overrides_the_file() {
-    let config = Config::from_toml(MINIMAL, Some("FROM-ENV")).unwrap();
+fn environment_tokens_override_the_file_and_fill_slots() {
+    let config = Config::from_yaml(MINIMAL, Some("FROM-ENV")).unwrap();
     assert_eq!(config.bot.token.expose(), "FROM-ENV");
-    let config = Config::from_toml(MINIMAL, Some("")).unwrap();
+    let config = Config::from_yaml(MINIMAL, Some("")).unwrap();
     assert_eq!(config.bot.token.expose(), "TOKEN-SECRET");
-    let config = Config::from_toml("[bot]\nowner_id = 1", Some("FROM-ENV")).unwrap();
-    assert_eq!(config.bot.token.expose(), "FROM-ENV");
+
+    let text = "bot:\n  instance-2: FILE-TWO\n  instance-5: FILE-FIVE\n";
+    let config = Config::from_yaml_with(text, |name| match name {
+        "SERENYA_TOKEN" => Some("primary".into()),
+        "SERENYA_TOKEN_2" => Some(" env-two ".into()),
+        "SERENYA_TOKEN_9" => Some("env-nine".into()),
+        "SERENYA_TOKEN_5" => Some(String::new()),
+        _ => None,
+    })
+    .unwrap();
+    let accounts: Vec<_> = config
+        .bot
+        .accounts()
+        .into_iter()
+        .map(|(key, token)| (key, token.expose().to_owned()))
+        .collect();
+    let expected = [
+        ("bot-token", "primary"),
+        ("instance-2", "env-two"),
+        ("instance-5", "FILE-FIVE"),
+        ("instance-9", "env-nine"),
+    ];
+    assert_eq!(
+        accounts,
+        expected.map(|(k, v)| (k.to_owned(), v.to_owned()))
+    );
 }
 
 #[test]
 fn debug_output_never_contains_secrets() {
     let config = with(
-        r#"
-[logging]
-webhook_enabled = true
-webhook_url = "https://discord.com/api/webhooks/1/HOOK-SECRET"
-
-[providers.credentials]
-spotify_sp_dc = "DC-SECRET"
-spotify_client_id = "ID-SECRET"
-spotify_client_secret = "CS-SECRET"
-jamendo_client_id = "JA-SECRET"
-youtube_cookie = "YT-SECRET"
-netease_cookie = "NE-SECRET"
+        r#"  instance-1: INSTANCE-SECRET
+logging:
+  webhook-enabled: true
+  webhook-url: "https://discord.com/api/webhooks/1/HOOK-SECRET"
+providers:
+  credentials:
+    spotify-sp-dc: DC-SECRET
+    spotify-client-id: ID-SECRET
+    spotify-client-secret: CS-SECRET
+    jamendo-client-id: JA-SECRET
+    youtube-cookie: YT-SECRET
+    netease-cookie: NE-SECRET
 "#,
     )
     .unwrap();
@@ -109,46 +131,86 @@ netease_cookie = "NE-SECRET"
 fn errors_never_echo_secrets() {
     for text in [
         // Unterminated string on the token line.
-        "[bot]\ntoken = \"TOKEN-SECRET\nowner_id = 1",
+        "bot:\n  bot-token: \"TOKEN-SECRET\n  owner-id: 1",
         // A secret pasted where another type is expected.
-        "[bot]\nowner_id = \"TOKEN-SECRET\"",
-        "[bot]\nprefix_enabled = \"TOKEN-SECRET\"",
-        "[bot]\ntoken = \"TOKEN-SECRET\"\nowner_id = 1\n[logging]\nwebhook_url = \"ftp://TOKEN-SECRET\"",
-        "[bot]\ntoken = \"TOKEN-SECRET \"\nowner_id = 1",
+        "bot:\n  owner-id: TOKEN-SECRET",
+        "bot:\n  prefix-enabled: TOKEN-SECRET",
+        "bot: TOKEN-SECRET",
+        "bot:\n  bot-token: TOKEN-SECRET\nlogging:\n  webhook-url: ftp://TOKEN-SECRET",
+        "bot:\n  bot-token: \"TOKEN-SECRET x\"",
+        "bot:\n  bot-token: TOKEN-SECRET\n  instance-3: TOKEN-SECRET",
+        "bot:\n  bot-token: TOKEN-SECRET\n  bot-token: TOKEN-SECRET",
+        "bot:\n  bot-token: *TOKEN-SECRET",
     ] {
-        let message = problems(Config::from_toml(text, None));
+        let message = problems(Config::from_yaml(text, None));
         assert!(!message.contains("TOKEN-SECRET"), "{message}");
     }
 }
 
 #[test]
+fn repeated_keys_aliases_merges_and_extra_documents_are_rejected() {
+    for text in [
+        "bot:\n  owner-id: 1\n  owner-id: 2\n",
+        "voice: {}\nvoice: {}\n",
+        "bot:\n  prefix: &p \"s.\"\n  language: *p\n",
+        "cache:\n  search: &s\n    capacity: 1\n  stream:\n    <<: *s\n",
+        "voice: {}\n---\nvoice: {}\n",
+    ] {
+        problems(Config::from_yaml(text, Some("t")));
+    }
+}
+
+#[test]
+fn wrong_types_are_rejected() {
+    for extra in [
+        "  prefix-enabled: \"true\"\n",
+        "limits:\n  max-queue-size: many\n",
+        "limits:\n  max-queue-size: -1\n",
+        "resolver:\n  markets: US\n",
+        "features:\n  dsp: yes\n",
+    ] {
+        problems(with(extra));
+    }
+}
+
+#[test]
+fn sections_may_be_left_empty() {
+    Config::from_yaml("bot:\nlogging:\nvoice:\n", Some("t")).unwrap();
+}
+
+#[test]
 fn unknown_keys_are_rejected_with_their_location() {
     for extra in [
-        "[bot.extra]\nx = 1",
-        "[voice]\nhold = 1",
-        "[startup]\nskip_preflight = true",
-        "[providers.credentials]\nspotify_password = \"x\"",
-        "[cache.search]\nsize = 1",
-        "[unknown]\nx = 1",
+        "  extra: 1\n",
+        "  instance-10: x\n",
+        "  instance-0: x\n",
+        "  extra-tokens: []\n",
+        "  token: x\n",
+        "voice:\n  hold: 1\n",
+        "voice:\n  idle_timeout_seconds: 5\n",
+        "startup:\n  skip-preflight: true\n",
+        "providers:\n  credentials:\n    spotify-password: x\n",
+        "cache:\n  search:\n    size: 1\n",
+        "unknown:\n  x: 1\n",
     ] {
         let message = problems(with(extra));
-        assert!(message.contains("line "), "{message}");
-        assert!(message.contains("unknown"), "{message}");
+        assert!(message.contains("line "), "{extra}: {message}");
+        assert!(message.contains("unknown"), "{extra}: {message}");
     }
 }
 
 #[test]
 fn every_problem_is_reported_at_once() {
-    let message = problems(Config::from_toml(
-        "[bot]\nprefix = \"a b\"\n[limits]\nmax_queue_size = 0\n\
-         [startup]\ncheck_timeout_ms = 5000\ntotal_timeout_ms = 1000",
+    let message = problems(Config::from_yaml(
+        "bot:\n  prefix: \"a b\"\nlimits:\n  max-queue-size: 0\n\
+         startup:\n  check-timeout-ms: 5000\n  total-timeout-ms: 1000\n",
         None,
     ));
     for expected in [
-        "bot.token",
+        "bot.bot-token",
         "bot.prefix",
-        "limits.max_queue_size",
-        "startup.total_timeout_ms",
+        "limits.max-queue-size",
+        "startup.total-timeout-ms",
     ] {
         assert!(message.contains(expected), "{expected}: {message}");
     }
@@ -156,24 +218,25 @@ fn every_problem_is_reported_at_once() {
 
 #[test]
 fn feature_dependencies_and_effect_keys_are_checked() {
-    let config = with("[features]\nplaylists = false").unwrap();
+    let features = |body: &str| with(&format!("features:\n{body}"));
+    let config = features("  playlists: false\n").unwrap();
     assert!(!config.features.import);
-    assert!(problems(with("[features]\nplaylists = false\nimport = true")).contains("import"));
-    assert!(problems(with("[features]\ndsp_effects = [\"9d\"]")).contains("9d"));
-    assert!(problems(with("[features]\ndsp_effects = [\"8d\", \"8d\"]")).contains("twice"));
+    assert!(problems(features("  playlists: false\n  import: true\n")).contains("import"));
+    assert!(problems(features("  dsp-effects: [9d]\n")).contains("9d"));
+    assert!(problems(features("  dsp-effects: [8d, 8d]\n")).contains("twice"));
 
-    let config = with("[features]\ndsp_effects = [\"8d\"]").unwrap();
+    let config = features("  dsp-effects: [8d]\n").unwrap();
     assert!(config.features.effect_allowed("8d"));
     assert!(!config.features.effect_allowed("mono"));
-    let config = with("[features]\ndsp = false").unwrap();
+    let config = features("  dsp: false\n").unwrap();
     assert!(!config.features.effect_allowed("8d"));
 }
 
 #[test]
 fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     let config = with(
-        "[resolver]\nproviders = [\"youtube\", \"spotify\", \"jamendo\"]\n\
-         search_order = [\"spotify\", \"jamendo\", \"youtube\"]",
+        "resolver:\n  providers: [youtube, spotify, jamendo]\n\
+         \x20 search-order: [spotify, jamendo, youtube]\n",
     )
     .unwrap();
     assert_eq!(
@@ -183,17 +246,17 @@ fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     assert_eq!(config.resolver.search_order, [ProviderId::YouTube]);
     // Listing a provider that cannot run leaves it out and says so.
     assert_eq!(config.resolver.skipped, [ProviderId::Jamendo]);
-    let message = problems(with("[resolver]\nproviders = [\"jamendo\"]"));
+    let message = problems(with("resolver:\n  providers: [jamendo]\n"));
     assert!(message.contains("at least one provider"), "{message}");
 
-    let config = with("[providers.credentials]\nspotify_sp_dc = \"x\"").unwrap();
+    let config = with("providers:\n  credentials:\n    spotify-sp-dc: x\n").unwrap();
     assert!(config.resolver.is_enabled(ProviderId::Spotify));
     assert!(config.resolver.search_order.contains(&ProviderId::Spotify));
 
     // An explicit list wins over the presence of credentials.
     let config = with(
-        "[resolver]\nproviders = [\"youtube\", \"gdrive\"]\n\
-         [providers.credentials]\nspotify_sp_dc = \"x\"",
+        "resolver:\n  providers: [youtube, gdrive]\n\
+         providers:\n  credentials:\n    spotify-sp-dc: x\n",
     )
     .unwrap();
     assert_eq!(
@@ -202,11 +265,13 @@ fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     );
     assert_eq!(config.resolver.audio_order, [ProviderId::YouTube]);
 
-    let message = problems(with("[providers.credentials]\nspotify_client_id = \"x\""));
+    let message = problems(with(
+        "providers:\n  credentials:\n    spotify-client-id: x\n",
+    ));
     assert!(message.contains("together"), "{message}");
 
     let message = problems(with(
-        "[resolver]\nproviders = [\"youtube\"]\nsearch_order = [\"deezer\"]",
+        "resolver:\n  providers: [youtube]\n  search-order: [deezer]\n",
     ));
     assert!(message.contains("not enabled"), "{message}");
 }
@@ -215,59 +280,145 @@ fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
 fn markets_are_an_ordered_list_of_country_codes() {
     let config = with("").unwrap();
     assert_eq!(config.resolver.markets, ["US", "VN", "CN"]);
-    let config = with("[resolver]\nmarkets = [\"VN\", \"JP\"]").unwrap();
+    let config = with("resolver:\n  markets: [VN, JP]\n").unwrap();
     assert_eq!(config.resonare_config().markets, ["VN", "JP"]);
-    for bad in ["[]", "[\"vn\"]", "[\"VNM\"]", "[\"VN\", \"VN\"]"] {
-        let message = problems(with(&format!("[resolver]\nmarkets = {bad}")));
+    for bad in ["[]", "[vn]", "[VNM]", "[VN, VN]"] {
+        let message = problems(with(&format!("resolver:\n  markets: {bad}\n")));
         assert!(message.contains("resolver.markets"), "{bad}: {message}");
     }
 }
 
 #[test]
 fn partial_cache_tables_keep_the_other_defaults() {
-    let config = with("[cache.search]\nttl_seconds = 900").unwrap();
+    let config = with("cache:\n  search:\n    ttl-seconds: 900\n").unwrap();
     let search = config.resolver.cache.search;
     assert_eq!(search.ttl_seconds, 900);
     assert_eq!(search.capacity, CacheConfig::default().search.capacity);
-    assert!(problems(with("[cache.stream]\nttl_seconds = 0")).contains("cache.stream"));
-    with("[cache.stream]\nttl_seconds = 0\ncapacity = 0").unwrap();
+    let stream = |body: &str| with(&format!("cache:\n  stream:\n{body}"));
+    assert!(problems(stream("    ttl-seconds: 0\n")).contains("cache.stream"));
+    stream("    ttl-seconds: 0\n    capacity: 0\n").unwrap();
 }
 
 #[test]
 fn webhook_and_emojis_are_validated() {
-    assert!(problems(with("[logging]\nwebhook_enabled = true")).contains("webhook_url"));
-    with("[emojis]\nyoutube = \"x\"\ndefault = \"y\"").unwrap();
-    let config = with("[emojis]\nyoutube = \"\"\ndefault = \"y\"").unwrap();
+    assert!(problems(with("logging:\n  webhook-enabled: true\n")).contains("webhook-url"));
+    with("emojis:\n  youtube: x\n  default: y\n").unwrap();
+    let config = with("emojis:\n  youtube: \"\"\n  default: y\n").unwrap();
     assert_eq!(config.emojis.keys().collect::<Vec<_>>(), ["default"]);
-    assert!(problems(with("[emojis]\nzing = \"x\"")).contains("zing"));
+    assert!(problems(with("emojis:\n  zing: x\n")).contains("zing"));
 }
 
 #[test]
-fn load_reports_a_missing_file() {
-    let error = Config::load("does/not/exist.toml").unwrap_err();
+fn load_reports_a_missing_file_and_points_old_toml_to_the_converter() {
+    let error = Config::load("does/not/exist.yml").unwrap_err();
     assert!(matches!(error, ConfigError::Io { .. }));
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("config.toml"), "").unwrap();
+    for name in ["config.yml", "config.toml"] {
+        let message = problems(Config::load(directory.path().join(name)));
+        assert!(message.contains("migrate-config"), "{message}");
+    }
 }
 
 #[test]
-fn extra_bot_accounts_need_their_own_tokens() {
-    let load = |extra: &str| {
-        Config::from_toml(
-            &format!("[bot]\ntoken = \"one\"\nextra_tokens = {extra}\n"),
-            None,
-        )
-    };
-    let config = load("[\"two\", \"three\"]").unwrap();
-    assert_eq!(config.bot.extra_tokens.len(), 2);
+fn a_1x_config_is_named_as_such() {
+    let old = "bot:\n  token: x\nplayback:\n  max_queue_size: 5\n";
+    assert!(problems(Config::from_yaml(old, None)).contains("1.x"));
+}
+
+#[test]
+fn instance_slots_may_have_gaps_and_need_their_own_tokens() {
+    let load = |body: &str| Config::from_yaml(&format!("bot:\n  bot-token: one\n{body}"), None);
+    let config = load("  instance-1: \"\"\n  instance-4: two\n  instance-9: three\n").unwrap();
+    let slots: Vec<_> = config.bot.instances.iter().map(|i| i.slot).collect();
+    assert_eq!(slots, [4, 9]);
+    assert!(load("").unwrap().bot.instances.is_empty());
     for bad in [
-        "[\"one\"]",
-        "[\"two\", \"two\"]",
-        "[\"\"]",
-        "[\"SECRET X\"]",
+        "  instance-2: one\n",
+        "  instance-2: two\n  instance-3: two\n",
+        "  instance-2: SECRET X\n",
     ] {
         let error = load(bad).unwrap_err().to_string();
-        assert!(error.contains("bot.extra_tokens"), "{error}");
+        assert!(error.contains("bot.instance-"), "{error}");
         assert!(!error.contains("SECRET"), "{error}");
     }
-    let many: Vec<String> = (0..10).map(|n| format!("\"t{n}\"")).collect();
-    assert!(load(&format!("[{}]", many.join(","))).is_err());
+}
+
+#[test]
+fn the_toml_example_converts_to_the_same_settings() {
+    let old = OLD_EXAMPLE
+        .replace("token = \"\"", "token = \"t\"")
+        .replace("extra_tokens = []", "extra_tokens = [\"u\", \"v\"]")
+        .replace("youtube_cookie = \"\"", "youtube_cookie = 'a\"b # c'");
+    let migrated = migrate_toml(&old).unwrap();
+    assert_eq!(migrated.notes.len(), 2, "{:?}", migrated.notes);
+    let converted = Config::from_yaml(&migrated.yaml, None).unwrap();
+    let example = Config::from_yaml_with(EXAMPLE, |name| match name {
+        "SERENYA_TOKEN" => Some("t".into()),
+        "SERENYA_TOKEN_1" => Some("u".into()),
+        "SERENYA_TOKEN_2" => Some("v".into()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(
+        converted
+            .resonare_config()
+            .credentials
+            .youtube_cookie
+            .as_deref(),
+        Some("a\"b # c")
+    );
+    let shape = |mut c: Config| {
+        c.resolver.credentials = Credentials::default();
+        format!("{c:?}")
+    };
+    assert_eq!(shape(converted), shape(example));
+
+    assert!(migrate_toml("[bot]\ntoken = \"SECRET").is_err());
+    let many = format!("[bot]\nextra_tokens = {:?}", ["x"; 10]);
+    assert!(migrate_toml(&many).is_err());
+    // Nothing the new loader would not know is silently kept.
+    let odd = migrate_toml("[voice]\nhold = 1").unwrap();
+    assert!(Config::from_yaml(&odd.yaml, Some("t")).is_err());
+}
+
+#[test]
+fn credentials_are_edited_without_touching_the_rest() {
+    let text = "# keep\nbot:\n  bot-token: t # mine\nproviders:\n  credentials:\n    # note\n    youtube-cookie: \"old # not a comment\" # why\n    netease-cookie: >\n      folded\n      value\nvoice:\n  idle-timeout-seconds: 9\n";
+    let new = set_credentials(
+        text,
+        &[
+            ("youtube-cookie", "a\"b\\c".into()),
+            ("netease-cookie", String::new()),
+            ("spotify-sp-dc", "dc".into()),
+        ],
+    )
+    .unwrap();
+    for kept in [
+        "# keep",
+        "# mine",
+        "# note",
+        "# why",
+        "idle-timeout-seconds: 9",
+    ] {
+        assert!(new.contains(kept), "{kept}: {new}");
+    }
+    assert!(!new.contains("folded"), "{new}");
+    assert_eq!(
+        credential_names(&new)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["spotify-sp-dc", "youtube-cookie"]
+    );
+    for start in ["", "bot:\n  bot-token: t\n", "providers:\n"] {
+        let new = set_credentials(start, &[("spotify-sp-dc", "dc".into())]).unwrap();
+        assert!(
+            credential_names(&new).unwrap().contains("spotify-sp-dc"),
+            "{new}"
+        );
+    }
+    let flow = "providers: {credentials: {youtube-cookie: SECRET}}\n";
+    let error = set_credentials(flow, &[("youtube-cookie", "x".into())]).unwrap_err();
+    assert!(!error.to_string().contains("SECRET"));
 }

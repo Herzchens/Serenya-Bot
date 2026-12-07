@@ -118,8 +118,8 @@ async fn lowered_host_bound_does_not_block_other_changes() {
         .unwrap();
     store.close().await.unwrap();
 
-    let config = Config::from_toml(
-        "[bot]\ntoken = \"t\"\nowner_id = 1\n[limits]\nmax_queue_size = 100",
+    let config = Config::from_yaml(
+        "bot:\n  bot-token: t\n  owner-id: 1\nlimits:\n  max-queue-size: 100\n",
         None,
     )
     .unwrap();

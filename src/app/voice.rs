@@ -24,6 +24,26 @@ impl App {
             .await;
     }
 
+    /// The voice driver gave up on the connection in `guild`.
+    pub async fn voice_lost(&self, guild: u64) {
+        if let Some(session) = self.session(guild).await {
+            // A closed session has nobody left to inform.
+            let _ = session.run(|state, _| state.on_voice_lost()).await;
+        }
+    }
+
+    /// The bot was removed from `guild`: nothing of its session can go on.
+    pub async fn guild_removed(&self, guild: u64) {
+        if let Some(session) = self.session(guild).await {
+            tracing::info!(
+                guild_id = guild,
+                "removed from a server; ending its session"
+            );
+            session.close().await;
+            self.platform.voice(guild).disconnect().await;
+        }
+    }
+
     /// Discord reports that the bot left voice in `guild`.
     pub fn bot_left(&self, guild: u64) {
         if let Some(left) = self.rejoining().get(&guild) {
@@ -41,9 +61,7 @@ impl App {
             Some(channel) if channel == current => {}
             // Moved by an administrator; follow.
             Some(channel) => {
-                let _ = session
-                    .run(move |state, _| state.on_connected(channel))
-                    .await;
+                let _ = session.run(move |state, _| state.on_moved(channel)).await;
                 self.listeners_changed(guild).await;
             }
             // `reconnect` leaves on purpose.
@@ -67,9 +85,19 @@ impl App {
 
     /// Ends every session and leaves voice, before the process exits.
     pub async fn shutdown(&self) {
+        let mut told = false;
         for (guild, session) in self.sessions().await {
+            // A closed session has nobody left to inform.
+            told |= session
+                .run(|state, _| state.on_shutdown())
+                .await
+                .unwrap_or(false);
             session.close().await;
             self.platform.voice(guild).disconnect().await;
+        }
+        if told {
+            // Posting does not report back; give it a moment before exiting.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
 }

@@ -1,0 +1,193 @@
+# Serenya 2.0 configuration.
+#
+# Copy this file to config.yml, fill in bot.bot-token, and never commit the
+# copy. Unknown and repeated keys are rejected; anchors and aliases are not
+# supported. Apart from the token, everything shown is the default and may be
+# removed. An empty string means "not set".
+
+bot:
+  # Required. The SERENYA_TOKEN environment variable overrides it.
+  bot-token: ""
+  # Optional further bot accounts run by this same process, each able to play in
+  # another voice channel of a server; invite each one. Empty slots are unused,
+  # and gaps are fine. SERENYA_TOKEN_1 to SERENYA_TOKEN_9 override or fill them.
+  # Servers, playlists, settings and the limits below are shared by all of them.
+  instance-1: ""
+  instance-2: ""
+  instance-3: ""
+  instance-4: ""
+  instance-5: ""
+  instance-6: ""
+  instance-7: ""
+  instance-8: ""
+  instance-9: ""
+  # Optional. Discord user id of the Bot Owner; 0 means nobody has owner rights.
+  owner-id: 0
+  # Default text prefix; each guild can set its own.
+  prefix: "s."
+  prefix-enabled: true
+  # Used by /invite and /support.
+  invite-url: ""
+  support-url: ""
+  # Language of the bot's messages: the name of a file in language-dir without
+  # ".toml". "en" is built in; copy language/en.toml to add or reword a language.
+  language: "en"
+  language-dir: "language"
+
+logging:
+  # trace | debug | info | warn | error
+  level: "info"
+  webhook-enabled: false
+  # Secret. Required when webhook-enabled is true; https only.
+  webhook-url: ""
+  webhook-min-level: "warn"
+
+features:
+  # A disabled feature is never initialised and is skipped by startup preflight.
+  lyrics: true
+  autoplay: true
+  dsp: true
+  # Effect keys to offer, for example ["8d", "bassboost", "nightcore"].
+  # Empty means every effect that has been validated.
+  dsp-effects: []
+  # Lets users turn on "smart-mix" (beat-matched transitions). Experimental: not
+  # yet validated on real music.
+  smart-mix-experimental: false
+  history: true
+  playlists: true
+  # Playlist import; requires playlists.
+  import: true
+
+resolver:
+  # Every supported provider. jamendo stays inactive until its credential is
+  # filled in below, and spotify only reads links (no search) without one.
+  providers:
+    - "youtube"
+    - "youtubemusic"
+    - "spotify"
+    - "soundcloud"
+    - "applemusic"
+    - "deezer"
+    - "netease"
+    - "qqmusic"
+    - "bilibili"
+    - "niconico"
+    - "audius"
+    - "jamendo"
+    - "archive"
+    - "gdrive"
+    - "direct"
+  # Order for searches without an explicit provider.
+  search-order: ["youtubemusic", "deezer", "applemusic", "spotify", "soundcloud", "youtube"]
+  # Providers that may supply audio for metadata-only services.
+  audio-order: ["youtubemusic", "youtube", "soundcloud"]
+
+  # Catalog countries (ISO 3166-1 alpha-2) in preference order. Regional catalogs
+  # (Apple Music, Spotify) are searched in this order until one has results.
+  # netease and qqmusic always serve their mainland China catalog.
+  markets: ["US", "VN", "CN"]
+  request-timeout-ms: 8000
+  # Time given to each provider during a multi-provider search.
+  search-timeout-ms: 3500
+  max-concurrent-requests: 16
+  max-response-bytes: 8388608
+
+providers:
+  credentials:
+    # All secret and all optional.
+    # `serenya login` (or `serenya login <provider>`) fills these in: a temporary browser on desktops; a
+    # QR code (bilibili, netease) or hidden input on servers (--headless). Scripts
+    # may pipe one value per line. See `serenya status` and `serenya logout`.
+    # Spotify: either the sp_dc cookie, or the client id and secret together.
+    spotify-sp-dc: ""
+    spotify-client-id: ""
+    spotify-client-secret: ""
+    jamendo-client-id: ""
+    audius-app-name: ""
+    youtube-cookie: ""
+    netease-cookie: ""
+    qqmusic-cookie: ""
+    bilibili-cookie: ""
+    soundcloud-client-id: ""
+
+cache:
+  # A cached stream is dropped this long before the provider says it expires.
+  stream-expiry-margin-seconds: 60
+
+  # For each cache: idle-seconds: 0 disables idle expiry, capacity: 0 disables
+  # the cache, memory-budget-bytes: 0 bounds it by entry count only.
+  search:
+    ttl-seconds: 300
+    idle-seconds: 0
+    capacity: 512
+    memory-budget-bytes: 0
+
+  metadata:
+    ttl-seconds: 300
+    idle-seconds: 0
+    capacity: 512
+    memory-budget-bytes: 0
+
+  stream:
+    ttl-seconds: 300
+    idle-seconds: 0
+    capacity: 256
+    memory-budget-bytes: 0
+
+    # Failed lookups.
+  negative:
+    ttl-seconds: 120
+    idle-seconds: 0
+    capacity: 256
+    memory-budget-bytes: 0
+
+voice:
+  # After the last listener leaves: pause and keep the session this long.
+  empty-channel-hold-seconds: 10800
+  # Leave after this long with nothing to play (not in 24/7 mode).
+  idle-timeout-seconds: 300
+  reconnect-cooldown-seconds: 10
+
+limits:
+  # Guild settings can lower the queue limit and voice timeouts, never raise them.
+  max-queue-size: 1000
+  # Tracks taken from one collection link.
+  max-collection-import: 500
+  max-playlists-per-user: 50
+  max-playlist-entries: 5000
+  # 8..=100.
+  playlist-name-max: 100
+  history-per-user: 500
+  max-active-streams: 50
+  # Admission budget for audio effects.
+  dsp-budget-units: 100
+
+startup:
+  # Preflight checks every enabled feature and aborts on any failure. It cannot be
+  # skipped; only its time budget is configurable.
+  check-timeout-ms: 20000
+  total-timeout-ms: 120000
+
+storage:
+  # SQLite database file.
+  path: "serenya.db"
+
+  # Optional emoji per provider, for example "<:youtube:000000000000000000>".
+  # An empty value uses "default".
+emojis:
+  youtube: ""
+  youtubemusic: ""
+  spotify: ""
+  soundcloud: ""
+  applemusic: ""
+  deezer: ""
+  netease: ""
+  qqmusic: ""
+  bilibili: ""
+  niconico: ""
+  audius: ""
+  jamendo: ""
+  archive: ""
+  gdrive: ""
+  direct: ""
+  default: ""

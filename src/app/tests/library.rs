@@ -306,8 +306,8 @@ async fn a_forced_disconnect_ends_the_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn configured_emojis_mark_the_source() {
     let rig = Rig::new().await;
-    let config = serenya_store::Config::from_toml(
-        "[bot]\ntoken = \"t\"\nowner_id = 42\n[emojis]\ndirect = \"[d]\"\n",
+    let config = serenya_store::Config::from_yaml(
+        "bot:\n  bot-token: t\n  owner-id: 42\nemojis:\n  direct: \"[d]\"\n",
         None,
     )
     .unwrap();

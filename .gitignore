@@ -41,6 +41,7 @@ local_*/
 # Secrets and runtime state
 config.toml
 config.toml.tmp
+config.yml.tmp
 *.db
 *.db-wal
 *.db-shm

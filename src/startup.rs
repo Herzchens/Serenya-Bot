@@ -8,12 +8,16 @@ use std::sync::Arc;
 use resonare::Resonare;
 use resonare::lyrics::{LyricsConfig, LyricsService};
 use serenity::Client;
+use serenity::http::Http;
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
 use serenya_store::{
     Config, ConfigError, LegacyReport, MAX_LEGACY_BYTES, Quality, Secret, Store, StoreLimits,
+    migrate_toml,
 };
 use songbird::{SerenityInit, Songbird};
+use std::io::Write;
+use std::time::Duration;
 use tokio::task::JoinSet;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -71,7 +75,7 @@ fn register_secrets(config: &Config) {
         &c.bilibili_cookie,
         &c.soundcloud_client_id,
     ];
-    let tokens = std::iter::once(&config.bot.token).chain(&config.bot.extra_tokens);
+    let tokens = config.bot.accounts().into_iter().map(|(_, token)| token);
     for secret in optional.into_iter().flatten().chain(tokens) {
         register_secret_to_redact(Secret::expose(secret));
     }
@@ -115,7 +119,12 @@ fn init_logging(config: &Config) -> Result<(), StartError> {
         .with(console)
         .with(remote)
         .try_init()
-        .map_err(|e| StartError::Logging(e.to_string()))
+        .map_err(|e| StartError::Logging(e.to_string()))?;
+    // A panic in a task would otherwise reach only stderr, unredacted.
+    std::panic::set_hook(Box::new(|panic| {
+        tracing::error!(%panic, "a task panicked");
+    }));
+    Ok(())
 }
 
 /// Builds what the configuration enables. Disabled features allocate nothing.
@@ -178,18 +187,58 @@ async fn interrupted() {
     }
 }
 
+/// Signs every account in once, so that a bad or repeated one stops the start
+/// before any of them connects.
+async fn verify_accounts(config: &Config) -> Result<(), StartError> {
+    let accounts = config.bot.accounts().into_iter().map(|(key, token)| {
+        let http = Http::new(token.expose());
+        let identity = async move {
+            http.get_current_user()
+                .await
+                .map(|user| (user.id.get(), user.name.clone()))
+                .map_err(|e| e.to_string())
+        };
+        (key, identity)
+    });
+    let limit = Duration::from_millis(config.startup.check_timeout_ms);
+    let report = preflight::accounts(accounts, limit).await;
+    if !report.passed() {
+        return Err(StartError::Preflight(report));
+    }
+    tracing::info!("accounts verified\n{report}");
+    Ok(())
+}
+
+/// Writes `to` from the TOML configuration at `from`. Neither file is ever
+/// overwritten, and nothing is written unless the result loads.
+pub fn migrate_config(from: &Path, to: &Path) -> Result<Vec<String>, StartError> {
+    let failed =
+        |path: &Path, e: std::io::Error| StartError::Internal(format!("{}: {e}", path.display()));
+    let text = std::fs::read_to_string(from).map_err(|e| failed(from, e))?;
+    let migrated = migrate_toml(&text)?;
+    Config::from_yaml_with(&migrated.yaml, |name| std::env::var(name).ok())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(to).map_err(|e| failed(to, e))?;
+    file.write_all(migrated.yaml.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| failed(to, e))?;
+    Ok(migrated.notes)
+}
+
 /// Runs every configured account until interrupted. One of them failing stops
 /// them all, so that a supervisor sees it.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let services = Arc::new(prepare(&config).await?);
+    verify_accounts(&config).await?;
     let config = Arc::new(config);
-    let tokens: Vec<&Secret> = std::iter::once(&config.bot.token)
-        .chain(&config.bot.extra_tokens)
-        .collect();
+    let tokens = config.bot.accounts();
     let fleet = Arc::new(Fleet::new(tokens.len()));
     let mut apps: Vec<Arc<App>> = Vec::new();
     let mut clients = Vec::new();
-    for (index, token) in tokens.into_iter().enumerate() {
+    for (index, (key, token)) in tokens.into_iter().enumerate() {
         let songbird = Songbird::serenity();
         let platform = Arc::new(Discord::new(songbird.clone(), fleet.clone()));
         let app = Arc::new(match apps.first() {
@@ -201,8 +250,9 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
                 platform.clone(),
             ),
         });
+        platform.report_to(Arc::downgrade(&app));
         let handler =
-            Handler::new(app.clone(), fleet.clone(), index).map_err(StartError::Internal)?;
+            Handler::new(app.clone(), fleet.clone(), index, key).map_err(StartError::Internal)?;
         let client = Client::builder(token.expose(), gateway::intents(config.bot.prefix_enabled))
             .event_handler(handler)
             .register_songbird_with(songbird)
@@ -227,7 +277,10 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
             tracing::info!("shutting down");
             None
         }
-        first = running.join_next() => first,
+        first = running.join_next() => {
+            tracing::error!(result = ?first, "a gateway connection ended; shutting down");
+            first
+        }
     };
     for app in &apps {
         app.shutdown().await;
@@ -284,13 +337,13 @@ mod tests {
 
     fn config(storage: &Path, extra: &str) -> Config {
         let text = format!(
-            "[bot]\ntoken = \"t\"\nowner_id = 1\n\
-             [resolver]\nproviders = [\"direct\"]\n\
-             [features]\nlyrics = false\n\
-             [storage]\npath = '{}'\n{extra}",
+            "bot:\n  bot-token: t\n  owner-id: 1\n\
+             resolver:\n  providers: [direct]\n\
+             features:\n  lyrics: false\n\
+             storage:\n  path: '{}'\n{extra}",
             storage.display()
         );
-        Config::from_toml(&text, None).unwrap()
+        Config::from_yaml(&text, None).unwrap()
     }
 
     /// A directory of its own, removed afterwards.
@@ -326,11 +379,35 @@ mod tests {
         let config = config(
             &scratch.0.join("bot.db"),
             // Too small for the heavier effects.
-            "[limits]\ndsp_budget_units = 1\n",
+            "limits:\n  dsp-budget-units: 1\n",
         );
         assert!(matches!(
             prepare(&config).await,
             Err(StartError::Preflight(_))
         ));
+    }
+
+    #[test]
+    fn migration_writes_a_new_file_and_never_replaces_one() {
+        let scratch = Scratch::new("migrate");
+        let (from, to) = (scratch.0.join("config.toml"), scratch.0.join("config.yml"));
+        let old = "[bot]\ntoken = \"SECRET\"\n";
+        std::fs::write(&from, old).unwrap();
+        std::fs::write(&to, "mine").unwrap();
+        let error = migrate_config(&from, &to).unwrap_err().to_string();
+        assert!(!error.contains("SECRET"), "{error}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "mine");
+
+        std::fs::remove_file(&to).unwrap();
+        migrate_config(&from, &to).unwrap();
+        let config = Config::load(&to).unwrap();
+        assert_eq!(config.bot.token.expose(), "SECRET");
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), old);
+
+        // A source that would not load writes nothing.
+        let bad = scratch.0.join("bad.toml");
+        std::fs::write(&bad, "[voice]\nhold = 1\n").unwrap();
+        assert!(migrate_config(&bad, &scratch.0.join("bad.yml")).is_err());
+        assert!(!scratch.0.join("bad.yml").exists());
     }
 }

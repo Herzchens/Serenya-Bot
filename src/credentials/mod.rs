@@ -79,7 +79,7 @@ pub struct Site {
 #[derive(Debug)]
 pub struct Target {
     pub name: &'static str,
-    /// Keys under `[providers.credentials]`, all set by one login.
+    /// Keys under `providers.credentials`, all set by one login.
     pub keys: &'static [&'static str],
     site: Option<Site>,
     qr: Option<qr::Service>,
@@ -112,11 +112,11 @@ pub static TARGETS: [Target; 9] = [
     // Official client credentials: no user sign-in, tokens renew themselves.
     keys_only(
         "spotify-app",
-        &["spotify_client_id", "spotify_client_secret"],
+        &["spotify-client-id", "spotify-client-secret"],
     ),
     Target {
         name: "spotify",
-        keys: &["spotify_sp_dc"],
+        keys: &["spotify-sp-dc"],
         site: site(
             "https://accounts.spotify.com/login",
             "spotify.com",
@@ -127,7 +127,7 @@ pub static TARGETS: [Target; 9] = [
     },
     Target {
         name: "youtube",
-        keys: &["youtube_cookie"],
+        keys: &["youtube-cookie"],
         site: site(
             "https://accounts.google.com/ServiceLogin?continue=https://www.youtube.com/",
             "youtube.com",
@@ -138,13 +138,13 @@ pub static TARGETS: [Target; 9] = [
     },
     Target {
         name: "netease",
-        keys: &["netease_cookie"],
+        keys: &["netease-cookie"],
         site: site("https://music.163.com/", "163.com", &["MUSIC_U"], false),
         qr: Some(qr::Service::NetEase),
     },
     Target {
         name: "qqmusic",
-        keys: &["qqmusic_cookie"],
+        keys: &["qqmusic-cookie"],
         site: site(
             "https://y.qq.com/",
             "qq.com",
@@ -155,7 +155,7 @@ pub static TARGETS: [Target; 9] = [
     },
     Target {
         name: "bilibili",
-        keys: &["bilibili_cookie"],
+        keys: &["bilibili-cookie"],
         site: site(
             "https://passport.bilibili.com/login",
             "bilibili.com",
@@ -164,9 +164,9 @@ pub static TARGETS: [Target; 9] = [
         ),
         qr: Some(qr::Service::Bilibili),
     },
-    keys_only("soundcloud", &["soundcloud_client_id"]),
-    keys_only("jamendo", &["jamendo_client_id"]),
-    keys_only("audius", &["audius_app_name"]),
+    keys_only("soundcloud", &["soundcloud-client-id"]),
+    keys_only("jamendo", &["jamendo-client-id"]),
+    keys_only("audius", &["audius-app-name"]),
 ];
 
 pub fn target(name: &str) -> Result<&'static Target, CredentialError> {
@@ -335,6 +335,7 @@ pub const USAGE: &str = "\
 usage:
   serenya [run] [--config <file>]
   serenya import-legacy <database.yml> [--config <file>]
+  serenya migrate-config [<config.toml>] [--config <config.yml>]
   serenya login [--headless] [--config <file>]
   serenya login <provider> [--headless] [--method browser|qr|paste] [--config <file>]
   serenya status [--config <file>]
@@ -344,7 +345,7 @@ providers: spotify-app, spotify, youtube, netease, qqmusic, bilibili, soundcloud
 fn parse(arguments: &[String]) -> Result<(Command, PathBuf), CredentialError> {
     let usage = || CredentialError::Usage(USAGE.into());
     let mut words = Vec::new();
-    let (mut method, mut headless, mut config) = (None, false, PathBuf::from("config.toml"));
+    let (mut method, mut headless, mut config) = (None, false, PathBuf::from("config.yml"));
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         match argument.as_str() {
@@ -482,7 +483,7 @@ fn missing(document: &str) -> Result<Vec<&'static Step>, CredentialError> {
         .map(|key| (*key, "x".to_owned()))
         .collect();
     let probe = set_values(document, &filled)?;
-    let enabled = serenya_store::Config::from_toml(&probe, Some("x"))
+    let enabled = serenya_store::Config::from_yaml(&probe, Some("x"))
         .map_err(|e| CredentialError::Config(e.to_string()))?
         .resolver
         .providers;
