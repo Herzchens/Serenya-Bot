@@ -41,6 +41,15 @@ impl Platform for FakePlatform {
         Arc::new(FakeVoice::default())
     }
 
+    fn all_accounts_busy(&self, _: u64, channel: u64) -> bool {
+        // Channel 99 stands for "no bot left to send".
+        channel == 99
+    }
+
+    fn account_name(&self) -> String {
+        "Test Bot".into()
+    }
+
     fn announce(&self, _: u64, _: u64) -> Announce {
         Arc::new(|_| {})
     }
@@ -76,9 +85,11 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        let config =
-            Config::from_toml(&format!("[bot]\ntoken = \"t\"\nowner_id = {OWNER}\n"), None)
-                .unwrap();
+        let config = Config::from_yaml(
+            &format!("bot:\n  bot-token: t\n  owner-id: {OWNER}\n"),
+            None,
+        )
+        .unwrap();
         let joins = Arc::new(AtomicUsize::new(0));
         Self {
             app: App::new(
@@ -211,6 +222,8 @@ async fn another_account_has_its_own_session_and_the_same_switches() {
     rig.queue_paused(ALICE, &["one"]).await;
     assert!(rig.app.session(1).await.is_some());
     assert!(second.session(1).await.is_none());
+    // One resolver, store and budget for all accounts.
+    assert!(Arc::ptr_eq(&rig.app.services, &second.services));
 
     let words = prefix_words().unwrap();
     let say = |user, text: &str| {
@@ -433,10 +446,10 @@ async fn unused_menus_and_buttons_expire() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reload_does_not_switch_on_what_was_never_checked() {
-    let path = std::env::temp_dir().join(format!("serenya-reload-{}.toml", std::process::id()));
+    let path = std::env::temp_dir().join(format!("serenya-reload-{}.yml", std::process::id()));
     let text =
-        |extra: &str| format!("[bot]\ntoken = \"t\"\nowner_id = {OWNER}\nprefix = \"s.\"\n{extra}");
-    let off = Config::from_toml(&text("[features]\ndsp = false\n"), None).unwrap();
+        |extra: &str| format!("bot:\n  bot-token: t\n  owner-id: {OWNER}\n  prefix: s.\n{extra}");
+    let off = Config::from_yaml(&text("features:\n  dsp: false\n"), None).unwrap();
     let app = App::new(
         Arc::new(off),
         Some(path.clone()),
@@ -450,35 +463,20 @@ async fn reload_does_not_switch_on_what_was_never_checked() {
             crate::commands::invocation::Invocation::new(command),
         )
     };
-    std::fs::write(&path, text("[features]\ndsp = true\n")).unwrap();
+    std::fs::write(&path, text("features:\n  dsp: true\n")).unwrap();
     refused(&reload().await, "restart");
     assert!(!app.config().features.dsp);
 
-    std::fs::write(&path, text("[features]\ndsp = false\nautoplay = false\n")).unwrap();
+    std::fs::write(&path, text("features:\n  dsp: false\n  autoplay: false\n")).unwrap();
     refused(&reload().await, "autoplay");
     assert!(app.config().features.autoplay);
     let moved = format!(
-        "[bot]
-token = \"t\"
-owner_id = {OWNER}
-prefix = \"x.\"
-[features]
-dsp = false
-"
+        "bot:\n  bot-token: t\n  owner-id: {OWNER}\n  prefix: x.\nfeatures:\n  dsp: false\n"
     );
     std::fs::write(&path, moved).unwrap();
     assert_ne!(reload().await.tone, Tone::Error);
     assert_eq!(app.config().bot.prefix, "x.");
-    std::fs::write(
-        &path,
-        text(
-            "[features]
-dsp = false
-lyrics = false
-",
-        ),
-    )
-    .unwrap();
+    std::fs::write(&path, text("features:\n  dsp: false\n  lyrics: false\n")).unwrap();
     refused(&reload().await, "lyrics");
     assert!(app.config().features.lyrics);
     std::fs::remove_file(&path).unwrap();
@@ -522,4 +520,39 @@ async fn the_filter_panel_resets_everything() {
     assert_eq!(last[0].action, "panel:reset");
     rig.app.component(caller(ALICE), &last[0].action, &[]).await;
     assert_eq!(rig_settings(&rig, ALICE).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_with_no_bot_to_spare_says_so() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    let mut elsewhere = caller(BOB);
+    elsewhere.voice_channel = Some(99);
+    for command in ["play", "join"] {
+        let mut invocation = crate::commands::invocation::Invocation::new(
+            crate::commands::registry::find(command).unwrap(),
+        );
+        if command == "play" {
+            invocation = match crate::commands::invocation::parse_prefix(
+                &prefix_words().unwrap(),
+                "play something",
+                None,
+            ) {
+                Ok(Some(parsed)) => parsed,
+                other => panic!("{other:?}"),
+            };
+        }
+        let reply = rig.app.dispatch(elsewhere, invocation).await;
+        refused(&reply, "already in another voice channel");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_request_that_starts_the_music_shows_the_queue() {
+    let rig = Rig::new().await;
+    let first = rig.say(ALICE, &format!("play {}/one.wav", rig.base)).await;
+    assert_eq!(first.title, Some(crate::tr!("queue.title")), "{first:?}");
+    assert!(first.footer.is_some(), "{first:?}");
+    let second = rig.say(ALICE, &format!("play {}/two.wav", rig.base)).await;
+    assert_eq!(second.title, None, "{second:?}");
 }

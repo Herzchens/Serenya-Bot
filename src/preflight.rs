@@ -260,5 +260,34 @@ pub async fn run(config: &Config, services: &Services) -> Report {
     report
 }
 
+/// One check per configured bot account: its token must sign in, and no two
+/// keys may sign in to the same account.
+pub async fn accounts<F>(accounts: impl IntoIterator<Item = (String, F)>, limit: Duration) -> Report
+where
+    F: Future<Output = Result<(u64, String), String>>,
+{
+    let checks = accounts.into_iter().map(|(key, identity)| async move {
+        let result = match tokio::time::timeout(limit, identity).await {
+            Ok(result) => result,
+            Err(_) => Err("timed out".to_owned()),
+        };
+        (key, result)
+    });
+    let mut report = Report::default();
+    let mut seen = std::collections::HashMap::new();
+    for (key, result) in join_all(checks).await {
+        let result = result.and_then(|(id, name)| match seen.insert(id, key.clone()) {
+            Some(other) => Err(format!("is the same Discord account as bot.{other}")),
+            None => Ok(format!("{name} ({id})")),
+        });
+        report.checks.push(Check {
+            name: format!("account bot.{key}"),
+            result,
+            required: true,
+        });
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests;

@@ -82,6 +82,11 @@ fn channel_matches<'a>(
         .collect()
 }
 
+/// Commands that bring a bot into the caller's channel.
+fn starts_voice(path: &str) -> bool {
+    matches!(path, "play" | "join" | "playlist play" | "favorite play")
+}
+
 /// The command part of a message addressed to the bot by mention or prefix.
 fn addressed<'a>(content: &'a str, bot: u64, prefix: Option<&str>) -> Option<&'a str> {
     let content = content.trim_start();
@@ -270,16 +275,24 @@ pub struct Handler {
     fleet: Arc<Fleet>,
     /// Which account of the fleet this one is.
     index: usize,
+    /// The configuration key that holds its token.
+    key: String,
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
 }
 
 impl Handler {
-    pub fn new(app: Arc<App>, fleet: Arc<Fleet>, index: usize) -> Result<Self, String> {
+    pub fn new(
+        app: Arc<App>,
+        fleet: Arc<Fleet>,
+        index: usize,
+        key: String,
+    ) -> Result<Self, String> {
         Ok(Self {
             app,
             fleet,
             index,
+            key,
             words: prefix_words()?,
             registered: AtomicBool::new(false),
         })
@@ -482,11 +495,16 @@ impl Handler {
             message.channel_id.get(),
             admin,
         );
+        let joins = matches!(&parsed, Ok(Some(i)) if starts_voice(i.command.path));
         // A mention names one account; a prefix reaches all of them.
         if addressed(&message.content, own, None).is_none()
-            && !self
-                .fleet
-                .answers(self.index, message.id.get(), guild, caller.voice_channel)
+            && !self.fleet.answers(
+                self.index,
+                message.id.get(),
+                guild,
+                caller.voice_channel,
+                joins,
+            )
         {
             return;
         }
@@ -530,7 +548,8 @@ fn manages(permissions: Permissions) -> bool {
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
         tracing::info!(
-            instance = self.index + 1,
+            account = %self.key,
+            name = %ready.user.name,
             guilds = ready.guilds.len(),
             "connected to Discord"
         );

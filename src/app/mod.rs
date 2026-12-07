@@ -39,6 +39,11 @@ pub trait Platform: Send + Sync + 'static {
     fn listeners(&self, guild: u64, channel: u64) -> Presence;
     fn voice(&self, guild: u64) -> Arc<dyn Voice>;
     fn announce(&self, guild: u64, text_channel: u64) -> Announce;
+    /// Whether the host runs several accounts and none of them is in `channel`
+    /// or free to join it.
+    fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool;
+    /// The name Discord knows this account by.
+    fn account_name(&self) -> String;
     /// Gateway heartbeat latency, once one has been measured.
     fn latency(&self, guild: u64) -> Option<Duration>;
     /// Looks at the `scan` newest messages of a text channel and deletes this

@@ -408,6 +408,8 @@ impl SessionState {
                 exclude,
                 token: self.autoplay_token,
             });
+        } else if self.channel.is_some() {
+            self.emit(Effect::Notice(crate::tr!("notice.queue_ended")));
         }
     }
 
@@ -473,8 +475,11 @@ impl SessionState {
         )));
         // Only this song is dropped; a failed entry is never requeued, so a
         // looping queue of broken songs still drains.
-        self.queue.advance(Ending::Failed);
-        self.play_fresh();
+        if self.queue.advance(Ending::Failed).is_some() {
+            self.play_fresh();
+        } else {
+            self.finish_queue(None);
+        }
     }
 
     // ------------------------------------------------------------- commands
@@ -834,6 +839,25 @@ impl SessionState {
         }
     }
 
+    /// An administrator moved the bot; the session follows.
+    pub fn on_moved(&mut self, channel: u64) {
+        self.emit(Effect::Notice(crate::tr!(
+            "notice.moved",
+            channel = channel
+        )));
+        self.on_connected(channel);
+    }
+
+    /// The process is stopping. True when a listener is losing music and is
+    /// being told.
+    pub fn on_shutdown(&mut self) -> bool {
+        let playing = self.channel.is_some() && self.queue.current().is_some();
+        if playing {
+            self.emit(Effect::Notice(crate::tr!("notice.restarting")));
+        }
+        playing
+    }
+
     /// The voice connection was rebuilt: play on from `position`.
     pub fn reconnected(&mut self, position: Duration) {
         if !self.active || self.queue.current().is_none() {
@@ -886,6 +910,9 @@ impl SessionState {
     pub fn on_disconnected(&mut self, departure: Departure) {
         match departure {
             Departure::Left | Departure::Removed => {
+                if departure == Departure::Removed && self.channel.is_some() {
+                    self.emit(Effect::Notice(crate::tr!("notice.removed")));
+                }
                 self.reset();
                 self.channel = None;
                 self.presence = Presence::default();
@@ -915,6 +942,7 @@ impl SessionState {
                 self.held = true;
                 self.paused = true;
                 self.release_audio();
+                self.emit(Effect::Notice(crate::tr!("notice.room_empty")));
             }
             if self.is_session_active() || !self.stay_247 {
                 self.empty_token += 1;
@@ -948,10 +976,16 @@ impl SessionState {
     pub fn on_timer(&mut self, kind: TimerKind, token: u64) {
         match kind {
             TimerKind::EmptyChannel if token == self.empty_token && self.presence.count() == 0 => {
+                let had_music = !self.queue.is_empty() || self.queue.current().is_some();
                 self.stop_internal();
                 self.queue.reset();
                 self.session_owner = None;
-                if !self.stay_247 {
+                if self.stay_247 {
+                    if had_music {
+                        self.emit(Effect::Notice(crate::tr!("notice.cleared_empty")));
+                    }
+                } else {
+                    self.emit(Effect::Notice(crate::tr!("notice.left_empty")));
                     self.emit(Effect::Disconnect);
                     self.on_disconnected(Departure::Left);
                 }
@@ -959,6 +993,7 @@ impl SessionState {
             TimerKind::Idle
                 if token == self.idle_token && self.queue.is_empty() && !self.stay_247 =>
             {
+                self.emit(Effect::Notice(crate::tr!("notice.left_idle")));
                 self.emit(Effect::Disconnect);
                 self.on_disconnected(Departure::Left);
             }

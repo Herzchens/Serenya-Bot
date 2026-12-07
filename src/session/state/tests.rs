@@ -397,3 +397,68 @@ fn crossing_over_follows_only_the_queue_as_it_stands() {
     s.on_finished(g);
     assert_eq!(current(&s), "b");
 }
+
+fn notices(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn told(s: &mut SessionState, key: &str) {
+    let expected = crate::language::text(key, &[]);
+    let effects = s.take_effects();
+    assert!(
+        notices(&effects).contains(&expected.as_str()),
+        "{key}: {:?}",
+        notices(&effects)
+    );
+}
+
+#[test]
+fn the_end_of_the_queue_is_announced_however_it_is_reached() {
+    // The last song ends.
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_finished(s.generation());
+    told(&mut s, "notice.queue_ended");
+    // The last song cannot be played.
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    for _ in 0..ATTEMPTS_PER_ENTRY {
+        let g = s.generation();
+        s.on_failed(g, FailureKind::Source, None, Duration::ZERO, "x");
+    }
+    told(&mut s, "notice.queue_ended");
+    // Not between two songs.
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    s.on_finished(s.generation());
+    assert!(notices(&s.take_effects()).is_empty());
+}
+
+#[test]
+fn what_the_bot_does_on_its_own_is_announced() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_presence(Presence::default(), Duration::ZERO);
+    let effects = s.take_effects();
+    let (_, token) = armed(&effects, TimerKind::EmptyChannel).unwrap();
+    let paused = crate::language::text("notice.room_empty", &[]);
+    assert_eq!(notices(&effects), [paused.as_str()]);
+    s.on_timer(TimerKind::EmptyChannel, token);
+    told(&mut s, "notice.left_empty");
+
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_finished(s.generation());
+    let (_, token) = armed(&s.take_effects(), TimerKind::Idle).unwrap();
+    s.on_timer(TimerKind::Idle, token);
+    told(&mut s, "notice.left_idle");
+
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_disconnected(Departure::Removed);
+    told(&mut s, "notice.removed");
+    // Leaving on command is answered by the command.
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.leave(actor(ALICE)).unwrap();
+    assert!(notices(&s.take_effects()).is_empty());
+}

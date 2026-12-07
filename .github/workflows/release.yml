@@ -51,14 +51,14 @@ jobs:
         run: |
           package="serenya-$GITHUB_REF_NAME-${{ matrix.name }}"
           mkdir -p "dist/$package"
-          cp LICENSE README.md MIGRATION.md config.example.toml "dist/$package/"
+          cp LICENSE README.md MIGRATION.md config.example.yml "dist/$package/"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cp target/release/serenya.exe "dist/$package/"
-            "dist/$package/serenya.exe" status --config config.example.toml
+            "dist/$package/serenya.exe" status --config config.example.yml
             (cd dist && 7z a -tzip "$package.zip" "$package")
           else
             cp target/release/serenya "dist/$package/"
-            "dist/$package/serenya" status --config config.example.toml
+            "dist/$package/serenya" status --config config.example.yml
             tar -C dist -czf "dist/$package.tar.gz" "$package"
           fi
 

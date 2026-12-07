@@ -102,6 +102,17 @@ impl Platform for Discord {
         ))
     }
 
+    fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool {
+        self.fleet.all_busy(guild, channel)
+    }
+
+    fn account_name(&self) -> String {
+        match self.handles.get() {
+            Some(handles) => handles.cache.current_user().name.clone(),
+            None => String::new(),
+        }
+    }
+
     fn announce(&self, _: u64, text_channel: u64) -> Announce {
         let http = self.handles.get().map(|h| h.http.clone());
         Arc::new(move |text: String| {

@@ -41,9 +41,7 @@ impl App {
             Some(channel) if channel == current => {}
             // Moved by an administrator; follow.
             Some(channel) => {
-                let _ = session
-                    .run(move |state, _| state.on_connected(channel))
-                    .await;
+                let _ = session.run(move |state, _| state.on_moved(channel)).await;
                 self.listeners_changed(guild).await;
             }
             // `reconnect` leaves on purpose.
@@ -67,9 +65,19 @@ impl App {
 
     /// Ends every session and leaves voice, before the process exits.
     pub async fn shutdown(&self) {
+        let mut told = false;
         for (guild, session) in self.sessions().await {
+            // A closed session has nobody left to inform.
+            told |= session
+                .run(|state, _| state.on_shutdown())
+                .await
+                .unwrap_or(false);
             session.close().await;
             self.platform.voice(guild).disconnect().await;
+        }
+        if told {
+            // Posting does not report back; give it a moment before exiting.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
 }
