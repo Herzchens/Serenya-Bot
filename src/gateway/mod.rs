@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serenity::all::{
     ChannelId, ChannelType, Command, CommandInteraction, CreateAutocompleteResponse,
-    CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, MessageId,
+    CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, Guild, MessageId,
+    ResumedEvent, UnavailableGuild,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
@@ -80,6 +81,11 @@ fn channel_matches<'a>(
         .take(25)
         .map(|(id, name)| (crate::ui::reply::truncate(name, 100), id.to_string()))
         .collect()
+}
+
+/// Commands that bring a bot into the caller's channel.
+fn starts_voice(path: &str) -> bool {
+    matches!(path, "play" | "join" | "playlist play" | "favorite play")
 }
 
 /// The command part of a message addressed to the bot by mention or prefix.
@@ -195,7 +201,15 @@ impl Surface<'_> {
                     .await
                     .map(|()| None)
             }
-            Ok(Err(error)) => return tracing::error!(%error, "command task failed"),
+            Ok(Err(error)) => {
+                tracing::error!(%error, "command task failed");
+                expiry = None;
+                let reply = Reply::error(tr!("gateway.command_failed"));
+                let response = Rendered::from(reply).response(true);
+                self.create(http, CreateInteractionResponse::Message(response))
+                    .await
+                    .map(|()| None)
+            }
             Err(_) => {
                 let defer = CreateInteractionResponse::Defer(
                     CreateInteractionResponseMessage::new().ephemeral(likely_private),
@@ -208,7 +222,12 @@ impl Surface<'_> {
                         expiry = reply.expires_in();
                         self.finish(http, reply, likely_private).await
                     }
-                    Err(error) => return tracing::error!(%error, "command task failed"),
+                    Err(error) => {
+                        tracing::error!(%error, "command task failed");
+                        expiry = None;
+                        let reply = Reply::error(tr!("gateway.command_failed"));
+                        self.finish(http, reply, likely_private).await
+                    }
                 }
             }
         };
@@ -270,16 +289,24 @@ pub struct Handler {
     fleet: Arc<Fleet>,
     /// Which account of the fleet this one is.
     index: usize,
+    /// The configuration key that holds its token.
+    key: String,
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
 }
 
 impl Handler {
-    pub fn new(app: Arc<App>, fleet: Arc<Fleet>, index: usize) -> Result<Self, String> {
+    pub fn new(
+        app: Arc<App>,
+        fleet: Arc<Fleet>,
+        index: usize,
+        key: String,
+    ) -> Result<Self, String> {
         Ok(Self {
             app,
             fleet,
             index,
+            key,
             words: prefix_words()?,
             registered: AtomicBool::new(false),
         })
@@ -482,16 +509,24 @@ impl Handler {
             message.channel_id.get(),
             admin,
         );
+        let joins = matches!(&parsed, Ok(Some(i)) if starts_voice(i.command.path));
         // A mention names one account; a prefix reaches all of them.
         if addressed(&message.content, own, None).is_none()
-            && !self
-                .fleet
-                .answers(self.index, message.id.get(), guild, caller.voice_channel)
+            && !self.fleet.answers(
+                self.index,
+                message.id.get(),
+                guild,
+                caller.voice_channel,
+                joins,
+            )
         {
             return;
         }
         let reply = match parsed {
-            Ok(Some(invocation)) => self.app.dispatch(caller, invocation).await,
+            Ok(Some(invocation)) => {
+                tracing::info!(command = invocation.command.path, "prefix command received");
+                self.app.dispatch(caller, invocation).await
+            }
             // Not one of our words: say nothing.
             Ok(None) => return,
             Err(error) => Reply::error(error.to_string()),
@@ -530,7 +565,8 @@ fn manages(permissions: Permissions) -> bool {
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
         tracing::info!(
-            instance = self.index + 1,
+            account = %self.key,
+            name = %ready.user.name,
             guilds = ready.guilds.len(),
             "connected to Discord"
         );
@@ -565,6 +601,18 @@ impl EventHandler for Handler {
         self.text(ctx, message).await;
     }
 
+    async fn resume(&self, _: Context, _: ResumedEvent) {
+        tracing::info!(account = %self.key, "gateway connection resumed");
+    }
+
+    async fn guild_delete(&self, _: Context, guild: UnavailableGuild, _: Option<Guild>) {
+        if guild.unavailable {
+            tracing::warn!(guild_id = %guild.id, "a server is unavailable");
+        } else {
+            self.app.guild_removed(guild.id.get()).await;
+        }
+    }
+
     async fn voice_state_update(&self, ctx: Context, old: Option<VoiceState>, new: VoiceState) {
         let Some(guild) = new.guild_id else {
             return;
@@ -577,7 +625,10 @@ impl EventHandler for Handler {
             }
             return;
         }
-        self.app.server_muted(guild.get(), new.mute).await;
+        // On a stage a bot that is not a speaker is silent too.
+        self.app
+            .server_muted(guild.get(), new.mute || new.suppress)
+            .await;
         if new.channel_id.is_none() {
             // Songbird has already handled this event, so a new join is safe.
             self.app.bot_left(guild.get());

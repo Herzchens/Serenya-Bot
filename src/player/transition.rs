@@ -231,7 +231,11 @@ impl Worker {
                 incoming,
             },
             // A normal start will report whatever is wrong with it.
-            _ => Overlap::Off,
+            Err(failure) => {
+                tracing::warn!(reason = failure.reason, "cannot prepare the next track");
+                Overlap::Off
+            }
+            Ok(_) => Overlap::Off,
         };
     }
 

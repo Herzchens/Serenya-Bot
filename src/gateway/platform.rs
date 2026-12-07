@@ -9,10 +9,15 @@ use serenity::all::{
     Cache, ChannelId, CreateAllowedMentions, CreateMessage, GetMessages, GuildId, Http, MessageId,
     ShardManager,
 };
+use serenity::async_trait;
 use songbird::Songbird;
+use songbird::events::context_data::DisconnectReason;
+use songbird::model::CloseCode;
+use songbird::{Call, CoreEvent, Event, EventContext, EventHandler};
+use std::sync::Weak;
 
 use super::{Fleet, addressed};
-use crate::app::{Cleaned, Platform};
+use crate::app::{App, Cleaned, Platform};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
 use crate::player::voice::SongbirdVoice;
@@ -28,6 +33,7 @@ pub struct Handles {
 pub struct Discord {
     songbird: Arc<Songbird>,
     handles: OnceLock<Handles>,
+    app: OnceLock<Weak<App>>,
     fleet: Arc<Fleet>,
 }
 
@@ -37,6 +43,27 @@ impl Discord {
             songbird,
             fleet,
             handles: OnceLock::new(),
+            app: OnceLock::new(),
+        }
+    }
+
+    /// Who hears about a voice connection that fails.
+    pub fn report_to(&self, app: Weak<App>) {
+        let _ = self.app.set(app);
+    }
+
+    fn watch(&self, call: &mut Call, guild: u64) {
+        let Some(app) = self.app.get() else {
+            return;
+        };
+        // Joining again reuses the call; keep one listener of each.
+        call.remove_all_global_events();
+        for event in [CoreEvent::DriverReconnect, CoreEvent::DriverDisconnect] {
+            let watcher = VoiceWatch {
+                app: app.clone(),
+                guild,
+            };
+            call.add_global_event(Event::Core(event), watcher);
         }
     }
 
@@ -46,15 +73,50 @@ impl Discord {
     }
 }
 
+struct VoiceWatch {
+    app: Weak<App>,
+    guild: u64,
+}
+
+#[async_trait]
+impl EventHandler for VoiceWatch {
+    async fn act(&self, context: &EventContext<'_>) -> Option<Event> {
+        match context {
+            EventContext::DriverReconnect(_) => {
+                tracing::info!(guild_id = self.guild, "voice connection restored");
+            }
+            EventContext::DriverDisconnect(data) => {
+                // No reason, or Discord saying the bot was taken out of the
+                // channel, is not a failure; the voice state covers it.
+                let expected = matches!(
+                    data.reason,
+                    None | Some(
+                        DisconnectReason::Requested
+                            | DisconnectReason::AttemptDiscarded
+                            | DisconnectReason::WsClosed(Some(CloseCode::Disconnected))
+                    )
+                );
+                if !expected {
+                    tracing::warn!(guild_id = self.guild, reason = ?data.reason, "voice lost");
+                    if let Some(app) = self.app.upgrade() {
+                        app.voice_lost(self.guild).await;
+                    }
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 impl Platform for Discord {
     fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             let (guild, channel) = (GuildId::new(guild), ChannelId::new(channel));
             match self.songbird.join(guild, channel).await {
                 Ok(call) => {
-                    if let Err(error) = call.lock().await.deafen(true).await {
-                        tracing::warn!(%error, "cannot deafen");
-                    }
+                    self.watch(&mut *call.lock().await, guild.get());
+                    tracing::info!(guild_id = %guild, channel = %channel, "joined voice");
                     Ok(())
                 }
                 Err(error) => {
@@ -100,6 +162,17 @@ impl Platform for Discord {
             self.songbird.clone(),
             GuildId::new(guild),
         ))
+    }
+
+    fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool {
+        self.fleet.all_busy(guild, channel)
+    }
+
+    fn account_name(&self) -> String {
+        match self.handles.get() {
+            Some(handles) => handles.cache.current_user().name.clone(),
+            None => String::new(),
+        }
     }
 
     fn announce(&self, _: u64, text_channel: u64) -> Announce {

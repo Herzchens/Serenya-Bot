@@ -16,7 +16,9 @@ use crate::domain::queue::{NewEntry, SteerPosition};
 use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
-use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, counted, escape, truncate};
+use crate::ui::reply::{
+    Button, ButtonStyle, Choice, DESCRIPTION_LIMIT, Reply, Row, counted, escape, truncate,
+};
 use crate::ui::views::{linked_line, progress_bar, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
@@ -110,7 +112,13 @@ impl App {
             return refuse(tr!("playback.join_a_voice_channel_first"));
         };
         let session = self.open_session(caller).await?;
-        if session.run(|s, _| s.channel).await?.is_none() {
+        let current = session.run(|s, _| s.channel).await?;
+        if current.is_some_and(|c| c != channel)
+            && self.platform.all_accounts_busy(caller.guild, channel)
+        {
+            return refuse(tr!("playback.all_busy"));
+        }
+        if current.is_none() {
             if let Err(error) = self.platform.join(caller.guild, channel).await {
                 return refuse(tr!("playback.join_failed", error = error));
             }
@@ -191,7 +199,29 @@ impl App {
                 }
             }
         };
-        Ok(Reply::ok(body).thumbnail(first.artwork))
+        let reply = Reply::ok(body.clone()).thumbnail(first.artwork);
+        // The request that starts the music also shows the queue it made.
+        let session = self.session(caller.guild).await;
+        let Some(session) = session.filter(|_| started) else {
+            return Ok(reply);
+        };
+        let queue = session
+            .run(|s, _| crate::ui::views::queue(&s.queue, 0))
+            .await?;
+        Ok(Reply {
+            body: truncate(
+                &format!(
+                    "{body}
+
+{}",
+                    queue.body
+                ),
+                DESCRIPTION_LIMIT,
+            ),
+            title: queue.title,
+            footer: queue.footer,
+            ..reply
+        })
     }
 
     /// Stores results and offers them as a menu only the caller can use.
@@ -636,6 +666,14 @@ impl App {
             return Ok(Reply::info(tr!("playback.already_there")));
         }
         let owner = self.config().bot.owner_id;
+        // The owner may move a bot; anyone else is told there is none to spare.
+        if current.is_some()
+            && active
+            && caller.user != owner
+            && self.platform.all_accounts_busy(caller.guild, channel)
+        {
+            return refuse(tr!("playback.all_busy"));
+        }
         if current.is_some() {
             session
                 .run(move |state, _| {
