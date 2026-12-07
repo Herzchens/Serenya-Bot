@@ -156,21 +156,12 @@ pub mod speed {
     pub const TEMPO: f64 = 1.10;
     pub const PITCH_SEMITONES: f64 = 2.0;
 
-    pub const HPSS_FFT: usize = 2048;
-    pub const HPSS_HOP: usize = 512;
-    /// Median filter half widths in frames and bins.
-    pub const HPSS_TIME_HALF: usize = 8;
-    pub const HPSS_FREQ_HALF: usize = 8;
-    /// Soft mask exponent `q`.
-    pub const HPSS_POWER: i32 = 2;
     pub const VOCODER_FFT: usize = 2048;
     pub const VOCODER_HOP: usize = 512;
-    pub const WSOLA_FRAME: usize = 1024;
-    pub const WSOLA_SEARCH: usize = 256;
-    /// SD04 adaptive transient threshold: history length and MAD factor.
-    pub const FLUX_WINDOW: usize = 32;
-    pub const FLUX_LAMBDA: f32 = 3.0;
-    pub const FLUX_FLOOR: f32 = 0.2;
+    /// 20 ms segments, overlapped by half.
+    pub const WSOLA_FRAME: usize = 960;
+    /// A segment may move 15 ms either way to line up with the previous one.
+    pub const WSOLA_SEARCH: usize = 720;
     /// Resampler half width in taps and table phases.
     pub const SINC_HALF: usize = 32;
     pub const SINC_PHASES: usize = 512;

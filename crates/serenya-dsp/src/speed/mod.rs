@@ -1,9 +1,10 @@
 //! Speed and pitch engines. Output frame `k` of a [`Stretch`] corresponds to
 //! source position `k * rate()`; engines only lag in availability.
 
-pub(crate) mod hpss;
 pub(crate) mod pitch;
 pub(crate) mod resample;
+#[cfg(test)]
+mod tests;
 pub(crate) mod vocoder;
 pub(crate) mod wsola;
 

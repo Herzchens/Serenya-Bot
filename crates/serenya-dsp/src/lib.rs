@@ -51,7 +51,9 @@
 //! * Image-source reflections are panned by direction in every room, with a
 //!   first-order shelf per reflection for `g_j(f)`.
 //! * `infinite` has no user control, so it cycles capture, freeze, release.
-//! * SD04: a transient frame resets the vocoder phases.
+//! * SD03-SD05 use plain WSOLA (20 ms segments, 15 ms search) instead of
+//!   HPSS with a phase vocoder, which audibly coloured music. The owner asked
+//!   for the sound of a media player's speed control.
 //! * The phase vocoder locks each channel independently.
 //! * `surround` embeds MIT KEMAR responses (see `data/NOTICE`).
 //!

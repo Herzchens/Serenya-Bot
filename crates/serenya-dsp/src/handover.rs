@@ -2,7 +2,7 @@
 //! the unchanged source.
 
 use crate::dsp::Frame;
-use crate::speed::hpss::TimeStretch;
+use crate::speed::wsola::TimeStretch;
 use crate::speed::{MAX_PUSH, Stretch};
 
 /// Crossfade from the stretched to the plain signal.
@@ -41,7 +41,7 @@ impl BeatStretch {
             speed,
             boundary,
             switch: switch.max(FADE),
-            engine: Some(TimeStretch::new(speed, false)),
+            engine: Some(TimeStretch::new(speed)),
             raw: Vec::with_capacity(MAX_LAG),
             raw_start: boundary - FADE,
             fed: 0,

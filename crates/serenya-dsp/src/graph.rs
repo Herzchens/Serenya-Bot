@@ -14,9 +14,9 @@ use crate::reverb::special::{Ambient, Gated, Infinite, Reverse, Shimmer};
 use crate::reverb::spring::SpringReverb;
 use crate::reverb::{Kind, RoomReverb};
 use crate::speed::Stretch;
-use crate::speed::hpss::TimeStretch;
 use crate::speed::pitch::PitchShifter;
 use crate::speed::resample::Resampler;
+use crate::speed::wsola::TimeStretch;
 use crate::{Category, Effect, Profile};
 
 /// Processing order of the 1:1 nodes.
@@ -33,16 +33,14 @@ fn stretch(effect: Effect) -> Option<Box<dyn Stretch>> {
     let varispeed = |(num, den): (u32, u32)| -> Box<dyn Stretch> {
         Box::new(Resampler::new(num as f64, den as f64))
     };
-    let preserve = |speed: f64, adaptive: bool| -> Box<dyn Stretch> {
-        Box::new(TimeStretch::new(speed, adaptive))
-    };
+    let preserve = |speed: f64| -> Box<dyn Stretch> { Box::new(TimeStretch::new(speed)) };
     Some(match effect {
         Effect::Nightcore => varispeed(scal::NIGHTCORE),
         Effect::Daycore => varispeed(scal::DAYCORE),
-        Effect::Slowed | Effect::SlowedReverb => preserve(scal::SLOWED, false),
-        Effect::SuperSlowed => preserve(scal::SUPER_SLOWED, true),
-        Effect::SpedUp => preserve(scal::SPED_UP, false),
-        Effect::Tempo => preserve(scal::TEMPO, false),
+        Effect::Slowed | Effect::SlowedReverb => preserve(scal::SLOWED),
+        Effect::SuperSlowed => preserve(scal::SUPER_SLOWED),
+        Effect::SpedUp => preserve(scal::SPED_UP),
+        Effect::Tempo => preserve(scal::TEMPO),
         _ => return None,
     })
 }

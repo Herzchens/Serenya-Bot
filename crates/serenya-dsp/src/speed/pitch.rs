@@ -28,7 +28,7 @@ impl PitchShifter {
         let mut ready = VecDeque::with_capacity(4 * cal::PITCH_LATENCY);
         ready.resize(cal::PITCH_LATENCY, [0.0; 2]);
         Self {
-            vocoder: Vocoder::new(p, false),
+            vocoder: Vocoder::new(p),
             resampler: Resampler::new(p, 1.0),
             input: Vec::with_capacity(CHUNK),
             stretched: Vec::with_capacity(8 * cal::VOCODER_HOP),
