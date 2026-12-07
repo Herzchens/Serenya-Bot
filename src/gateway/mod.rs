@@ -30,7 +30,7 @@ use render::Rendered;
 use crate::app::{App, Caller};
 use crate::commands::invocation::{Attachment, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::{CONTROL_LIFETIME, Reply};
+use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling};
 
 /// Discord gives three seconds to answer an interaction.
 const ANSWER_WINDOW: Duration = Duration::from_secs(2);
@@ -224,10 +224,12 @@ impl Surface<'_> {
         };
         let mut task = tokio::spawn(work);
         let expiry;
+        let settling;
         let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
             Ok(done) => {
                 let reply = done.unwrap_or_else(failed);
                 expiry = reply.expires_in();
+                settling = reply.then.clone();
                 self.send(http, reply).await
             }
             Err(_) => {
@@ -243,15 +245,19 @@ impl Surface<'_> {
                 }
                 let reply = task.await.unwrap_or_else(failed);
                 expiry = reply.expires_in();
+                settling = reply.then.clone();
                 self.finish(http, reply, likely_private).await
             }
         };
         match sent {
-            Ok(posted) => {
-                if let Some(after) = expiry {
-                    retire(http.clone(), app.clone(), posted, after);
+            Ok(posted) => match settling {
+                Some(settling) => settle(http.clone(), app.clone(), posted, settling),
+                None => {
+                    if let Some(after) = expiry {
+                        retire(http.clone(), app.clone(), posted, after);
+                    }
                 }
-            }
+            },
             Err(error) => tracing::warn!(%error, "cannot answer an interaction"),
         }
     }
@@ -265,26 +271,69 @@ enum Posted {
     Message(ChannelId, MessageId, Value),
 }
 
+impl Posted {
+    async fn edit(&self, http: &Http, data: &Value) -> serenity::Result<()> {
+        match self {
+            Self::Original(token, _) => http
+                .edit_original_interaction_response(token, data, Vec::new())
+                .await
+                .map(drop),
+            Self::Followup(token, id, _) => http
+                .edit_followup_message(token, *id, data, Vec::new())
+                .await
+                .map(drop),
+            Self::Message(channel, id, _) => http
+                .edit_message(*channel, *id, data, Vec::new())
+                .await
+                .map(drop),
+        }
+    }
+
+    fn expired(&self) -> &Value {
+        match self {
+            Self::Original(_, data) | Self::Followup(_, _, data) | Self::Message(_, _, data) => {
+                data
+            }
+        }
+    }
+
+    fn expiring(mut self, expired: Value) -> Self {
+        match &mut self {
+            Self::Original(_, data) | Self::Followup(_, _, data) | Self::Message(_, _, data) => {
+                *data = expired;
+            }
+        }
+        self
+    }
+}
+
+/// Edits a loading card into its outcome once that is known.
+fn settle(http: Arc<Http>, app: Arc<App>, posted: Posted, settling: Settling) {
+    tokio::spawn(async move {
+        let Some(reply) = settling.wait().await else {
+            return;
+        };
+        let expiry = reply.expires_in();
+        let rendered = Rendered::from(reply);
+        let (data, expired) = (rendered.data(false), rendered.expired());
+        match posted.edit(&http, &data).await {
+            Ok(()) => {
+                if let Some(after) = expiry {
+                    retire(http, app, posted.expiring(expired), after);
+                }
+            }
+            Err(error) => tracing::debug!(%error, "cannot finish a loading card"),
+        }
+    });
+}
+
 /// Once `after` has passed, releases what the controls referred to and
 /// disables them. The content stays.
 fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, after: Duration) {
     tokio::spawn(async move {
         tokio::time::sleep(after).await;
         app.forget_expired(std::time::Instant::now());
-        let edited = match posted {
-            Posted::Original(token, data) => http
-                .edit_original_interaction_response(&token, &data, Vec::new())
-                .await
-                .map(drop),
-            Posted::Followup(token, id, data) => http
-                .edit_followup_message(&token, id, &data, Vec::new())
-                .await
-                .map(drop),
-            Posted::Message(channel, id, data) => http
-                .edit_message(channel, id, &data, Vec::new())
-                .await
-                .map(drop),
-        };
+        let edited = posted.edit(&http, posted.expired()).await;
         // The message may have been deleted or dismissed meanwhile.
         if let Err(error) = edited {
             tracing::debug!(%error, "cannot disable expired controls");
@@ -547,6 +596,7 @@ impl Handler {
             Err(error) => Reply::error(error.to_string()),
         };
         let (expiry, vanish) = (reply.expires_in(), reply.vanish);
+        let settling = reply.then.clone();
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.data(false), rendered.expired());
         match ctx
@@ -564,6 +614,9 @@ impl Handler {
                             tracing::debug!(%error, "cannot delete a passing reply");
                         }
                     });
+                } else if let Some(settling) = settling {
+                    let posted = Posted::Message(sent.channel_id, sent.id, expired);
+                    settle(ctx.http.clone(), self.app.clone(), posted, settling);
                 } else if let Some(after) = expiry {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     retire(ctx.http.clone(), self.app.clone(), posted, after);

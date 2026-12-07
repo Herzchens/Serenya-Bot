@@ -25,7 +25,7 @@ pub(super) fn admin(user: u64) -> Caller {
 
 fn ok(reply: &Reply) {
     assert!(
-        matches!(reply.tone, Tone::Success | Tone::Info),
+        matches!(reply.tone, Tone::Success | Tone::Info | Tone::Neutral),
         "{:?} {}",
         reply.tone,
         reply.body
@@ -55,11 +55,11 @@ async fn playlists_are_built_played_and_kept_private() {
     let id = rig.say(ALICE, "playlist list").await.body;
     let id = id.rsplit('`').nth(1).unwrap();
     let hidden = rig.say(BOB, &format!("playlist info {id}")).await;
-    assert_eq!(hidden.tone, Tone::Error, "{}", hidden.body);
+    assert_eq!(hidden.tone, Tone::Warning, "{}", hidden.body);
     ok(&rig.say(ALICE, "playlist visibility mix unlisted").await);
     ok(&rig.say(BOB, &format!("playlist info {id}")).await);
     let vandal = rig.say(BOB, &format!("playlist delete {id}")).await;
-    assert_eq!(vandal.tone, Tone::Error, "{}", vandal.body);
+    assert_eq!(vandal.tone, Tone::Warning, "{}", vandal.body);
 
     let queued = rig.say(ALICE, "playlist play mix").await;
     ok(&queued);
@@ -133,7 +133,7 @@ async fn an_exported_file_imports_and_oversized_files_do_not() {
     let declared = import(&rig, json_server("{}".into()), huge as u64).await;
     refused(&declared, "too large");
     let lying = import(&rig, json_server(" ".repeat(huge)), 10).await;
-    assert_eq!(lying.tone, Tone::Error, "{}", lying.body);
+    assert_eq!(lying.tone, Tone::Warning, "{}", lying.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -384,10 +384,10 @@ async fn deleting_a_playlist_asks_first() {
     ok(&rig.say(ALICE, "playlist info mix").await);
 
     let stranger = rig.app.component(caller(BOB), action, &[]).await;
-    assert_eq!(stranger.tone, Tone::Error, "{}", stranger.body);
+    assert_eq!(stranger.tone, Tone::Warning, "{}", stranger.body);
     ok(&rig.say(ALICE, "playlist info mix").await);
 
     ok(&rig.app.component(caller(ALICE), action, &[]).await);
     let gone = rig.say(ALICE, "playlist info mix").await;
-    assert_eq!(gone.tone, Tone::Error, "{}", gone.body);
+    assert_eq!(gone.tone, Tone::Warning, "{}", gone.body);
 }

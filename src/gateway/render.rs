@@ -131,6 +131,9 @@ fn embed(reply: &Reply) -> Value {
     if let Some(title) = &reply.title {
         embed["title"] = json!(title);
     }
+    if let Some(url) = &reply.url {
+        embed["url"] = json!(url);
+    }
     if !reply.body.is_empty() {
         embed["description"] = json!(reply.body);
     }
@@ -299,5 +302,68 @@ mod tests {
             {"type": BUTTON, "style": 1, "label": "a", "custom_id": "a"}]});
         let old: serenity::all::ActionRow = serde_json::from_value(plain).unwrap();
         assert_eq!(old.components.len(), 1);
+    }
+
+    /// Section 15 of the response specification, copied independently of the
+    /// code that implements it.
+    #[test]
+    fn feedback_cards_have_the_approved_title_and_accent() {
+        use crate::ui::events::Event::*;
+        const SUCCESS: u32 = 0x85D6A7;
+        const WARNING: u32 = 0xF2CB79;
+        const ERROR: u32 = 0xE66D80;
+        const NEUTRAL: u32 = 0x9395A5;
+        const LOADING: u32 = 0xB7A5E4;
+        for (event, title, accent) in [
+            (Paused, "A Moment of Silence", SUCCESS),
+            (Resumed, "The Melody Returns", SUCCESS),
+            (Skipped, "Onto the Next Melody", SUCCESS),
+            (Restarted, "Back to a Familiar Melody", SUCCESS),
+            (Forward, "Further Into the Melody", SUCCESS),
+            (Rewind, "Revisiting a Moment", SUCCESS),
+            (Stopped, "The Final Note", SUCCESS),
+            (Joined, "A Place for Melodies", SUCCESS),
+            (Moved, "A Change of Scenery", SUCCESS),
+            (Left, "Until We Meet Again", SUCCESS),
+            (Stay, "An Endless Melody", SUCCESS),
+            (Sleep, "A Gentle Farewell", SUCCESS),
+            (Loop, "A Melody Worth Repeating", SUCCESS),
+            (NoVoice, "A Missing Connection", WARNING),
+            (WrongVoice, "Different Frequencies", WARNING),
+            (NothingPlaying, "A Moment of Silence", WARNING),
+            (NotAllowed, "A Melody Not Yours", WARNING),
+            (MoveDenied, "A Melody in Progress", WARNING),
+            (Expired, "A Moment Too Late", WARNING),
+            (QueueFull, "No More Room for Melodies", WARNING),
+            (EffectFailed, "A Distorted Melody", ERROR),
+            (PlaybackFailed, "An Interrupted Melody", ERROR),
+            (QueueEnded, "The Last Melody", NEUTRAL),
+            (Idle, "Until Another Melody", NEUTRAL),
+            (EmptyRoom, "An Empty Stage", NEUTRAL),
+            (SleepDone, "Time to Rest", NEUTRAL),
+            (Preparing, "Finding the Rhythm", LOADING),
+        ] {
+            let data = Rendered::from(event.card("body")).data(false);
+            assert_eq!(
+                data,
+                json!({
+                    "allowed_mentions": {"parse": []},
+                    "flags": COMPONENTS_V2,
+                    "components": [{"type": CONTAINER, "accent_color": accent, "components": [
+                        {"type": TEXT, "content": format!("### {title}")},
+                        {"type": TEXT, "content": "body"},
+                    ]}],
+                }),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_language_string_carries_an_emoji() {
+        let english = include_str!("../../language/en.toml");
+        let emoji = |c: char| matches!(u32::from(c), 0x2600..=0x27BF | 0x1F000.. | 0xFE0F);
+        let found: Vec<&str> = english.lines().filter(|l| l.chars().any(emoji)).collect();
+        assert!(found.is_empty(), "{found:?}");
     }
 }

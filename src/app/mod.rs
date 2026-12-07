@@ -4,15 +4,20 @@
 mod admin;
 mod audio;
 mod benchmark;
+mod feedback;
 mod info;
 mod library;
+mod panel;
 mod playback;
 mod queue;
 mod settings;
 mod system;
 mod voice;
 
+use crate::domain::perms::Denied;
+use crate::domain::queue::QueueError;
 use crate::tr;
+use crate::ui::events::Event;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +30,6 @@ use serenya_store::{Config, GuildSettings};
 use tokio::sync::{Mutex, Notify};
 
 use crate::commands::invocation::Invocation;
-use crate::commands::registry::find;
 use crate::domain::perms::{Actor, Presence};
 use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
@@ -82,13 +86,39 @@ pub struct Caller {
     pub guild_admin: bool,
 }
 
-/// A failure whose message is shown to the caller.
+/// A failure shown to the caller as one of the approved cards.
 #[derive(Debug)]
-pub(crate) struct Failed(String);
+pub(crate) struct Failed(String, Event);
 
-impl<E: std::fmt::Display> From<E> for Failed {
+impl<E: std::fmt::Display + 'static> From<E> for Failed {
     fn from(error: E) -> Self {
-        Self(error.to_string())
+        let any: &dyn std::any::Any = &error;
+        let session = any.downcast_ref::<SessionError>();
+        let queue = any.downcast_ref::<QueueError>().or(match session {
+            Some(SessionError::Queue(queue)) => Some(queue),
+            _ => None,
+        });
+        let denied = any.downcast_ref::<Denied>().or(match session {
+            Some(SessionError::Denied(denied)) => Some(denied),
+            _ => None,
+        });
+        match (queue, denied, session) {
+            (Some(QueueError::Full(_)), ..) => Self(tr!("body.queue_full"), Event::QueueFull),
+            (Some(QueueError::OutOfRange(_)), ..) => Self(error.to_string(), Event::BadPosition),
+            (Some(QueueError::NothingPlaying), ..) | (.., Some(SessionError::NothingPlaying)) => {
+                Self(tr!("body.nothing_playing"), Event::NothingPlaying)
+            }
+            (_, Some(Denied::NotInChannel), _) => Self(error.to_string(), Event::WrongVoice),
+            (_, Some(Denied::OwnerOnlyMove), _) => Self(error.to_string(), Event::MoveDenied),
+            (_, Some(_), _) => Self(error.to_string(), Event::NotAllowed),
+            _ => Self(error.to_string(), Event::BadInput),
+        }
+    }
+}
+
+impl Failed {
+    fn reply(self) -> Reply {
+        self.1.card(self.0).private()
     }
 }
 
@@ -105,7 +135,11 @@ fn refused(caller: Caller, what: &str, why: &str) {
 }
 
 pub(crate) fn refuse<T>(message: impl Into<String>) -> Result<T, Failed> {
-    Err(Failed(message.into()))
+    Err(Failed(message.into(), Event::BadInput))
+}
+
+pub(crate) fn warn<T>(event: Event, message: impl Into<String>) -> Result<T, Failed> {
+    Err(Failed(message.into(), event))
 }
 
 pub(crate) fn provider_id(name: &str) -> Result<ProviderId, Failed> {
@@ -121,6 +155,7 @@ pub struct App {
     pub(crate) platform: Arc<dyn Platform>,
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     choices: SyncMutex<playback::Pending>,
+    batches: SyncMutex<feedback::Batches>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
     /// Guilds whose connection `reconnect` is rebuilding right now, each with
     /// the signal that Discord has seen the old one end.
@@ -146,6 +181,7 @@ impl App {
             platform,
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
+            batches: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             maintenance: Arc::default(),
@@ -164,6 +200,7 @@ impl App {
             platform,
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
+            batches: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             maintenance: self.maintenance.clone(),
@@ -209,6 +246,10 @@ impl App {
 
     fn pending(&self) -> MutexGuard<'_, playback::Pending> {
         self.choices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn batches(&self) -> MutexGuard<'_, feedback::Batches> {
+        self.batches.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn reconnects(&self) -> MutexGuard<'_, HashMap<u64, Instant>> {
@@ -335,13 +376,15 @@ impl App {
 
     /// Runs one validated command.
     pub async fn dispatch(&self, caller: Caller, invocation: Invocation) -> Reply {
-        match self.route(caller, &invocation).await {
+        let command = invocation.command.path;
+        let reply = match self.route(caller, &invocation).await {
             Ok(reply) => reply,
-            Err(Failed(message)) => {
-                refused(caller, invocation.command.path, &message);
-                Reply::error(message)
+            Err(failed) => {
+                refused(caller, command, &failed.0);
+                failed.reply()
             }
-        }
+        };
+        Self::dress(command, reply)
     }
 
     /// A button or menu on an earlier reply.
@@ -352,29 +395,25 @@ impl App {
                 Some(("delete", id)) => self.confirm_delete(caller, id).await,
                 Some(("found", rest)) => self.found_action(caller, rest).await,
                 Some(("save", rest)) => self.save_found(caller, rest, values).await,
-                Some(("control", name @ ("pause" | "resume" | "skip" | "stop"))) => {
-                    self.press_control(caller, name).await
-                }
+                Some(("control", name)) => self.press_control(caller, name).await,
+                Some(("advanced", menu)) => self.advanced(caller, menu, values).await,
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
                 Some(("panel", "reset")) => self.reset_all_filters(caller).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
                 Some(("toggle", _)) => self.toggle_selected(caller, values).await,
-                _ => refuse(tr!("app.control_gone")),
+                Some(("view", "queue")) => self.view_queue(caller, 1).await,
+                Some(("batch", rest)) => self.batch_action(caller, rest, values).await,
+                _ => warn(Event::Expired, tr!("body.expired")),
             },
             Err(refused) => Err(refused),
         };
-        result.unwrap_or_else(|Failed(message)| {
-            refused(caller, action, &message);
-            Reply::error(message).private()
-        })
-    }
-
-    /// A playback button does what its command does, with the same rights.
-    async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
-        let Some(command) = find(name) else {
-            return refuse(tr!("app.control_gone"));
-        };
-        self.transport(caller, &Invocation::new(command)).await
+        let reply = result.unwrap_or_else(|failed| {
+            refused(caller, action, &failed.0);
+            failed.reply()
+        });
+        // A control button is its command; the others title themselves.
+        let command = action.strip_prefix("control:").unwrap_or(action);
+        Self::dress(command, reply)
     }
 
     async fn route(&self, caller: Caller, invocation: &Invocation) -> Outcome {

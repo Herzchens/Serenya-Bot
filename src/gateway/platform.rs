@@ -185,12 +185,12 @@ impl Platform for Discord {
 
     fn announce(&self, _: u64, text_channel: u64) -> Announce {
         let http = self.handles.get().map(|h| h.http.clone());
-        Arc::new(move |text: String| {
+        Arc::new(move |card: Reply| {
             let Some(http) = http.clone() else {
                 return;
             };
             tokio::spawn(async move {
-                let card = Rendered::from(Reply::info(text));
+                let card = Rendered::from(card);
                 if let Err(error) = http
                     .send_message(ChannelId::new(text_channel), Vec::new(), &card.data(false))
                     .await
