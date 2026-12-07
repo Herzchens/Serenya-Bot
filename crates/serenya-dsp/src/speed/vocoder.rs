@@ -14,38 +14,6 @@ pub(crate) fn princarg(phase: f32) -> f32 {
     phase - TAU * ((phase + PI) / TAU).floor()
 }
 
-/// SD04 transient detector: `SF > median(SF) + lambda MAD(SF)`.
-struct Flux {
-    magnitude: Vec<f32>,
-    history: [f32; cal::FLUX_WINDOW],
-    next: usize,
-}
-
-fn median(values: &mut [f32]) -> f32 {
-    let mid = values.len() / 2;
-    *values.select_nth_unstable_by(mid, f32::total_cmp).1
-}
-
-impl Flux {
-    fn detect(&mut self, left: &Spectrum, right: &Spectrum) -> bool {
-        let (mut rise, mut previous) = (0.0_f32, 1.0e-6_f32);
-        for ((last, l), r) in self.magnitude.iter_mut().zip(left).zip(right) {
-            let mag = 0.5 * (l.norm() + r.norm());
-            rise += (mag - *last).max(0.0);
-            previous += *last;
-            *last = mag;
-        }
-        let flux = rise / previous;
-        let mut sorted = self.history;
-        let mid = median(&mut sorted);
-        let mut deviation = self.history.map(|v| (v - mid).abs());
-        let threshold = mid + cal::FLUX_LAMBDA * median(&mut deviation);
-        self.history[self.next] = flux;
-        self.next = (self.next + 1) % cal::FLUX_WINDOW;
-        flux > threshold && flux > cal::FLUX_FLOOR
-    }
-}
-
 struct Channel {
     spectrum: Spectrum,
     phase: Vec<f32>,
@@ -111,11 +79,10 @@ pub(crate) struct Vocoder {
     peaks: Vec<usize>,
     overlap: Vec<Frame>,
     norm: Vec<f32>,
-    flux: Option<Flux>,
 }
 
 impl Vocoder {
-    pub(crate) fn new(alpha: f64, transient_reset: bool) -> Self {
+    pub(crate) fn new(alpha: f64) -> Self {
         let (n, hop) = (cal::VOCODER_FFT, cal::VOCODER_HOP);
         let fft = RealFft::new(n);
         let bins = fft.bins();
@@ -139,11 +106,6 @@ impl Vocoder {
             peaks: Vec::with_capacity(bins),
             overlap: vec![[0.0; 2]; n],
             norm: vec![0.0; n],
-            flux: transient_reset.then(|| Flux {
-                magnitude: vec![0.0; bins],
-                history: [0.0; cal::FLUX_WINDOW],
-                next: 0,
-            }),
         }
     }
 
@@ -177,11 +139,7 @@ impl Vocoder {
             }
             self.fft.forward(&mut channel.spectrum);
         }
-        let transient = match &mut self.flux {
-            Some(flux) => flux.detect(&self.channels[0].spectrum, &self.channels[1].spectrum),
-            None => false,
-        };
-        let reset = self.frame == 0 || transient;
+        let reset = self.frame == 0;
         let ha = (centre - self.centre).max(1) as f32;
         for (c, channel) in self.channels.iter_mut().enumerate() {
             channel.lock(&mut self.peaks, hop as f32, ha, reset, n);

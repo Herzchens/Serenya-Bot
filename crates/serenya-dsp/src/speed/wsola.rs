@@ -1,46 +1,45 @@
-//! Waveform-similarity overlap-add. Output position `k` corresponds to input
-//! position `k / alpha`.
+//! SD03-SD05: pitch-preserving speed change by waveform-similarity overlap-add,
+//! as media players do it. Whole segments of the source are copied, aligned
+//! with each other, so nothing is resynthesised. Output position `k`
+//! corresponds to input position `k * speed`.
 
-use super::{MAX_PUSH, Window};
+use super::{MAX_PUSH, Stretch, Window};
 use crate::calibration::speed as cal;
 use crate::dsp::Frame;
 use crate::dsp::stft::hann;
 
-pub(crate) struct Wsola {
-    alpha: f64,
+pub(crate) struct TimeStretch {
+    speed: f64,
     window: Vec<f32>,
     input: Window,
     frame: u64,
     /// Input start of the previously copied segment.
     previous: i64,
-    target: Vec<f32>,
-    region: Vec<f32>,
     overlap: Vec<Frame>,
     norm: Vec<f32>,
 }
 
-/// Normalised cross-correlation using every `step`-th sample.
-fn similarity(a: &[f32], b: &[f32], step: usize) -> f32 {
+/// Normalised cross-correlation of both channels using every `step`-th frame.
+/// The channels are not mixed first, so opposite-phase content still counts.
+fn similarity(a: &[Frame], b: &[Frame], step: usize) -> f32 {
     let (mut dot, mut energy) = (0.0_f32, 1.0e-9_f32);
-    for (&x, &y) in a.iter().zip(b).step_by(step) {
-        dot += x * y;
-        energy += x * x;
+    for (x, y) in a.iter().zip(b).step_by(step) {
+        dot += x[0] * y[0] + x[1] * y[1];
+        energy += x[0] * x[0] + x[1] * x[1];
     }
     dot / energy.sqrt()
 }
 
-impl Wsola {
-    pub(crate) fn new(alpha: f64) -> Self {
+impl TimeStretch {
+    pub(crate) fn new(speed: f64) -> Self {
         let n = cal::WSOLA_FRAME;
         let lead = n / 2 + cal::WSOLA_SEARCH;
         Self {
-            alpha,
+            speed,
             window: hann(n),
             input: Window::new(lead, 8 * n + 4 * MAX_PUSH),
             frame: 0,
             previous: 0,
-            target: vec![0.0; n],
-            region: vec![0.0; n + 2 * cal::WSOLA_SEARCH],
             overlap: vec![[0.0; 2]; n],
             norm: vec![0.0; n],
         }
@@ -48,12 +47,10 @@ impl Wsola {
 
     fn nominal_start(&self, frame: u64) -> i64 {
         let hop = cal::WSOLA_FRAME / 2;
-        (frame as f64 * hop as f64 / self.alpha).round() as i64 - (cal::WSOLA_FRAME / 2) as i64
+        (frame as f64 * hop as f64 * self.speed).round() as i64 - (cal::WSOLA_FRAME / 2) as i64
     }
 
-    /// Accepts up to `MAX_PUSH` frames.
-    pub(crate) fn push(&mut self, input: &[Frame], output: &mut Vec<Frame>) {
-        self.input.extend(input);
+    fn advance(&mut self, output: &mut Vec<Frame>) {
         let n = cal::WSOLA_FRAME as i64;
         let search = cal::WSOLA_SEARCH as i64;
         loop {
@@ -78,18 +75,11 @@ impl Wsola {
         }
     }
 
-    fn best_offset(&mut self, start: i64) -> i64 {
+    fn best_offset(&self, start: i64) -> i64 {
         let n = cal::WSOLA_FRAME;
         let search = cal::WSOLA_SEARCH as i64;
-        let natural = self.input.slice(self.previous + (n / 2) as i64, n);
-        for (t, x) in self.target.iter_mut().zip(natural) {
-            *t = x[0] + x[1];
-        }
-        let region = self.input.slice(start - search, self.region.len());
-        for (r, x) in self.region.iter_mut().zip(region) {
-            *r = x[0] + x[1];
-        }
-        let (region, target) = (&self.region, &self.target);
+        let target = self.input.slice(self.previous + (n / 2) as i64, n);
+        let region = self.input.slice(start - search, n + 2 * cal::WSOLA_SEARCH);
         let score = |offset: i64, step: usize| {
             let i = (offset + search) as usize;
             similarity(&region[i..i + n], target, step)
@@ -137,5 +127,16 @@ impl Wsola {
         self.overlap[n - hop..].fill([0.0; 2]);
         self.norm.copy_within(hop.., 0);
         self.norm[n - hop..].fill(0.0);
+    }
+}
+
+impl Stretch for TimeStretch {
+    fn push(&mut self, input: &[Frame], output: &mut Vec<Frame>) {
+        self.input.extend(input);
+        self.advance(output);
+    }
+
+    fn rate(&self) -> f64 {
+        self.speed
     }
 }
