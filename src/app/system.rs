@@ -4,6 +4,7 @@ use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::tr;
 use crate::ui::reply::Reply;
+use crate::ui::reply::escape;
 use crate::ui::views;
 
 impl App {
@@ -19,7 +20,7 @@ impl App {
             "support" => link(&bot.support_url, &tr!("system.support")),
             "about" => Reply::info(tr!(
                 "system.about",
-                name = bot.display_name,
+                name = escape(&self.platform.account_name()),
                 version = env!("CARGO_PKG_VERSION")
             ))
             .footer("GPL-3.0"),

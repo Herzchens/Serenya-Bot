@@ -10,20 +10,34 @@ enum Action {
         database: PathBuf,
         config: PathBuf,
     },
+    Migrate {
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// Everything else, including mistakes, goes to the credential commands.
     Credentials,
 }
 
-/// `serenya [run] [--config <file>]` or
-/// `serenya import-legacy <database.yml> [--config <file>]`.
+/// `serenya [run] [--config <file>]`,
+/// `serenya import-legacy <database.yml> [--config <file>]` or
+/// `serenya migrate-config [<config.toml>] [--config <config.yml>]`.
 fn action(arguments: &[String]) -> Action {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let config = |rest: &[&str]| match rest {
-        [] => Some(PathBuf::from("config.toml")),
+        [] => Some(PathBuf::from("config.yml")),
         ["--config", path] => Some(PathBuf::from(path)),
         _ => None,
     };
+    let migrate = |from: &str, rest: &[&str]| {
+        config(rest).map(|to| Action::Migrate {
+            from: from.into(),
+            to,
+        })
+    };
     let parsed = match words.as_slice() {
+        ["migrate-config"] => migrate("config.toml", &[]),
+        ["migrate-config", rest @ ..] if rest[0] == "--config" => migrate("config.toml", rest),
+        ["migrate-config", from, rest @ ..] => migrate(from, rest),
         ["import-legacy", database, rest @ ..] => config(rest).map(|config| Action::Import {
             database: database.into(),
             config,
@@ -57,6 +71,18 @@ async fn run(arguments: &[String]) -> Result<(), String> {
             }
             if report.suppressed_warnings > 0 {
                 println!("and {} more warnings", report.suppressed_warnings);
+            }
+            Ok(())
+        }
+        Action::Migrate { from, to } => {
+            let notes = serenya::startup::migrate_config(&from, &to).map_err(|e| e.to_string())?;
+            println!(
+                "Wrote {}. {} is unchanged; remove it once the bot runs.",
+                to.display(),
+                from.display()
+            );
+            for note in notes {
+                println!("note: {note}");
             }
             Ok(())
         }

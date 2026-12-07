@@ -1,8 +1,10 @@
-//! The host configuration file (TOML).
+//! The host configuration file (YAML, kebab-case keys).
 //!
 //! Unknown keys are rejected, every section is validated, and secrets are held
 //! in [`Secret`] so that `Debug` output and error messages never contain them.
 
+mod edit;
+mod migrate;
 mod secret;
 mod validate;
 
@@ -13,12 +15,22 @@ use std::path::{Path, PathBuf};
 use resonare::config::{CacheConfig, CacheSettings};
 use resonare::{ProviderId, ResonareConfig};
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
+pub use edit::{credential_names, set_credentials};
+pub use migrate::{Migrated, from_toml_text as migrate_toml};
 pub use secret::Secret;
 pub use validate::validate_prefix;
 
-/// Environment variable that overrides `bot.token`.
+/// Environment variable that overrides `bot.bot-token`.
 pub const TOKEN_ENV: &str = "SERENYA_TOKEN";
+/// Auxiliary accounts a host can add to the primary one.
+pub const INSTANCE_SLOTS: u8 = 9;
+
+/// Environment variable that overrides `bot.instance-<slot>`.
+pub fn instance_env(slot: u8) -> String {
+    format!("{TOKEN_ENV}_{slot}")
+}
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
@@ -108,19 +120,16 @@ pub struct Config {
     pub emojis: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct BotConfig {
     pub token: Secret,
     /// Further bot accounts run by the same process, each able to play in
-    /// another voice channel of a server.
-    pub extra_tokens: Vec<Secret>,
+    /// another voice channel of a server: the filled slots, in slot order.
+    pub instances: Vec<Instance>,
     pub owner_id: u64,
     /// Default command prefix; guilds may override it.
     pub prefix: String,
     pub prefix_enabled: bool,
-    pub instance_id: String,
-    pub display_name: String,
     pub invite_url: Option<String>,
     pub support_url: Option<String>,
     /// Message language: the code of a file in `language_dir` (`en` is built in).
@@ -129,16 +138,88 @@ pub struct BotConfig {
     pub language_dir: String,
 }
 
-impl Default for BotConfig {
+#[derive(Debug, Clone)]
+pub struct Instance {
+    pub slot: u8,
+    pub token: Secret,
+}
+
+impl BotConfig {
+    /// Every configured account as (configuration key, token), primary first.
+    pub fn accounts(&self) -> Vec<(String, &Secret)> {
+        std::iter::once(("bot-token".to_owned(), &self.token))
+            .chain(
+                self.instances
+                    .iter()
+                    .map(|i| (format!("instance-{}", i.slot), &i.token)),
+            )
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct RawBot {
+    bot_token: Secret,
+    #[serde(rename = "instance-1")]
+    instance_1: Secret,
+    #[serde(rename = "instance-2")]
+    instance_2: Secret,
+    #[serde(rename = "instance-3")]
+    instance_3: Secret,
+    #[serde(rename = "instance-4")]
+    instance_4: Secret,
+    #[serde(rename = "instance-5")]
+    instance_5: Secret,
+    #[serde(rename = "instance-6")]
+    instance_6: Secret,
+    #[serde(rename = "instance-7")]
+    instance_7: Secret,
+    #[serde(rename = "instance-8")]
+    instance_8: Secret,
+    #[serde(rename = "instance-9")]
+    instance_9: Secret,
+    owner_id: u64,
+    prefix: String,
+    prefix_enabled: bool,
+    invite_url: Option<String>,
+    support_url: Option<String>,
+    language: String,
+    language_dir: String,
+}
+
+impl RawBot {
+    fn slots(&mut self) -> [&mut Secret; INSTANCE_SLOTS as usize] {
+        [
+            &mut self.instance_1,
+            &mut self.instance_2,
+            &mut self.instance_3,
+            &mut self.instance_4,
+            &mut self.instance_5,
+            &mut self.instance_6,
+            &mut self.instance_7,
+            &mut self.instance_8,
+            &mut self.instance_9,
+        ]
+    }
+}
+
+impl Default for RawBot {
     fn default() -> Self {
         Self {
-            token: Secret::default(),
-            extra_tokens: Vec::new(),
+            bot_token: Secret::default(),
+            instance_1: Secret::default(),
+            instance_2: Secret::default(),
+            instance_3: Secret::default(),
+            instance_4: Secret::default(),
+            instance_5: Secret::default(),
+            instance_6: Secret::default(),
+            instance_7: Secret::default(),
+            instance_8: Secret::default(),
+            instance_9: Secret::default(),
             owner_id: 0,
             prefix: "s.".into(),
             prefix_enabled: true,
-            instance_id: "serenya".into(),
-            display_name: "Serenya".into(),
             invite_url: None,
             support_url: None,
             language: "en".into(),
@@ -171,7 +252,7 @@ impl LogLevel {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LoggingConfig {
     pub level: LogLevel,
     pub webhook_enabled: bool,
@@ -215,7 +296,7 @@ impl Features {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Credentials {
     pub spotify_sp_dc: Option<Secret>,
     pub spotify_client_id: Option<Secret>,
@@ -254,7 +335,7 @@ impl ResolverConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct VoiceConfig {
     pub empty_channel_hold_seconds: u64,
     pub idle_timeout_seconds: u64,
@@ -272,7 +353,7 @@ impl Default for VoiceConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LimitsConfig {
     pub max_queue_size: u32,
     pub max_collection_import: usize,
@@ -301,7 +382,7 @@ impl Default for LimitsConfig {
 
 /// Startup preflight timing. Preflight itself cannot be skipped.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct StartupConfig {
     pub check_timeout_ms: u64,
     pub total_timeout_ms: u64,
@@ -317,7 +398,7 @@ impl Default for StartupConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct StorageConfig {
     /// SQLite database file.
     pub path: PathBuf,
@@ -335,9 +416,9 @@ impl Default for StorageConfig {
 // information in `Option`s.
 
 #[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct RawConfig {
-    bot: BotConfig,
+    bot: RawBot,
     logging: LoggingConfig,
     features: RawFeatures,
     resolver: RawResolver,
@@ -351,7 +432,7 @@ struct RawConfig {
 }
 
 #[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct RawFeatures {
     lyrics: bool,
     autoplay: bool,
@@ -379,7 +460,7 @@ impl Default for RawFeatures {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct RawResolver {
     providers: Option<Vec<String>>,
     search_order: Option<Vec<String>>,
@@ -392,13 +473,13 @@ struct RawResolver {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct RawProviders {
     credentials: Credentials,
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct RawCacheSettings {
     ttl_seconds: Option<u64>,
     idle_seconds: Option<u64>,
@@ -417,7 +498,7 @@ impl RawCacheSettings {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct RawCache {
     search: RawCacheSettings,
     metadata: RawCacheSettings,
@@ -427,34 +508,71 @@ struct RawCache {
 }
 
 impl Config {
-    /// Reads and validates a configuration file, applying [`TOKEN_ENV`].
+    /// Reads and validates a configuration file, applying the token variables.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         let path = path.as_ref();
         let io = |source| ConfigError::Io {
             path: path.to_path_buf(),
             source,
         };
+        let migrate = |from: &Path| {
+            ConfigError::Invalid(vec![format!(
+                "TOML configuration is no longer read; run `serenya migrate-config {}`",
+                from.display()
+            )])
+        };
+        if path.extension().is_some_and(|e| e == "toml") {
+            return Err(migrate(path));
+        }
+        let file = std::fs::File::open(path).map_err(|source| {
+            let old = path.with_extension("toml");
+            if source.kind() == std::io::ErrorKind::NotFound && old.is_file() {
+                migrate(&old)
+            } else {
+                io(source)
+            }
+        })?;
         let mut text = String::new();
-        std::fs::File::open(path)
-            .map_err(io)?
-            .take(MAX_CONFIG_BYTES + 1)
+        file.take(MAX_CONFIG_BYTES + 1)
             .read_to_string(&mut text)
             .map_err(io)?;
+        Self::from_yaml_with(&text, |name| std::env::var(name).ok())
+    }
+
+    /// Parses and validates `text`. A non-empty `token_override` replaces
+    /// `bot.bot-token`.
+    pub fn from_yaml(text: &str, token_override: Option<&str>) -> Result<Self, ConfigError> {
+        Self::from_yaml_with(text, |name| {
+            (name == TOKEN_ENV)
+                .then(|| token_override.map(str::to_owned))
+                .flatten()
+        })
+    }
+
+    /// Parses and validates `text`. A token variable that `env` has a non-empty
+    /// value for replaces its key, and can fill an empty slot.
+    pub fn from_yaml_with(
+        text: &str,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
         if text.len() as u64 > MAX_CONFIG_BYTES {
             return Err(ConfigError::Invalid(vec![
                 "configuration file is larger than 1 MiB".into(),
             ]));
         }
-        let token = std::env::var(TOKEN_ENV).ok();
-        Self::from_toml(&text, token.as_deref())
-    }
-
-    /// Parses and validates `text`. A non-empty `token_override` replaces
-    /// `bot.token`.
-    pub fn from_toml(text: &str, token_override: Option<&str>) -> Result<Self, ConfigError> {
-        let mut raw: RawConfig = toml::from_str(text).map_err(|e| parse_error(text, &e))?;
-        if let Some(token) = token_override.filter(|t| !t.trim().is_empty()) {
-            raw.bot.token = Secret::new(token.trim());
+        let mut raw = typed(text)?;
+        let value = |name: &str| {
+            env(name)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        if let Some(token) = value(TOKEN_ENV) {
+            raw.bot.bot_token = Secret::new(token);
+        }
+        for (slot, secret) in (1..).zip(raw.bot.slots()) {
+            if let Some(token) = value(&instance_env(slot)) {
+                *secret = Secret::new(token);
+            }
         }
         validate::build(raw)
     }
@@ -491,25 +609,115 @@ impl Config {
     }
 }
 
-/// toml's `Display` quotes the source line, which may hold a secret, and serde
-/// messages can quote a value, so both are removed.
-fn parse_error(text: &str, error: &toml::de::Error) -> ConfigError {
-    let start = error.span().map_or(0, |span| span.start);
-    let before = text.get(..start).unwrap_or_default();
-    let line = before.matches('\n').count() + 1;
-    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
-    let mut message = error.message().to_owned();
-    if let (Some(first), Some(last)) = (message.find('"'), message.rfind('"')) {
-        let end = if last > first {
-            last + 1
-        } else {
-            message.len()
-        };
-        message.replace_range(first..end, "<value>");
+/// One document, unique keys, and no anchors, aliases or merge keys: a
+/// configuration needs none, and they are how small files become huge ones.
+fn parse(text: &str) -> Result<Value, ConfigError> {
+    let options = serde_saphyr::options! {
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
+        merge_keys: serde_saphyr::MergeKeyPolicy::Error,
+        strict_booleans: true,
+        budget: serde_saphyr::budget! {
+            max_aliases: 0,
+            max_anchors: 0,
+            max_documents: 1,
+        },
+    };
+    serde_saphyr::from_str_with_options(text, options).map_err(|error| parse_error(&error))
+}
+
+/// A key with no value is the same as an absent one.
+fn drop_nulls(value: &mut Value) {
+    if let Value::Object(map) = value {
+        map.retain(|_, v| !v.is_null());
+        map.values_mut().for_each(drop_nulls);
     }
+}
+
+/// Types are taken as written, so `"5"` is not a number.
+fn typed(text: &str) -> Result<RawConfig, ConfigError> {
+    let mut document = parse(text)?;
+    let version_1 = ["playback", "spotify"]
+        .iter()
+        .any(|key| document.get(key).is_some());
+    if version_1 {
+        return Err(ConfigError::Invalid(vec![
+            "this looks like a Serenya 1.x config.yml; keep it as a backup and follow MIGRATION.md"
+                .into(),
+        ]));
+    }
+    if document.is_null() {
+        document = Value::Object(Map::new());
+    }
+    drop_nulls(&mut document);
+    RawConfig::deserialize(&document).map_err(|error| type_error(text, &document, &error))
+}
+
+/// The key path of the first setting that does not fit the schema.
+fn offending(document: &Value, path: &mut Vec<String>) -> Option<String> {
+    for (key, value) in document.as_object()? {
+        path.push(key.clone());
+        let alone = path.iter().rev().fold(value.clone(), |inner, key| {
+            Value::Object(Map::from_iter([(key.clone(), inner)]))
+        });
+        if RawConfig::deserialize(&alone).is_err() {
+            let deeper = offending(value, &mut path.clone());
+            return deeper.or_else(|| Some(path.join(".")));
+        }
+        path.pop();
+    }
+    None
+}
+
+/// serde quotes the value it was given, which may be a secret, so only names
+/// and the expected type are passed on.
+fn type_error(text: &str, document: &Value, error: &serde_json::Error) -> ConfigError {
+    let message = error.to_string();
+    if let Some(name) = message
+        .strip_prefix("unknown field `")
+        .and_then(|rest| rest.split('`').next())
+    {
+        let found = text.lines().enumerate().find_map(|(index, line)| {
+            let key = line.trim_start();
+            let rest = key.trim_start_matches(['"', '\'']).strip_prefix(name)?;
+            rest.trim_start_matches(['"', '\''])
+                .starts_with(':')
+                .then(|| (index + 1, line.len() - key.len() + 1))
+        });
+        let (line, column) = found.unwrap_or((0, 0));
+        return ConfigError::Parse {
+            line,
+            column,
+            message: format!("unknown field `{name}`"),
+        };
+    }
+    let key = offending(document, &mut Vec::new()).unwrap_or_else(|| "a setting".into());
+    let expected = message
+        .rsplit_once(", expected ")
+        .map_or("another type", |(_, expected)| expected);
+    ConfigError::Invalid(vec![format!(
+        "{key} has the wrong type: expected {expected}"
+    )])
+}
+
+/// The parser quotes the source, which may hold a secret, so only its kind of
+/// complaint, key names and the position are passed on.
+fn parse_error(error: &serde_saphyr::Error) -> ConfigError {
+    let text = error.without_snippet().to_string();
+    let first = text.lines().next().unwrap_or_default();
+    let message = match first
+        .find("unknown field")
+        .or_else(|| first.find("duplicate"))
+    {
+        Some(at) => first[at..].to_owned(),
+        None if first.contains("invalid") || first.contains("expected") => {
+            "a value has the wrong type or form".to_owned()
+        }
+        None => "not valid YAML".to_owned(),
+    };
+    let location = error.location();
     ConfigError::Parse {
-        line,
-        column,
+        line: location.map_or(0, |l| l.line() as usize),
+        column: location.map_or(0, |l| l.column() as usize),
         message,
     }
 }

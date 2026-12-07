@@ -194,13 +194,8 @@ mod tests {
     use super::*;
 
     fn features(extra: &str) -> Features {
-        let text = format!(
-            "[bot]
-token = \"t\"
-[features]
-{extra}"
-        );
-        serenya_store::Config::from_toml(&text, None)
+        let text = format!("bot:\n  bot-token: t\nfeatures:\n{extra}");
+        serenya_store::Config::from_yaml(&text, None)
             .unwrap()
             .features
     }
@@ -231,12 +226,12 @@ token = \"t\"
             assert!(on.iter().any(|n| n == root), "{root}");
         }
         let off = names(&features(
-            "dsp = false
-lyrics = false
-autoplay = false
-playlists = false
-import = false
-history = false
+            "  dsp: false
+  lyrics: false
+  autoplay: false
+  playlists: false
+  import: false
+  history: false
 ",
         ));
         for root in [
@@ -247,7 +242,7 @@ history = false
         assert!(off.iter().any(|n| n == "play") && off.iter().any(|n| n == "quality"));
         // Import alone is hidden inside an otherwise present playlist group.
         let all: Vec<Json> = registrations(&features(
-            "import = false
+            "  import: false
 ",
         ))
         .iter()

@@ -205,6 +205,12 @@ impl SessionState {
         std::mem::take(&mut self.outbox)
     }
 
+    /// A message the session posts on its own, and its trace in the log.
+    fn tell(&mut self, event: &'static str, text: String) {
+        tracing::info!(event, channel = self.channel, "session notice");
+        self.emit(Effect::Notice(text));
+    }
+
     fn emit(&mut self, effect: Effect) {
         self.outbox.push(effect);
     }
@@ -408,6 +414,8 @@ impl SessionState {
                 exclude,
                 token: self.autoplay_token,
             });
+        } else if self.channel.is_some() {
+            self.tell("queue_ended", crate::tr!("notice.queue_ended"));
         }
     }
 
@@ -417,7 +425,7 @@ impl SessionState {
             return;
         }
         let Some(entry) = entry else {
-            self.emit(Effect::Notice(crate::tr!("notice.autoplay_none")));
+            self.tell("autoplay_none", crate::tr!("notice.autoplay_none"));
             return;
         };
         if self
@@ -466,15 +474,17 @@ impl SessionState {
             .current()
             .map(|e| e.track.title.clone())
             .unwrap_or_default();
-        self.emit(Effect::Notice(crate::tr!(
-            "notice.play_failed",
-            title = title,
-            reason = reason
-        )));
+        self.tell(
+            "play_failed",
+            crate::tr!("notice.play_failed", title = title, reason = reason),
+        );
         // Only this song is dropped; a failed entry is never requeued, so a
         // looping queue of broken songs still drains.
-        self.queue.advance(Ending::Failed);
-        self.play_fresh();
+        if self.queue.advance(Ending::Failed).is_some() {
+            self.play_fresh();
+        } else {
+            self.finish_queue(None);
+        }
     }
 
     // ------------------------------------------------------------- commands
@@ -834,6 +844,29 @@ impl SessionState {
         }
     }
 
+    /// An administrator moved the bot; the session follows.
+    pub fn on_moved(&mut self, channel: u64) {
+        self.tell("moved", crate::tr!("notice.moved", channel = channel));
+        self.on_connected(channel);
+    }
+
+    /// The voice driver gave up. The queue stays, for `reconnect`.
+    pub fn on_voice_lost(&mut self) {
+        if self.channel.is_some() {
+            self.tell("voice_lost", crate::tr!("notice.voice_lost"));
+        }
+    }
+
+    /// The process is stopping. True when a listener is losing music and is
+    /// being told.
+    pub fn on_shutdown(&mut self) -> bool {
+        let playing = self.channel.is_some() && self.queue.current().is_some();
+        if playing {
+            self.tell("restarting", crate::tr!("notice.restarting"));
+        }
+        playing
+    }
+
     /// The voice connection was rebuilt: play on from `position`.
     pub fn reconnected(&mut self, position: Duration) {
         if !self.active || self.queue.current().is_none() {
@@ -886,6 +919,9 @@ impl SessionState {
     pub fn on_disconnected(&mut self, departure: Departure) {
         match departure {
             Departure::Left | Departure::Removed => {
+                if departure == Departure::Removed && self.channel.is_some() {
+                    self.tell("removed", crate::tr!("notice.removed"));
+                }
                 self.reset();
                 self.channel = None;
                 self.presence = Presence::default();
@@ -915,6 +951,7 @@ impl SessionState {
                 self.held = true;
                 self.paused = true;
                 self.release_audio();
+                self.tell("room_empty", crate::tr!("notice.room_empty"));
             }
             if self.is_session_active() || !self.stay_247 {
                 self.empty_token += 1;
@@ -941,17 +978,23 @@ impl SessionState {
         if changed && muted && self.queue.current().is_some() && !self.paused {
             self.paused = true;
             self.emit(Effect::SetPaused(true));
-            self.emit(Effect::Notice(crate::tr!("notice.muted")));
+            self.tell("muted", crate::tr!("notice.muted"));
         }
     }
 
     pub fn on_timer(&mut self, kind: TimerKind, token: u64) {
         match kind {
             TimerKind::EmptyChannel if token == self.empty_token && self.presence.count() == 0 => {
+                let had_music = !self.queue.is_empty() || self.queue.current().is_some();
                 self.stop_internal();
                 self.queue.reset();
                 self.session_owner = None;
-                if !self.stay_247 {
+                if self.stay_247 {
+                    if had_music {
+                        self.tell("cleared_empty", crate::tr!("notice.cleared_empty"));
+                    }
+                } else {
+                    self.tell("left_empty", crate::tr!("notice.left_empty"));
                     self.emit(Effect::Disconnect);
                     self.on_disconnected(Departure::Left);
                 }
@@ -959,13 +1002,14 @@ impl SessionState {
             TimerKind::Idle
                 if token == self.idle_token && self.queue.is_empty() && !self.stay_247 =>
             {
+                self.tell("left_idle", crate::tr!("notice.left_idle"));
                 self.emit(Effect::Disconnect);
                 self.on_disconnected(Departure::Left);
             }
             TimerKind::Sleep if token == self.sleep_token && self.sleeping => {
                 self.sleeping = false;
                 self.stop_internal();
-                self.emit(Effect::Notice(crate::tr!("notice.sleep_done")));
+                self.tell("sleep_done", crate::tr!("notice.sleep_done"));
             }
             _ => {}
         }
