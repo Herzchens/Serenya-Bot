@@ -179,7 +179,7 @@ async fn playing_queues_and_shows_tracks() {
         assert!(queue.body.contains(name), "{}", queue.body);
     }
     let now = rig.say(BOB, "np").await;
-    assert_eq!(now.title.as_deref(), Some("Paused"));
+    assert_eq!(now.title.as_deref(), Some("one"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -349,11 +349,32 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
         "{:?}",
         card.fields
     );
-    let Some(Row::Buttons(buttons)) = card.rows.first() else {
-        panic!("no controls: {:?}", card.rows);
-    };
-    let actions: Vec<&str> = buttons.iter().map(|b| b.action.as_str()).collect();
-    assert_eq!(actions, ["control:resume", "control:skip", "control:stop"]);
+    assert!(card.embed);
+    let rows: Vec<Vec<&str>> = card
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Buttons(buttons) => Some(buttons.iter().map(|b| b.action.as_str()).collect()),
+            Row::Select { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ["previous", "rw", "resume", "fw", "skip"],
+            ["shuffle", "loop", "autoplay", "sleep", "stop"],
+            ["favorite", "queue", "filters", "lyrics", "songinfo"],
+        ]
+        .map(|row| row.map(|name| format!("control:{name}")).to_vec())
+    );
+    for row in &card.rows {
+        if let Row::Buttons(buttons) = row {
+            assert!(buttons.iter().all(|b| !b.label.contains("button.")));
+        }
+    }
+    // A change made from the panel redraws the panel.
+    let looped = rig.app.component(caller(ALICE), "control:loop", &[]).await;
+    assert!(looped.embed && looped.in_place, "{looped:?}");
 
     // A button is the command: the same permissions apply.
     refused(
@@ -364,7 +385,7 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
         .app
         .component(caller(ALICE), "control:resume", &[])
         .await;
-    assert_eq!(resumed.tone, Tone::Success, "{}", resumed.body);
+    assert!(resumed.embed && resumed.in_place, "{}", resumed.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -17,7 +17,7 @@ use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
 use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, Tone, counted, escape, truncate};
-use crate::ui::views::{linked_line, progress_bar, track_line};
+use crate::ui::views::{linked_line, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
 const PENDING_LIMIT: usize = 256;
@@ -564,82 +564,6 @@ impl App {
             to = format_time(target),
             delta = format!("{sign}{}", format_time(target.abs_diff(from)))
         )))
-    }
-
-    pub(super) async fn now_playing(&self, caller: Caller) -> Outcome {
-        let nothing = || Ok(Event::NothingPlaying.card(tr!("body.nothing_playing")));
-        let Some(session) = self.session(caller.guild).await else {
-            return nothing();
-        };
-        let now = session
-            .run(|state, position| {
-                let status = state.status();
-                let position = if status == Status::Held {
-                    state.checkpoint()
-                } else {
-                    position
-                };
-                state
-                    .queue
-                    .current()
-                    .map(|e| (e.clone(), position, status, state.queue.loop_mode))
-            })
-            .await?;
-        let Some((entry, position, status, repeat)) = now else {
-            return nothing();
-        };
-        let track = &entry.track;
-        let source = self
-            .services
-            .playing_from
-            .of(caller.guild, &track.url)
-            .unwrap_or(track.provider);
-        let profile = self.services.profile_of(entry.owner).await;
-        let filters = super::audio::labels(&profile);
-        let toggle = match status {
-            Status::Paused => Button::new(
-                "control:resume",
-                tr!("playback.resume"),
-                ButtonStyle::Success,
-            ),
-            _ => Button::new(
-                "control:pause",
-                tr!("playback.pause"),
-                ButtonStyle::Secondary,
-            ),
-        };
-        let mut card = Reply::info(format!(
-            "{}\n{}",
-            track_line(track),
-            progress_bar(position, track.duration.filter(|_| !track.live))
-        ))
-        .title(match status {
-            Status::Paused | Status::Held => tr!("playback.state_paused"),
-            Status::Loading => tr!("playback.state_loading"),
-            _ => tr!("playback.state_playing"),
-        })
-        .field(
-            tr!("playback.requested_by"),
-            format!("<@{}>", entry.requester),
-        )
-        .field(tr!("info.source"), self.source_label(source))
-        .field(tr!("playback.loop"), repeat.label())
-        .thumbnail(track.artwork.clone())
-        .row(Row::Buttons(vec![
-            toggle,
-            Button::new("control:skip", tr!("playback.skip"), ButtonStyle::Secondary),
-            Button::new("control:stop", tr!("playback.stop"), ButtonStyle::Danger),
-        ]));
-        if source != track.provider {
-            card = card.field(
-                tr!("playback.requested_from"),
-                self.source_label(track.provider),
-            );
-        }
-        if !filters.is_empty() {
-            card = card.field(tr!("filters.title"), filters.join(", "));
-        }
-        Ok(card)
     }
 
     pub(super) async fn join(&self, caller: Caller, invocation: &Invocation) -> Outcome {

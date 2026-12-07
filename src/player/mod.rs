@@ -399,7 +399,7 @@ impl Worker {
                     tracing::warn!(%error, "cannot record statistics");
                 }
             }
-            Effect::Notice(card) => (self.announce)(card),
+            Effect::Notice(card) => (self.announce)(*card),
             // Timers belong to the session actor.
             Effect::Arm { .. } | Effect::Disarm(_) => {}
         }

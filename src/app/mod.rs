@@ -7,6 +7,7 @@ mod benchmark;
 mod feedback;
 mod info;
 mod library;
+mod panel;
 mod playback;
 mod queue;
 mod settings;
@@ -29,7 +30,6 @@ use serenya_store::{Config, GuildSettings};
 use tokio::sync::{Mutex, Notify};
 
 use crate::commands::invocation::Invocation;
-use crate::commands::registry::find;
 use crate::domain::perms::{Actor, Presence};
 use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
@@ -395,9 +395,8 @@ impl App {
                 Some(("delete", id)) => self.confirm_delete(caller, id).await,
                 Some(("found", rest)) => self.found_action(caller, rest).await,
                 Some(("save", rest)) => self.save_found(caller, rest, values).await,
-                Some(("control", name @ ("pause" | "resume" | "skip" | "stop"))) => {
-                    self.press_control(caller, name).await
-                }
+                Some(("control", name)) => self.press_control(caller, name).await,
+                Some(("advanced", menu)) => self.advanced(caller, menu, values).await,
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
                 Some(("panel", "reset")) => self.reset_all_filters(caller).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
@@ -415,14 +414,6 @@ impl App {
         // A control button is its command; the others title themselves.
         let command = action.strip_prefix("control:").unwrap_or(action);
         Self::dress(command, reply)
-    }
-
-    /// A playback button does what its command does, with the same rights.
-    async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
-        let Some(command) = find(name) else {
-            return warn(Event::Expired, tr!("body.expired"));
-        };
-        self.transport(caller, &Invocation::new(command)).await
     }
 
     async fn route(&self, caller: Caller, invocation: &Invocation) -> Outcome {

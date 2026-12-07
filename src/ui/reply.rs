@@ -94,6 +94,8 @@ pub struct Reply {
     pub embed: bool,
     /// Replaces the message whose control was used.
     pub in_place: bool,
+    /// Where the title of an embed leads.
+    pub url: Option<String>,
     /// What the message becomes once the work it announces is over.
     pub then: Option<Settling>,
 }
@@ -167,6 +169,7 @@ impl Reply {
             embed: false,
             in_place: false,
             then: None,
+            url: None,
         }
     }
 

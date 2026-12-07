@@ -131,6 +131,9 @@ fn embed(reply: &Reply) -> Value {
     if let Some(title) = &reply.title {
         embed["title"] = json!(title);
     }
+    if let Some(url) = &reply.url {
+        embed["url"] = json!(url);
+    }
     if !reply.body.is_empty() {
         embed["description"] = json!(reply.body);
     }

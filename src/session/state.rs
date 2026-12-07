@@ -82,7 +82,7 @@ pub enum Effect {
     },
     /// A requested track actually started playing.
     Played(Box<Entry>),
-    Notice(Reply),
+    Notice(Box<Reply>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +213,7 @@ impl SessionState {
     /// A message the session posts on its own, and its trace in the log.
     fn tell(&mut self, kind: &'static str, event: Event, text: String) {
         tracing::info!(event = kind, channel = self.channel, "session notice");
-        self.emit(Effect::Notice(event.card(text)));
+        self.emit(Effect::Notice(Box::new(event.card(text))));
     }
 
     /// Resolves when the audio being prepared has started or failed.
@@ -258,6 +258,10 @@ impl SessionState {
     }
 
     /// Position to resume from when no pipeline exists.
+    pub fn is_seekable(&self) -> bool {
+        self.seekable
+    }
+
     pub fn checkpoint(&self) -> Duration {
         self.checkpoint
     }
