@@ -11,15 +11,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde_json::{Value, json};
 use serenity::all::{
-    ChannelId, ChannelType, Command, CommandInteraction, CreateAutocompleteResponse,
-    CreateInteractionResponseFollowup, EditInteractionResponse, EditMessage, Guild, MessageId,
-    ResumedEvent, UnavailableGuild,
+    ChannelId, ChannelType, Command, CommandInteraction, CreateAttachment,
+    CreateAutocompleteResponse, Guild, InteractionId, MessageId, ResumedEvent, UnavailableGuild,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
-    CreateInteractionResponseMessage, EventHandler, GatewayIntents, GuildId, Http, Interaction,
-    Message, Permissions, Ready, VoiceState,
+    EventHandler, GatewayIntents, GuildId, Http, Interaction, Message, Permissions, Ready,
+    VoiceState,
 };
 use serenity::async_trait;
 
@@ -131,55 +131,83 @@ enum Surface<'a> {
     Component(&'a ComponentInteraction),
 }
 
+const CHANNEL_MESSAGE: u8 = 4;
+const DEFERRED_MESSAGE: u8 = 5;
+const DEFERRED_UPDATE: u8 = 6;
+const UPDATE_MESSAGE: u8 = 7;
+
 impl Surface<'_> {
-    async fn create(
-        &self,
-        http: &Http,
-        response: CreateInteractionResponse,
-    ) -> serenity::Result<()> {
+    fn id_and_token(&self) -> (InteractionId, &str) {
         match self {
-            Self::Command(i) => i.create_response(http, response).await,
-            Self::Component(i) => i.create_response(http, response).await,
+            Self::Command(i) => (i.id, &i.token),
+            Self::Component(i) => (i.id, &i.token),
         }
     }
 
-    /// Completes a deferred response. Returns the id of the follow-up when one
-    /// replaced the placeholder.
+    async fn create(
+        &self,
+        http: &Http,
+        kind: u8,
+        data: Value,
+        files: Vec<CreateAttachment>,
+    ) -> serenity::Result<()> {
+        let (id, token) = self.id_and_token();
+        let response = json!({"type": kind, "data": data});
+        http.create_interaction_response(id, token, &response, files)
+            .await
+    }
+
+    /// Sends a quick answer. A reply marked `in_place` replaces the message
+    /// whose control was used.
+    async fn send(&self, http: &Http, reply: Reply) -> serenity::Result<Posted> {
+        let update = reply.in_place && matches!(self, Self::Component(_));
+        let kind = if update {
+            UPDATE_MESSAGE
+        } else {
+            CHANNEL_MESSAGE
+        };
+        let private = reply.private;
+        let rendered = Rendered::from(reply);
+        let expired = rendered.expired();
+        self.create(http, kind, rendered.data(private), rendered.files())
+            .await?;
+        Ok(Posted::Original(self.id_and_token().1.to_owned(), expired))
+    }
+
+    /// Completes a deferred response. A command's placeholder becomes the
+    /// answer; a component was deferred without one.
     async fn finish(
         &self,
         http: &Http,
         reply: Reply,
         deferred_private: bool,
-    ) -> serenity::Result<Option<MessageId>> {
+    ) -> serenity::Result<Posted> {
+        let (_, token) = self.id_and_token();
         let private = reply.private;
+        let update = reply.in_place;
         let rendered = Rendered::from(reply);
-        // Visibility is fixed when deferring; replace the placeholder if the
-        // answer turned out to need the other one.
-        match (self, private == deferred_private) {
-            (Self::Command(i), true) => i.edit_response(http, rendered.edit()).await.map(|_| None),
-            (Self::Component(i), true) => {
-                i.edit_response(http, rendered.edit()).await.map(|_| None)
+        let (expired, files) = (rendered.expired(), rendered.files());
+        let followup = match self {
+            Self::Component(_) => !update,
+            // Visibility is fixed when deferring; replace the placeholder if
+            // the answer turned out to need the other one.
+            Self::Command(_) => {
+                let replace = private != deferred_private;
+                if replace {
+                    http.delete_original_interaction_response(token).await?;
+                }
+                replace
             }
-            (Self::Command(i), false) => {
-                i.delete_response(http).await?;
-                i.create_followup(http, rendered.followup(private))
-                    .await
-                    .map(|sent| Some(sent.id))
-            }
-            (Self::Component(i), false) => {
-                i.delete_response(http).await?;
-                i.create_followup(http, rendered.followup(private))
-                    .await
-                    .map(|sent| Some(sent.id))
-            }
+        };
+        if followup {
+            let sent = http
+                .create_followup_message(token, &rendered.data(private), files)
+                .await?;
+            return Ok(Posted::Followup(token.to_owned(), sent.id, expired));
         }
-    }
-
-    fn posted(&self, followup: Option<MessageId>) -> Posted {
-        match self {
-            Self::Command(i) => Posted::Command(Box::new((*i).clone()), followup),
-            Self::Component(i) => Posted::Component(Box::new((*i).clone()), followup),
-        }
+        http.edit_original_interaction_response(token, &rendered.data(false), files)
+            .await?;
+        Ok(Posted::Original(token.to_owned(), expired))
     }
 
     /// Answers directly when the work is quick, otherwise defers first.
@@ -190,51 +218,38 @@ impl Surface<'_> {
         likely_private: bool,
         work: impl Future<Output = Reply> + Send + 'static,
     ) {
+        let failed = |error: tokio::task::JoinError| {
+            tracing::error!(%error, "command task failed");
+            Reply::error(tr!("gateway.command_failed"))
+        };
         let mut task = tokio::spawn(work);
         let expiry;
         let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
-            Ok(Ok(reply)) => {
-                let private = reply.private;
+            Ok(done) => {
+                let reply = done.unwrap_or_else(failed);
                 expiry = reply.expires_in();
-                let response = Rendered::from(reply).response(private);
-                self.create(http, CreateInteractionResponse::Message(response))
-                    .await
-                    .map(|()| None)
-            }
-            Ok(Err(error)) => {
-                tracing::error!(%error, "command task failed");
-                expiry = None;
-                let reply = Reply::error(tr!("gateway.command_failed"));
-                let response = Rendered::from(reply).response(true);
-                self.create(http, CreateInteractionResponse::Message(response))
-                    .await
-                    .map(|()| None)
+                self.send(http, reply).await
             }
             Err(_) => {
-                let defer = CreateInteractionResponse::Defer(
-                    CreateInteractionResponseMessage::new().ephemeral(likely_private),
-                );
-                if let Err(error) = self.create(http, defer).await {
+                let (kind, data) = match self {
+                    Self::Command(_) => {
+                        let flags = if likely_private { 64 } else { 0 };
+                        (DEFERRED_MESSAGE, json!({"flags": flags}))
+                    }
+                    Self::Component(_) => (DEFERRED_UPDATE, json!({})),
+                };
+                if let Err(error) = self.create(http, kind, data, Vec::new()).await {
                     return tracing::warn!(%error, "cannot acknowledge an interaction");
                 }
-                match task.await {
-                    Ok(reply) => {
-                        expiry = reply.expires_in();
-                        self.finish(http, reply, likely_private).await
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, "command task failed");
-                        expiry = None;
-                        let reply = Reply::error(tr!("gateway.command_failed"));
-                        self.finish(http, reply, likely_private).await
-                    }
-                }
+                let reply = task.await.unwrap_or_else(failed);
+                expiry = reply.expires_in();
+                self.finish(http, reply, likely_private).await
             }
         };
         match sent {
-            Ok(followup) => {
+            Ok(posted) => {
                 if let Some(after) = expiry {
-                    retire(http.clone(), app.clone(), self.posted(followup), after);
+                    retire(http.clone(), app.clone(), posted, after);
                 }
             }
             Err(error) => tracing::warn!(%error, "cannot answer an interaction"),
@@ -242,37 +257,37 @@ impl Surface<'_> {
     }
 }
 
-/// A sent reply whose menus and buttons will be taken off.
+/// A sent reply whose menus and buttons will be switched off, with the message
+/// that does it.
 enum Posted {
-    Command(Box<CommandInteraction>, Option<MessageId>),
-    Component(Box<ComponentInteraction>, Option<MessageId>),
-    Message(ChannelId, MessageId),
+    Original(String, Value),
+    Followup(String, MessageId, Value),
+    Message(ChannelId, MessageId, Value),
 }
 
-/// Once `after` has passed, releases what the controls referred to and removes
-/// them from the message.
+/// Once `after` has passed, releases what the controls referred to and
+/// disables them. The content stays.
 fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, after: Duration) {
     tokio::spawn(async move {
         tokio::time::sleep(after).await;
         app.forget_expired(std::time::Instant::now());
-        let none = Vec::new;
-        let followup = || CreateInteractionResponseFollowup::new().components(none());
-        let original = || EditInteractionResponse::new().components(none());
         let edited = match posted {
-            Posted::Command(i, None) => i.edit_response(&http, original()).await.map(drop),
-            Posted::Command(i, Some(id)) => i.edit_followup(&http, id, followup()).await.map(drop),
-            Posted::Component(i, None) => i.edit_response(&http, original()).await.map(drop),
-            Posted::Component(i, Some(id)) => {
-                i.edit_followup(&http, id, followup()).await.map(drop)
-            }
-            Posted::Message(channel, id) => channel
-                .edit_message(&http, id, EditMessage::new().components(none()))
+            Posted::Original(token, data) => http
+                .edit_original_interaction_response(&token, &data, Vec::new())
+                .await
+                .map(drop),
+            Posted::Followup(token, id, data) => http
+                .edit_followup_message(&token, id, &data, Vec::new())
+                .await
+                .map(drop),
+            Posted::Message(channel, id, data) => http
+                .edit_message(channel, id, &data, Vec::new())
                 .await
                 .map(drop),
         };
         // The message may have been deleted or dismissed meanwhile.
         if let Err(error) = edited {
-            tracing::debug!(%error, "cannot remove expired controls");
+            tracing::debug!(%error, "cannot disable expired controls");
         }
     });
 }
@@ -532,9 +547,11 @@ impl Handler {
             Err(error) => Reply::error(error.to_string()),
         };
         let (expiry, vanish) = (reply.expires_in(), reply.vanish);
-        match message
-            .channel_id
-            .send_message(&ctx.http, Rendered::from(reply).message())
+        let rendered = Rendered::from(reply);
+        let (data, expired) = (rendered.data(false), rendered.expired());
+        match ctx
+            .http
+            .send_message(message.channel_id, rendered.files(), &data)
             .await
         {
             Ok(sent) => {
@@ -548,7 +565,7 @@ impl Handler {
                         }
                     });
                 } else if let Some(after) = expiry {
-                    let posted = Posted::Message(sent.channel_id, sent.id);
+                    let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     retire(ctx.http.clone(), self.app.clone(), posted, after);
                 }
             }
