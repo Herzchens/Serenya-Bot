@@ -189,7 +189,7 @@ impl App {
                 }
             }
             None => {
-                let source = self.services.source_tag(first.provider);
+                let source = self.source_tag(first.provider);
                 let track = linked_line(&first);
                 if started {
                     tr!("playback.playing_one", source = source, track = track)
@@ -337,7 +337,7 @@ impl App {
         };
         Reply::info(format!(
             "{} {}",
-            self.services.source_tag(track.provider),
+            self.source_tag(track.provider),
             linked_line(track)
         ))
         .thumbnail(track.artwork.clone())

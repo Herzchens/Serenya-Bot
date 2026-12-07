@@ -171,6 +171,11 @@ impl Platform for Discord {
         self.fleet.all_busy(guild, channel)
     }
 
+    fn application_id(&self) -> u64 {
+        let id = self.handles.get().and_then(|h| h.http.application_id());
+        id.map_or(0, |id| id.get())
+    }
+
     fn account_name(&self) -> String {
         match self.handles.get() {
             Some(handles) => handles.cache.current_user().name.clone(),
