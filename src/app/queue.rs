@@ -5,7 +5,8 @@ use crate::commands::invocation::Invocation;
 use crate::domain::input::{Unit, format_time, parse_positions};
 use crate::domain::queue::LoopMode;
 use crate::tr;
-use crate::ui::reply::{Reply, counted};
+use crate::ui::events::Event;
+use crate::ui::reply::{Reply, Tone, counted};
 use crate::ui::views;
 
 impl App {
@@ -14,7 +15,9 @@ impl App {
         if command == "queue" {
             let page = invocation.integer("page").unwrap_or(1);
             let Some(session) = self.session(caller.guild).await else {
-                return Ok(Reply::info(tr!("queue.empty")));
+                return Ok(Event::Queue
+                    .card(tr!("body.queue_empty"))
+                    .toned(Tone::Neutral));
             };
             return Ok(session
                 .run(move |state, _| views::queue(&state.queue, page))
@@ -109,10 +112,10 @@ impl App {
                             .await?
                     }
                 };
-                tr!("queue.loop", mode = mode.label())
+                return Ok(Event::Loop.card(tr!("body.loop", mode = mode.label())));
             }
         };
-        Ok(Reply::ok(body))
+        Ok(Event::Queue.card(body).toned(Tone::Success))
     }
 
     pub(super) async fn autoplay(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -157,8 +160,8 @@ impl App {
         let had = self
             .control(caller, move |state, actor, _| state.set_sleep(actor, after))
             .await?;
-        Ok(Reply::ok(match after {
-            Some(after) => tr!("queue.sleep_in", time = format_time(after)),
+        Ok(Event::Sleep.card(match after {
+            Some(after) => tr!("body.sleep", duration = format_time(after)),
             None if had => tr!("queue.sleep_cancelled"),
             None => tr!("queue.sleep_none"),
         }))

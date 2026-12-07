@@ -86,15 +86,20 @@ pub fn queue(queue: &Queue, page: usize) -> Reply {
 }
 
 pub fn progress_bar(position: Duration, duration: Option<Duration>) -> String {
-    const WIDTH: usize = 18;
+    const WIDTH: usize = 12;
     let Some(duration) = duration.filter(|d| !d.is_zero()) else {
         return crate::tr!("queue.live_position", time = format_time(position));
     };
     let ratio = (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
     let at = ((ratio * WIDTH as f64) as usize).min(WIDTH - 1);
     let bar: String = (0..WIDTH)
-        .map(|i| if i == at { '●' } else { '─' })
+        .map(|i| match i.cmp(&at) {
+            std::cmp::Ordering::Less => '=',
+            std::cmp::Ordering::Equal => '>',
+            std::cmp::Ordering::Greater => '-',
+        })
         .collect();
+    let bar = format!("`[{bar}]`");
     format!(
         "{} {bar} {}",
         format_time(position.min(duration)),

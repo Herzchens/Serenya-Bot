@@ -402,14 +402,16 @@ fn notices(effects: &[Effect]) -> Vec<&str> {
     effects
         .iter()
         .filter_map(|e| match e {
-            Effect::Notice(text) => Some(text.as_str()),
+            Effect::Notice(card) => Some(card.body.as_str()),
             _ => None,
         })
         .collect()
 }
 
 fn told(s: &mut SessionState, key: &str) {
-    let expected = crate::language::text(key, &[]);
+    let idle = SessionSettings::default().idle_timeout;
+    let duration = crate::domain::input::format_time(idle);
+    let expected = crate::language::text(key, &[("duration", duration)]);
     let effects = s.take_effects();
     assert!(
         notices(&effects).contains(&expected.as_str()),
