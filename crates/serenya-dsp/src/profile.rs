@@ -6,12 +6,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Category, Effect};
 
-/// Set of active effects. Serialises as a sequence of command keys.
+/// Slowest and fastest tempo, in hundredths of the normal speed.
+pub const TEMPO_RANGE: std::ops::RangeInclusive<u16> = 10..=300;
+
+/// Set of active effects. Serialises as a sequence of command keys, where
+/// `tempo` carries its speed as `tempo=125`.
 ///
 /// Invariants: every member is validated and no two members conflict.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Profile {
     bits: u64,
+    /// Hundredths of the normal speed; zero unless `Tempo` is active.
+    tempo: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +82,34 @@ impl Profile {
         Effect::ALL.into_iter().filter(|&e| self.is_active(e))
     }
 
+    /// The speed factor of `Tempo`, if it is active.
+    pub fn tempo(&self) -> Option<f64> {
+        (self.tempo != 0).then(|| f64::from(self.tempo) / 100.0)
+    }
+
+    /// Sets `Tempo` to a speed in [`TEMPO_RANGE`]; 100 turns it off. Fails
+    /// like [`on`](Self::on), also for a speed outside the range.
+    pub fn set_tempo(&mut self, hundredths: u16) -> Result<(), ProfileError> {
+        if !TEMPO_RANGE.contains(&hundredths) {
+            return Err(ProfileError::Unvalidated(Effect::Tempo));
+        }
+        if hundredths == 100 {
+            self.off(Effect::Tempo);
+        } else {
+            self.on(Effect::Tempo)?;
+            self.tempo = hundredths;
+        }
+        Ok(())
+    }
+
+    /// The stored form of each active effect.
+    pub fn keys(&self) -> impl Iterator<Item = String> + '_ {
+        self.effects().map(|e| match e {
+            Effect::Tempo => format!("{}={}", e.key(), self.tempo),
+            _ => e.key().to_owned(),
+        })
+    }
+
     /// Active effects that `effect` would replace.
     pub fn conflicts(&self, effect: Effect) -> Vec<Effect> {
         self.effects()
@@ -107,7 +141,7 @@ impl Profile {
         if !replaces.is_empty() {
             return Err(ProfileError::Conflict { effect, replaces });
         }
-        self.bits |= bit(effect);
+        self.insert(effect);
         Ok(true)
     }
 
@@ -115,6 +149,9 @@ impl Profile {
     pub fn off(&mut self, effect: Effect) -> bool {
         let was = self.is_active(effect);
         self.bits &= !bit(effect);
+        if effect == Effect::Tempo {
+            self.tempo = 0;
+        }
         was
     }
 
@@ -146,23 +183,51 @@ impl Profile {
         for &e in &removed {
             self.off(e);
         }
-        self.bits |= bit(effect);
+        if !self.is_active(effect) {
+            self.insert(effect);
+        }
         Ok(removed)
+    }
+
+    fn insert(&mut self, effect: Effect) {
+        self.bits |= bit(effect);
+        if effect == Effect::Tempo {
+            self.tempo = (crate::calibration::speed::TEMPO * 100.0).round() as u16;
+        }
     }
 
     /// Reads stored keys. Unknown and unavailable ones are ignored; of two
     /// conflicting effects the earlier one wins.
     pub fn from_keys<S: AsRef<str>>(keys: &[S], experimental: bool) -> Profile {
         let mut profile = Profile::new();
-        for effect in keys.iter().filter_map(|k| Effect::from_key(k.as_ref())) {
+        for key in keys.iter().map(AsRef::as_ref) {
+            let (name, value) = match key.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (key, None),
+            };
+            let Some(effect) = Effect::from_key(name) else {
+                continue;
+            };
             // Rejected entries are intentionally left out; see above.
-            let _ = profile.enable(effect, experimental);
+            match value {
+                None => {
+                    let _ = profile.enable(effect, experimental);
+                }
+                Some(value) => {
+                    if effect == Effect::Tempo
+                        && let Ok(hundredths) = value.parse()
+                        && !profile.is_active(effect)
+                    {
+                        let _ = profile.set_tempo(hundredths);
+                    }
+                }
+            }
         }
         profile
     }
 
     pub fn reset(&mut self) {
-        self.bits = 0;
+        *self = Self::default();
     }
 
     /// Removes the effects listed under one category.
@@ -185,7 +250,7 @@ impl fmt::Debug for Profile {
 
 impl Serialize for Profile {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.effects().map(Effect::key))
+        serializer.collect_seq(self.keys())
     }
 }
 

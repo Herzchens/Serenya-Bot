@@ -115,7 +115,11 @@ impl Platform for Discord {
             let (guild, channel) = (GuildId::new(guild), ChannelId::new(channel));
             match self.songbird.join(guild, channel).await {
                 Ok(call) => {
-                    self.watch(&mut *call.lock().await, guild.get());
+                    let mut call = call.lock().await;
+                    if let Err(error) = call.deafen(true).await {
+                        tracing::warn!(%error, "cannot deafen");
+                    }
+                    self.watch(&mut call, guild.get());
                     tracing::info!(guild_id = %guild, channel = %channel, "joined voice");
                     Ok(())
                 }

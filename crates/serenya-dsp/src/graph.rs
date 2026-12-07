@@ -40,7 +40,6 @@ fn stretch(effect: Effect) -> Option<Box<dyn Stretch>> {
         Effect::Slowed | Effect::SlowedReverb => preserve(scal::SLOWED),
         Effect::SuperSlowed => preserve(scal::SUPER_SLOWED),
         Effect::SpedUp => preserve(scal::SPED_UP),
-        Effect::Tempo => preserve(scal::TEMPO),
         _ => return None,
     })
 }
@@ -112,7 +111,10 @@ pub(crate) struct Graph {
 
 impl Graph {
     pub(crate) fn build(profile: &Profile) -> Self {
-        let speed = profile.effects().find_map(stretch);
+        let speed = match profile.tempo() {
+            Some(tempo) => Some(Box::new(TimeStretch::new(tempo)) as Box<dyn Stretch>),
+            None => profile.effects().find_map(stretch),
+        };
         let mut nodes = Vec::new();
         for category in ORDER {
             nodes.extend(

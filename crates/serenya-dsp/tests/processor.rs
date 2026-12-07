@@ -195,3 +195,33 @@ fn compatible_effects_stack() {
     assert!(out.iter().all(|v| v.is_finite() && v.abs() <= 0.98));
     assert!(rms(&out) > 0.01);
 }
+
+#[test]
+fn the_chosen_tempo_sets_the_length_across_the_whole_range() {
+    for (hundredths, speed) in [(10_u16, 0.1_f64), (125, 1.25), (300, 3.0)] {
+        let mut profile = serenya_dsp::Profile::new();
+        profile.set_tempo(hundredths).unwrap();
+        let budget = serenya_dsp::Budget::new(1_000);
+        let mut processor = serenya_dsp::Processor::new(&profile, &budget).unwrap();
+        let seconds = 4;
+        let frames = 48_000 * seconds;
+        let input: Vec<f32> = (0..frames * 2)
+            .map(|i| ((i / 2) as f32 * 0.05).sin() * 0.3)
+            .collect();
+        let mut out = Vec::new();
+        for chunk in input.chunks(1_920) {
+            processor.process(chunk, &mut out);
+        }
+        processor.flush(&mut out);
+        let produced = (out.len() / 2) as f64;
+        let expected = frames as f64 / speed;
+        assert!(
+            (produced - expected).abs() < expected * 0.03 + 4_800.0,
+            "{speed}: {produced} of {expected}"
+        );
+        assert!(
+            out.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
+            "{speed}"
+        );
+    }
+}

@@ -286,11 +286,15 @@ impl SessionState {
         }
         self.active = true;
         self.loading = true;
+        if self.server_muted && !self.paused {
+            self.paused = true;
+            self.tell("muted", crate::tr!("notice.muted"));
+        }
         self.emit(Effect::Start(Box::new(StartRequest {
             entry,
             position,
             generation: self.generation,
-            paused: paused || self.server_muted,
+            paused: self.paused,
             exclude: self.excluded.clone(),
             refresh,
         })));

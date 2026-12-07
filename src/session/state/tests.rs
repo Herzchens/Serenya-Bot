@@ -470,3 +470,14 @@ fn a_lost_voice_connection_is_reported_and_keeps_the_queue() {
     told(&mut s, "notice.voice_lost");
     assert_eq!(current(&s), "a");
 }
+
+#[test]
+fn music_queued_while_muted_waits_and_says_why() {
+    let mut s = session(&[ALICE]);
+    s.on_server_mute(true);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    told(&mut s, "notice.muted");
+    // The session agrees with the audio, so unmuting leaves `resume` usable.
+    s.on_server_mute(false);
+    s.resume(actor(ALICE)).unwrap();
+}

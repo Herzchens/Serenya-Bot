@@ -565,3 +565,40 @@ async fn being_removed_from_a_server_ends_its_session() {
     rig.app.guild_removed(1).await;
     assert!(session.run(|_, _| ()).await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tempo_takes_a_speed_and_goes_back_to_normal_without_one() {
+    let rig = Rig::new().await;
+    let set = rig.say(ALICE, "filter speed tempo 1.25").await;
+    assert!(set.body.contains("tempo 1.25x"), "{}", set.body);
+    assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["tempo=125"]"#);
+    for edge in ["0.1", "3.0", "3x", "1,5"] {
+        let reply = rig.say(ALICE, &format!("filter speed tempo {edge}")).await;
+        assert_eq!(reply.tone, Tone::Success, "{edge}: {}", reply.body);
+    }
+    for bad in ["0.09", "3.01", "-1", "nan", "inf", "fast"] {
+        refused(
+            &rig.say(ALICE, &format!("filter speed tempo {bad}")).await,
+            "0.1",
+        );
+    }
+    assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["tempo=150"]"#);
+    rig.say(ALICE, "filter speed tempo").await;
+    assert_eq!(rig_settings(&rig, ALICE).await, None);
+    // A number means nothing to the other effects.
+    refused(
+        &rig.say(ALICE, "filter speed nightcore 1.5").await,
+        "on, off",
+    );
+
+    // Replacing another speed effect keeps the number that was asked for.
+    rig.say(ALICE, "filter speed nightcore on").await;
+    let conflict = rig.say(ALICE, "filter speed tempo 2").await;
+    let Some(Row::Buttons(buttons)) = conflict.rows.first() else {
+        panic!("a confirmation button: {conflict:?}");
+    };
+    rig.app
+        .component(caller(ALICE), &buttons[0].action, &[])
+        .await;
+    assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["tempo=200"]"#);
+}
