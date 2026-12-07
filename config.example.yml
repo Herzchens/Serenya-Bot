@@ -172,22 +172,5 @@ storage:
   # SQLite database file.
   path: "serenya.db"
 
-  # Optional emoji per provider, for example "<:youtube:000000000000000000>".
-  # An empty value uses "default".
-emojis:
-  youtube: ""
-  youtubemusic: ""
-  spotify: ""
-  soundcloud: ""
-  applemusic: ""
-  deezer: ""
-  netease: ""
-  qqmusic: ""
-  bilibili: ""
-  niconico: ""
-  audius: ""
-  jamendo: ""
-  archive: ""
-  gdrive: ""
-  direct: ""
-  default: ""
+# `serenya sync-emojis <folder>` uploads the bot's emojis and records their IDs
+# here under application-emojis.

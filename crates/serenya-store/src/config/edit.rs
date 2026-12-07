@@ -22,9 +22,19 @@ pub fn credential_names(text: &str) -> Result<BTreeSet<String>, ConfigError> {
 
 fn by_hand() -> ConfigError {
     ConfigError::Invalid(vec![
-        "providers.credentials is written in a form that cannot be edited safely; edit it by hand"
+        "that part of the file is written in a form that cannot be edited safely; edit it by hand"
             .into(),
     ])
+}
+
+/// A mapping key as it is written in a file.
+fn written(key: &str) -> String {
+    // A bare number would not be read back as a string.
+    if key.bytes().all(|b| b.is_ascii_digit()) {
+        format!("\"{key}\"")
+    } else {
+        key.to_owned()
+    }
 }
 
 fn indent(line: &str) -> usize {
@@ -78,6 +88,21 @@ fn trailing_comment(value: &str) -> &str {
 
 /// Sets credentials in `text` and returns the new file.
 pub fn set_credentials(text: &str, values: &[(&str, String)]) -> Result<String, ConfigError> {
+    set_values(text, &["providers", "credentials"], values)
+}
+
+/// Records the emojis one application owns, as `name` to `<:name:id>`.
+pub fn set_application_emojis(
+    text: &str,
+    application: u64,
+    values: &[(&str, String)],
+) -> Result<String, ConfigError> {
+    let application = application.to_string();
+    set_values(text, &["application-emojis", &application], values)
+}
+
+/// Sets string values in the mapping at `path`, creating it where missing.
+fn set_values(text: &str, path: &[&str], values: &[(&str, String)]) -> Result<String, ConfigError> {
     let mut expected = parse(text)?;
     if expected.is_null() {
         expected = Value::Object(Map::new());
@@ -85,31 +110,38 @@ pub fn set_credentials(text: &str, values: &[(&str, String)]) -> Result<String, 
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
 
-    let top = |lines: &[String]| {
-        lines
-            .iter()
-            .position(|l| indent(l) == 0 && l.starts_with("providers:"))
-    };
-    let providers = match top(&lines) {
-        Some(at) if opens(&lines[at], "providers") => at,
-        Some(_) => return Err(by_hand()),
-        None => {
-            lines.push("providers:".into());
-            lines.len() - 1
-        }
-    };
-    let end = block_end(&lines, providers);
-    let found = (providers + 1..end).find(|&at| lines[at].trim_start().starts_with("credentials:"));
-    let credentials = match found {
-        Some(at) if opens(&lines[at], "credentials") => at,
-        Some(_) => return Err(by_hand()),
-        None => {
-            let depth = (providers + 1..end)
-                .find(|&at| is_content(&lines[at]))
-                .map_or(2, |at| indent(&lines[at]));
-            lines.insert(providers + 1, format!("{}credentials:", " ".repeat(depth)));
-            providers + 1
-        }
+    // The line that opens the mapping found so far.
+    let mut head: Option<usize> = None;
+    for segment in path {
+        let key = written(segment);
+        let (from, end) = match head {
+            Some(at) => (at + 1, block_end(&lines, at)),
+            None => (0, lines.len()),
+        };
+        let depth = (from..end)
+            .find(|&at| is_content(&lines[at]))
+            .map(|at| indent(&lines[at]))
+            .filter(|_| head.is_some())
+            .unwrap_or_else(|| head.map_or(0, |at| indent(&lines[at]) + 2));
+        let found = (from..end).find(|&at| {
+            indent(&lines[at]) == depth
+                && lines[at]
+                    .trim_start()
+                    .strip_prefix(&key)
+                    .is_some_and(|rest| rest.starts_with(':'))
+        });
+        head = Some(match found {
+            Some(at) if opens(&lines[at], &key) => at,
+            Some(_) => return Err(by_hand()),
+            None => {
+                let at = head.map_or(lines.len(), |at| at + 1);
+                lines.insert(at, format!("{}{key}:", " ".repeat(depth)));
+                at
+            }
+        });
+    }
+    let Some(credentials) = head else {
+        return Err(by_hand());
     };
     let depth = (credentials + 1..block_end(&lines, credentials))
         .find(|&at| is_content(&lines[at]))
@@ -140,17 +172,16 @@ pub fn set_credentials(text: &str, values: &[(&str, String)]) -> Result<String, 
             }
             None => lines.insert(credentials + 1, line),
         }
-        let slot = |value: &mut Value, name: &str| -> Result<(), ConfigError> {
-            let map = value.as_object_mut().ok_or_else(by_hand)?;
-            let entry = map.entry(name).or_insert(Value::Null);
+        let mut target = &mut expected;
+        for segment in path {
+            let map = target.as_object_mut().ok_or_else(by_hand)?;
+            let entry = map.entry(*segment).or_insert(Value::Null);
             if entry.is_null() {
                 *entry = Value::Object(Map::new());
             }
-            Ok(())
-        };
-        slot(&mut expected, "providers")?;
-        slot(&mut expected["providers"], "credentials")?;
-        expected["providers"]["credentials"]
+            target = entry;
+        }
+        target
             .as_object_mut()
             .ok_or_else(by_hand)?
             .insert((*key).to_owned(), Value::String(secret.clone()));

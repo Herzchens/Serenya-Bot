@@ -46,6 +46,10 @@ impl Platform for FakePlatform {
         channel == 99
     }
 
+    fn application_id(&self) -> u64 {
+        7
+    }
+
     fn account_name(&self) -> String {
         "Test Bot".into()
     }

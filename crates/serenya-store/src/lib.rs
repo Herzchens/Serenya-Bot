@@ -21,7 +21,8 @@ mod types;
 mod user;
 
 pub use config::{
-    Config, ConfigError, Instance, Secret, credential_names, migrate_toml, set_credentials,
+    Config, ConfigError, Instance, Secret, UI_EMOJIS, credential_names, migrate_toml,
+    set_application_emojis, set_credentials,
 };
 pub use db::{Store, StoreLimits};
 pub use entry::Entry;

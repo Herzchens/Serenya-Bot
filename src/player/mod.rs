@@ -71,8 +71,8 @@ pub struct Services {
     pub lyrics: Option<LyricsService>,
     pub default_quality: Quality,
     pub max_active_streams: usize,
-    /// Provider key (or `default`) to the host's emoji for it.
-    pub emojis: RwLock<BTreeMap<String, String>>,
+    /// Application ID to the emojis that application owns, by name.
+    pub emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     pub dsp: bool,
     /// Whether the experimental `smart-mix` may be used.
     pub smart_mix: bool,
@@ -82,18 +82,16 @@ pub struct Services {
 }
 
 impl Services {
-    fn emoji(&self, provider: ProviderId) -> Option<String> {
+    /// The emoji `application` has under `name`. Nothing stands in for one
+    /// that is missing.
+    pub fn emoji(&self, application: u64, name: &str) -> Option<String> {
         let emojis = self.emojis.read().unwrap_or_else(PoisonError::into_inner);
-        emojis
-            .get(provider.key())
-            .or_else(|| emojis.get("default"))
-            .filter(|emoji| !emoji.is_empty())
-            .cloned()
+        emojis.get(&application)?.get(name).cloned()
     }
 
-    /// A provider's name, with the host's emoji for it if one is configured.
-    pub fn source_label(&self, provider: ProviderId) -> String {
-        match self.emoji(provider) {
+    /// A provider's name, after its emoji if this account has one.
+    pub fn source_label(&self, application: u64, provider: ProviderId) -> String {
+        match self.emoji(application, provider.key()) {
             Some(emoji) => format!("{emoji} {}", provider.display_name()),
             None => provider.display_name().to_owned(),
         }
@@ -101,8 +99,8 @@ impl Services {
 
     /// What goes before a track to say who provides it: the emoji alone, or
     /// the name when there is none.
-    pub fn source_tag(&self, provider: ProviderId) -> String {
-        self.emoji(provider)
+    pub fn source_tag(&self, application: u64, provider: ProviderId) -> String {
+        self.emoji(application, provider.key())
             .unwrap_or_else(|| format!("**{}** ·", provider.display_name()))
     }
 
@@ -172,6 +170,7 @@ impl Player {
         services: Arc<Services>,
         voice: Arc<dyn Voice>,
         guild: u64,
+        application: u64,
         announce: Announce,
     ) -> Arc<Self> {
         let (inbox, messages) = mpsc::unbounded_channel();
@@ -181,6 +180,7 @@ impl Player {
             voice,
             guild,
             announce,
+            application,
             position: position.clone(),
             inbox: inbox.downgrade(),
             loading: None,
@@ -285,6 +285,7 @@ struct Current {
 }
 
 struct Worker {
+    application: u64,
     services: Arc<Services>,
     voice: Arc<dyn Voice>,
     guild: u64,
@@ -436,9 +437,10 @@ impl Worker {
         match self.services.store.guild_settings(self.guild).await {
             Ok(settings) if settings.announce => {
                 self.announced = Some(track.url.clone());
-                let requested = substituted.then(|| self.services.source_label(track.provider));
+                let requested = substituted
+                    .then(|| self.services.source_label(self.application, track.provider));
                 (self.announce)(now_playing(
-                    &self.services.source_tag(source),
+                    &self.services.source_tag(self.application, source),
                     track,
                     requested.as_deref(),
                 ));

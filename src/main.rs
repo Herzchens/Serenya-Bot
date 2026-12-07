@@ -3,6 +3,10 @@ use std::process::ExitCode;
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    SyncEmojis {
+        folder: std::path::PathBuf,
+        config: std::path::PathBuf,
+    },
     Run {
         config: PathBuf,
     },
@@ -35,6 +39,10 @@ fn action(arguments: &[String]) -> Action {
         })
     };
     let parsed = match words.as_slice() {
+        ["sync-emojis", folder, rest @ ..] => config(rest).map(|config| Action::SyncEmojis {
+            folder: folder.into(),
+            config,
+        }),
         ["migrate-config"] => migrate("config.toml", &[]),
         ["migrate-config", rest @ ..] if rest[0] == "--config" => migrate("config.toml", rest),
         ["migrate-config", from, rest @ ..] => migrate(from, rest),
@@ -74,6 +82,7 @@ async fn run(arguments: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        Action::SyncEmojis { folder, config } => serenya::emoji_sync::run(&folder, &config).await,
         Action::Migrate { from, to } => {
             let notes = serenya::startup::migrate_config(&from, &to).map_err(|e| e.to_string())?;
             println!(

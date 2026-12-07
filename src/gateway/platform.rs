@@ -5,10 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
-use serenity::all::{
-    Cache, ChannelId, CreateAllowedMentions, CreateMessage, GetMessages, GuildId, Http, MessageId,
-    ShardManager,
-};
+use serenity::all::{Cache, ChannelId, GetMessages, GuildId, Http, MessageId, ShardManager};
 use serenity::async_trait;
 use songbird::Songbird;
 use songbird::events::context_data::DisconnectReason;
@@ -16,12 +13,14 @@ use songbird::model::CloseCode;
 use songbird::{Call, CoreEvent, Event, EventContext, EventHandler};
 use std::sync::Weak;
 
+use super::render::Rendered;
 use super::{Fleet, addressed};
 use crate::app::{App, Cleaned, Platform};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
 use crate::player::voice::SongbirdVoice;
 use crate::player::{Announce, Voice};
+use crate::ui::reply::Reply;
 
 /// What exists only once the client has been built.
 pub struct Handles {
@@ -172,6 +171,11 @@ impl Platform for Discord {
         self.fleet.all_busy(guild, channel)
     }
 
+    fn application_id(&self) -> u64 {
+        let id = self.handles.get().and_then(|h| h.http.application_id());
+        id.map_or(0, |id| id.get())
+    }
+
     fn account_name(&self) -> String {
         match self.handles.get() {
             Some(handles) => handles.cache.current_user().name.clone(),
@@ -186,11 +190,9 @@ impl Platform for Discord {
                 return;
             };
             tokio::spawn(async move {
-                let message = CreateMessage::new()
-                    .content(crate::ui::reply::truncate(&text, 2_000))
-                    .allowed_mentions(CreateAllowedMentions::new());
-                if let Err(error) = ChannelId::new(text_channel)
-                    .send_message(&http, message)
+                let card = Rendered::from(Reply::info(text));
+                if let Err(error) = http
+                    .send_message(ChannelId::new(text_channel), Vec::new(), &card.data(false))
                     .await
                 {
                     tracing::warn!(%error, "cannot post a notice");

@@ -24,7 +24,7 @@
 | `resolver.*_timeout_ms` | `resolver.request-timeout-ms`, `search-timeout-ms` |
 | `resolver.*_cache_*` | `cache.search`, `cache.metadata`, `cache.stream`, `cache.negative` |
 | `resolver.max_concurrent_ytdlp`, `yt_dlp_*`, `enable_ytdlp_youtube_fallback` | gone with `yt-dlp` |
-| `emojis.apple_music` | `emojis.applemusic` |
+| `emojis.*` | gone: run `serenya sync-emojis <folder>` |
 
 Unknown keys are rejected, so a typo stops the start instead of being ignored.
 
