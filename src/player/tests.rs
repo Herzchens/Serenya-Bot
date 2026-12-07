@@ -263,7 +263,7 @@ impl Rig {
             Arc::new(voice),
             1,
             0,
-            Arc::new(move |text| sink.lock().unwrap().push(text)),
+            Arc::new(move |card: crate::ui::reply::Reply| sink.lock().unwrap().push(card.body)),
         );
         let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
             state.on_connected(1);

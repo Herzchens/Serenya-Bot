@@ -1,6 +1,7 @@
 //! Queueing, transport controls and voice membership.
 
 use crate::tr;
+use crate::ui::events::Event;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -15,10 +16,8 @@ use crate::domain::queue::{NewEntry, SteerPosition};
 use crate::player::timings::Stage;
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SkipOutcome, Status};
-use crate::ui::reply::{
-    Button, ButtonStyle, Choice, DESCRIPTION_LIMIT, Reply, Row, counted, escape, truncate,
-};
-use crate::ui::views::{linked_line, progress_bar, track_line};
+use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, Tone, counted, escape, truncate};
+use crate::ui::views::{linked_line, track_line};
 
 const CHOICE_LIFETIME: Duration = Duration::from_secs(120);
 const PENDING_LIMIT: usize = 256;
@@ -108,7 +107,7 @@ impl App {
     /// checks that the caller may queue.
     pub(super) async fn enter(&self, caller: Caller) -> Result<SessionHandle, super::Failed> {
         let Some(channel) = caller.voice_channel else {
-            return refuse(tr!("playback.join_a_voice_channel_first"));
+            return super::warn(Event::NoVoice, tr!("body.no_voice"));
         };
         let session = self.open_session(caller).await?;
         let current = session.run(|s, _| s.channel).await?;
@@ -170,57 +169,16 @@ impl App {
         let Some(first) = tracks.first().cloned() else {
             return refuse(tr!("playback.nothing_playable_was_found"));
         };
-        let count = tracks.len();
         let entries: Vec<NewEntry> = tracks
             .into_iter()
             .map(|track| NewEntry::by(caller.user, track, mode))
             .collect();
-        let started = self
-            .control(caller, move |state, actor, _| state.play(actor, entries))
+        let (started, ids) = self
+            .control(caller, move |state, actor, _| {
+                state.play_batch(actor, entries)
+            })
             .await?;
-        let body = match collection {
-            Some(title) => {
-                let tracks = counted(count as u64, "track");
-                let title = escape(&truncate(&title, 100));
-                if started {
-                    tr!("playback.playing_from", tracks = tracks, title = title)
-                } else {
-                    tr!("playback.queued_from", tracks = tracks, title = title)
-                }
-            }
-            None => {
-                let source = self.source_tag(first.provider);
-                let track = linked_line(&first);
-                if started {
-                    tr!("playback.playing_one", source = source, track = track)
-                } else {
-                    tr!("playback.queued_one", source = source, track = track)
-                }
-            }
-        };
-        let reply = Reply::ok(body.clone()).thumbnail(first.artwork);
-        // The request that starts the music also shows the queue it made.
-        let session = self.session(caller.guild).await;
-        let Some(session) = session.filter(|_| started) else {
-            return Ok(reply);
-        };
-        let queue = session
-            .run(|s, _| crate::ui::views::queue(&s.queue, 0))
-            .await?;
-        Ok(Reply {
-            body: truncate(
-                &format!(
-                    "{body}
-
-{}",
-                    queue.body
-                ),
-                DESCRIPTION_LIMIT,
-            ),
-            title: queue.title,
-            footer: queue.footer,
-            ..reply
-        })
+        self.added(caller, first, ids, started, collection).await
     }
 
     /// Stores results and offers them as a menu only the caller can use.
@@ -375,7 +333,7 @@ impl App {
                 let left = search.expires.saturating_duration_since(Instant::now());
                 Ok((track.clone(), search.mode, left))
             }
-            None => refuse(tr!("app.control_gone")),
+            None => super::warn(Event::Expired, tr!("body.expired")),
         }
     }
 
@@ -383,7 +341,7 @@ impl App {
     pub(super) async fn found_action(&self, caller: Caller, action: &str) -> Outcome {
         let mut parts = action.splitn(3, ':');
         let (Some(id), Some(index), Some(verb)) = (parts.next(), parts.next(), parts.next()) else {
-            return refuse(tr!("app.control_gone"));
+            return super::warn(Event::Expired, tr!("body.expired"));
         };
         let (track, mode, left) = self.found(caller, id, index)?;
         match verb {
@@ -407,7 +365,7 @@ impl App {
                 let action = format!("save:{id}:{index}");
                 Ok(self.save_menu(caller, &action).await?.lasting(left))
             }
-            _ => refuse(tr!("app.control_gone")),
+            _ => super::warn(Event::Expired, tr!("body.expired")),
         }
     }
 
@@ -419,7 +377,7 @@ impl App {
         values: &[String],
     ) -> Outcome {
         let Some((id, index)) = action.split_once(':') else {
-            return refuse(tr!("app.control_gone"));
+            return super::warn(Event::Expired, tr!("body.expired"));
         };
         let (track, mode, _) = self.found(caller, id, index)?;
         let Some(playlist) = values.first().and_then(|v| v.parse().ok()) else {
@@ -517,26 +475,55 @@ impl App {
         let amount = invocation.integer("amount").unwrap_or(1);
         let force = invocation.boolean("force").unwrap_or(false);
         let command = invocation.command.path;
-        let body = self
+        let reply = self
             .control(caller, move |state, actor, _| {
+                let title = |state: &crate::session::state::SessionState| {
+                    state
+                        .queue
+                        .current()
+                        .map_or_else(String::new, |e| escape(&truncate(&e.track.title, 80)))
+                };
                 Ok(match command {
-                    "pause" => state.pause(actor).map(|()| tr!("playback.paused"))?,
-                    "resume" => state.resume(actor).map(|()| tr!("playback.resumed"))?,
-                    "stop" => state.stop(actor).map(|()| tr!("playback.stopped"))?,
-                    "previous" => state
-                        .previous(actor, amount)
-                        .map(|()| tr!("playback.going_back"))?,
-                    "replay" => state.replay(actor).map(|()| tr!("playback.replaying"))?,
-                    _ => match state.skip(actor, amount, force)? {
-                        SkipOutcome::Skipped(n) => tr!("playback.skipped", count = n),
-                        SkipOutcome::Voted { have, need } => {
-                            tr!("playback.vote", have = have, need = need)
+                    "pause" => {
+                        state.pause(actor)?;
+                        Event::Paused.card(tr!("body.paused"))
+                    }
+                    "resume" => {
+                        state.resume(actor)?;
+                        Event::Resumed.card(tr!("body.resumed"))
+                    }
+                    "stop" => {
+                        state.stop(actor)?;
+                        Event::Stopped.card(tr!("body.stopped"))
+                    }
+                    "previous" => {
+                        state.previous(actor, amount)?;
+                        Event::Restarted.card(tr!("body.returned", track = title(state)))
+                    }
+                    "replay" => {
+                        state.replay(actor)?;
+                        Event::Restarted.card(tr!("body.restarted", track = title(state)))
+                    }
+                    _ => {
+                        let track = title(state);
+                        match state.skip(actor, amount, force)? {
+                            SkipOutcome::Skipped(n) => {
+                                let what = if n == 1 {
+                                    track
+                                } else {
+                                    counted(n as u64, "track")
+                                };
+                                Event::Skipped.card(tr!("body.skipped", track = what))
+                            }
+                            SkipOutcome::Voted { have, need } => {
+                                Event::VoteSkip.card(tr!("playback.vote", have = have, need = need))
+                            }
                         }
-                    },
+                    }
                 })
             })
             .await?;
-        Ok(Reply::ok(body))
+        Ok(reply)
     }
 
     pub(super) async fn seek(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -546,7 +533,7 @@ impl App {
             ("seek", None) => return refuse(tr!("playback.give_a_time_for_example")),
             (_, given) => given.unwrap_or(DEFAULT_JUMP),
         };
-        let (target, skipped) = self
+        let (from, target, skipped) = self
             .control(caller, move |state, actor, position| {
                 // While paused or held the checkpoint is the current position.
                 let now = if state.status() == Status::Held {
@@ -560,90 +547,23 @@ impl App {
                     _ => offset,
                 };
                 let outcome = state.seek(actor, target)?;
-                Ok((target, outcome == SkipOutcome::Skipped(1)))
+                Ok((now, target, outcome == SkipOutcome::Skipped(1)))
             })
             .await?;
-        Ok(Reply::ok(if skipped {
-            tr!("playback.past_end")
+        if skipped {
+            return Ok(Event::Skipped.card(tr!("playback.past_end")));
+        }
+        let (event, sign) = if target >= from {
+            (Event::Forward, "+")
         } else {
-            tr!("playback.now_at", time = format_time(target))
-        }))
-    }
-
-    pub(super) async fn now_playing(&self, caller: Caller) -> Outcome {
-        let nothing = || Ok(Reply::info(tr!("playback.nothing_is_playing")));
-        let Some(session) = self.session(caller.guild).await else {
-            return nothing();
+            (Event::Rewind, "-")
         };
-        let now = session
-            .run(|state, position| {
-                let status = state.status();
-                let position = if status == Status::Held {
-                    state.checkpoint()
-                } else {
-                    position
-                };
-                state
-                    .queue
-                    .current()
-                    .map(|e| (e.clone(), position, status, state.queue.loop_mode))
-            })
-            .await?;
-        let Some((entry, position, status, repeat)) = now else {
-            return nothing();
-        };
-        let track = &entry.track;
-        let source = self
-            .services
-            .playing_from
-            .of(caller.guild, &track.url)
-            .unwrap_or(track.provider);
-        let profile = self.services.profile_of(entry.owner).await;
-        let filters = super::audio::labels(&profile);
-        let toggle = match status {
-            Status::Paused => Button::new(
-                "control:resume",
-                tr!("playback.resume"),
-                ButtonStyle::Success,
-            ),
-            _ => Button::new(
-                "control:pause",
-                tr!("playback.pause"),
-                ButtonStyle::Secondary,
-            ),
-        };
-        let mut card = Reply::info(format!(
-            "{}\n{}",
-            track_line(track),
-            progress_bar(position, track.duration.filter(|_| !track.live))
-        ))
-        .title(match status {
-            Status::Paused | Status::Held => tr!("playback.state_paused"),
-            Status::Loading => tr!("playback.state_loading"),
-            _ => tr!("playback.state_playing"),
-        })
-        .field(
-            tr!("playback.requested_by"),
-            format!("<@{}>", entry.requester),
-        )
-        .field(tr!("info.source"), self.source_label(source))
-        .field(tr!("playback.loop"), repeat.label())
-        .thumbnail(track.artwork.clone())
-        .row(Row::Buttons(vec![
-            toggle,
-            Button::new("control:skip", tr!("playback.skip"), ButtonStyle::Secondary),
-            Button::new("control:stop", tr!("playback.stop"), ButtonStyle::Danger),
-        ]));
-        if source != track.provider {
-            card = card.field(
-                tr!("playback.requested_from"),
-                self.source_label(track.provider),
-            );
-        }
-        if !filters.is_empty() {
-            card = card.field(tr!("filters.title"), filters.join(", "));
-        }
-        Ok(card)
+        Ok(event.card(tr!(
+            "body.seeked",
+            from = format_time(from),
+            to = format_time(target),
+            delta = format!("{sign}{}", format_time(target.abs_diff(from)))
+        )))
     }
 
     pub(super) async fn join(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -654,7 +574,7 @@ impl App {
             },
             None => match caller.voice_channel {
                 Some(id) => id,
-                None => return refuse(tr!("playback.join_a_voice_channel_first")),
+                None => return super::warn(Event::NoVoice, tr!("body.no_voice")),
             },
         };
         let session = self.open_session(caller).await?;
@@ -662,7 +582,9 @@ impl App {
             .run(|s, _| (s.channel, s.is_session_active()))
             .await?;
         if current == Some(channel) {
-            return Ok(Reply::info(tr!("playback.already_there")));
+            return Ok(Event::Joined
+                .card(tr!("playback.already_there"))
+                .toned(Tone::Info));
         }
         let owner = self.config().bot.owner_id;
         // The owner may move a bot; anyone else is told there is none to spare.
@@ -696,13 +618,23 @@ impl App {
                 state.on_presence(presence, position);
             })
             .await?;
-        Ok(Reply::ok(tr!("playback.joined", channel = channel)))
+        Ok(match current {
+            Some(old) => Event::Moved.card(tr!("body.moved", old = old, new = channel)),
+            None => Event::Joined.card(tr!("body.joined", channel = channel)),
+        })
     }
 
     pub(super) async fn leave(&self, caller: Caller) -> Outcome {
-        self.control(caller, |state, actor, _| state.leave(actor))
+        let channel = self
+            .control(caller, |state, actor, _| {
+                let channel = state.channel;
+                state.leave(actor).map(|()| channel)
+            })
             .await?;
-        Ok(Reply::ok(tr!("playback.left_the_channel_and_cleared")))
+        Ok(Event::Left.card(match channel {
+            Some(channel) => tr!("body.left", channel = channel),
+            None => tr!("playback.left_the_channel_and_cleared"),
+        }))
     }
 
     pub(super) async fn stay(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -717,11 +649,13 @@ impl App {
             Some("off") => false,
             _ => {
                 let state = if current { tr!("on") } else { tr!("off") };
-                return Ok(Reply::info(tr!("playback.stay_is", state = state)));
+                return Ok(Event::Stay
+                    .card(tr!("body.stay", state = state))
+                    .toned(Tone::Info));
             }
         };
         if !caller.guild_admin && !self.is_owner(caller.user) {
-            return refuse(crate::domain::perms::Denied::AdminOnly.to_string());
+            return Err(crate::domain::perms::Denied::AdminOnly.into());
         }
         self.services
             .store
@@ -730,11 +664,8 @@ impl App {
         if let Some(session) = self.session(caller.guild).await {
             session.run(move |state, _| state.set_247(on)).await?;
         }
-        Ok(Reply::ok(if on {
-            tr!("playback.stay_enabled")
-        } else {
-            tr!("playback.stay_disabled")
-        }))
+        let state = if on { tr!("on") } else { tr!("off") };
+        Ok(Event::Stay.card(tr!("body.stay", state = state)))
     }
 }
 
