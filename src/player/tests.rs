@@ -136,6 +136,8 @@ pub(crate) struct Heard {
     /// Consume one 20 ms frame every 20 ms, as a voice connection does.
     realtime: bool,
     frames: u64,
+    /// There is no voice connection to play on.
+    no_call: bool,
     /// Frames that arrived more than a frame after they were due.
     late: u64,
 }
@@ -152,8 +154,11 @@ impl Playing for Silent {
 }
 
 impl Voice for FakeVoice {
-    fn play(&self, input: Input, _: bool, _: u32) -> BoxFuture<'_, Box<dyn Playing>> {
+    fn play(&self, input: Input, _: bool, _: u32) -> BoxFuture<'_, Option<Box<dyn Playing>>> {
         let heard = self.0.clone();
+        if heard.lock().unwrap().no_call {
+            return Box::pin(async { None });
+        }
         let index = {
             let mut heard = heard.lock().unwrap();
             heard.inputs.push(0);
@@ -178,7 +183,7 @@ impl Voice for FakeVoice {
                 std::thread::sleep(Duration::from_millis(pause));
             }
         });
-        Box::pin(async { Box::new(Silent) as Box<dyn Playing> })
+        Box::pin(async { Some(Box::new(Silent) as Box<dyn Playing>) })
     }
 
     fn stop(&self) -> BoxFuture<'_, ()> {
@@ -755,4 +760,18 @@ fn start_request(track: TrackInfo, mode: MatchMode) -> crate::session::state::St
             _ => None,
         })
         .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_voice_connection_does_not_leave_the_session_loading() {
+    let rig = Rig::new().await;
+    rig.heard.lock().unwrap().no_call = true;
+    rig.play(&["long"]).await;
+    let paused = tokio::time::timeout(Duration::from_secs(10), async {
+        while rig.session.run(|s, _| s.status()).await.unwrap() != Status::Paused {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(paused.is_ok(), "still waiting for audio nobody plays");
 }

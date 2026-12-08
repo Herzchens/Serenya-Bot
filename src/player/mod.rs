@@ -49,8 +49,14 @@ pub fn stored_profile(json: Option<&str>, experimental: bool) -> Profile {
 
 /// The guild's voice connection.
 pub trait Voice: Send + Sync + 'static {
-    /// Replaces whatever is playing.
-    fn play(&self, input: Input, paused: bool, bitrate: u32) -> BoxFuture<'_, Box<dyn Playing>>;
+    /// Replaces whatever is playing. `None` when there is no connection to
+    /// play on, in which case the input is dropped.
+    fn play(
+        &self,
+        input: Input,
+        paused: bool,
+        bitrate: u32,
+    ) -> BoxFuture<'_, Option<Box<dyn Playing>>>;
     fn stop(&self) -> BoxFuture<'_, ()>;
     fn disconnect(&self) -> BoxFuture<'_, ()>;
 }
@@ -553,6 +559,19 @@ impl Worker {
             .voice
             .play(pipeline.input, request.paused, loaded.bitrate)
             .await;
+        let Some(playing) = playing else {
+            pipeline.handle.stop();
+            *lock(&self.position) = Position::Fixed(request.position);
+            let (generation, position) = (request.generation, request.position);
+            // A closed session wants no report.
+            let _ = session
+                .post(move |state, _| {
+                    let reason = "there is no voice connection";
+                    state.on_failed(generation, FailureKind::Host, None, position, reason);
+                })
+                .await;
+            return;
+        };
         let watcher = self.watcher(
             &session,
             &request,
@@ -740,7 +759,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let admitted = tokio::time::timeout(ADMISSION_WAIT, services.streams.clone().acquire_owned());
     let Ok(Ok(permit)) = admitted.await else {
         return Err(failed(
-            FailureKind::Capacity,
+            FailureKind::Host,
             entry.track.provider,
             "the host's stream limit is reached".into(),
         ));
