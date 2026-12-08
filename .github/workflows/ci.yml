@@ -14,6 +14,8 @@ env:
   # Link the vendored libopus statically so binaries run without it installed.
   LIBOPUS_BUNDLED: "1"
   LIBOPUS_STATIC: "1"
+  # Warnings fail the build, in the vendored crates too.
+  RUSTFLAGS: "-D warnings"
 
 defaults:
   run:

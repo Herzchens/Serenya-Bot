@@ -15,12 +15,28 @@ pub(crate) struct Resource {
     pub range: Option<ByteRange>,
 }
 
+/// An `AES-128` key and, for what it was declared on, the vector to use.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Key {
+    pub url: Url,
+    /// Without one, a segment uses its media sequence number.
+    pub iv: Option<[u8; 16]>,
+}
+
+/// An initialisation section and the key it was declared under.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Init {
+    pub resource: Resource,
+    pub key: Option<Key>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Segment {
     pub resource: Resource,
     pub duration: f64,
     pub sequence: u64,
-    pub init: Option<Resource>,
+    pub init: Option<Init>,
+    pub key: Option<Key>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,6 +80,17 @@ fn byte_range(text: &str, previous_end: u64) -> Option<ByteRange> {
         Some((len, offset)) => Some((offset.trim().parse().ok()?, len.trim().parse().ok()?)),
         None => Some((previous_end, text.trim().parse().ok()?)),
     }
+}
+
+/// `0x` followed by 32 hexadecimal digits.
+fn vector(text: &str) -> Option<[u8; 16]> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))?;
+    if digits.len() != 32 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(digits, 16).ok().map(u128::to_be_bytes)
 }
 
 fn join(base: &Url, uri: &str) -> Result<Url, AudioError> {
@@ -120,7 +147,8 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
     let mut range = None;
     let mut previous_end = 0;
     let mut sequence = 0u64;
-    let mut init: Option<Resource> = None;
+    let mut init: Option<Init> = None;
+    let mut key: Option<Key> = None;
     for line in lines {
         if let Some(value) = line.strip_prefix("#EXT-X-STREAM-INF:") {
             let attrs = attributes(value);
@@ -156,17 +184,39 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
         } else if let Some(value) = line.strip_prefix("#EXT-X-BYTERANGE:") {
             range = byte_range(value, previous_end);
         } else if let Some(value) = line.strip_prefix("#EXT-X-KEY:") {
-            let method = attribute(&attributes(value), "METHOD").unwrap_or("");
-            if method != "NONE" {
-                return Err(AudioError::Unsupported(format!("encrypted HLS ({method})")));
-            }
+            let attrs = attributes(value);
+            let method = attribute(&attrs, "METHOD").unwrap_or("");
+            let plain = attribute(&attrs, "KEYFORMAT").is_none_or(|f| f == "identity");
+            key = match method {
+                "NONE" => None,
+                // The standard cipher with a key the host hands to whoever it
+                // serves; DRM key formats are refused.
+                "AES-128" if plain => {
+                    let uri = attribute(&attrs, "URI")
+                        .ok_or_else(|| AudioError::Unsupported("EXT-X-KEY without URI".into()))?;
+                    let iv = match attribute(&attrs, "IV") {
+                        Some(text) => Some(vector(text).ok_or_else(|| {
+                            AudioError::Unsupported("invalid EXT-X-KEY IV".into())
+                        })?),
+                        None => None,
+                    };
+                    Some(Key {
+                        url: join(base, uri)?,
+                        iv,
+                    })
+                }
+                _ => return Err(AudioError::Unsupported(format!("encrypted HLS ({method})"))),
+            };
         } else if let Some(value) = line.strip_prefix("#EXT-X-MAP:") {
             let attrs = attributes(value);
             let uri = attribute(&attrs, "URI")
                 .ok_or_else(|| AudioError::Unsupported("EXT-X-MAP without URI".into()))?;
-            init = Some(Resource {
-                url: join(base, uri)?,
-                range: attribute(&attrs, "BYTERANGE").and_then(|v| byte_range(v, 0)),
+            init = Some(Init {
+                resource: Resource {
+                    url: join(base, uri)?,
+                    range: attribute(&attrs, "BYTERANGE").and_then(|v| byte_range(v, 0)),
+                },
+                key: key.clone(),
             });
         } else if line == "#EXT-X-ENDLIST" {
             media.ended = true;
@@ -193,6 +243,7 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
                 duration,
                 sequence,
                 init: init.clone(),
+                key: key.clone(),
             });
             sequence = sequence.saturating_add(1);
         }
@@ -226,7 +277,7 @@ mod tests {
         assert_eq!(media.segments[0].sequence, 7);
         assert_eq!(media.segments[1].resource.range, Some((150, 60)));
         assert_eq!(
-            media.segments[0].init.as_ref().unwrap().range,
+            media.segments[0].init.as_ref().unwrap().resource.range,
             Some((0, 100))
         );
     }
@@ -249,5 +300,24 @@ mod tests {
             parse(text, &base()),
             Err(AudioError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn keys_apply_to_what_follows_them() {
+        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:3\n\
+                    #EXT-X-KEY:METHOD=AES-128,URI=\"k\",IV=0x000000000000000000000000000000ff\n\
+                    #EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:1,\na\n\
+                    #EXT-X-KEY:METHOD=NONE\n#EXTINF:1,\nb\n#EXT-X-ENDLIST\n";
+        let Playlist::Media(media) = parse(text, &base()).unwrap() else {
+            panic!("expected media playlist")
+        };
+        let key = media.segments[0].key.as_ref().unwrap();
+        assert_eq!(key.url.as_str(), "https://cdn.example.com/a/k");
+        assert_eq!(key.iv.unwrap()[15], 0xff);
+        assert_eq!(
+            media.segments[0].init.as_ref().unwrap().key.as_ref(),
+            Some(key)
+        );
+        assert!(media.segments[1].key.is_none());
     }
 }
