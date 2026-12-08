@@ -4,7 +4,7 @@
 //! the one already with the caller, else the first free one in the order of the
 //! configuration (`bot-token`, then the instance slots).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,9 @@ use serenity::all::{Cache, ChannelId, GuildId};
 
 /// Longer than it takes one message to reach every account.
 const CLAIM_KEPT: Duration = Duration::from_secs(60);
+/// Far more messages than the accounts of one process see within a second,
+/// which is all the time they need to agree.
+const CLAIMS_KEPT: usize = 4_096;
 
 /// How long an account chosen to join a channel counts as being there, until
 /// Discord shows it. A failed join frees it again after this.
@@ -21,11 +24,17 @@ const RESERVED: Duration = Duration::from_secs(10);
 /// otherwise the voice channel it is in, if any.
 type Standing = Option<Option<u64>>;
 
+#[derive(Default)]
+struct Claims {
+    by_message: HashMap<u64, usize>,
+    order: VecDeque<(Instant, u64)>,
+}
+
 pub struct Fleet {
     /// The cache of each account that is connected right now.
     members: Vec<RwLock<Option<Arc<Cache>>>>,
     /// Message to the account that answers it.
-    claims: Mutex<HashMap<u64, (Instant, usize)>>,
+    claims: Mutex<Claims>,
     /// (server, account) to the channel it is about to join.
     reserved: Mutex<HashMap<(u64, usize), (Instant, u64)>>,
 }
@@ -158,11 +167,21 @@ impl Fleet {
     /// what that account then does cannot change the answer for the others.
     fn claim(&self, message: u64, decide: impl FnOnce() -> usize) -> usize {
         let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
-        claims.retain(|_, (made, _)| made.elapsed() < CLAIM_KEPT);
-        claims
-            .entry(message)
-            .or_insert_with(|| (Instant::now(), decide()))
-            .1
+        // Oldest first, so that only what is dropped is looked at.
+        while let Some(&(made, oldest)) = claims.order.front() {
+            if made.elapsed() < CLAIM_KEPT && claims.order.len() < CLAIMS_KEPT {
+                break;
+            }
+            claims.order.pop_front();
+            claims.by_message.remove(&oldest);
+        }
+        if let Some(&account) = claims.by_message.get(&message) {
+            return account;
+        }
+        let account = decide();
+        claims.by_message.insert(message, account);
+        claims.order.push_back((Instant::now(), message));
+        account
     }
 
     /// Whether account `index` is the one to answer a prefix command.
@@ -188,6 +207,18 @@ mod tests {
 
     const ABSENT: Standing = None;
     const FREE: Standing = Some(None);
+
+    #[test]
+    fn claims_are_bounded_and_the_latest_still_agree() {
+        let fleet = Fleet::new(2);
+        for message in 0..10_000 {
+            assert_eq!(fleet.claim(message, || 1), 1);
+        }
+        assert_eq!(fleet.claim(9_999, || 0), 1);
+        let claims = fleet.claims.lock().unwrap();
+        assert!(claims.by_message.len() <= CLAIMS_KEPT);
+        assert_eq!(claims.by_message.len(), claims.order.len());
+    }
 
     #[test]
     fn the_account_in_the_callers_channel_answers_then_a_free_one() {

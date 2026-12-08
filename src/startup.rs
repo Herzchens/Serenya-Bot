@@ -339,7 +339,12 @@ async fn connect(
             fatal: true,
         })?;
     let intents = gateway::intents(host.config.bot.prefix_enabled);
+    // The users map is never read here; members and voice states, which are,
+    // stay cached per server.
+    let mut cache = serenity::cache::Settings::default();
+    cache.cache_users = false;
     let mut client = Client::builder(token.expose(), intents)
+        .cache_settings(cache)
         .event_handler(handler)
         .register_songbird_with(songbird)
         .await
