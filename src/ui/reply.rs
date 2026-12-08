@@ -6,6 +6,9 @@ use std::time::Duration;
 /// How long menus and buttons stay usable unless a reply says otherwise.
 pub const CONTROL_LIFETIME: Duration = Duration::from_secs(300);
 
+/// Splits the body of a card where a divider belongs.
+pub const SEPARATOR: char = '\u{1e}';
+
 /// Discord limits applied at construction time.
 pub const DESCRIPTION_LIMIT: usize = 4096;
 

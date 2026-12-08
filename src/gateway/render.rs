@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use serenity::all::CreateAttachment;
 
-use crate::ui::reply::{Button, ButtonStyle, Modal, Reply, Row, Tone, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Modal, Reply, Row, SEPARATOR, Tone, truncate};
 
 const EPHEMERAL: u64 = 1 << 6;
 const COMPONENTS_V2: u64 = 1 << 15;
@@ -19,6 +19,7 @@ const SECTION: u8 = 9;
 const TEXT: u8 = 10;
 const THUMBNAIL: u8 = 11;
 const FILE: u8 = 13;
+const SEPARATOR_LINE: u8 = 14;
 const CONTAINER: u8 = 17;
 
 fn colour(tone: Tone) -> u32 {
@@ -121,9 +122,15 @@ fn card(reply: &Reply, expired: bool) -> Value {
         .iter()
         .map(|(name, value)| format!("**{name}** · {value}"))
         .collect();
-    let head: Vec<Value> = [title, text(reply.body.clone()), text(fields.join("\n"))]
+    let mut sections = reply.body.split(SEPARATOR);
+    let first = sections.next().unwrap_or_default().to_owned();
+    let head: Vec<Value> = [title, text(first), text(fields.join("\n"))]
         .into_iter()
         .flatten()
+        .collect();
+    let rest: Vec<Value> = sections
+        .filter_map(|section| text(section.to_owned()))
+        .flat_map(|section| [json!({"type": SEPARATOR_LINE}), section])
         .collect();
 
     let mut parts = Vec::new();
@@ -135,6 +142,7 @@ fn card(reply: &Reply, expired: bool) -> Value {
         })),
         _ => parts.extend(head),
     }
+    parts.extend(rest);
     if let Some(file) = &reply.file {
         parts.push(json!({"type": FILE, "file": {"url": format!("attachment://{}", file.name)}}));
     }
