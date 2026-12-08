@@ -278,6 +278,8 @@ struct Loading {
 }
 
 struct Loaded {
+    /// The recording whose stream was opened, which a failure invalidates.
+    recording: TrackInfo,
     pipeline: Prepared,
     filters: Option<FilterControl>,
     provider: ProviderId,
@@ -557,6 +559,7 @@ impl Worker {
             &pipeline.handle,
             pipeline.events,
             loaded.provider,
+            loaded.recording,
         );
         self.current = Some(Current {
             session,
@@ -578,6 +581,7 @@ impl Worker {
         pipeline: &PipelineHandle,
         events: mpsc::UnboundedReceiver<PipelineEvent>,
         provider: ProviderId,
+        recording: TrackInfo,
     ) -> JoinHandle<()> {
         crate::logging::spawn(watch(Watch {
             events,
@@ -586,6 +590,7 @@ impl Worker {
             generation: request.generation,
             seekable: pipeline.info().seekable,
             provider,
+            recording,
             started: self.started.clone(),
             services: self.services.clone(),
             guild: self.guild,
@@ -750,6 +755,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         .await
         .map_err(|e| failed(FailureKind::Source, entry.track.provider, e.to_string()))?;
     let source = resolution.source;
+    let recording = resolution.track;
     let provider = source.provider;
     let resolve_ms = asked.elapsed().as_millis();
 
@@ -784,15 +790,20 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let pipeline = services
         .engine
         .prepare_holding(source, options, permit)
-        .await
-        .map_err(|e| {
-            let kind = if e.is_delivery() {
+        .await;
+    let pipeline = match pipeline {
+        Ok(pipeline) => pipeline,
+        Err(error) => {
+            // The address may be a substitute's, which a retry would not name.
+            services.resolver.invalidate_audio(&recording).await;
+            let kind = if error.is_delivery() {
                 FailureKind::Delivery
             } else {
                 FailureKind::Source
             };
-            failed(kind, provider, e.to_string())
-        })?;
+            return Err(failed(kind, provider, error.to_string()));
+        }
+    };
     let open_ms = asked.elapsed().as_millis() - resolve_ms;
     tracing::info!(
         provider = provider.key(),
@@ -804,6 +815,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     services.timings.record(Stage::Resolve, millis(resolve_ms));
     services.timings.record(Stage::Open, millis(open_ms));
     Ok(Loaded {
+        recording,
         pipeline,
         filters: control,
         provider,
@@ -820,6 +832,7 @@ struct Watch {
     generation: u64,
     seekable: bool,
     provider: ProviderId,
+    recording: TrackInfo,
     started: Arc<AtomicU64>,
     services: Arc<Services>,
     guild: u64,
@@ -876,6 +889,11 @@ async fn watch(mut watch: Watch) {
                     FailureKind::Source
                 };
                 let provider = watch.provider;
+                watch
+                    .services
+                    .resolver
+                    .invalidate_audio(&watch.recording)
+                    .await;
                 watch
                     .session
                     .post(move |state, _| {

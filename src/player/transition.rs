@@ -388,6 +388,7 @@ impl Worker {
             (self.announce)(notice.clone());
         }
         let Loaded {
+            recording,
             pipeline,
             filters,
             provider,
@@ -404,7 +405,8 @@ impl Worker {
                     &request.entry.track.url,
                     provider,
                 );
-                let watcher = self.watcher(&session, &request, &handle, events, provider);
+                let watcher =
+                    self.watcher(&session, &request, &handle, events, provider, recording);
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);
                 self.current = Some(Current {
@@ -424,6 +426,7 @@ impl Worker {
                 old.watcher.abort();
                 old.pipeline.stop();
                 let loaded = Loaded {
+                    recording,
                     pipeline,
                     filters,
                     provider,

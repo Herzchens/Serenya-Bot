@@ -624,26 +624,8 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
         let services = services.clone();
         let url = format!("{base}/long-{guild}.wav");
         opens.spawn(async move {
-            let mut queue = crate::session::state::SessionState::new(SessionSettings::default());
-            queue.on_connected(1);
-            queue.on_presence(Presence([USER].into()), Duration::ZERO);
             let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
-            let actor = Actor {
-                user: USER,
-                in_channel: true,
-                ..Actor::default()
-            };
-            queue
-                .play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)])
-                .unwrap();
-            let request = queue
-                .take_effects()
-                .into_iter()
-                .find_map(|effect| match effect {
-                    crate::session::state::Effect::Start(request) => Some(request),
-                    _ => None,
-                })
-                .unwrap();
+            let request = start_request(track, MatchMode::Exact);
             super::open(&services, guild, &request).await
         });
     }
@@ -679,4 +661,98 @@ async fn leaving_forgets_where_the_audio_came_from() {
         .unwrap()
         .unwrap();
     assert!(until(false).await, "the source is still remembered");
+}
+
+/// SoundCloud finds the recording and hands out a dead address for it;
+/// Spotify only describes it.
+struct Stale(ProviderId, Arc<std::sync::atomic::AtomicUsize>, String);
+
+#[async_trait::async_trait]
+impl resonare::Provider for Stale {
+    fn id(&self) -> ProviderId {
+        self.0
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        let delivers = self.0 == ProviderId::SoundCloud;
+        resonare::Capabilities {
+            search: delivers,
+            audio: delivers,
+            ..Default::default()
+        }
+    }
+    fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
+        None
+    }
+    async fn search(
+        &self,
+        _: &resonare::provider::SearchRequest,
+    ) -> resonare::Result<Vec<resonare::provider::SearchHit>> {
+        Ok(vec![resonare::provider::SearchHit::track(recording(
+            self.0, "found",
+        ))])
+    }
+    async fn track(&self, id: &str) -> resonare::Result<TrackInfo> {
+        Ok(recording(self.0, id))
+    }
+    async fn resolve_audio(&self, _: &TrackInfo) -> resonare::Result<resonare::MediaSource> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(resonare::MediaSource::progressive(self.0, self.2.clone()))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+fn recording(provider: ProviderId, id: &str) -> TrackInfo {
+    let mut track = TrackInfo::new(provider, id, "https://example.com/song", "Quiet Harbour");
+    track.artists = vec!["The Lanterns".into()];
+    track.duration = Some(Duration::from_secs(200));
+    track
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dead_substitute_stream_is_not_served_again() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let dead = format!("{}/missing.wav", serve());
+    let providers = [ProviderId::SoundCloud, ProviderId::Spotify]
+        .map(|id| Arc::new(Stale(id, asked.clone(), dead.clone())) as Arc<dyn resonare::Provider>)
+        .to_vec();
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
+        ResonareConfig {
+            audio_order: vec![ProviderId::SoundCloud],
+            allow_private_networks: true,
+            ..ResonareConfig::default()
+        },
+        providers,
+    )
+    .unwrap();
+    let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
+    for _ in 0..2 {
+        assert!(super::open(&services, 1, &request).await.is_err());
+    }
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// What a session asks the player to open for `track`.
+fn start_request(track: TrackInfo, mode: MatchMode) -> crate::session::state::StartRequest {
+    let mut state = crate::session::state::SessionState::new(SessionSettings::default());
+    state.on_connected(1);
+    state.on_presence(Presence([USER].into()), Duration::ZERO);
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    state
+        .play(actor, vec![NewEntry::by(USER, track, mode)])
+        .unwrap();
+    state
+        .take_effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+            crate::session::state::Effect::Start(request) => Some(*request),
+            _ => None,
+        })
+        .unwrap()
 }
