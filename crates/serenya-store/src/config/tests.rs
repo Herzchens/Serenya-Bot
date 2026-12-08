@@ -366,8 +366,21 @@ fn the_toml_example_converts_to_the_same_settings() {
             .as_deref(),
         Some("a\"b # c")
     );
+    // The old file states "no byte budget", which stays the owner's choice;
+    // only the new example's budgets differ.
+    assert_eq!(converted.resolver.cache.search.memory_budget_bytes, 0);
+    assert!(example.resolver.cache.search.memory_budget_bytes > 0);
     let shape = |mut c: Config| {
         c.resolver.credentials = Credentials::default();
+        let cache = &mut c.resolver.cache;
+        for settings in [
+            &mut cache.search,
+            &mut cache.metadata,
+            &mut cache.stream,
+            &mut cache.negative,
+        ] {
+            settings.memory_budget_bytes = 0;
+        }
         format!("{c:?}")
     };
     assert_eq!(shape(converted), shape(example));

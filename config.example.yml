@@ -129,26 +129,26 @@ cache:
     ttl-seconds: 300
     idle-seconds: 0
     capacity: 512
-    memory-budget-bytes: 0
+    memory-budget-bytes: 4194304
 
   metadata:
     ttl-seconds: 300
     idle-seconds: 0
     capacity: 512
-    memory-budget-bytes: 0
+    memory-budget-bytes: 2097152
 
   stream:
     ttl-seconds: 300
     idle-seconds: 0
     capacity: 256
-    memory-budget-bytes: 0
+    memory-budget-bytes: 1048576
 
     # Failed lookups.
   negative:
     ttl-seconds: 120
     idle-seconds: 0
     capacity: 256
-    memory-budget-bytes: 0
+    memory-budget-bytes: 131072
 
 voice:
   # After the last listener leaves: pause and keep the session this long.
