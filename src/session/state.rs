@@ -101,8 +101,9 @@ pub enum FailureKind {
     Delivery,
     /// The media cannot be played from this source.
     Source,
-    /// This host plays as many streams as it may. The track is not at fault.
-    Capacity,
+    /// This host cannot play now (stream limit, no voice connection). The
+    /// track is not at fault.
+    Host,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -545,7 +546,7 @@ impl SessionState {
             return;
         }
         self.active = false;
-        if kind == FailureKind::Capacity {
+        if kind == FailureKind::Host {
             // Keep the entry and the queue: `resume` tries again.
             self.loading = false;
             self.checkpoint = position;

@@ -27,13 +27,11 @@ impl SongbirdVoice {
     }
 }
 
-struct Handle(Option<TrackHandle>);
+struct Handle(TrackHandle);
 
 impl Playing for Handle {
     fn set_paused(&self, paused: bool) {
-        let Some(track) = &self.0 else {
-            return;
-        };
+        let track = &self.0;
         let result = if paused { track.pause() } else { track.play() };
         // The track already ended; its pipeline reports that itself.
         if let Err(error) = result {
@@ -43,17 +41,20 @@ impl Playing for Handle {
 }
 
 impl Voice for SongbirdVoice {
-    fn play(&self, input: Input, paused: bool, bitrate: u32) -> BoxFuture<'_, Box<dyn Playing>> {
+    fn play(
+        &self,
+        input: Input,
+        paused: bool,
+        bitrate: u32,
+    ) -> BoxFuture<'_, Option<Box<dyn Playing>>> {
         Box::pin(async move {
-            let Some(call) = self.call() else {
-                // Dropping the input stops its pipeline.
-                return Box::new(Handle(None)) as Box<dyn Playing>;
-            };
+            // Dropping the input stops its pipeline.
+            let call = self.call()?;
             let mut call = call.lock().await;
             call.set_bitrate(Bitrate::Bits(i32::try_from(bitrate).unwrap_or(i32::MAX)));
             let track = Track::from(input);
             let track = if paused { track.pause() } else { track };
-            Box::new(Handle(Some(call.play_only(track))))
+            Some(Box::new(Handle(call.play_only(track))) as Box<dyn Playing>)
         })
     }
 
