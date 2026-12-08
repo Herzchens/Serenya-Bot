@@ -63,6 +63,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [dev-dependencies]
+async-trait = "0.1.92"
 # tests/dave_group.rs; the versions are those of vendor/davey.
 davey = "0.1.5"
 openmls = "=0.10.0-rc.1"
