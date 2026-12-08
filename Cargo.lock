@@ -901,7 +901,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "davey"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "aead 0.5.2",
  "aes 0.8.4",
@@ -1561,7 +1561,7 @@ version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01a33cb227f97ee5c419064c31d7c55a7d895f28d8019ccdadc311cc036500c4"
 dependencies = [
- "hax-lib-macros 0.3.7",
+ "hax-lib-macros 0.3.7+1",
  "num-bigint",
  "num-traits",
 ]
@@ -1579,7 +1579,7 @@ dependencies = [
 
 [[package]]
 name = "hax-lib-macros"
-version = "0.3.7"
+version = "0.3.7+1"
 dependencies = [
  "hax-lib-macros-types 0.3.7",
  "proc-macro2",
@@ -3925,7 +3925,7 @@ dependencies = [
 
 [[package]]
 name = "serde-aux"
-version = "4.7.0"
+version = "5.0.0"
 dependencies = [
  "serde",
  "serde-value",
@@ -4052,7 +4052,7 @@ dependencies = [
 
 [[package]]
 name = "serenity"
-version = "0.12.5"
+version = "0.13.0"
 dependencies = [
  "arrayvec",
  "async-trait",
@@ -4350,7 +4350,7 @@ dependencies = [
 
 [[package]]
 name = "songbird"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "aead 0.5.2",
  "aes-gcm 0.10.3",
@@ -4391,7 +4391,6 @@ dependencies = [
  "tokio-util",
  "tokio-websockets 0.11.4",
  "tracing",
- "tracing-futures",
  "twilight-gateway",
  "typenum",
  "url",
@@ -5153,16 +5152,6 @@ checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
  "valuable",
-]
-
-[[package]]
-name = "tracing-futures"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97d095ae15e245a057c8e8451bab9b3ee1e1f68e9ba2b4fbc18d0ac5237835f2"
-dependencies = [
- "pin-project",
- "tracing",
 ]
 
 [[package]]
