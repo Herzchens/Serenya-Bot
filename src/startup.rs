@@ -182,6 +182,7 @@ async fn prepare(config: &Config) -> Result<Services, StartError> {
         return Err(StartError::Preflight(report));
     }
     tracing::info!("preflight passed\n{report}");
+    tracing::info!(counts = %services.resolver.metrics(), "preflight requests");
     services.timings.mark_checked();
     Ok(services)
 }
@@ -453,6 +454,8 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
             },
         }
     }
+    let counts = host.template.services.resolver.metrics();
+    tracing::info!(%counts, "provider requests since the start");
     if *stop.borrow() {
         Ok(())
     } else {
@@ -498,6 +501,11 @@ pub async fn run(path: &Path, no_color: bool) -> Result<(), StartError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use resonare::provider::{Link, SearchHit, SearchRequest};
+    use resonare::{Capabilities, Provider, ProviderId, Resonare};
+
     use super::*;
 
     fn config(storage: &Path, extra: &str) -> Config {
@@ -550,6 +558,50 @@ mod tests {
             prepare(&config).await,
             Err(StartError::Preflight(_))
         ));
+    }
+
+    /// Searchable and playable, finding nothing, and counting health checks.
+    struct Hollow(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl Provider for Hollow {
+        fn id(&self) -> ProviderId {
+            ProviderId::Direct
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                search: true,
+                audio: true,
+                ..Capabilities::default()
+            }
+        }
+        fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
+            None
+        }
+        async fn search(&self, _: &SearchRequest) -> resonare::Result<Vec<SearchHit>> {
+            Ok(Vec::new())
+        }
+        async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+            Err(resonare::Error::NotFound(id.into()))
+        }
+        async fn health(&self) -> resonare::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_proves_delivery_instead_of_asking_twice_and_stays_strict() {
+        let scratch = Scratch::new("hollow");
+        let config = config(&scratch.0.join("bot.db"), "");
+        let mut services = services(&config).await.unwrap();
+        let checks = Arc::new(AtomicUsize::new(0));
+        services.resolver =
+            Resonare::with_providers(Default::default(), vec![Arc::new(Hollow(checks.clone()))])
+                .unwrap();
+        let report = preflight::run(&config, &services).await;
+        assert!(!report.passed(), "{report}");
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
     }
 
     #[test]
