@@ -444,3 +444,63 @@ limits:
     assert_eq!(with(10).unwrap().limits.history_per_user, 10);
     assert!(with(101).is_err());
 }
+
+#[test]
+fn overrides_narrow_a_run_and_refuse_what_is_not_there() {
+    let text = "bot:\n  bot-token: t\n  instance-2: u\n  owner-id: 1\n\
+                resolver:\n  providers: [direct, deezer]\n\
+                logging:\n  webhook-enabled: true\n  webhook-url: https://example.test/hook\n";
+    let load = || Config::from_yaml(text, None).unwrap();
+    let mut config = load();
+    config
+        .apply(&Overrides {
+            log_level: Some(LogLevel::Debug),
+            instances: vec!["instance-2".into()],
+            exclude_providers: vec![ProviderId::Deezer],
+            no_webhook: true,
+            ..Overrides::default()
+        })
+        .unwrap();
+    let accounts: Vec<_> = config.bot.accounts().into_iter().map(|a| a.0).collect();
+    assert_eq!(accounts, ["instance-2"]);
+    assert_eq!(config.resolver.providers, [ProviderId::Direct]);
+    assert_eq!(config.logging.level, LogLevel::Debug);
+    assert!(!config.logging.webhook_enabled);
+
+    for refused in [
+        Overrides {
+            instances: vec!["instance-9".into()],
+            ..Overrides::default()
+        },
+        Overrides {
+            only_providers: vec![ProviderId::YouTube],
+            ..Overrides::default()
+        },
+        Overrides {
+            exclude_providers: vec![ProviderId::Direct, ProviderId::Deezer],
+            ..Overrides::default()
+        },
+    ] {
+        assert!(load().apply(&refused).is_err(), "{refused:?}");
+    }
+}
+
+#[test]
+fn credentials_can_come_from_the_environment_and_are_never_shown() {
+    assert_eq!(credential_env("youtube-cookie"), "SERENYA_YOUTUBE_COOKIE");
+    let text = "bot:\n  bot-token: hunter2\n  owner-id: 1\n\
+                providers:\n  credentials:\n    youtube-cookie: hunter3\n    netease-cookie: ''\n";
+    let config = Config::from_yaml_with(text, |name| {
+        (name == "SERENYA_YOUTUBE_COOKIE").then(|| "from-env".to_owned())
+    })
+    .unwrap();
+    let cookie = config.resolver.credentials.youtube_cookie.unwrap();
+    assert_eq!(cookie.expose(), "from-env");
+
+    let shown = redacted_document(text).unwrap().to_string();
+    assert!(!shown.contains("hunter"), "{shown}");
+    assert!(
+        shown.contains("<set>") && shown.contains("\"netease-cookie\":\"\""),
+        "{shown}"
+    );
+}

@@ -333,17 +333,7 @@ enum Command {
     Status,
 }
 
-pub const USAGE: &str = "\
-usage:
-  serenya [run] [--login [--headless] [--all]] [--config <file>]
-  serenya import-legacy <database.yml> [--config <file>]
-  serenya sync-emojis <folder> [--config <config.yml>]
-  serenya migrate-config [<config.toml>] [--config <config.yml>]
-  serenya login [--headless] [--all] [--config <file>]
-  serenya login <provider> [--headless] [--method browser|qr|paste] [--config <file>]
-  serenya status [--config <file>]
-  serenya logout <provider> [--config <file>]
-providers: spotify-app, spotify, youtube, netease, qqmusic, bilibili, soundcloud, jamendo, audius";
+pub use crate::cli::HELP as USAGE;
 
 fn parse(arguments: &[String]) -> Result<(Command, PathBuf), CredentialError> {
     let usage = || CredentialError::Usage(USAGE.into());
@@ -479,7 +469,7 @@ fn is_spotify(name: &str) -> bool {
 /// The steps for enabled providers that have no credential yet, or for every
 /// enabled provider when `all` is set.
 fn missing(document: &str, all: bool) -> Result<Vec<&'static Step>, CredentialError> {
-    let present = values(document)?;
+    let present = present(document, in_environment)?;
     let complete =
         |name: &str| target(name).is_ok_and(|t| t.keys.iter().all(|k| present.contains(*k)));
     // Which providers the bot would run once every credential were there.
@@ -602,6 +592,11 @@ async fn guided(environment: Environment, config: &Path, all: bool) -> Result<()
 
 /// Runs one administration command.
 pub async fn run(arguments: &[String]) -> Result<(), CredentialError> {
+    run_as(arguments, false).await
+}
+
+/// [`run`], never prompting when `non_interactive` is set.
+pub async fn run_as(arguments: &[String], non_interactive: bool) -> Result<(), CredentialError> {
     let (command, config) = parse(arguments)?;
     match command {
         Command::Guided { headless, all } => setup(&config, headless, all).await,
@@ -612,6 +607,9 @@ pub async fn run(arguments: &[String]) -> Result<(), CredentialError> {
         } => {
             let mut environment = Environment::detect();
             environment.headless |= headless;
+            // Without a terminal only piped input is left.
+            environment.stdin_terminal &= !non_interactive;
+            environment.stdout_terminal &= !non_interactive;
             login(target(&provider)?, method, environment, &config).await
         }
         Command::Logout(provider) => {
@@ -636,9 +634,35 @@ pub async fn run(arguments: &[String]) -> Result<(), CredentialError> {
     }
 }
 
-/// Which credentials are present. Validity is checked at bot startup.
-fn status(document: &str) -> Result<Vec<String>, CredentialError> {
-    let present = values(document)?;
+/// Keys that have a value, from the file or from the environment.
+fn present(
+    document: &str,
+    env: impl Fn(&str) -> bool,
+) -> Result<std::collections::BTreeSet<String>, CredentialError> {
+    let mut present = values(document)?;
+    present.extend(
+        serenya_store::CREDENTIAL_KEYS
+            .iter()
+            .filter(|key| env(&serenya_store::credential_env(key)))
+            .map(|key| (*key).to_owned()),
+    );
+    Ok(present)
+}
+
+fn in_environment(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| !v.trim().is_empty())
+}
+
+/// Each provider with whether its credential is set; never the value.
+pub fn states(config: &Path) -> Result<Vec<(&'static str, &'static str)>, CredentialError> {
+    states_of(&store::read(config)?, in_environment)
+}
+
+fn states_of(
+    document: &str,
+    env: impl Fn(&str) -> bool,
+) -> Result<Vec<(&'static str, &'static str)>, CredentialError> {
+    let present = present(document, env)?;
     Ok(TARGETS
         .iter()
         .map(|target| {
@@ -648,9 +672,23 @@ fn status(document: &str) -> Result<Vec<String>, CredentialError> {
                 n if n == target.keys.len() => "configured",
                 _ => "incomplete",
             };
-            format!("{:<12} {state}", target.name)
+            (target.name, state)
         })
         .collect())
+}
+
+fn status(document: &str) -> Result<Vec<String>, CredentialError> {
+    Ok(states_of(document, in_environment)?
+        .into_iter()
+        .map(|(name, state)| format!("{name:<12} {state}"))
+        .collect())
+}
+
+/// The browser that browser sign-in would open.
+pub fn browser_path() -> Result<String, String> {
+    browser::find()
+        .map(|path| path.display().to_string())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

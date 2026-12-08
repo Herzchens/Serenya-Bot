@@ -1,114 +1,101 @@
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[derive(Debug, Default, PartialEq)]
-struct SignIn {
-    headless: bool,
-    all: bool,
+use serenya::cli::{self, Command, Invocation};
+use serenya::logging::redact_secrets;
+
+/// Exit status for a command line that was refused.
+const USAGE_ERROR: u8 = 2;
+
+enum Failed {
+    Usage(String),
+    Runtime(String),
 }
 
-/// `run` with its sign-in flags taken out of the arguments.
-fn start(arguments: &[&str]) -> Option<Action> {
-    let mut sign_in = SignIn::default();
-    let mut wanted = false;
-    let mut rest = Vec::new();
-    for &argument in arguments {
-        match argument {
-            "--login" => wanted = true,
-            "--headless" => sign_in.headless = true,
-            "--all" => sign_in.all = true,
-            other => rest.push(other),
-        }
+fn runtime(error: impl ToString) -> Failed {
+    Failed::Runtime(error.to_string())
+}
+
+fn credential(error: serenya::credentials::CredentialError) -> Failed {
+    match error {
+        serenya::credentials::CredentialError::Usage(why) => Failed::Usage(why),
+        other => runtime(other),
     }
-    // The other flags say how to sign in, so they need `--login`.
-    if !wanted && sign_in != SignIn::default() {
-        return None;
-    }
-    let config = match rest.as_slice() {
-        [] => PathBuf::from("config.yml"),
-        ["--config", path] => PathBuf::from(path),
-        _ => return None,
-    };
-    Some(Action::Run {
+}
+
+async fn run(invocation: Invocation) -> Result<(), Failed> {
+    let Invocation {
+        command,
         config,
-        login: wanted.then_some(sign_in),
-    })
-}
-
-#[derive(Debug, PartialEq)]
-enum Action {
-    SyncEmojis {
-        folder: std::path::PathBuf,
-        config: std::path::PathBuf,
-    },
-    Run {
-        config: PathBuf,
-        /// Sign in before starting.
-        login: Option<SignIn>,
-    },
-    Import {
-        database: PathBuf,
-        config: PathBuf,
-    },
-    Migrate {
-        from: PathBuf,
-        to: PathBuf,
-    },
-    /// Everything else, including mistakes, goes to the credential commands.
-    Credentials,
-}
-
-/// `serenya [run] [--config <file>]`,
-/// `serenya import-legacy <database.yml> [--config <file>]` or
-/// `serenya migrate-config [<config.toml>] [--config <config.yml>]`.
-fn action(arguments: &[String]) -> Action {
-    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let config = |rest: &[&str]| match rest {
-        [] => Some(PathBuf::from("config.yml")),
-        ["--config", path] => Some(PathBuf::from(path)),
-        _ => None,
-    };
-    let migrate = |from: &str, rest: &[&str]| {
-        config(rest).map(|to| Action::Migrate {
-            from: from.into(),
-            to,
-        })
-    };
-    let parsed = match words.as_slice() {
-        ["sync-emojis", folder, rest @ ..] => config(rest).map(|config| Action::SyncEmojis {
-            folder: folder.into(),
-            config,
-        }),
-        ["migrate-config"] => migrate("config.toml", &[]),
-        ["migrate-config", rest @ ..] if rest[0] == "--config" => migrate("config.toml", rest),
-        ["migrate-config", from, rest @ ..] => migrate(from, rest),
-        ["import-legacy", database, rest @ ..] => config(rest).map(|config| Action::Import {
-            database: database.into(),
-            config,
-        }),
-        ["run", rest @ ..] => start(rest),
-        rest => start(rest),
-    };
-    parsed.unwrap_or(Action::Credentials)
-}
-
-async fn run(arguments: &[String]) -> Result<(), String> {
-    match action(arguments) {
-        Action::Run { config, login } => {
-            if let Some(SignIn { headless, all }) = login {
-                serenya::credentials::setup(&config, headless, all)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            }
-            serenya::startup::run(&config)
-                .await
-                .map_err(|e| e.to_string())
+        overrides,
+        json,
+        quiet,
+        no_color,
+        non_interactive,
+    } = invocation;
+    let say = |text: String| {
+        if !quiet {
+            println!("{text}");
         }
-        Action::Import { database, config } => {
+    };
+    let mut overrides = overrides;
+    if quiet {
+        overrides.log_level = Some(serenya_store::LogLevel::Warn);
+    }
+    serenya_store::set_overrides(overrides);
+    let output = cli::Output { json, quiet };
+    match command {
+        Command::Help => println!("{}", cli::HELP),
+        Command::Version => println!("serenya {}", env!("CARGO_PKG_VERSION")),
+        Command::Run { login } => {
+            if let Some(sign_in) = login {
+                serenya::credentials::setup(&config, sign_in.headless, sign_in.all)
+                    .await
+                    .map_err(credential)?;
+            }
+            serenya::startup::run(&config, no_color)
+                .await
+                .map_err(runtime)?;
+        }
+        Command::Check => serenya::diagnostics::check(&config, output)
+            .await
+            .map_err(runtime)?,
+        Command::Doctor => serenya::diagnostics::doctor(&config, output)
+            .await
+            .map_err(runtime)?,
+        Command::Status => serenya::diagnostics::status(&config, false, output)
+            .await
+            .map_err(runtime)?,
+        Command::LiveStatus => serenya::diagnostics::status(&config, true, output)
+            .await
+            .map_err(runtime)?,
+        Command::Credentials(mut arguments) => {
+            arguments.push("--config".into());
+            arguments.push(config.to_string_lossy().into_owned());
+            serenya::credentials::run_as(&arguments, non_interactive)
+                .await
+                .map_err(credential)?;
+        }
+        Command::ConfigInit { to } => {
+            serenya::diagnostics::init(&to).map_err(runtime)?;
+            say(format!(
+                "Wrote {}. Fill in bot.bot-token and bot.owner-id.",
+                to.display()
+            ));
+        }
+        Command::ConfigValidate => {
+            serenya::diagnostics::validate(&config, output).map_err(runtime)?;
+        }
+        Command::ConfigShow => serenya::diagnostics::show(&config).map_err(runtime)?,
+        Command::SyncEmojis { folder } => {
+            serenya::emoji_sync::run(&folder, &config, output)
+                .await
+                .map_err(runtime)?;
+        }
+        Command::Import { database } => {
             let report = serenya::startup::import_legacy(&database, &config)
                 .await
-                .map_err(|e| e.to_string())?;
-            println!(
+                .map_err(runtime)?;
+            say(format!(
                 "Imported {} servers, {} users, {} playlists and {} tracks; \
                  {} were already present.",
                 report.guilds,
@@ -116,76 +103,51 @@ async fn run(arguments: &[String]) -> Result<(), String> {
                 report.playlists,
                 report.tracks,
                 report.skipped_existing
-            );
+            ));
             for warning in &report.warnings {
                 println!("warning: {warning}");
             }
             if report.suppressed_warnings > 0 {
                 println!("and {} more warnings", report.suppressed_warnings);
             }
-            Ok(())
         }
-        Action::SyncEmojis { folder, config } => serenya::emoji_sync::run(&folder, &config).await,
-        Action::Migrate { from, to } => {
-            let notes = serenya::startup::migrate_config(&from, &to).map_err(|e| e.to_string())?;
-            println!(
+        Command::Migrate { from, to } => {
+            let notes = serenya::startup::migrate_config(&from, &to).map_err(runtime)?;
+            say(format!(
                 "Wrote {}. {} is unchanged; remove it once the bot runs.",
                 to.display(),
                 from.display()
-            );
+            ));
             for note in notes {
                 println!("note: {note}");
             }
-            Ok(())
         }
-        Action::Credentials => serenya::credentials::run(arguments)
-            .await
-            .map_err(|e| e.to_string()),
     }
+    Ok(())
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match run(&arguments).await {
+    let outcome = match cli::parse(&arguments) {
+        Ok(invocation) => run(invocation).await,
+        Err(refused) => Err(Failed::Usage(format!(
+            "{}
+
+{}",
+            refused.0,
+            cli::HELP
+        ))),
+    };
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            // Preflight and configuration errors never contain secrets.
-            eprintln!("{error}");
+        Err(Failed::Usage(why)) => {
+            eprintln!("{why}");
+            ExitCode::from(USAGE_ERROR)
+        }
+        Err(Failed::Runtime(error)) => {
+            eprintln!("{}", redact_secrets(&error));
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parsed(line: &str) -> Action {
-        action(
-            &line
-                .split_whitespace()
-                .map(String::from)
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    #[test]
-    fn run_takes_its_sign_in_flags() {
-        let run = |login| Action::Run {
-            config: "x.yml".into(),
-            login,
-        };
-        assert_eq!(parsed("run --config x.yml"), run(None));
-        assert_eq!(
-            parsed("run --login --config x.yml --headless"),
-            run(Some(SignIn {
-                headless: true,
-                all: false
-            }))
-        );
-        // A flag about signing in means nothing without `--login`.
-        assert_eq!(parsed("run --all"), Action::Credentials);
-        assert_eq!(parsed("login --all"), Action::Credentials);
     }
 }

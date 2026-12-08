@@ -332,6 +332,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         invite_url: raw_bot.invite_url,
         support_url: raw_bot.support_url,
         language: raw_bot.language,
+        selected: Vec::new(),
         language_dir: raw_bot.language_dir,
     };
     // A file name inside language_dir, never a path.

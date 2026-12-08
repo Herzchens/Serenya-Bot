@@ -1,6 +1,8 @@
 pub mod app;
+pub mod cli;
 pub mod commands;
 pub mod credentials;
+pub mod diagnostics;
 pub mod domain;
 pub mod emoji_sync;
 pub mod gateway;
