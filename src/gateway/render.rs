@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use serenity::all::CreateAttachment;
 
-use crate::ui::reply::{Button, ButtonStyle, Reply, Row, Tone, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Modal, Reply, Row, Tone, truncate};
 
 const EPHEMERAL: u64 = 1 << 6;
 const COMPONENTS_V2: u64 = 1 << 15;
@@ -14,6 +14,7 @@ const CARD_TEXT: usize = 4_000;
 const ACTION_ROW: u8 = 1;
 const BUTTON: u8 = 2;
 const STRING_SELECT: u8 = 3;
+const TEXT_INPUT: u8 = 4;
 const SECTION: u8 = 9;
 const TEXT: u8 = 10;
 const THUMBNAIL: u8 = 11;
@@ -31,6 +32,14 @@ fn colour(tone: Tone) -> u32 {
     }
 }
 
+/// `<:name:id>` as the object Discord takes on a component.
+fn emoji(written: &str) -> Option<Value> {
+    let inner = written.strip_prefix('<')?.strip_suffix('>')?;
+    let mut parts = inner.split(':');
+    let (animated, name, id) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(json!({"name": name, "id": id, "animated": animated == "a"}))
+}
+
 fn button(button: &Button, expired: bool) -> Value {
     let label = truncate(&button.label, 80);
     let style = match button.style {
@@ -43,13 +52,17 @@ fn button(button: &Button, expired: bool) -> Value {
             return json!({"type": BUTTON, "style": 5, "label": label, "url": button.action});
         }
     };
-    json!({
+    let mut out = json!({
         "type": BUTTON,
         "style": style,
-        "label": label,
         "custom_id": button.action,
         "disabled": button.disabled || expired,
-    })
+    });
+    match button.emoji.as_deref().and_then(emoji) {
+        Some(icon) => out["emoji"] = icon,
+        None => out["label"] = json!(label),
+    }
+    out
 }
 
 fn row(row: &Row, expired: bool) -> Value {
@@ -64,11 +77,15 @@ fn row(row: &Row, expired: bool) -> Value {
                 .iter()
                 .take(25)
                 .map(|c| {
-                    json!({
+                    let mut option = json!({
                         "label": truncate(&c.label, 100),
                         "value": c.value,
                         "default": c.selected,
-                    })
+                    });
+                    if let Some(icon) = c.emoji.as_deref().and_then(emoji) {
+                        option["emoji"] = icon;
+                    }
+                    option
                 })
                 .collect();
             vec![json!({
@@ -154,6 +171,22 @@ fn embed(reply: &Reply) -> Value {
     embed
 }
 
+/// The one-line form a control opens when it needs a value.
+pub fn modal(modal: &Modal) -> Value {
+    json!({
+        "custom_id": modal.id,
+        "title": truncate(&modal.title, 45),
+        "components": [{"type": ACTION_ROW, "components": [{
+            "type": TEXT_INPUT,
+            "custom_id": "value",
+            "style": 1,
+            "label": truncate(&modal.label, 45),
+            "required": true,
+            "max_length": 20,
+        }]}],
+    })
+}
+
 pub struct Rendered {
     reply: Reply,
 }
@@ -232,6 +265,7 @@ mod tests {
                     value: "0".into(),
                     label: "zero".into(),
                     selected: false,
+                    emoji: None,
                 }],
             });
         reply.file = Some(FileOut {
@@ -365,5 +399,19 @@ mod tests {
         let emoji = |c: char| matches!(u32::from(c), 0x2600..=0x27BF | 0x1F000.. | 0xFE0F);
         let found: Vec<&str> = english.lines().filter(|l| l.chars().any(emoji)).collect();
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// An icon stands alone; without one the control keeps its name.
+    #[test]
+    fn a_control_is_its_icon_or_else_its_name() {
+        let mut with = Button::new("control:skip", "Skip", ButtonStyle::Secondary);
+        with.emoji = Some("<:btn_skip:5>".into());
+        assert_eq!(
+            button(&with, false),
+            json!({"type": BUTTON, "style": 2, "custom_id": "control:skip", "disabled": false,
+                   "emoji": {"name": "btn_skip", "id": "5", "animated": false}})
+        );
+        with.emoji = None;
+        assert_eq!(button(&with, false)["label"], json!("Skip"));
     }
 }

@@ -85,6 +85,29 @@ pub fn queue(queue: &Queue, page: usize) -> Reply {
         ))
 }
 
+/// `31m 52s`, as the specification writes a total or a wait.
+pub fn spoken(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, _) => format!("{minutes}m {seconds}s"),
+        _ => format!("{hours}h {minutes}m"),
+    }
+}
+
+/// `[====>-----]`, the fallback where the segment emojis are missing.
+pub fn ascii_bar(at: usize, width: usize) -> String {
+    let bar: String = (0..width)
+        .map(|i| match i.cmp(&at) {
+            std::cmp::Ordering::Less => '=',
+            std::cmp::Ordering::Equal => '>',
+            std::cmp::Ordering::Greater => '-',
+        })
+        .collect();
+    format!("`[{bar}]`")
+}
+
 pub fn progress_bar(position: Duration, duration: Option<Duration>) -> String {
     const WIDTH: usize = 12;
     let Some(duration) = duration.filter(|d| !d.is_zero()) else {
@@ -92,14 +115,7 @@ pub fn progress_bar(position: Duration, duration: Option<Duration>) -> String {
     };
     let ratio = (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
     let at = ((ratio * WIDTH as f64) as usize).min(WIDTH - 1);
-    let bar: String = (0..WIDTH)
-        .map(|i| match i.cmp(&at) {
-            std::cmp::Ordering::Less => '=',
-            std::cmp::Ordering::Equal => '>',
-            std::cmp::Ordering::Greater => '-',
-        })
-        .collect();
-    let bar = format!("`[{bar}]`");
+    let bar = ascii_bar(at, WIDTH);
     format!(
         "{} {bar} {}",
         format_time(position.min(duration)),

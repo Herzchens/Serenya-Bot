@@ -8,6 +8,7 @@ mod feedback;
 mod info;
 mod library;
 mod panel;
+pub use panel::PanelMessage;
 mod playback;
 mod queue;
 mod settings;
@@ -156,6 +157,7 @@ pub struct App {
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     choices: SyncMutex<playback::Pending>,
     batches: SyncMutex<feedback::Batches>,
+    panels: SyncMutex<HashMap<u64, Arc<panel::Panel>>>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
     /// Guilds whose connection `reconnect` is rebuilding right now, each with
     /// the signal that Discord has seen the old one end.
@@ -182,6 +184,7 @@ impl App {
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
             batches: SyncMutex::default(),
+            panels: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             maintenance: Arc::default(),
@@ -201,6 +204,7 @@ impl App {
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
             batches: SyncMutex::default(),
+            panels: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             maintenance: self.maintenance.clone(),
@@ -228,6 +232,12 @@ impl App {
             .source_label(self.platform.application_id(), provider)
     }
 
+    /// Uploads this account's missing emojis and notes which it owns.
+    pub async fn provision_emojis(&self, http: &serenity::all::Http) {
+        let application = self.platform.application_id();
+        crate::emoji_sync::provision(http, application, &self.services).await;
+    }
+
     fn replace_config(&self, config: Config) {
         publish_emojis(&self.services, &config);
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
@@ -246,6 +256,10 @@ impl App {
 
     fn pending(&self) -> MutexGuard<'_, playback::Pending> {
         self.choices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn panels(&self) -> MutexGuard<'_, HashMap<u64, Arc<panel::Panel>>> {
+        self.panels.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn batches(&self) -> MutexGuard<'_, feedback::Batches> {
@@ -397,6 +411,7 @@ impl App {
                 Some(("save", rest)) => self.save_found(caller, rest, values).await,
                 Some(("control", name)) => self.press_control(caller, name).await,
                 Some(("advanced", menu)) => self.advanced(caller, menu, values).await,
+                Some(("modal", "seek")) => self.seek_to(caller, values).await,
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
                 Some(("panel", "reset")) => self.reset_all_filters(caller).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,

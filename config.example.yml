@@ -173,5 +173,5 @@ storage:
   # SQLite database file.
   path: "serenya.db"
 
-# `serenya sync-emojis <folder>` uploads the bot's emojis and records their IDs
-# here under application-emojis.
+# The bot uploads its own emojis by itself. `serenya sync-emojis <folder>` is
+# only for other artwork; it records those IDs here under application-emojis.

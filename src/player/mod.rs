@@ -75,6 +75,8 @@ pub struct Services {
     pub max_active_streams: usize,
     /// Application ID to the emojis that application owns, by name.
     pub emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
+    /// What each application turned out to own when it connected.
+    pub owned_emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     pub dsp: bool,
     /// Whether the experimental `smart-mix` may be used.
     pub smart_mix: bool,
@@ -84,11 +86,34 @@ pub struct Services {
 }
 
 impl Services {
-    /// The emoji `application` has under `name`. Nothing stands in for one
-    /// that is missing.
+    /// The emoji `application` has under `name`. A configured one is used
+    /// while the application still owns it. Nothing stands in for one that is
+    /// missing.
     pub fn emoji(&self, application: u64, name: &str) -> Option<String> {
-        let emojis = self.emojis.read().unwrap_or_else(PoisonError::into_inner);
-        emojis.get(&application)?.get(name).cloned()
+        let configured = {
+            let map = self.emojis.read().unwrap_or_else(PoisonError::into_inner);
+            map.get(&application).and_then(|set| set.get(name)).cloned()
+        };
+        let owned = self
+            .owned_emojis
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        match owned.get(&application) {
+            None => configured,
+            Some(set) => configured
+                .filter(|mention| set.values().any(|v| v == mention))
+                .or_else(|| set.get(name).cloned()),
+        }
+    }
+
+    pub fn provide_emojis(&self, application: u64, set: BTreeMap<String, String>) {
+        // A failed listing says nothing about what is owned.
+        if !set.is_empty() {
+            self.owned_emojis
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(application, set);
+        }
     }
 
     /// A provider's name, after its emoji if this account has one.
@@ -120,17 +145,21 @@ impl Services {
         }
     }
 
-    /// Opus bitrate in bits per second: user, then guild, then host default.
+    /// Opus bitrate in bits per second.
     async fn bitrate(&self, guild: u64, owner: u64) -> u32 {
+        self.quality(guild, owner).await.bitrate_kbps() * 1000
+    }
+
+    /// The preset in force: user, then guild, then host default.
+    pub async fn quality(&self, guild: u64, owner: u64) -> Quality {
         let user = self.store.user_settings(owner).await.ok();
-        let quality = match user.and_then(|u| u.quality) {
+        match user.and_then(|u| u.quality) {
             Some(quality) => quality,
             None => match self.store.guild_settings(guild).await {
                 Ok(settings) => settings.default_quality.unwrap_or(self.default_quality),
                 Err(_) => self.default_quality,
             },
-        };
-        quality.bitrate_kbps() * 1000
+        }
     }
 }
 

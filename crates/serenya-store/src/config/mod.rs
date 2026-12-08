@@ -26,7 +26,7 @@ pub use validate::validate_prefix;
 pub const TOKEN_ENV: &str = "SERENYA_TOKEN";
 /// Auxiliary accounts a host can add to the primary one.
 /// Emojis the bot can show besides one per provider.
-pub const UI_EMOJIS: [&str; 9] = [
+pub const UI_EMOJIS: [&str; 34] = [
     "stay",
     "autoplay",
     "bar_start_full",
@@ -36,6 +36,31 @@ pub const UI_EMOJIS: [&str; 9] = [
     "bar_end_full",
     "bar_end_empty",
     "bar_cursor",
+    "btn_previous",
+    "btn_rewind",
+    "btn_pause",
+    "btn_resume",
+    "btn_forward",
+    "btn_skip",
+    "btn_shuffle",
+    "btn_loop",
+    "btn_sleep",
+    "btn_stop",
+    "btn_favorite",
+    "btn_queue",
+    "btn_filters",
+    "btn_lyrics",
+    "btn_songinfo",
+    "btn_loop_on",
+    "btn_loop_one",
+    "btn_autoplay_on",
+    "adv_seek",
+    "adv_quality",
+    "adv_save",
+    "adv_history",
+    "adv_reconnect",
+    "adv_refresh",
+    "adv_leave",
 ];
 
 /// Most listening history kept per user; a host may keep less.

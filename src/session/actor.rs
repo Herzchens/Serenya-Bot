@@ -27,8 +27,13 @@ type Work = Box<dyn FnOnce(&mut SessionState, Duration) + Send>;
 enum Message {
     Work(Work),
     Timer(TimerKind, u64),
+    Watch(Watcher),
     Close,
 }
+
+/// Called after anything the panel shows has changed, and when the session
+/// ends. It must not block.
+pub type Watcher = Box<dyn Fn() + Send>;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("{}", crate::tr!("error.session_ended"))]
@@ -84,6 +89,13 @@ impl SessionHandle {
     }
 
     /// Stops the actor after pending work.
+    pub async fn watch(&self, watcher: Watcher) -> Result<(), SessionClosed> {
+        self.tx
+            .send(Message::Watch(watcher))
+            .await
+            .map_err(|_| SessionClosed)
+    }
+
     pub async fn close(&self) {
         // A closed channel already means there is nothing left to stop.
         let _ = self.tx.send(Message::Close).await;
@@ -101,11 +113,21 @@ async fn run(
     weak: mpsc::WeakSender<Message>,
 ) {
     let mut timers: HashMap<TimerKind, JoinHandle<()>> = HashMap::new();
+    let mut watcher: Option<Watcher> = None;
+    let mut shown = state.fingerprint();
     while let Some(message) = rx.recv().await {
         match message {
             Message::Work(work) => work(&mut state, backend.position()),
             Message::Timer(kind, token) => state.on_timer(kind, token),
+            Message::Watch(new) => watcher = Some(new),
             Message::Close => break,
+        }
+        let now = state.fingerprint();
+        if now != shown {
+            shown = now;
+            if let Some(watcher) = &watcher {
+                watcher();
+            }
         }
         for effect in state.take_effects() {
             match effect {
@@ -137,6 +159,9 @@ async fn run(
     }
     for (_, timer) in timers {
         timer.abort();
+    }
+    if let Some(watcher) = watcher {
+        watcher();
     }
 }
 

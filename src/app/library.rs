@@ -151,6 +151,7 @@ impl App {
                 value: p.id.to_string(),
                 label: truncate(&p.name, 100),
                 selected: false,
+                emoji: None,
             })
             .collect();
         Ok(Reply::info(tr!("library.save_to_which_playlist"))

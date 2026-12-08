@@ -15,7 +15,140 @@ use serenity::all::{ApplicationId, Http};
 use serenity::futures::future::BoxFuture;
 use serenya_store::{Config, UI_EMOJIS, set_application_emojis};
 
+use crate::player::Services;
+
 /// Discord's limit for an emoji image.
+/// The artwork shipped with the bot, rendered from `assets/emoji/src`.
+const BUNDLED: &[(&str, &[u8])] = &[
+    (
+        "adv_history",
+        include_bytes!("../assets/emoji/adv_history.png"),
+    ),
+    ("adv_leave", include_bytes!("../assets/emoji/adv_leave.png")),
+    (
+        "adv_quality",
+        include_bytes!("../assets/emoji/adv_quality.png"),
+    ),
+    (
+        "adv_reconnect",
+        include_bytes!("../assets/emoji/adv_reconnect.png"),
+    ),
+    (
+        "adv_refresh",
+        include_bytes!("../assets/emoji/adv_refresh.png"),
+    ),
+    ("adv_save", include_bytes!("../assets/emoji/adv_save.png")),
+    ("adv_seek", include_bytes!("../assets/emoji/adv_seek.png")),
+    (
+        "applemusic",
+        include_bytes!("../assets/emoji/applemusic.png"),
+    ),
+    ("archive", include_bytes!("../assets/emoji/archive.png")),
+    ("audius", include_bytes!("../assets/emoji/audius.png")),
+    ("autoplay", include_bytes!("../assets/emoji/autoplay.png")),
+    (
+        "bar_cursor",
+        include_bytes!("../assets/emoji/bar_cursor.png"),
+    ),
+    (
+        "bar_end_empty",
+        include_bytes!("../assets/emoji/bar_end_empty.png"),
+    ),
+    (
+        "bar_end_full",
+        include_bytes!("../assets/emoji/bar_end_full.png"),
+    ),
+    (
+        "bar_mid_empty",
+        include_bytes!("../assets/emoji/bar_mid_empty.png"),
+    ),
+    (
+        "bar_mid_full",
+        include_bytes!("../assets/emoji/bar_mid_full.png"),
+    ),
+    (
+        "bar_start_empty",
+        include_bytes!("../assets/emoji/bar_start_empty.png"),
+    ),
+    (
+        "bar_start_full",
+        include_bytes!("../assets/emoji/bar_start_full.png"),
+    ),
+    ("bilibili", include_bytes!("../assets/emoji/bilibili.png")),
+    (
+        "btn_autoplay_on",
+        include_bytes!("../assets/emoji/btn_autoplay_on.png"),
+    ),
+    (
+        "btn_favorite",
+        include_bytes!("../assets/emoji/btn_favorite.png"),
+    ),
+    (
+        "btn_filters",
+        include_bytes!("../assets/emoji/btn_filters.png"),
+    ),
+    (
+        "btn_forward",
+        include_bytes!("../assets/emoji/btn_forward.png"),
+    ),
+    ("btn_loop", include_bytes!("../assets/emoji/btn_loop.png")),
+    (
+        "btn_loop_on",
+        include_bytes!("../assets/emoji/btn_loop_on.png"),
+    ),
+    (
+        "btn_loop_one",
+        include_bytes!("../assets/emoji/btn_loop_one.png"),
+    ),
+    (
+        "btn_lyrics",
+        include_bytes!("../assets/emoji/btn_lyrics.png"),
+    ),
+    ("btn_pause", include_bytes!("../assets/emoji/btn_pause.png")),
+    (
+        "btn_previous",
+        include_bytes!("../assets/emoji/btn_previous.png"),
+    ),
+    ("btn_queue", include_bytes!("../assets/emoji/btn_queue.png")),
+    (
+        "btn_resume",
+        include_bytes!("../assets/emoji/btn_resume.png"),
+    ),
+    (
+        "btn_rewind",
+        include_bytes!("../assets/emoji/btn_rewind.png"),
+    ),
+    (
+        "btn_shuffle",
+        include_bytes!("../assets/emoji/btn_shuffle.png"),
+    ),
+    ("btn_skip", include_bytes!("../assets/emoji/btn_skip.png")),
+    ("btn_sleep", include_bytes!("../assets/emoji/btn_sleep.png")),
+    (
+        "btn_songinfo",
+        include_bytes!("../assets/emoji/btn_songinfo.png"),
+    ),
+    ("btn_stop", include_bytes!("../assets/emoji/btn_stop.png")),
+    ("deezer", include_bytes!("../assets/emoji/deezer.png")),
+    ("direct", include_bytes!("../assets/emoji/direct.png")),
+    ("gdrive", include_bytes!("../assets/emoji/gdrive.png")),
+    ("jamendo", include_bytes!("../assets/emoji/jamendo.png")),
+    ("netease", include_bytes!("../assets/emoji/netease.png")),
+    ("niconico", include_bytes!("../assets/emoji/niconico.png")),
+    ("qqmusic", include_bytes!("../assets/emoji/qqmusic.png")),
+    (
+        "soundcloud",
+        include_bytes!("../assets/emoji/soundcloud.png"),
+    ),
+    ("spotify", include_bytes!("../assets/emoji/spotify.png")),
+    ("stay", include_bytes!("../assets/emoji/stay.png")),
+    ("youtube", include_bytes!("../assets/emoji/youtube.png")),
+    (
+        "youtubemusic",
+        include_bytes!("../assets/emoji/youtubemusic.png"),
+    ),
+];
+
 const MAX_BYTES: u64 = 256 * 1024;
 
 struct Existing {
@@ -98,6 +231,46 @@ fn images(folder: &Path) -> Result<BTreeMap<&'static str, String>, String> {
 
 /// Returns each name's mention and how many had to be uploaded. What was done
 /// before a failure is returned with it, to be recorded.
+/// Gives `application` every bundled emoji it lacks and returns the ones it
+/// has, by name. One listing per start; nothing is ever deleted.
+async fn complete(api: &dyn Api) -> BTreeMap<String, String> {
+    let mut have: BTreeMap<String, String> = match api.list().await {
+        Ok(existing) => existing.into_iter().map(|e| (e.name, e.mention)).collect(),
+        Err(error) => {
+            tracing::warn!(%error, "cannot list the application emojis");
+            return BTreeMap::new();
+        }
+    };
+    let mut refused = false;
+    for (name, bytes) in BUNDLED {
+        if have.contains_key(*name) {
+            continue;
+        }
+        let image = format!("data:image/png;base64,{}", STANDARD.encode(bytes));
+        match api.create(name, image).await {
+            Ok(mention) => {
+                have.insert((*name).to_owned(), mention);
+            }
+            Err(error) => {
+                tracing::warn!(%error, name, "cannot upload an application emoji");
+                refused = true;
+            }
+        }
+    }
+    // Another process of the same application may have uploaded meanwhile.
+    if refused && let Ok(existing) = api.list().await {
+        have.extend(existing.into_iter().map(|e| (e.name, e.mention)));
+    }
+    have
+}
+
+/// Completes the emojis of the account behind `http` and publishes them.
+pub async fn provision(http: &Http, application: u64, services: &Services) {
+    let have = complete(http).await;
+    tracing::info!(application, count = have.len(), "application emojis ready");
+    services.provide_emojis(application, have);
+}
+
 async fn sync(
     api: &dyn Api,
     images: &BTreeMap<&'static str, String>,
@@ -233,5 +406,29 @@ mod tests {
         std::fs::write(folder.join("stay.png"), b"<svg/>").unwrap();
         assert!(images(&folder).is_err());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn provisioning_uploads_what_is_missing_once_and_survives_a_refusal() {
+        let api = Fake::default();
+        api.0.lock().unwrap().push("spotify".into());
+        let have = complete(&api).await;
+        // `stay` is refused by the fake; everything else is there.
+        assert_eq!(have.len(), BUNDLED.len() - 1);
+        let uploaded = api.0.lock().unwrap().len();
+        complete(&api).await;
+        assert_eq!(api.0.lock().unwrap().len(), uploaded);
+    }
+
+    #[test]
+    fn every_known_name_is_bundled_as_a_small_png() {
+        let known = ProviderId::ALL.iter().map(|p| p.key()).chain(UI_EMOJIS);
+        for name in known {
+            let found = BUNDLED.iter().find(|(n, _)| *n == name);
+            let (_, bytes) = found.unwrap_or_else(|| panic!("{name} is not bundled"));
+            assert!(
+                bytes.starts_with(&[0x89, b'P', b'N', b'G']) && (bytes.len() as u64) < MAX_BYTES
+            );
+        }
     }
 }

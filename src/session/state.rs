@@ -262,6 +262,39 @@ impl SessionState {
         self.seekable
     }
 
+    /// Everything the Now Playing panel shows that can change by itself or
+    /// through another user.
+    pub fn fingerprint(&self) -> impl PartialEq + Send + use<> {
+        (
+            (
+                self.queue.revision(),
+                self.queue.loop_mode,
+                self.generation,
+                self.loading,
+                self.paused,
+                self.held,
+                self.checkpoint,
+            ),
+            (
+                self.channel,
+                self.presence.count(),
+                self.session_owner,
+                self.autoplay,
+                self.stay_247,
+                self.sleeping,
+                self.votes.len(),
+            ),
+        )
+    }
+
+    /// Votes cast and needed to skip the current track, once any were cast.
+    pub fn skip_vote(&self) -> Option<(usize, usize)> {
+        (!self.votes.is_empty()).then(|| {
+            let need = votes_required(self.presence.count(), self.settings.vote_percent);
+            (self.votes.len(), need)
+        })
+    }
+
     pub fn checkpoint(&self) -> Duration {
         self.checkpoint
     }

@@ -47,13 +47,9 @@ On a desktop this opens a temporary, empty browser profile. On a server (`--head
 
 ### Emojis
 
-Put PNG or GIF files named after what they show (a provider key such as `youtube`, or `stay`, `autoplay`, `bar_start_full`, `bar_mid_empty`, `bar_cursor` and so on) in a folder and run:
+The bot ships its own artwork in `assets/emoji`. When an account connects, it uploads the application emojis it lacks and reuses the ones it already has; nothing is configured and nothing is ever deleted. Licences are listed in `assets/emoji/LICENSES.md`.
 
-```powershell
-serenya sync-emojis emoji --config config.yml
-```
-
-Every bot account gets the ones it lacks as application emojis, and their IDs are written to `config.yml`. Running it again changes nothing; nothing is ever deleted. An emoji the bot does not have is simply left out.
+To use other artwork under the same names, upload it with `serenya sync-emojis <folder> --config config.yml`, which records the IDs in `config.yml`.
 
 ## Commands
 
