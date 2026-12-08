@@ -18,6 +18,7 @@ use serenya_store::{
 use songbird::{SerenityInit, Songbird};
 use std::io::Write;
 use std::time::Duration;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -30,6 +31,7 @@ use crate::logging::webhook::{self, WebhookLayer};
 use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
 use crate::player::Services;
 use crate::preflight;
+use crate::supervisor::{Failure, Policy, supervise};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -229,73 +231,157 @@ pub fn migrate_config(from: &Path, to: &Path) -> Result<Vec<String>, StartError>
     Ok(migrated.notes)
 }
 
-/// Runs every configured account until interrupted. One of them failing stops
-/// them all, so that a supervisor sees it.
+/// What every account is built from.
+struct Host {
+    config: Arc<Config>,
+    /// Never connected; each connection takes a sibling of it, so accounts
+    /// share services and configuration and nothing else.
+    template: Arc<App>,
+    fleet: Arc<Fleet>,
+}
+
+/// Refusals that a restart cannot change.
+fn fatal(error: &serenity::Error) -> bool {
+    use serenity::gateway::GatewayError as G;
+    use serenity::http::HttpError;
+    match error {
+        serenity::Error::Gateway(error) => matches!(
+            error,
+            G::InvalidAuthentication
+                | G::NoAuthentication
+                | G::InvalidGatewayIntents
+                | G::DisallowedGatewayIntents
+                | G::InvalidShardData
+        ),
+        serenity::Error::Http(HttpError::UnsuccessfulRequest(response)) => {
+            response.status_code.as_u16() == 401
+        }
+        _ => false,
+    }
+}
+
+fn failure(error: serenity::Error) -> Failure {
+    Failure {
+        fatal: fatal(&error),
+        reason: error.to_string(),
+    }
+}
+
+/// One connection of one account, with sessions and voice of its own.
+async fn connect(
+    host: Arc<Host>,
+    index: usize,
+    key: String,
+    token: Secret,
+    mut stop: watch::Receiver<bool>,
+) -> Result<(), Failure> {
+    let songbird = Songbird::serenity();
+    let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone()));
+    let app = Arc::new(host.template.sibling(platform.clone()));
+    platform.report_to(Arc::downgrade(&app));
+    let handler =
+        Handler::new(app.clone(), host.fleet.clone(), index, key).map_err(|reason| Failure {
+            reason,
+            fatal: true,
+        })?;
+    let intents = gateway::intents(host.config.bot.prefix_enabled);
+    let mut client = Client::builder(token.expose(), intents)
+        .event_handler(handler)
+        .register_songbird_with(songbird)
+        .await
+        .map_err(failure)?;
+    platform.attach(Handles {
+        http: client.http.clone(),
+        cache: client.cache.clone(),
+        shards: client.shard_manager.clone(),
+    });
+    host.fleet.attach(index, client.cache.clone());
+    let shards = client.shard_manager.clone();
+    // A task of its own, so that a panic ends this connection only.
+    let mut gateway = tokio::spawn(async move { client.start_autosharded().await });
+    let ended = tokio::select! {
+        ended = &mut gateway => Some(ended),
+        _ = stop.wait_for(|stop| *stop) => None,
+    };
+    host.fleet.detach(index);
+    app.shutdown().await;
+    shards.shutdown_all().await;
+    let lost = |reason: String| Failure {
+        reason,
+        fatal: false,
+    };
+    match ended {
+        None => {
+            // Asked to stop; how the gateway then ends is not a failure.
+            let _ = gateway.await;
+            Ok(())
+        }
+        Some(Ok(Ok(()))) => Err(lost("the gateway connection closed".into())),
+        Some(Ok(Err(error))) => Err(failure(error)),
+        Some(Err(error)) => Err(lost(error.to_string())),
+    }
+}
+
+/// Runs every configured account until interrupted. An account that fails is
+/// restarted or given up on by itself; the process ends only without any left.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let services = Arc::new(prepare(&config).await?);
     verify_accounts(&config).await?;
     let config = Arc::new(config);
     let tokens = config.bot.accounts();
     let fleet = Arc::new(Fleet::new(tokens.len()));
-    let mut apps: Vec<Arc<App>> = Vec::new();
-    let mut clients = Vec::new();
+    let unused = Arc::new(Discord::new(Songbird::serenity(), fleet.clone()));
+    let host = Arc::new(Host {
+        config: config.clone(),
+        template: Arc::new(App::new(config.clone(), Some(path), services, unused)),
+        fleet,
+    });
+    let (stop, stopping) = watch::channel(false);
+    let mut accounts = JoinSet::new();
     for (index, (key, token)) in tokens.into_iter().enumerate() {
-        let songbird = Songbird::serenity();
-        let platform = Arc::new(Discord::new(songbird.clone(), fleet.clone()));
-        let app = Arc::new(match apps.first() {
-            Some(first) => first.sibling(platform.clone()),
-            None => App::new(
-                config.clone(),
-                Some(path.clone()),
-                services.clone(),
-                platform.clone(),
-            ),
+        let (host, token, stopping) = (host.clone(), token.clone(), stopping.clone());
+        accounts.spawn(async move {
+            let name = key.clone();
+            let ended = supervise(&name, Policy::default(), stopping, |stop| {
+                connect(host.clone(), index, key.clone(), token.clone(), stop)
+            })
+            .await;
+            if let Err(failure) = &ended {
+                tracing::error!(
+                    account = %name,
+                    reason = %failure.reason,
+                    "account is out of service until the bot restarts"
+                );
+            }
+            ended.map_err(|failure| format!("{name}: {}", failure.reason))
         });
-        platform.report_to(Arc::downgrade(&app));
-        let handler =
-            Handler::new(app.clone(), fleet.clone(), index, key).map_err(StartError::Internal)?;
-        let client = Client::builder(token.expose(), gateway::intents(config.bot.prefix_enabled))
-            .event_handler(handler)
-            .register_songbird_with(songbird)
-            .await?;
-        platform.attach(Handles {
-            http: client.http.clone(),
-            cache: client.cache.clone(),
-            shards: client.shard_manager.clone(),
-        });
-        fleet.attach(index, client.cache.clone());
-        apps.push(app);
-        clients.push(client);
     }
 
-    let shards: Vec<_> = clients.iter().map(|c| c.shard_manager.clone()).collect();
-    let mut running = JoinSet::new();
-    for mut client in clients {
-        running.spawn(async move { client.start_autosharded().await });
-    }
-    let mut ended = tokio::select! {
-        () = interrupted() => {
-            tracing::info!("shutting down");
-            None
+    let mut lost = Vec::new();
+    let interrupt = interrupted();
+    tokio::pin!(interrupt);
+    loop {
+        tokio::select! {
+            () = &mut interrupt, if !*stop.borrow() => {
+                tracing::info!("shutting down");
+                // Every supervisor may already have ended.
+                let _ = stop.send(true);
+            }
+            ended = accounts.join_next() => match ended {
+                Some(Ok(Ok(()))) => {}
+                Some(Ok(Err(reason))) => lost.push(reason),
+                Some(Err(error)) => lost.push(error.to_string()),
+                None => break,
+            },
         }
-        first = running.join_next() => {
-            tracing::error!(result = ?first, "a gateway connection ended; shutting down");
-            first
-        }
-    };
-    for app in &apps {
-        app.shutdown().await;
     }
-    for shards in &shards {
-        shards.shutdown_all().await;
-    }
-    while let Some(next) = running.join_next().await {
-        ended.get_or_insert(next);
-    }
-    match ended {
-        Some(Ok(result)) => Ok(result?),
-        Some(Err(error)) => Err(StartError::Internal(error.to_string())),
-        None => Ok(()),
+    if *stop.borrow() {
+        Ok(())
+    } else {
+        Err(StartError::Internal(format!(
+            "no account is left running: {}",
+            lost.join("; ")
+        )))
     }
 }
 
