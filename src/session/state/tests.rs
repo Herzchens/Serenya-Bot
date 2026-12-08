@@ -527,7 +527,7 @@ fn a_full_host_keeps_the_queue_for_later() {
     s.take_effects();
     s.on_failed(
         s.generation(),
-        FailureKind::Capacity,
+        FailureKind::Host,
         None,
         Duration::ZERO,
         "full",
