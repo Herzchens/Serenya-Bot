@@ -107,6 +107,9 @@ pub enum QueueError {
     Stale,
 }
 
+/// Room an emptied queue keeps; a large import gives the rest back.
+const KEPT_CAPACITY: usize = 64;
+
 #[derive(Debug, Default)]
 pub struct Queue {
     current: Option<Entry>,
@@ -431,6 +434,7 @@ impl Queue {
     pub fn clear(&mut self) -> usize {
         let count = self.waiting.len();
         self.waiting.clear();
+        self.waiting.shrink_to(KEPT_CAPACITY);
         self.touch();
         count
     }
@@ -471,6 +475,7 @@ impl Queue {
             self.remember(entry);
         }
         self.waiting.clear();
+        self.waiting.shrink_to(KEPT_CAPACITY);
         self.loop_mode = LoopMode::Off;
         self.touch();
     }

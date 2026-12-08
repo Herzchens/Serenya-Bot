@@ -232,3 +232,19 @@ fn entry_ownership_survives_mutation_and_looping() {
         q.waiting().next().map(|e| e.order)
     );
 }
+
+#[test]
+fn a_large_queue_gives_its_memory_back_when_cleared_or_stopped() {
+    for clear in [true, false] {
+        let mut q = Queue::default();
+        q.push((0..1000).map(|n| new(&n.to_string(), 1)).collect(), 1000)
+            .unwrap();
+        q.start();
+        if clear {
+            q.clear();
+        } else {
+            q.stop();
+        }
+        assert!(q.waiting.capacity() <= 128, "{}", q.waiting.capacity());
+    }
+}
