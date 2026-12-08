@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tracing::Instrument;
 
 use serde_json::{Value, json};
 use serenity::all::{
@@ -234,7 +235,7 @@ impl Surface<'_> {
             tracing::error!(%error, "command task failed");
             Reply::error(tr!("gateway.command_failed"))
         };
-        let mut task = tokio::spawn(work);
+        let mut task = crate::logging::spawn(work);
         let expiry;
         let settling;
         let panel;
@@ -438,7 +439,7 @@ fn settle(
     settling: Settling,
     summon: Option<Caller>,
 ) {
-    tokio::spawn(async move {
+    crate::logging::spawn(async move {
         let Some(reply) = settling.wait().await else {
             return;
         };
@@ -462,7 +463,7 @@ fn settle(
 /// Once `after` has passed, releases what the controls referred to and
 /// disables them. The content stays.
 fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, after: Duration) {
-    tokio::spawn(async move {
+    crate::logging::spawn(async move {
         tokio::time::sleep(after).await;
         app.forget_expired(std::time::Instant::now());
         let edited = posted.edit(&http, posted.expired()).await;
@@ -796,7 +797,7 @@ impl Handler {
                     self.app.keep_panel(caller, Arc::new(message)).await;
                 } else if let Some(after) = vanish {
                     let http = ctx.http.clone();
-                    tokio::spawn(async move {
+                    crate::logging::spawn(async move {
                         tokio::time::sleep(after).await;
                         // Someone may have deleted it already.
                         if let Err(error) = sent.delete(&http).await {
@@ -829,91 +830,126 @@ fn rights(permissions: Permissions) -> (bool, bool) {
 #[async_trait]
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
-        tracing::info!(
-            account = %self.key,
-            name = %ready.user.name,
-            guilds = ready.guilds.len(),
-            "connected to Discord"
-        );
-        if self.registered.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        self.app.provision_emojis(&ctx.http).await;
-        let config = self.app.config();
-        let wanted = commands::registrations(&config.features);
-        match Command::set_global_commands(&ctx.http, wanted).await {
-            Ok(registered) => {
-                tracing::info!(count = registered.len(), "commands registered");
-                self.app.mark_ready();
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            tracing::info!(
+                account = %self.key,
+                name = %ready.user.name,
+                guilds = ready.guilds.len(),
+                "connected to Discord"
+            );
+            if self.registered.swap(true, Ordering::SeqCst) {
+                return;
             }
-            Err(error) => {
-                // Try again on the next ready event.
-                self.registered.store(false, Ordering::SeqCst);
-                tracing::error!(%error, "cannot register commands");
+            self.app.provision_emojis(&ctx.http).await;
+            let config = self.app.config();
+            let wanted = commands::registrations(&config.features);
+            match Command::set_global_commands(&ctx.http, wanted).await {
+                Ok(registered) => {
+                    tracing::info!(count = registered.len(), "commands registered");
+                    self.app.mark_ready();
+                }
+                Err(error) => {
+                    // Try again on the next ready event.
+                    self.registered.store(false, Ordering::SeqCst);
+                    tracing::error!(%error, "cannot register commands");
+                }
             }
         }
+        .instrument(span)
+        .await
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
-        match interaction {
-            Interaction::Command(command) => self.command(ctx, command).await,
-            Interaction::Component(component) => self.press(ctx, component).await,
-            Interaction::Autocomplete(typed) => self.complete(ctx, typed).await,
-            Interaction::Modal(modal) => self.submit(ctx, modal).await,
-            _ => {}
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            match interaction {
+                Interaction::Command(command) => self.command(ctx, command).await,
+                Interaction::Component(component) => self.press(ctx, component).await,
+                Interaction::Autocomplete(typed) => self.complete(ctx, typed).await,
+                Interaction::Modal(modal) => self.submit(ctx, modal).await,
+                _ => {}
+            }
         }
+        .instrument(span)
+        .await
     }
 
     async fn message(&self, ctx: Context, message: Message) {
-        self.text(ctx, message).await;
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            self.text(ctx, message).await;
+        }
+        .instrument(span)
+        .await
     }
 
     /// Every server has arrived, so voice can be joined again.
     async fn cache_ready(&self, _: Context, _: Vec<GuildId>) {
-        self.app.restore_voice().await;
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            self.app.restore_voice().await;
+        }
+        .instrument(span)
+        .await
     }
 
     async fn resume(&self, _: Context, _: ResumedEvent) {
-        tracing::info!(account = %self.key, "gateway connection resumed");
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            tracing::info!(account = %self.key, "gateway connection resumed");
+        }
+        .instrument(span)
+        .await
     }
 
     async fn guild_delete(&self, _: Context, guild: UnavailableGuild, _: Option<Guild>) {
-        if guild.unavailable {
-            tracing::warn!(guild_id = %guild.id, "a server is unavailable");
-        } else {
-            self.app.guild_removed(guild.id.get()).await;
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            if guild.unavailable {
+                tracing::warn!(guild_id = %guild.id, "a server is unavailable");
+            } else {
+                self.app.guild_removed(guild.id.get()).await;
+            }
         }
+        .instrument(span)
+        .await
     }
 
     async fn voice_state_update(&self, ctx: Context, old: Option<VoiceState>, new: VoiceState) {
-        let Some(guild) = new.guild_id else {
-            return;
-        };
-        let own = ctx.cache.current_user().id;
-        if new.user_id != own {
-            // Mute and deafen toggles do not change who is listening.
-            if old.and_then(|o| o.channel_id) != new.channel_id {
-                self.app.listeners_changed(guild.get()).await;
+        let span = crate::logging::account_span(&self.key);
+        async move {
+            let Some(guild) = new.guild_id else {
+                return;
+            };
+            let own = ctx.cache.current_user().id;
+            if new.user_id != own {
+                // Mute and deafen toggles do not change who is listening.
+                if old.and_then(|o| o.channel_id) != new.channel_id {
+                    self.app.listeners_changed(guild.get()).await;
+                }
+                return;
             }
-            return;
+            // On a stage a bot that is not a speaker is silent too.
+            self.app
+                .server_muted(guild.get(), new.mute || new.suppress)
+                .await;
+            if new.channel_id.is_none() {
+                // Songbird has already handled this event, so a new join is safe.
+                self.app.bot_left(guild.get());
+                // Moving and rejoining also pass through "no channel".
+                tokio::time::sleep(DISCONNECT_GRACE).await;
+            }
+            let channel = ctx.cache.guild(guild).and_then(|g| {
+                g.voice_states
+                    .get(&own)
+                    .and_then(|s| s.channel_id)
+                    .map(|c| c.get())
+            });
+            self.app.bot_voice(guild.get(), channel).await;
         }
-        // On a stage a bot that is not a speaker is silent too.
-        self.app
-            .server_muted(guild.get(), new.mute || new.suppress)
-            .await;
-        if new.channel_id.is_none() {
-            // Songbird has already handled this event, so a new join is safe.
-            self.app.bot_left(guild.get());
-            // Moving and rejoining also pass through "no channel".
-            tokio::time::sleep(DISCONNECT_GRACE).await;
-        }
-        let channel = ctx.cache.guild(guild).and_then(|g| {
-            g.voice_states
-                .get(&own)
-                .and_then(|s| s.channel_id)
-                .map(|c| c.get())
-        });
-        self.app.bot_voice(guild.get(), channel).await;
+        .instrument(span)
+        .await
     }
 }
 

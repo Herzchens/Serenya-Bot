@@ -152,8 +152,11 @@ impl App {
                 let limit = self.config().limits.max_collection_import;
                 let mut tracks = collection.tracks;
                 tracks.truncate(limit);
-                self.enqueue(caller, tracks, mode, Some(collection.title))
-                    .await
+                let reply = self
+                    .enqueue(caller, tracks, mode, Some(collection.title))
+                    .await?;
+                self.requested(caller.user, collection.provider, &collection.url);
+                Ok(reply)
             }
             Resolution::Choices(tracks) => Ok(self.offer(caller, tracks, mode, Purpose::Play)),
         }
@@ -178,6 +181,10 @@ impl App {
                 state.play_batch(actor, entries)
             })
             .await?;
+        // A collection is listed once, by its own link.
+        if collection.is_none() {
+            self.requested(caller.user, first.provider, &first.url);
+        }
         let mut reply = self.added(caller, first, ids, started, collection).await?;
         reply.summon = true;
         Ok(reply)
@@ -357,11 +364,13 @@ impl App {
                 self.accepting(caller)?;
                 self.enter(caller).await?;
                 let line = track_line(&track);
+                let (provider, link) = (track.provider, track.url.clone());
                 let entry = NewEntry::by(caller.user, track, mode);
                 self.control(caller, move |state, actor, _| {
                     state.steer(actor, entry, SteerPosition::Next)
                 })
                 .await?;
+                self.requested(caller.user, provider, &link);
                 Ok(Reply::ok(tr!("playback.playing_next", track = line)))
             }
             "save" => {
@@ -483,11 +492,13 @@ impl App {
         position: SteerPosition,
     ) -> Outcome {
         let line = track_line(&track);
+        let (provider, link) = (track.provider, track.url.clone());
         let entry = NewEntry::by(caller.user, track, mode);
         self.control(caller, move |state, actor, _| {
             state.steer(actor, entry, position)
         })
         .await?;
+        self.requested(caller.user, provider, &link);
         Ok(Reply::ok(tr!("playback.added", track = line)))
     }
 

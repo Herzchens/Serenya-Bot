@@ -41,6 +41,15 @@ logging:
   # Secret. Required when webhook-enabled is true; https only.
   webhook-url: ""
   webhook-min-level: "warn"
+  # Secret. Lists "<@user> <link>" for each song a user asks for; empty is off.
+  request-webhook-url: ""
+  # Optional webhooks of one account, used instead of the two above. Keys are
+  # bot-token and instance-1 to instance-9, for example:
+  #   instances:
+  #     instance-1:
+  #       webhook-url: "https://..."
+  #       request-webhook-url: "https://..."
+  instances: {}
 
 features:
   # A disabled feature is never initialised and is skipped by startup preflight.

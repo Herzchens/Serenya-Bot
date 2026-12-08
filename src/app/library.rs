@@ -245,8 +245,16 @@ impl App {
             return refuse(tr!("library.none_of_the_entries_could"));
         }
         let count = queued.len();
+        // One saved song is a request for it; a whole list has no link.
+        let single = match queued.as_slice() {
+            [only] => Some((only.track.provider, only.track.url.clone())),
+            _ => None,
+        };
         self.control(caller, move |state, actor, _| state.play(actor, queued))
             .await?;
+        if let Some((provider, link)) = single {
+            self.requested(caller.user, provider, &link);
+        }
         let mut body = tr!("library.queued", count = count, label = label);
         if missed > 0 {
             body.push_str(&tr!("library.missed", count = missed));

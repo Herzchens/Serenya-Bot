@@ -197,7 +197,7 @@ impl Worker {
             refresh: false,
         };
         // A result nobody waits for is dropped, which stops its pipeline.
-        tokio::spawn(async move {
+        crate::logging::spawn(async move {
             let result = open(&services, guild, &request).await;
             let incoming = match &result {
                 Ok(loaded) if effect == Effect::SmartMix => smart::listen(&loaded.pipeline).await,
@@ -260,7 +260,7 @@ impl Worker {
         };
         let heard = current.filters.as_ref().map(|filters| filters.analyse());
         let budget = self.services.budget.clone();
-        tokio::spawn(async move {
+        crate::logging::spawn(async move {
             let heard = match heard {
                 Some(answer) => tokio::time::timeout(ANALYSIS_TIMEOUT, answer)
                     .await

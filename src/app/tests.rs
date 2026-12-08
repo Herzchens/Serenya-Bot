@@ -760,8 +760,12 @@ async fn the_panel_follows_changes_made_elsewhere() {
         .await;
     while drawn(&mut first).await.is_some() {}
     rig.say(ALICE, "leave").await;
-    let ended = drawn(&mut second).await.unwrap();
-    assert!(ended.rows.is_empty(), "{ended:?}");
+    // The looping file keeps redrawing, so a card drawn before the leave may
+    // still be on its way.
+    let mut ended = drawn(&mut second).await.unwrap();
+    while !ended.rows.is_empty() {
+        ended = drawn(&mut second).await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -876,4 +880,33 @@ async fn a_gateway_reconnect_keeps_the_session_and_joins_again() {
     // And the guard is gone: a real removal ends the session again.
     rig.app.bot_voice(1, None).await;
     refused(&rig.say(ALICE, "skip").await, "no track currently playing");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_requested_song_is_listed_once_on_the_request_webhook() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let webhook = format!("http://{}/hook", listener.local_addr().unwrap());
+    resonare::net::ensure_crypto_provider();
+    let log = crate::logging::requests::RequestLog::new(webhook, reqwest::Client::new());
+
+    let mut rig = Rig::new().await;
+    let app = Arc::into_inner(rig.app).unwrap();
+    rig.app = Arc::new(app.with_requests(Some(log)));
+    rig.queue_paused(ALICE, &["one"]).await;
+
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let mut received = String::new();
+    let mut chunk = [0_u8; 4096];
+    while !received.contains("allowed_mentions") || !received.ends_with('}') {
+        let read = socket.read(&mut chunk).await.unwrap();
+        assert_ne!(read, 0, "{received}");
+        received.push_str(&String::from_utf8_lossy(&chunk[..read]));
+    }
+    socket
+        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let line = format!("<@{ALICE}> {}/one.wav", rig.base);
+    assert_eq!(received.matches(&line).count(), 1, "{received}");
 }

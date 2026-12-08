@@ -197,7 +197,7 @@ impl Platform for Discord {
             let Some(http) = http.clone() else {
                 return;
             };
-            tokio::spawn(async move {
+            crate::logging::spawn(async move {
                 let card = Rendered::from(card);
                 if let Err(error) = http
                     .send_message(ChannelId::new(text_channel), Vec::new(), &card.data(false))

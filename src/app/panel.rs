@@ -499,7 +499,7 @@ impl App {
             return;
         }
         let app = self.clone();
-        tokio::spawn(async move { app.redraw(guild, panel).await });
+        crate::logging::spawn(async move { app.redraw(guild, panel).await });
     }
 
     async fn redraw(&self, guild: u64, panel: Arc<Panel>) {

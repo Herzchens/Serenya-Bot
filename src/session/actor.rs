@@ -58,7 +58,7 @@ impl SessionHandle {
         // The actor holds only a weak sender so that dropping every external
         // handle ends it.
         let weak = handle.tx.downgrade();
-        let task = tokio::spawn(run(state, backend, rx, weak));
+        let task = crate::logging::spawn(run(state, backend, rx, weak));
         (handle, task)
     }
 
@@ -133,7 +133,7 @@ async fn run(
             match effect {
                 Effect::Arm { kind, after, token } => {
                     let weak = weak.clone();
-                    let timer = tokio::spawn(async move {
+                    let timer = crate::logging::spawn(async move {
                         tokio::time::sleep(after).await;
                         if let Some(tx) = weak.upgrade() {
                             // Failure means the session already ended.

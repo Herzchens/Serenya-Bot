@@ -4,6 +4,7 @@
 //! in [`Secret`] so that `Debug` output and error messages never contain them.
 
 mod edit;
+mod effective;
 mod migrate;
 mod overrides;
 mod secret;
@@ -20,7 +21,7 @@ use serde_json::{Map, Value};
 
 pub use edit::{credential_names, set_application_emojis, set_credentials};
 pub use migrate::{Migrated, from_toml_text as migrate_toml};
-pub use overrides::{CREDENTIAL_KEYS, Overrides, credential_env, redacted_document, set_overrides};
+pub use overrides::{CREDENTIAL_KEYS, Overrides, credential_env, set_overrides};
 pub use secret::Secret;
 pub use validate::validate_prefix;
 
@@ -314,6 +315,39 @@ pub struct LoggingConfig {
     pub webhook_enabled: bool,
     pub webhook_url: Option<Secret>,
     pub webhook_min_level: LogLevel,
+    /// Where requested songs are listed; empty turns that off.
+    pub request_webhook_url: Option<Secret>,
+    /// Account key to webhooks of its own, used instead of the ones above.
+    pub instances: BTreeMap<String, AccountWebhooks>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct AccountWebhooks {
+    pub webhook_url: Option<Secret>,
+    pub request_webhook_url: Option<Secret>,
+}
+
+impl LoggingConfig {
+    /// The request webhook of an account: its own, else the common one.
+    pub fn request_webhook(&self, account: &str) -> Option<&Secret> {
+        self.instances
+            .get(account)
+            .and_then(|hooks| hooks.request_webhook_url.as_ref())
+            .or(self.request_webhook_url.as_ref())
+    }
+
+    /// Every webhook URL written, for redaction.
+    pub fn webhooks(&self) -> impl Iterator<Item = &Secret> {
+        let own = self
+            .instances
+            .values()
+            .flat_map(|h| [&h.webhook_url, &h.request_webhook_url]);
+        [&self.webhook_url, &self.request_webhook_url]
+            .into_iter()
+            .chain(own)
+            .flatten()
+    }
 }
 
 impl Default for LoggingConfig {
@@ -323,6 +357,8 @@ impl Default for LoggingConfig {
             webhook_enabled: false,
             webhook_url: None,
             webhook_min_level: LogLevel::Warn,
+            request_webhook_url: None,
+            instances: BTreeMap::new(),
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Starting the bot: configuration, logging, services, preflight, gateway.
 //! Nothing here prompts; a problem ends the process with a message.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,6 +28,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::app::App;
 use crate::gateway::{self, Discord, Fleet, Handler, Handles};
+use crate::logging::requests::RequestLog;
 use crate::logging::webhook::{self, WebhookLayer};
 use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
 use crate::player::Services;
@@ -65,7 +67,6 @@ impl From<serenity::Error> for StartError {
 pub(crate) fn register_secrets(config: &Config) {
     let c = &config.resolver.credentials;
     let optional = [
-        &config.logging.webhook_url,
         &c.spotify_sp_dc,
         &c.spotify_client_id,
         &c.spotify_client_secret,
@@ -78,7 +79,12 @@ pub(crate) fn register_secrets(config: &Config) {
         &c.soundcloud_client_id,
     ];
     let tokens = config.bot.accounts().into_iter().map(|(_, token)| token);
-    for secret in optional.into_iter().flatten().chain(tokens) {
+    let secrets = optional
+        .into_iter()
+        .flatten()
+        .chain(config.logging.webhooks())
+        .chain(tokens);
+    for secret in secrets {
         register_secret_to_redact(Secret::expose(secret));
     }
 }
@@ -95,6 +101,12 @@ fn targets(level: LevelFilter) -> Targets {
         .with_target("resonare", level)
 }
 
+fn webhook_client() -> Result<reqwest::Client, StartError> {
+    resonare::net::guarded_client_builder(false)
+        .build()
+        .map_err(|e| StartError::Logging(e.without_url().to_string()))
+}
+
 fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
     register_secrets(config);
     let level = |name: &str| {
@@ -105,18 +117,23 @@ fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
         .with_writer(MakeRedactingWriter)
         .with_ansi(!no_color)
         .with_filter(targets(level(config.logging.level.as_str())?.into()));
-    let remote = match &config.logging.webhook_url {
-        Some(url) if config.logging.webhook_enabled => {
-            let client = resonare::net::guarded_client_builder(false)
-                .build()
-                .map_err(|e| StartError::Logging(e.without_url().to_string()))?;
-            let minimum = level(config.logging.webhook_min_level.as_str())?;
-            Some(
-                WebhookLayer::new(url.expose().to_owned(), client, minimum, false)
-                    .with_filter(targets(minimum.into())),
-            )
+    let remote = if config.logging.webhook_enabled {
+        let client = webhook_client()?;
+        let minimum = level(config.logging.webhook_min_level.as_str())?;
+        let url = |secret: &Secret| secret.expose().to_owned();
+        let mut layer = WebhookLayer::routed(
+            config.logging.webhook_url.as_ref().map(url),
+            client.clone(),
+            minimum,
+        );
+        for (account, hooks) in &config.logging.instances {
+            if let Some(own) = &hooks.webhook_url {
+                layer = layer.account(account.clone(), url(own), client.clone());
+            }
         }
-        _ => None,
+        Some(layer.with_filter(targets(minimum.into())))
+    } else {
+        None
     };
     tracing_subscriber::registry()
         .with(console)
@@ -282,10 +299,14 @@ struct Account {
 }
 
 impl Account {
-    fn new(host: &Host) -> Self {
+    fn new(host: &Host, requests: Option<RequestLog>) -> Self {
         let songbird = Songbird::serenity();
         let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone()));
-        let app = Arc::new(host.template.sibling(platform.clone()));
+        let app = Arc::new(
+            host.template
+                .sibling(platform.clone())
+                .with_requests(requests),
+        );
         platform.report_to(Arc::downgrade(&app));
         Self {
             songbird,
@@ -328,7 +349,7 @@ async fn connect(
     host.fleet.attach(index, client.cache.clone());
     let shards = client.shard_manager.clone();
     // A task of its own, so that a panic ends this connection only.
-    let mut gateway = tokio::spawn(async move { client.start_autosharded().await });
+    let mut gateway = crate::logging::spawn(async move { client.start_autosharded().await });
     let ended = tokio::select! {
         ended = &mut gateway => Some(ended),
         _ = stop.wait_for(|stop| *stop) => None,
@@ -372,34 +393,46 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
         fleet,
     });
     let (stop, stopping) = watch::channel(false);
+    // Accounts that share a webhook share its buffer.
+    let client = webhook_client()?;
+    let mut logs: HashMap<String, RequestLog> = HashMap::new();
     let mut accounts = JoinSet::new();
     for (index, (key, token)) in tokens.into_iter().enumerate() {
         let (host, token, stopping) = (host.clone(), token.clone(), stopping.clone());
-        accounts.spawn(async move {
-            let name = key.clone();
-            let account = Account::new(&host);
-            let ended = supervise(&name, Policy::default(), stopping, |stop| {
-                connect(
-                    host.clone(),
-                    account.clone(),
-                    index,
-                    key.clone(),
-                    token.clone(),
-                    stop,
-                )
-            })
-            .await;
-            // Given up on, or stopped while waiting to reconnect.
-            account.app.shutdown().await;
-            if let Err(failure) = &ended {
-                tracing::error!(
-                    account = %name,
-                    reason = %failure.reason,
-                    "account is out of service until the bot restarts"
-                );
-            }
-            ended.map_err(|failure| format!("{name}: {}", failure.reason))
+        let requests = config.logging.request_webhook(&key).map(|url| {
+            logs.entry(url.expose().to_owned())
+                .or_insert_with(|| RequestLog::new(url.expose().to_owned(), client.clone()))
+                .clone()
         });
+        let span = crate::logging::account_span(&key);
+        accounts.spawn(tracing::Instrument::instrument(
+            async move {
+                let name = key.clone();
+                let account = Account::new(&host, requests);
+                let ended = supervise(&name, Policy::default(), stopping, |stop| {
+                    connect(
+                        host.clone(),
+                        account.clone(),
+                        index,
+                        key.clone(),
+                        token.clone(),
+                        stop,
+                    )
+                })
+                .await;
+                // Given up on, or stopped while waiting to reconnect.
+                account.app.shutdown().await;
+                if let Err(failure) = &ended {
+                    tracing::error!(
+                        account = %name,
+                        reason = %failure.reason,
+                        "account is out of service until the bot restarts"
+                    );
+                }
+                ended.map_err(|failure| format!("{name}: {}", failure.reason))
+            },
+            span,
+        ));
     }
 
     let mut lost = Vec::new();
