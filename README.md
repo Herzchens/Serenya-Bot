@@ -71,7 +71,7 @@ Every command exists as a slash command; most also work with the prefix (`s.` by
 | System | `help` `ping` `stats` `about` `invite` `support` |
 | Administration | `cleanup` `diagnostics guild\|voice` `admin reload\|diagnostics\|provider-test\|cache\|sessions\|preflight\|maintenance` `benchmark` |
 
-`cleanup` (bot owner) checks the newest 100 messages of the channel, up to 2000 on request, and deletes the bot's messages and the commands that called it by prefix or mention. Messages older than 14 days stay. Deleting other people's messages needs the Manage Messages permission, which the invite link does not ask for.
+`cleanup` (Manage Messages in that channel, or more) checks the newest 100 messages of the channel, up to 2000 on request, and deletes the bot's messages and the commands that called it by prefix or mention. Messages older than 14 days stay. Deleting other people's messages needs the Manage Messages permission, which the invite link does not ask for.
 
 ### Several bots
 

@@ -26,7 +26,9 @@ pub use validate::validate_prefix;
 pub const TOKEN_ENV: &str = "SERENYA_TOKEN";
 /// Auxiliary accounts a host can add to the primary one.
 /// Emojis the bot can show besides one per provider.
-pub const UI_EMOJIS: [&str; 34] = [
+pub const UI_EMOJIS: [&str; 36] = [
+    "btn_steer",
+    "btn_remove",
     "stay",
     "autoplay",
     "bar_start_full",

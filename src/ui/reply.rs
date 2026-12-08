@@ -100,6 +100,8 @@ pub struct Reply {
     pub in_place: bool,
     /// Asks for one line of text instead of answering.
     pub modal: Option<Modal>,
+    /// Bring the Now Playing panel below this answer.
+    pub summon: bool,
     /// The session's Now Playing panel: kept current and never expired.
     pub panel: bool,
     /// Where the title of an embed leads.
@@ -187,6 +189,7 @@ impl Reply {
             url: None,
             modal: None,
             panel: false,
+            summon: false,
         }
     }
 

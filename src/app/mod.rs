@@ -85,6 +85,8 @@ pub struct Caller {
     pub text_channel: u64,
     pub voice_channel: Option<u64>,
     pub guild_admin: bool,
+    /// Holds Manage Messages in the text channel, or more.
+    pub moderator: bool,
 }
 
 /// A failure shown to the caller as one of the approved cards.
@@ -398,7 +400,7 @@ impl App {
                 failed.reply()
             }
         };
-        Self::dress(command, reply)
+        self.illustrate(Self::dress(command, reply))
     }
 
     /// A button or menu on an earlier reply.
@@ -428,7 +430,7 @@ impl App {
         });
         // A control button is its command; the others title themselves.
         let command = action.strip_prefix("control:").unwrap_or(action);
-        Self::dress(command, reply)
+        self.illustrate(Self::dress(command, reply))
     }
 
     async fn route(&self, caller: Caller, invocation: &Invocation) -> Outcome {

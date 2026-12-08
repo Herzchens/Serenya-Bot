@@ -69,6 +69,7 @@ fn registry_respects_discord_limits() {
 fn every_alias_and_shortcut_is_unique() {
     let words = prefix_words().unwrap();
     assert_eq!(words["p"], Word::Root("play"));
+    assert_eq!(words["?"], Word::Root("help"));
     assert_eq!(words["swap"], Word::Root("swap"));
     assert_eq!(words["channelswap"], Word::Effect("stereo", "swap"));
     assert_eq!(words["8d"], Word::Effect("spatial", "8d"));

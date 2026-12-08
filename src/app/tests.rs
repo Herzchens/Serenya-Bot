@@ -144,6 +144,7 @@ fn caller(user: u64) -> Caller {
         text_channel: 2,
         voice_channel: Some(ROOM),
         guild_admin: false,
+        moderator: false,
     }
 }
 
@@ -685,16 +686,32 @@ async fn tempo_takes_a_speed_and_goes_back_to_normal_without_one() {
     assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["tempo=200"]"#);
 }
 
-struct Shown(tokio::sync::mpsc::UnboundedSender<Reply>);
+struct Shown(tokio::sync::mpsc::UnboundedSender<Option<Reply>>);
 
 impl crate::app::PanelMessage for Shown {
     fn show(&self, reply: Reply) -> serenity::futures::future::BoxFuture<'_, bool> {
-        let sent = self.0.send(reply).is_ok();
+        let sent = self.0.send(Some(reply)).is_ok();
         Box::pin(async move { sent })
+    }
+
+    fn repost(
+        &self,
+        reply: Reply,
+    ) -> serenity::futures::future::BoxFuture<'_, Option<Arc<dyn crate::app::PanelMessage>>> {
+        // The old message is removed, then the new one carries the card.
+        let moved = self.0.send(None).is_ok() && self.0.send(Some(reply)).is_ok();
+        let next: Arc<dyn crate::app::PanelMessage> = Arc::new(Self(self.0.clone()));
+        Box::pin(async move { moved.then_some(next) })
+    }
+
+    fn remove(&self) -> serenity::futures::future::BoxFuture<'_, ()> {
+        let _ = self.0.send(None);
+        Box::pin(async {})
     }
 }
 
-async fn drawn(from: &mut tokio::sync::mpsc::UnboundedReceiver<Reply>) -> Reply {
+/// The next thing the panel's channel saw; `None` is a removed message.
+async fn drawn(from: &mut tokio::sync::mpsc::UnboundedReceiver<Option<Reply>>) -> Option<Reply> {
     tokio::time::timeout(Duration::from_secs(10), from.recv())
         .await
         .expect("a redraw")
@@ -710,7 +727,7 @@ async fn the_panel_follows_changes_made_elsewhere() {
         .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
         .await;
     rig.say(ALICE, "loop track").await;
-    let card = drawn(&mut first).await;
+    let card = drawn(&mut first).await.unwrap();
     assert!(card.embed && card.panel);
     assert!(
         card.fields.iter().any(|(n, v)| n == "Loop" && v != "Off"),
@@ -718,14 +735,27 @@ async fn the_panel_follows_changes_made_elsewhere() {
         card.fields
     );
 
-    // A second panel takes over; the first loses its controls.
+    // A new track takes the panel to the bottom of the channel.
+    // The loop keeps the short test file playing while the panel waits.
+    rig.say(ALICE, "skip").await;
+    loop {
+        if drawn(&mut first).await.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        drawn(&mut first).await.unwrap().title.as_deref(),
+        Some("two")
+    );
+
+    // A second panel takes over; the first is removed.
     let (sender, mut second) = tokio::sync::mpsc::unbounded_channel();
     rig.app
         .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
         .await;
-    assert!(drawn(&mut first).await.rows.is_empty());
+    while drawn(&mut first).await.is_some() {}
     rig.say(ALICE, "leave").await;
-    let ended = drawn(&mut second).await;
+    let ended = drawn(&mut second).await.unwrap();
     assert!(ended.rows.is_empty(), "{ended:?}");
 }
 

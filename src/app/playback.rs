@@ -178,7 +178,9 @@ impl App {
                 state.play_batch(actor, entries)
             })
             .await?;
-        self.added(caller, first, ids, started, collection).await
+        let mut reply = self.added(caller, first, ids, started, collection).await?;
+        reply.summon = true;
+        Ok(reply)
     }
 
     /// Stores results and offers them as a menu only the caller can use.

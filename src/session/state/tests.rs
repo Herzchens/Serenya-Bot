@@ -483,3 +483,25 @@ fn music_queued_while_muted_waits_and_says_why() {
     s.on_server_mute(false);
     s.resume(actor(ALICE)).unwrap();
 }
+
+#[test]
+fn a_seek_is_shown_at_its_target_until_the_audio_gets_there() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    let generation = s
+        .take_effects()
+        .iter()
+        .find_map(|e| match e {
+            Effect::Start(request) => Some(request.generation),
+            _ => None,
+        })
+        .unwrap();
+    s.on_started(generation, true);
+    let target = Duration::from_secs(30);
+    s.seek(actor(ALICE), target).unwrap();
+    assert_eq!(s.seeking(), Some(target));
+    s.on_sought(generation + 1);
+    assert_eq!(s.seeking(), Some(target), "an older seek says nothing");
+    s.on_sought(generation);
+    assert_eq!(s.seeking(), None);
+}
