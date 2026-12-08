@@ -1,12 +1,10 @@
 //! Decoding, passthrough, seeking and position accounting per format.
 
-mod common;
-
 use std::time::Duration;
 
-use common::*;
 use resonare::Container;
 use serenya_audio::{Mode, OpenOptions, PipelineEvent};
+use serenya_testkit::audio::*;
 
 const FILES: [(&str, Container); 23] = [
     ("tone.webm", Container::WebM),

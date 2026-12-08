@@ -8,7 +8,12 @@ license = "GPL-3.0-only"
 repository = "https://github.com/Herzchens/Serenya-Bot"
 
 [workspace]
-members = ["crates/serenya-audio", "crates/serenya-dsp", "crates/serenya-store"]
+members = [
+    "crates/serenya-audio",
+    "crates/serenya-dsp",
+    "crates/serenya-store",
+    "crates/serenya-testkit",
+]
 exclude = ["crates/rusty-ytdl", "crates/youtube_resolver", "vendor"]
 resolver = "3"
 
@@ -19,6 +24,16 @@ serde_json = "1.0.154"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tokio = "1.54"
+
+[features]
+# Tests that need Discord, other services or an installed browser.
+live-tests = []
+# Load measurements that live next to the code they measure.
+measurements = []
+
+[[test]]
+name = "gateway_tls"
+required-features = ["live-tests"]
 
 [dependencies]
 aho-corasick = "1.1.5"

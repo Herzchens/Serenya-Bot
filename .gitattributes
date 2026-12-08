@@ -1,0 +1,5 @@
+# Line endings are LF in the repository and in every checkout.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary

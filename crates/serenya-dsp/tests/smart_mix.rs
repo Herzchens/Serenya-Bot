@@ -1,9 +1,7 @@
 //! The Smart Mix mixer against signals whose result is known.
 
-mod common;
-
-use common::{FS, noise_value, sine, stereo};
 use serenya_dsp::SmartMixer;
+use serenya_testkit::dsp::{FS, noise_value, sine, stereo};
 
 const SECOND: usize = 48_000;
 

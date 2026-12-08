@@ -29,10 +29,25 @@ rubato = "5"
 audioadapter-buffers = "5"
 
 [dev-dependencies]
+serenya-testkit = { path = "../serenya-testkit" }
 tokio = { version = "1.54", features = ["full"] }
 cpu-time = "1"
 dhat = "0.3"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+
+[features]
+# Benchmarks that need ffmpeg and a folder of long recordings.
+measurements = []
+
+[[bench]]
+name = "alloc"
+harness = false
+required-features = ["measurements"]
+
+[[bench]]
+name = "load"
+harness = false
+required-features = ["measurements"]
 
 [lints.rust]
 unsafe_code = "forbid"

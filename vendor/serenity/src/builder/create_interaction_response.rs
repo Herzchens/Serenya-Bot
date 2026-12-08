@@ -13,7 +13,6 @@ use super::{
 use crate::constants;
 #[cfg(feature = "http")]
 use crate::http::CacheHttp;
-use crate::internal::prelude::*;
 use crate::model::prelude::*;
 
 /// [Discord docs](https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-response-object).

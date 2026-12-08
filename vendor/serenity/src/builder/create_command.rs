@@ -2,7 +2,6 @@
 use super::Builder;
 #[cfg(feature = "http")]
 use crate::http::CacheHttp;
-use crate::internal::prelude::*;
 use crate::model::prelude::*;
 
 /// A builder for creating a new [`CommandOption`].

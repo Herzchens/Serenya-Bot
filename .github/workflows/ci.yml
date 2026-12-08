@@ -46,7 +46,7 @@ jobs:
       - uses: ./serenya/.github/actions/setup
         with:
           components: clippy
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --features serenya/live-tests,serenya/measurements,serenya-audio/measurements -- -D warnings
 
   security:
     name: Security / Dependencies / Licenses

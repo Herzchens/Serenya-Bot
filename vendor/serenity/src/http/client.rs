@@ -30,7 +30,6 @@ use super::{
 };
 use crate::builder::{CreateAllowedMentions, CreateAttachment};
 use crate::constants;
-use crate::internal::prelude::*;
 use crate::json::*;
 use crate::model::prelude::*;
 

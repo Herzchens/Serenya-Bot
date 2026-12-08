@@ -4069,6 +4069,7 @@ dependencies = [
  "reqwest 0.13.5",
  "resonare",
  "rubato 5.1.0",
+ "serenya-testkit",
  "songbird",
  "symphonia",
  "sysinfo",
@@ -4087,6 +4088,7 @@ dependencies = [
  "realfft",
  "serde",
  "serde_json",
+ "serenya-testkit",
 ]
 
 [[package]]
@@ -4099,6 +4101,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "serenya-testkit",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4107,6 +4110,20 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "serenya-testkit"
+version = "2.0.0"
+dependencies = [
+ "resonare",
+ "serenya-audio",
+ "serenya-dsp",
+ "serenya-store",
+ "songbird",
+ "symphonia",
+ "tokio",
+ "url",
 ]
 
 [[package]]

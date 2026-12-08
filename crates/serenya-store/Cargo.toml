@@ -21,6 +21,7 @@ url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+serenya-testkit = { path = "../serenya-testkit" }
 rusqlite = { version = "0.43", default-features = false }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

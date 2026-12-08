@@ -1,10 +1,8 @@
 //! Tempo, downbeat, loudness and the Smart Mix plan against signals whose
 //! answers are known. How well real music is analysed is not covered.
 
-mod common;
-
-use common::{FS, noise_value, sine, stereo};
 use serenya_dsp::{Analysis, TrackAnalyzer, smart_plan};
+use serenya_testkit::dsp::{FS, noise_value, sine, stereo};
 
 /// A 4/4 beat: a click on every beat and a kick on the first of each bar,
 /// starting at `first` seconds, over a little noise.

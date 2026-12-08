@@ -11,6 +11,7 @@ realfft = "3.5"
 serde = { workspace = true }
 
 [dev-dependencies]
+serenya-testkit = { path = "../serenya-testkit" }
 dhat = "0.3"
 serde_json = { workspace = true }
 

@@ -1,9 +1,7 @@
 //! Stretch-then-source playback of an incoming track.
 
-mod common;
-
-use common::{noise_value, sine, stereo};
 use serenya_dsp::BeatStretch;
+use serenya_testkit::dsp::{noise_value, sine, stereo};
 
 const SECOND: usize = 48_000;
 

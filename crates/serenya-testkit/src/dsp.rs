@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use serenya_dsp::{Budget, Effect, Processor, Profile};
 
 pub const FS: f64 = 48000.0;
