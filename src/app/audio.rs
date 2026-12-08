@@ -38,6 +38,11 @@ fn describe(profile: &Profile) -> String {
 }
 
 /// Active effects as people read them.
+/// The playback speed, when it is not the normal one.
+pub(super) fn speed(profile: &Profile) -> Option<String> {
+    profile.tempo().map(|speed| format!("{speed:.2}"))
+}
+
 pub(super) fn labels(profile: &Profile) -> Vec<String> {
     profile
         .effects()
@@ -225,6 +230,7 @@ impl App {
                 value: effect.key().into(),
                 label: effect.key().into(),
                 selected: profile.effects().any(|active| active == effect),
+                emoji: None,
             })
             .collect();
         if choices.is_empty() {

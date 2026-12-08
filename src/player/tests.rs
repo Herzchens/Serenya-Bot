@@ -235,6 +235,7 @@ pub(crate) async fn services() -> Arc<Services> {
         default_quality: Quality::Quality,
         max_active_streams: 4,
         emojis: Default::default(),
+        owned_emojis: Default::default(),
         dsp: true,
         smart_mix: true,
         history: true,

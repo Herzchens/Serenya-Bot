@@ -13,8 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use serenity::all::{
-    ChannelId, ChannelType, Command, CommandInteraction, CreateAttachment,
-    CreateAutocompleteResponse, Guild, InteractionId, MessageId, ResumedEvent, UnavailableGuild,
+    ActionRowComponent, ChannelId, ChannelType, Command, CommandInteraction, CreateAttachment,
+    CreateAutocompleteResponse, Guild, InteractionId, MessageId, ModalInteraction, ResumedEvent,
+    UnavailableGuild,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
@@ -27,10 +28,11 @@ pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
-use crate::app::{App, Caller};
+use crate::app::{App, Caller, PanelMessage};
 use crate::commands::invocation::{Attachment, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling};
+use serenity::futures::future::BoxFuture;
 
 /// Discord gives three seconds to answer an interaction.
 const ANSWER_WINDOW: Duration = Duration::from_secs(2);
@@ -129,18 +131,21 @@ fn usually_private(path: &str) -> bool {
 enum Surface<'a> {
     Command(&'a CommandInteraction),
     Component(&'a ComponentInteraction),
+    Modal(&'a ModalInteraction),
 }
 
 const CHANNEL_MESSAGE: u8 = 4;
 const DEFERRED_MESSAGE: u8 = 5;
 const DEFERRED_UPDATE: u8 = 6;
 const UPDATE_MESSAGE: u8 = 7;
+const MODAL: u8 = 9;
 
 impl Surface<'_> {
     fn id_and_token(&self) -> (InteractionId, &str) {
         match self {
             Self::Command(i) => (i.id, &i.token),
             Self::Component(i) => (i.id, &i.token),
+            Self::Modal(i) => (i.id, &i.token),
         }
     }
 
@@ -160,12 +165,18 @@ impl Surface<'_> {
     /// Sends a quick answer. A reply marked `in_place` replaces the message
     /// whose control was used.
     async fn send(&self, http: &Http, reply: Reply) -> serenity::Result<Posted> {
-        let update = reply.in_place && matches!(self, Self::Component(_));
+        let update = reply.in_place && !matches!(self, Self::Command(_));
         let kind = if update {
             UPDATE_MESSAGE
         } else {
             CHANNEL_MESSAGE
         };
+        if let Some(modal) = &reply.modal {
+            let data = render::modal(modal);
+            self.create(http, MODAL, data, Vec::new()).await?;
+            let token = self.id_and_token().1.to_owned();
+            return Ok(Posted::Original(token, Value::Null));
+        }
         let private = reply.private;
         let rendered = Rendered::from(reply);
         let expired = rendered.expired();
@@ -188,7 +199,7 @@ impl Surface<'_> {
         let rendered = Rendered::from(reply);
         let (expired, files) = (rendered.expired(), rendered.files());
         let followup = match self {
-            Self::Component(_) => !update,
+            Self::Component(_) | Self::Modal(_) => !update,
             // Visibility is fixed when deferring; replace the placeholder if
             // the answer turned out to need the other one.
             Self::Command(_) => {
@@ -215,6 +226,7 @@ impl Surface<'_> {
         &self,
         http: &Arc<Http>,
         app: &Arc<App>,
+        caller: Option<Caller>,
         likely_private: bool,
         work: impl Future<Output = Reply> + Send + 'static,
     ) {
@@ -225,11 +237,13 @@ impl Surface<'_> {
         let mut task = tokio::spawn(work);
         let expiry;
         let settling;
+        let panel;
         let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
             Ok(done) => {
                 let reply = done.unwrap_or_else(failed);
                 expiry = reply.expires_in();
                 settling = reply.then.clone();
+                panel = reply.panel && !reply.private && !reply.in_place;
                 self.send(http, reply).await
             }
             Err(_) => {
@@ -238,7 +252,7 @@ impl Surface<'_> {
                         let flags = if likely_private { 64 } else { 0 };
                         (DEFERRED_MESSAGE, json!({"flags": flags}))
                     }
-                    Self::Component(_) => (DEFERRED_UPDATE, json!({})),
+                    Self::Component(_) | Self::Modal(_) => (DEFERRED_UPDATE, json!({})),
                 };
                 if let Err(error) = self.create(http, kind, data, Vec::new()).await {
                     return tracing::warn!(%error, "cannot acknowledge an interaction");
@@ -246,10 +260,16 @@ impl Surface<'_> {
                 let reply = task.await.unwrap_or_else(failed);
                 expiry = reply.expires_in();
                 settling = reply.then.clone();
+                panel = reply.panel && !reply.private && !reply.in_place;
                 self.finish(http, reply, likely_private).await
             }
         };
         match sent {
+            Ok(posted) if panel => {
+                if let Some(caller) = caller {
+                    keep_command_panel(http, app, caller, &posted).await;
+                }
+            }
             Ok(posted) => match settling {
                 Some(settling) => settle(http.clone(), app.clone(), posted, settling),
                 None => {
@@ -304,6 +324,51 @@ impl Posted {
             }
         }
         self
+    }
+}
+
+/// The panel's message, edited through the bot's own token so that it
+/// outlives the interaction that created it.
+struct ChannelPanel {
+    http: Arc<Http>,
+    channel: ChannelId,
+    message: MessageId,
+}
+
+impl PanelMessage for ChannelPanel {
+    fn show(&self, reply: Reply) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            let mut data = Rendered::from(reply).data(false);
+            // The flags of a sent message cannot be edited.
+            if let Some(fields) = data.as_object_mut() {
+                fields.remove("flags");
+            }
+            let edited = self
+                .http
+                .edit_message(self.channel, self.message, &data, Vec::new())
+                .await;
+            if let Err(error) = &edited {
+                tracing::debug!(%error, "the panel can no longer be edited");
+            }
+            edited.is_ok()
+        })
+    }
+}
+
+async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, posted: &Posted) {
+    let Posted::Original(token, _) = posted else {
+        return;
+    };
+    match http.get_original_interaction_response(token).await {
+        Ok(sent) => {
+            let message = ChannelPanel {
+                http: http.clone(),
+                channel: sent.channel_id,
+                message: sent.id,
+            };
+            app.keep_panel(caller, Arc::new(message)).await;
+        }
+        Err(error) => tracing::debug!(%error, "cannot keep the panel current"),
     }
 }
 
@@ -408,7 +473,7 @@ impl Handler {
         if let Some(reply) = absent(cached, own) {
             let surface = Surface::Command(&interaction);
             return surface
-                .answer(&ctx.http, &self.app, true, async { reply })
+                .answer(&ctx.http, &self.app, None, true, async { reply })
                 .await;
         }
         let admin = interaction
@@ -432,7 +497,7 @@ impl Handler {
             Some(Ok(invocation)) => {
                 let private = usually_private(invocation.command.path);
                 surface
-                    .answer(&ctx.http, &self.app, private, async move {
+                    .answer(&ctx.http, &self.app, Some(caller), private, async move {
                         let ping = invocation.command.path == "ping";
                         let mut reply = app.dispatch(caller, invocation).await;
                         if ping {
@@ -449,13 +514,13 @@ impl Handler {
             Some(Err(error)) => {
                 let reply = Reply::error(error.to_string());
                 surface
-                    .answer(&ctx.http, &self.app, true, async { reply })
+                    .answer(&ctx.http, &self.app, None, true, async { reply })
                     .await;
             }
             None => {
                 let reply = Reply::error(tr!("gateway.that_command_is_not_available"));
                 surface
-                    .answer(&ctx.http, &self.app, true, async { reply })
+                    .answer(&ctx.http, &self.app, None, true, async { reply })
                     .await;
             }
         }
@@ -520,12 +585,50 @@ impl Handler {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let old = stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+        // The panel stays for as long as its session; its controls check
+        // the session themselves.
+        let panel = action.starts_with("control:") || action == "advanced:player";
+        let old = !panel && stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
         Surface::Component(&interaction)
-            .answer(&ctx.http, &self.app, private, async move {
+            .answer(&ctx.http, &self.app, Some(caller), private, async move {
                 if old {
                     return Reply::error(tr!("gateway.these_controls_have_expired"));
                 }
+                app.component(caller, &action, &values).await
+            })
+            .await;
+    }
+
+    async fn submit(&self, ctx: Context, interaction: ModalInteraction) {
+        let Some(guild) = interaction.guild_id else {
+            return;
+        };
+        let admin = interaction
+            .member
+            .as_ref()
+            .and_then(|m| m.permissions)
+            .is_some_and(manages);
+        let caller = Self::caller_of(
+            &ctx,
+            interaction.user.id.get(),
+            guild,
+            interaction.channel_id.get(),
+            admin,
+        );
+        let values: Vec<String> = interaction
+            .data
+            .components
+            .iter()
+            .flat_map(|row| &row.components)
+            .filter_map(|component| match component {
+                ActionRowComponent::InputText(input) => input.value.clone(),
+                _ => None,
+            })
+            .collect();
+        let action = interaction.data.custom_id.clone();
+        let app = self.app.clone();
+        Surface::Modal(&interaction)
+            .answer(&ctx.http, &self.app, Some(caller), true, async move {
                 app.component(caller, &action, &values).await
             })
             .await;
@@ -597,6 +700,7 @@ impl Handler {
         };
         let (expiry, vanish) = (reply.expires_in(), reply.vanish);
         let settling = reply.then.clone();
+        let panel = reply.panel;
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.data(false), rendered.expired());
         match ctx
@@ -605,7 +709,14 @@ impl Handler {
             .await
         {
             Ok(sent) => {
-                if let Some(after) = vanish {
+                if panel {
+                    let message = ChannelPanel {
+                        http: ctx.http.clone(),
+                        channel: sent.channel_id,
+                        message: sent.id,
+                    };
+                    self.app.keep_panel(caller, Arc::new(message)).await;
+                } else if let Some(after) = vanish {
                     let http = ctx.http.clone();
                     tokio::spawn(async move {
                         tokio::time::sleep(after).await;
@@ -643,6 +754,7 @@ impl EventHandler for Handler {
         if self.registered.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.app.provision_emojis(&ctx.http).await;
         let config = self.app.config();
         let wanted = commands::registrations(&config.features);
         match Command::set_global_commands(&ctx.http, wanted).await {
@@ -663,6 +775,7 @@ impl EventHandler for Handler {
             Interaction::Command(command) => self.command(ctx, command).await,
             Interaction::Component(component) => self.press(ctx, component).await,
             Interaction::Autocomplete(typed) => self.complete(ctx, typed).await,
+            Interaction::Modal(modal) => self.submit(ctx, modal).await,
             _ => {}
         }
     }
