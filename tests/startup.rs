@@ -81,3 +81,24 @@ fn an_earlier_toml_configuration_is_converted_by_command() {
     assert!(!ok && !error.contains("SECRET"), "{error}");
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn the_exit_status_tells_a_bad_command_line_from_a_failed_run() {
+    let status = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_serenya"))
+            .args(arguments)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(status(&["--help"]), Some(0));
+    assert_eq!(status(&["--version"]), Some(0));
+    assert_eq!(status(&["run", "--headless"]), Some(2));
+    assert_eq!(status(&["login", "nowhere"]), Some(2));
+    assert_eq!(
+        status(&["config", "validate", "--config", "does-not-exist.yml"]),
+        Some(1)
+    );
+}

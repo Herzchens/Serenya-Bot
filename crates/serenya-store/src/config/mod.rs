@@ -5,6 +5,7 @@
 
 mod edit;
 mod migrate;
+mod overrides;
 mod secret;
 mod validate;
 
@@ -19,6 +20,7 @@ use serde_json::{Map, Value};
 
 pub use edit::{credential_names, set_application_emojis, set_credentials};
 pub use migrate::{Migrated, from_toml_text as migrate_toml};
+pub use overrides::{CREDENTIAL_KEYS, Overrides, credential_env, redacted_document, set_overrides};
 pub use secret::Secret;
 pub use validate::validate_prefix;
 
@@ -183,6 +185,8 @@ pub struct BotConfig {
     pub prefix_enabled: bool,
     pub invite_url: Option<String>,
     pub support_url: Option<String>,
+    /// Account keys this run is limited to; empty means every account.
+    pub selected: Vec<String>,
     /// Message language: the code of a file in `language_dir` (`en` is built in).
     pub language: String,
     /// Folder with message catalogs, `<code>.toml`.
@@ -204,6 +208,7 @@ impl BotConfig {
                     .iter()
                     .map(|i| (format!("instance-{}", i.slot), &i.token)),
             )
+            .filter(|(key, _)| self.selected.is_empty() || self.selected.contains(key))
             .collect()
     }
 }
@@ -587,7 +592,11 @@ impl Config {
         file.take(MAX_CONFIG_BYTES + 1)
             .read_to_string(&mut text)
             .map_err(io)?;
-        Self::from_yaml_with(&text, |name| std::env::var(name).ok())
+        let mut config = Self::from_yaml_with(&text, |name| std::env::var(name).ok())?;
+        if let Some(overrides) = overrides::active() {
+            config.apply(overrides)?;
+        }
+        Ok(config)
     }
 
     /// Parses and validates `text`. A non-empty `token_override` replaces
@@ -625,6 +634,7 @@ impl Config {
                 *secret = Secret::new(token);
             }
         }
+        raw.providers.credentials.override_from(value);
         validate::build(raw)
     }
 
