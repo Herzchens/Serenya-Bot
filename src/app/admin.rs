@@ -124,6 +124,8 @@ impl App {
             {
                 return refuse(tr!("admin.a_reconnect_was_just_attempted"));
             }
+            // Expired cooldowns say nothing any more.
+            recent.retain(|_, last| now.duration_since(*last) < cooldown);
             recent.insert(caller.guild, now);
         }
         if let Err(error) = self.rejoin(&session, caller.guild, channel).await {

@@ -109,6 +109,7 @@ impl App {
         let Some(channel) = caller.voice_channel else {
             return super::warn(Event::NoVoice, tr!("body.no_voice"));
         };
+        let existed = self.session(caller.guild).await.is_some();
         let session = self.open_session(caller).await?;
         let current = session.run(|s, _| s.channel).await?;
         if current.is_some_and(|c| c != channel)
@@ -118,6 +119,9 @@ impl App {
         }
         if current.is_none() {
             if let Err(error) = self.platform.join(caller.guild, channel).await {
+                if !existed {
+                    self.discard_unused(caller.guild).await;
+                }
                 return refuse(tr!("playback.join_failed", error = error));
             }
             let presence = self.platform.listeners(caller.guild, channel);
@@ -131,6 +135,22 @@ impl App {
         self.control(caller, |state, actor, _| Ok(state.gate(actor).play()?))
             .await?;
         Ok(session)
+    }
+
+    /// Ends a session that never joined and holds nothing.
+    async fn discard_unused(&self, guild: u64) {
+        let mut sessions = self.sessions.lock().await;
+        let Some(session) = sessions.get(&guild) else {
+            return;
+        };
+        let unused = session
+            .run(|s, _| s.channel.is_none() && !s.is_session_active())
+            .await;
+        if unused.unwrap_or(true)
+            && let Some(session) = sessions.remove(&guild)
+        {
+            session.close().await;
+        }
     }
 
     pub(super) async fn play(&self, caller: Caller, invocation: &Invocation) -> Outcome {
