@@ -1,5 +1,7 @@
 //! Transport failures, safety limits, HLS and lifecycle.
 
+use cbc::cipher::block_padding::Pkcs7;
+use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -329,7 +331,7 @@ async fn hls_master_playlist_and_encryption() {
                 .to_vec(),
         ),
         "/secret.m3u8" => Reply::ok(
-            b"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n"
+            b"#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n"
                 .to_vec(),
         ),
         path => Reply::ranged(&fixture(&path[1..]), request),
@@ -354,6 +356,44 @@ async fn hls_master_playlist_and_encryption() {
         .err()
         .unwrap();
     assert!(matches!(error, AudioError::Unsupported(_)), "{error:?}");
+}
+
+/// `AES-128` segments, as niconico delivers them: the vector is the media
+/// sequence number when the playlist names none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aes_128_hls_plays() {
+    const KEY: [u8; 16] = [5; 16];
+    let server = Server::start(|request| match request.path.as_str() {
+        "/enc.m3u8" => {
+            let mut playlist = String::from("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n");
+            for i in 0..3 {
+                playlist.push_str(&format!("#EXTINF:1,\nenc/{i}\n"));
+            }
+            playlist.push_str("#EXT-X-ENDLIST\n");
+            Reply::ok(playlist.into_bytes())
+        }
+        "/key" => Reply::ok(KEY.to_vec()),
+        path => {
+            let index: u128 = path.trim_start_matches("/enc/").parse().unwrap();
+            let clear = fixture(&format!("hls_ts/seg{index}.ts"));
+            let mut data = clear.clone();
+            data.resize(clear.len() / 16 * 16 + 16, 0);
+            cbc::Encryptor::<aes::Aes128>::new(&KEY.into(), &index.to_be_bytes().into())
+                .encrypt_padded::<Pkcs7>(&mut data, clear.len())
+                .unwrap();
+            Reply::ok(data)
+        }
+    })
+    .await;
+    let pipeline = engine()
+        .open(server.source("enc.m3u8", Container::Unknown), plain())
+        .await
+        .unwrap();
+    let audio = Consumer::new(pipeline.input, pipeline.handle)
+        .await
+        .rest()
+        .await;
+    assert_tone(&audio, 2.3, 1320.0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

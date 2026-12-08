@@ -397,6 +397,7 @@ impl Config {
     }
 
     /// Ensures a global disposer has been set, initializing one if not.
+    #[cfg(feature = "gateway")]
     #[must_use]
     pub(crate) fn initialise_disposer(self) -> Self {
         if self.disposer.is_some() {
@@ -416,6 +417,7 @@ impl Config {
 
 #[cfg(not(feature = "driver"))]
 impl Config {
+    #[cfg(feature = "gateway")]
     pub(crate) fn initialise_disposer(self) -> Self {
         self
     }
