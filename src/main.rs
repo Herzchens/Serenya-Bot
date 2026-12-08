@@ -1,6 +1,40 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[derive(Debug, Default, PartialEq)]
+struct SignIn {
+    headless: bool,
+    all: bool,
+}
+
+/// `run` with its sign-in flags taken out of the arguments.
+fn start(arguments: &[&str]) -> Option<Action> {
+    let mut sign_in = SignIn::default();
+    let mut wanted = false;
+    let mut rest = Vec::new();
+    for &argument in arguments {
+        match argument {
+            "--login" => wanted = true,
+            "--headless" => sign_in.headless = true,
+            "--all" => sign_in.all = true,
+            other => rest.push(other),
+        }
+    }
+    // The other flags say how to sign in, so they need `--login`.
+    if !wanted && sign_in != SignIn::default() {
+        return None;
+    }
+    let config = match rest.as_slice() {
+        [] => PathBuf::from("config.yml"),
+        ["--config", path] => PathBuf::from(path),
+        _ => return None,
+    };
+    Some(Action::Run {
+        config,
+        login: wanted.then_some(sign_in),
+    })
+}
+
 #[derive(Debug, PartialEq)]
 enum Action {
     SyncEmojis {
@@ -9,6 +43,8 @@ enum Action {
     },
     Run {
         config: PathBuf,
+        /// Sign in before starting.
+        login: Option<SignIn>,
     },
     Import {
         database: PathBuf,
@@ -50,17 +86,24 @@ fn action(arguments: &[String]) -> Action {
             database: database.into(),
             config,
         }),
-        ["run", rest @ ..] => config(rest).map(|config| Action::Run { config }),
-        rest => config(rest).map(|config| Action::Run { config }),
+        ["run", rest @ ..] => start(rest),
+        rest => start(rest),
     };
     parsed.unwrap_or(Action::Credentials)
 }
 
 async fn run(arguments: &[String]) -> Result<(), String> {
     match action(arguments) {
-        Action::Run { config } => serenya::startup::run(&config)
-            .await
-            .map_err(|e| e.to_string()),
+        Action::Run { config, login } => {
+            if let Some(SignIn { headless, all }) = login {
+                serenya::credentials::setup(&config, headless, all)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            serenya::startup::run(&config)
+                .await
+                .map_err(|e| e.to_string())
+        }
         Action::Import { database, config } => {
             let report = serenya::startup::import_legacy(&database, &config)
                 .await
@@ -111,5 +154,38 @@ async fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(line: &str) -> Action {
+        action(
+            &line
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn run_takes_its_sign_in_flags() {
+        let run = |login| Action::Run {
+            config: "x.yml".into(),
+            login,
+        };
+        assert_eq!(parsed("run --config x.yml"), run(None));
+        assert_eq!(
+            parsed("run --login --config x.yml --headless"),
+            run(Some(SignIn {
+                headless: true,
+                all: false
+            }))
+        );
+        // A flag about signing in means nothing without `--login`.
+        assert_eq!(parsed("run --all"), Action::Credentials);
+        assert_eq!(parsed("login --all"), Action::Credentials);
     }
 }

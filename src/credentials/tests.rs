@@ -132,7 +132,10 @@ fn arguments_are_parsed_strictly_and_not_echoed() {
     assert_eq!(run(&["status"]).unwrap().1, Path::new("config.yml"));
     assert_eq!(
         run(&["login", "--headless"]).unwrap().0,
-        Command::Guided { headless: true }
+        Command::Guided {
+            headless: true,
+            all: false,
+        }
     );
     for bad in [
         &["login", "--method", "paste"][..],
@@ -227,7 +230,7 @@ async fn a_missing_config_fails_before_any_sign_in() {
 }
 
 fn offered(document: &str) -> Vec<&'static str> {
-    missing(document)
+    missing(document, false)
         .unwrap()
         .iter()
         .map(|s| s.target)
@@ -258,7 +261,7 @@ fn only_enabled_providers_still_missing_a_credential_are_offered() {
     );
     assert_eq!(set(&["spotify-client-id"]), ["spotify-app", "spotify"]);
 
-    let error = missing("resolver:\n  providers: [hunter2]\n").unwrap_err();
+    let error = missing("resolver:\n  providers: [hunter2]\n", false).unwrap_err();
     assert!(matches!(error, CredentialError::Config(_)));
 }
 
@@ -278,7 +281,16 @@ fn account_cookies_are_skipped_unless_asked_for() {
 
 #[tokio::test]
 async fn the_guide_goes_on_after_a_skip_or_a_failure() {
-    let steps = missing("bot:\n").unwrap();
+    let steps = missing("bot:\n", false).unwrap();
+    // Asking again covers what is configured too.
+    let filled = "providers:\n  credentials:\n    jamendo-client-id: x\n";
+    let asks_jamendo = |all| {
+        missing(filled, all)
+            .unwrap()
+            .iter()
+            .any(|step| step.target == "jamendo")
+    };
+    assert!(!asks_jamendo(false) && asks_jamendo(true));
     let mut asked = Vec::new();
     let mut run = Vec::new();
     let outcome = guide(
@@ -310,7 +322,7 @@ async fn the_guide_goes_on_after_a_skip_or_a_failure() {
 #[tokio::test]
 async fn the_guide_refuses_to_wait_without_a_terminal() {
     let path = scratch_config(MINIMAL);
-    let result = guided(SCRIPT, &path).await;
+    let result = guided(SCRIPT, &path, false).await;
     assert!(matches!(result, Err(CredentialError::NotInteractive(_))));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), MINIMAL);
 }
