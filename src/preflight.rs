@@ -221,16 +221,18 @@ pub async fn run(config: &Config, services: &Services) -> Report {
         let id = status.id;
         let capabilities = status.capabilities;
         clock.check(format!("provider {}", id.key()), true, async move {
-            services
-                .resolver
-                .health_check(id)
-                .await
-                .map_err(|e| e.to_string())?;
-            // Without search there is nothing to fetch until a user links it.
+            // Delivery searches, resolves and decodes, which covers the health
+            // check. Without search there is nothing to fetch until a user
+            // links it, so the health check is all there is.
             if capabilities.audio && capabilities.search {
                 delivery(services, id).await
             } else {
-                Ok("reachable".to_owned())
+                services
+                    .resolver
+                    .health_check(id)
+                    .await
+                    .map(|()| "reachable".to_owned())
+                    .map_err(|e| e.to_string())
             }
         })
     });
