@@ -49,6 +49,9 @@ pub struct PlaylistDocument {
 struct Header {
     format: String,
     version: u32,
+    /// Counted before anything is kept: a list of nothing allocates nothing.
+    #[serde(default)]
+    entries: Vec<serde::de::IgnoredAny>,
 }
 
 /// Parses and validates an export without storing it.
@@ -74,13 +77,13 @@ pub fn parse_playlist_json(bytes: &[u8], limits: &StoreLimits) -> Result<Playlis
             header.version
         )));
     }
-    let document: PlaylistDocument = serde_json::from_slice(bytes).map_err(invalid)?;
-    if document.entries.len() > limits.max_playlist_entries {
+    if header.entries.len() > limits.max_playlist_entries {
         return Err(Error::LimitExceeded {
             kind: LimitKind::PlaylistEntries,
             max: limits.max_playlist_entries,
         });
     }
+    let document: PlaylistDocument = serde_json::from_slice(bytes).map_err(invalid)?;
     validate_entries(&document.entries)?;
     Ok(document)
 }

@@ -568,6 +568,11 @@ impl PipelineHandle {
         }
         if matches!(command, Command::Seek { .. }) {
             state.seeking = true;
+            // Only the latest target matters; the ones it replaces answer
+            // `Stopped`, so a burst of seeks cannot pile up.
+            state
+                .commands
+                .retain(|queued| !matches!(queued, Command::Seek { .. }));
         }
         state.commands.push_back(command);
         drop(state);
