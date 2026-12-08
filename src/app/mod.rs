@@ -165,6 +165,8 @@ pub struct App {
     /// Guilds whose connection `reconnect` is rebuilding right now, each with
     /// the signal that Discord has seen the old one end.
     rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
+    /// Guilds whose voice has to be joined again once the gateway is back.
+    suspended: SyncMutex<Vec<(u64, u64)>>,
     maintenance: Arc<AtomicBool>,
     started: Instant,
     /// Held while a benchmark samples, so that two do not disturb each other.
@@ -190,6 +192,7 @@ impl App {
             panels: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
+            suspended: SyncMutex::default(),
             maintenance: Arc::default(),
             started: Instant::now(),
             benchmarking: Arc::default(),
@@ -210,6 +213,7 @@ impl App {
             panels: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
+            suspended: SyncMutex::default(),
             maintenance: self.maintenance.clone(),
             started: self.started,
             benchmarking: self.benchmarking.clone(),
@@ -271,6 +275,12 @@ impl App {
 
     fn reconnects(&self) -> MutexGuard<'_, HashMap<u64, Instant>> {
         self.reconnects
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn suspended(&self) -> MutexGuard<'_, Vec<(u64, u64)>> {
+        self.suspended
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }

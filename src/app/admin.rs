@@ -2,12 +2,10 @@
 
 use crate::tr;
 use crate::ui::events::Event;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-use tokio::sync::Notify;
 
 use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
@@ -20,9 +18,6 @@ use crate::ui::reply::{Reply, counted};
 const CLEANUP_DEFAULT: usize = 100;
 const CLEANUP_MOST: usize = 2000;
 const REPORT_LIFETIME: Duration = Duration::from_secs(10);
-
-/// How long `reconnect` waits for Discord to report the departure.
-const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// CPU share and resident memory of this process and its children.
 pub(super) struct Usage {
@@ -131,21 +126,9 @@ impl App {
             }
             recent.insert(caller.guild, now);
         }
-        let position = session.run(|_, position| position).await?;
-        let left = Arc::new(Notify::new());
-        self.rejoining().insert(caller.guild, left.clone());
-        self.platform.voice(caller.guild).disconnect().await;
-        // Joining before Discord reports the departure would let that late
-        // report cancel the join. Without a report, try anyway.
-        let _ = tokio::time::timeout(DEPARTURE_TIMEOUT, left.notified()).await;
-        let joined = self.platform.join(caller.guild, channel).await;
-        self.rejoining().remove(&caller.guild);
-        if let Err(error) = joined {
+        if let Err(error) = self.rejoin(&session, caller.guild, channel).await {
             return refuse(tr!("admin.reconnect_failed", error = error));
         }
-        session
-            .run(move |state, _| state.reconnected(position))
-            .await?;
         Ok(Reply::ok(tr!("admin.reconnected")))
     }
 
