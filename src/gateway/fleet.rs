@@ -5,7 +5,7 @@
 //! configuration (`bot-token`, then the instance slots).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use serenity::all::{Cache, ChannelId, GuildId};
@@ -22,7 +22,8 @@ const RESERVED: Duration = Duration::from_secs(10);
 type Standing = Option<Option<u64>>;
 
 pub struct Fleet {
-    members: Vec<OnceLock<Arc<Cache>>>,
+    /// The cache of each account that is connected right now.
+    members: Vec<RwLock<Option<Arc<Cache>>>>,
     /// Message to the account that answers it.
     claims: Mutex<HashMap<u64, (Instant, usize)>>,
     /// (server, account) to the channel it is about to join.
@@ -48,33 +49,48 @@ fn elect(accounts: &[Standing], caller: Option<u64>) -> Option<usize> {
 impl Fleet {
     pub fn new(size: usize) -> Self {
         Self {
-            members: (0..size).map(|_| OnceLock::new()).collect(),
+            members: (0..size).map(|_| RwLock::default()).collect(),
             claims: Mutex::default(),
             reserved: Mutex::default(),
         }
     }
 
     pub fn attach(&self, index: usize, cache: Arc<Cache>) {
+        self.set(index, Some(cache));
+    }
+
+    /// An account that is down is not chosen to answer or to join.
+    pub fn detach(&self, index: usize) {
+        self.set(index, None);
+    }
+
+    fn set(&self, index: usize, cache: Option<Arc<Cache>>) {
         if let Some(member) = self.members.get(index) {
-            // Attached once, right after the client is built.
-            let _ = member.set(cache);
+            *member.write().unwrap_or_else(PoisonError::into_inner) = cache;
         }
+    }
+
+    fn connected(&self) -> impl Iterator<Item = Option<Arc<Cache>>> {
+        self.members.iter().map(|member| {
+            member
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        })
     }
 
     /// The user ids of the accounts.
     pub(super) fn ids(&self) -> Vec<u64> {
-        self.members
-            .iter()
-            .filter_map(OnceLock::get)
+        self.connected()
+            .flatten()
             .map(|cache| cache.current_user().id.get())
             .collect()
     }
 
     fn standing(&self, guild: GuildId) -> Vec<Standing> {
-        self.members
-            .iter()
+        self.connected()
             .map(|member| {
-                let cache = member.get()?;
+                let cache = member?;
                 let own = cache.current_user().id;
                 let guild = cache.guild(guild)?;
                 Some(

@@ -10,4 +10,5 @@ pub mod player;
 pub mod preflight;
 pub mod session;
 pub mod startup;
+pub mod supervisor;
 pub mod ui;
