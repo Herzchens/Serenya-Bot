@@ -92,6 +92,8 @@ impl Timings {
         let stages = self.stages();
         let series = &stages[stage as usize];
         let mut sorted: Vec<Duration> = series.recent.iter().copied().collect();
+        let (count, first) = (series.count, series.first);
+        drop(stages);
         sorted.sort_unstable();
         // Nearest rank.
         let rank = |percent: usize| {
@@ -99,8 +101,8 @@ impl Timings {
             sorted.get(index).copied()
         };
         Some(Summary {
-            count: series.count,
-            first: series.first,
+            count,
+            first,
             median: rank(50)?,
             p95: rank(95)?,
         })
