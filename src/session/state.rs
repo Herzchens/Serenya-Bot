@@ -228,7 +228,8 @@ impl SessionState {
         if self.active && !self.loading {
             // The receiver is held right here, so the value cannot be lost.
             let _ = sender.send(true);
-        } else {
+        } else if self.queue.current().is_some() {
+            // With nothing current the sender is dropped: no audio is coming.
             self.settled.push(sender);
         }
         receiver
