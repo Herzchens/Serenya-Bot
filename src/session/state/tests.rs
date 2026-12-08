@@ -538,3 +538,14 @@ fn a_full_host_keeps_the_queue_for_later() {
     s.resume(actor(ALICE)).unwrap();
     assert_eq!(starts(&s.take_effects()), [("a", Duration::ZERO)]);
 }
+
+#[test]
+fn nobody_waits_for_audio_after_the_session_was_left() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    s.leave(actor(ALICE)).unwrap();
+    assert_eq!(
+        s.when_settled().try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
+}

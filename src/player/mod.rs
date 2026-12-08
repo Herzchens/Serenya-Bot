@@ -225,6 +225,7 @@ impl Player {
             current: None,
             loads: 0,
             plan: 0,
+            planning: None,
             announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
@@ -336,6 +337,8 @@ struct Worker {
     loads: u64,
     /// Counts overlap plans, so that work for a replaced one is discarded.
     plan: u64,
+    /// The work of the current plan, which a new plan cancels.
+    planning: Option<JoinHandle<()>>,
     /// Link of the track last announced, so repeats stay quiet.
     announced: Option<String>,
     /// Generation last reported as started, so a reopen is not a new play.
@@ -376,8 +379,17 @@ impl Worker {
             .forget(self.application, self.guild);
     }
 
+    /// Cancels work for the overlap planned so far, which frees its stream.
+    fn replan(&mut self) {
+        self.plan += 1;
+        if let Some(task) = self.planning.take() {
+            task.abort();
+        }
+    }
+
     /// Stops loading and tears down the pipeline.
     fn release(&mut self) {
+        self.replan();
         if let Some(loading) = self.loading.take() {
             loading.task.abort();
         }
@@ -514,6 +526,22 @@ impl Worker {
         let generation = request.generation;
         let mut loaded = match result {
             Ok(loaded) => loaded,
+            // A reopen failed while the audio it was to replace still plays:
+            // keep that, and the session as it is.
+            Err(failure)
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|c| c.request.generation == generation) =>
+            {
+                tracing::warn!(reason = failure.reason, "cannot reopen the track");
+                (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
+                // A closed session has no panel left to correct.
+                let _ = session
+                    .post(move |state, _| state.on_sought(generation))
+                    .await;
+                return;
+            }
             Err(failure) => {
                 tracing::warn!(
                     provider = failure.provider.key(),
@@ -638,8 +666,8 @@ impl Worker {
             // The old cue must not fire while the position moves.
             current.pipeline.set_cue(None);
             current.overlap = Overlap::Off;
-            self.plan += 1;
             let pipeline = current.pipeline.clone();
+            self.replan();
             let announce = self.announce.clone();
             let inbox = self.inbox.clone();
             let session = session.clone();
@@ -697,7 +725,6 @@ impl Worker {
                     Ok(()) => current.filters = Some(control),
                     Err(error) => {
                         tracing::warn!(%error, "cannot apply filters");
-                        tracing::warn!(%error, "cannot apply filters");
                         (self.announce)(
                             Event::EffectFailed.card(crate::tr!("notice.filters_failed")),
                         );
@@ -705,7 +732,6 @@ impl Worker {
                 }
             }
             Err(error) => {
-                tracing::warn!(%error, "cannot apply filters");
                 tracing::warn!(%error, "cannot apply filters");
                 (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
             }
@@ -803,7 +829,6 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
                 control = Some(handle);
             }
             Err(error) => {
-                tracing::warn!(%error, "playing without filters");
                 tracing::warn!(%error, "playing without filters");
                 notices.push(Event::EffectFailed.card(crate::tr!("notice.no_filters")));
             }
