@@ -37,6 +37,8 @@ pub struct Button {
     pub label: String,
     pub style: ButtonStyle,
     pub disabled: bool,
+    /// A custom emoji, `<:name:id>`. A button that has one shows it alone.
+    pub emoji: Option<String>,
 }
 
 impl Button {
@@ -46,6 +48,7 @@ impl Button {
             label: label.into(),
             style,
             disabled: false,
+            emoji: None,
         }
     }
 }
@@ -55,6 +58,7 @@ pub struct Choice {
     pub value: String,
     pub label: String,
     pub selected: bool,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,10 +98,21 @@ pub struct Reply {
     pub embed: bool,
     /// Replaces the message whose control was used.
     pub in_place: bool,
+    /// Asks for one line of text instead of answering.
+    pub modal: Option<Modal>,
+    /// The session's Now Playing panel: kept current and never expired.
+    pub panel: bool,
     /// Where the title of an embed leads.
     pub url: Option<String>,
     /// What the message becomes once the work it announces is over.
     pub then: Option<Settling>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Modal {
+    pub id: String,
+    pub title: String,
+    pub label: String,
 }
 
 /// A loading card that is edited into its outcome.
@@ -170,6 +185,8 @@ impl Reply {
             in_place: false,
             then: None,
             url: None,
+            modal: None,
+            panel: false,
         }
     }
 
@@ -242,7 +259,7 @@ impl Reply {
     /// How long this reply's menus and buttons stay usable; `None` when it
     /// has none.
     pub fn expires_in(&self) -> Option<Duration> {
-        (!self.rows.is_empty()).then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
+        (!self.rows.is_empty() && !self.panel).then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
     }
 
     pub fn vanishing(mut self, after: Duration) -> Self {

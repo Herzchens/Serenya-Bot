@@ -1,6 +1,12 @@
 //! The Now Playing panel (section 1 of the response specification).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use resonare::TrackInfo;
+use serenity::futures::future::BoxFuture;
+use serenya_store::PlaylistId;
 
 use super::{App, Caller, Outcome, warn};
 use crate::commands::invocation::parse_prefix;
@@ -10,8 +16,10 @@ use crate::domain::queue::{Entry, LoopMode};
 use crate::session::state::Status;
 use crate::tr;
 use crate::ui::events::Event;
-use crate::ui::reply::{Button, ButtonStyle, Choice, Reply, Row, Tone, counted, escape, truncate};
-use crate::ui::views::{progress_bar, track_line};
+use crate::ui::reply::{
+    Button, ButtonStyle, Choice, Modal, Reply, Row, Tone, counted, escape, truncate,
+};
+use crate::ui::views::{ascii_bar, spoken};
 
 /// Everything the panel shows about the session, read at one instant.
 struct Snapshot {
@@ -21,80 +29,199 @@ struct Snapshot {
     repeat: LoopMode,
     autoplay: bool,
     stay: bool,
+    sleeping: bool,
     seekable: bool,
+    has_previous: bool,
     channel: Option<u64>,
     listeners: usize,
     owner: Option<u64>,
-    next: Option<String>,
+    vote: Option<(usize, usize)>,
+    next: Option<TrackInfo>,
     waiting: usize,
     waiting_time: Duration,
+}
+
+/// Where a Now Playing panel was posted.
+pub trait PanelMessage: Send + Sync {
+    /// Replaces the panel; `false` once the message can no longer be edited.
+    fn show(&self, reply: Reply) -> BoxFuture<'_, bool>;
+}
+
+/// The one panel of a server's session.
+pub(crate) struct Panel {
+    caller: Caller,
+    message: Arc<dyn PanelMessage>,
+    /// A redraw is already waiting to run.
+    queued: AtomicBool,
+    /// Held while drawing, so that edits go out in order.
+    drawing: tokio::sync::Mutex<()>,
 }
 
 /// Sleep choices offered by the panel, in minutes.
 const SLEEP_MINUTES: [u32; 4] = [15, 30, 60, 120];
 
-fn button(name: &str, style: ButtonStyle) -> Button {
-    let label = crate::language::text(&format!("button.{name}"), &[]);
-    Button::new(format!("control:{name}"), label, style)
-}
+/// Segments of the progress bar, both ends included.
+const SEGMENTS: usize = 12;
 
-fn switched(on: bool) -> ButtonStyle {
+/// The advanced actions, in the order of the specification.
+const ADVANCED: [(&str, &str); 8] = [
+    ("seek", "adv_seek"),
+    ("quality", "adv_quality"),
+    ("247", "stay"),
+    ("save", "adv_save"),
+    ("history", "adv_history"),
+    ("reconnect", "adv_reconnect"),
+    ("refresh", "adv_refresh"),
+    ("leave", "adv_leave"),
+];
+
+/// Embed fields Discord allows.
+const FIELDS: usize = 25;
+
+fn yes_no(on: bool) -> String {
     if on {
-        ButtonStyle::Success
+        tr!("value.yes")
     } else {
-        ButtonStyle::Secondary
+        tr!("value.no")
     }
 }
 
 fn on_off(on: bool) -> String {
-    if on { tr!("on") } else { tr!("off") }
+    if on {
+        tr!("value.on")
+    } else {
+        tr!("value.off")
+    }
 }
 
-fn controls(now: &Snapshot) -> Vec<Row> {
-    use ButtonStyle::{Danger, Primary, Secondary};
-    let toggle = match now.status {
-        Status::Paused | Status::Held => button("resume", Primary),
-        _ => button("pause", Primary),
-    };
-    let mut seek = [button("rw", Secondary), button("fw", Secondary)];
-    for control in &mut seek {
-        control.disabled = !now.seekable;
+/// `https` page links only, written so that they cannot break the markdown.
+fn linkable(url: &str) -> bool {
+    url.starts_with("https://") && !url.contains(['>', ' ', '\n'])
+}
+
+/// Discord flows inline fields in up to three columns. An empty third one
+/// keeps the pairs of the specification side by side, as far as the field
+/// limit allows.
+fn in_pairs(fields: Vec<(String, String)>) -> Vec<(String, String)> {
+    const BLANK: &str = "\u{200b}";
+    let mut spare = FIELDS.saturating_sub(fields.len());
+    let mut out = Vec::with_capacity(FIELDS);
+    for (index, field) in fields.into_iter().enumerate() {
+        out.push(field);
+        if index % 2 == 1 && spare > 0 {
+            out.push((BLANK.to_owned(), BLANK.to_owned()));
+            spare -= 1;
+        }
     }
-    let [rewind, forward] = seek;
-    let advanced =
-        ["quality", "247", "history", "reconnect", "refresh", "leave"].map(|name| Choice {
-            value: name.to_owned(),
-            label: crate::language::text(&format!("advanced.{name}"), &[]),
-            selected: false,
-        });
-    vec![
-        Row::Buttons(vec![
-            button("previous", Secondary),
-            rewind,
-            toggle,
-            forward,
-            button("skip", Secondary),
-        ]),
-        Row::Buttons(vec![
-            button("shuffle", Secondary),
-            button("loop", switched(now.repeat != LoopMode::Off)),
-            button("autoplay", switched(now.autoplay)),
-            button("sleep", Secondary),
-            button("stop", Danger),
-        ]),
-        Row::Buttons(vec![
-            button("favorite", Secondary),
-            button("queue", Secondary),
-            button("filters", Secondary),
-            button("lyrics", Secondary),
-            button("songinfo", Secondary),
-        ]),
-        Row::Select {
-            action: "advanced:player".into(),
-            placeholder: tr!("advanced.placeholder"),
-            choices: advanced.into(),
-        },
-    ]
+    out.truncate(FIELDS);
+    out
+}
+
+impl App {
+    fn icon(&self, name: &str) -> Option<String> {
+        self.services.emoji(self.platform.application_id(), name)
+    }
+
+    /// A control: its icon alone, or its name where there is no icon.
+    fn button(&self, name: &str, icon: &str, style: ButtonStyle) -> Button {
+        let label = crate::language::text(&format!("button.{name}"), &[]);
+        let mut button = Button::new(format!("control:{name}"), label, style);
+        button.emoji = self.icon(icon);
+        button
+    }
+
+    /// The bar of the seven segment emojis, or the ASCII one if any of them
+    /// is missing; then the times.
+    pub(super) fn progress(&self, position: Duration, duration: Option<Duration>) -> String {
+        let Some(duration) = duration.filter(|d| !d.is_zero()) else {
+            return tr!("queue.live_position", time = format_time(position));
+        };
+        let ratio = (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+        let at = ((ratio * SEGMENTS as f64) as usize).min(SEGMENTS - 1);
+        let custom: Option<String> = (0..SEGMENTS)
+            .map(|i| {
+                let part = match i {
+                    _ if i == at => "bar_cursor",
+                    0 => "bar_start_full",
+                    _ if i == SEGMENTS - 1 => "bar_end_empty",
+                    _ if i < at => "bar_mid_full",
+                    _ => "bar_mid_empty",
+                };
+                self.icon(part)
+            })
+            .collect();
+        let times = format!(
+            "{} / {}",
+            format_time(position.min(duration)),
+            format_time(duration)
+        );
+        match custom {
+            Some(bar) => format!("{bar}\n{times}"),
+            None => format!("{}\n{times}", ascii_bar(at, SEGMENTS)),
+        }
+    }
+
+    fn controls(&self, now: &Snapshot) -> Vec<Row> {
+        use ButtonStyle::{Danger, Secondary, Success};
+        let toggle = match now.status {
+            Status::Paused | Status::Held => self.button("resume", "btn_resume", Secondary),
+            _ => self.button("pause", "btn_pause", Secondary),
+        };
+        let mut previous = self.button("previous", "btn_previous", Secondary);
+        previous.disabled = !now.has_previous;
+        let mut rewind = self.button("rw", "btn_rewind", Secondary);
+        let mut forward = self.button("fw", "btn_forward", Secondary);
+        rewind.disabled = !now.seekable;
+        forward.disabled = !now.seekable;
+        let repeat = match now.repeat {
+            LoopMode::Off => self.button("loop", "btn_loop", Secondary),
+            LoopMode::Track => self.button("loop", "btn_loop_one", Success),
+            LoopMode::Queue => self.button("loop", "btn_loop_on", Success),
+        };
+        let autoplay = if now.autoplay {
+            self.button("autoplay", "btn_autoplay_on", Success)
+        } else {
+            self.button("autoplay", "autoplay", Secondary)
+        };
+        let sleep = if now.sleeping { Success } else { Secondary };
+        let advanced = ADVANCED
+            .iter()
+            .map(|(name, icon)| Choice {
+                value: (*name).to_owned(),
+                label: crate::language::text(&format!("advanced.{name}"), &[]),
+                selected: false,
+                emoji: self.icon(icon),
+            })
+            .collect();
+        vec![
+            Row::Buttons(vec![
+                previous,
+                rewind,
+                toggle,
+                forward,
+                self.button("skip", "btn_skip", Secondary),
+            ]),
+            Row::Buttons(vec![
+                self.button("shuffle", "btn_shuffle", Secondary),
+                repeat,
+                autoplay,
+                self.button("sleep", "btn_sleep", sleep),
+                self.button("stop", "btn_stop", Danger),
+            ]),
+            Row::Buttons(vec![
+                self.button("favorite", "btn_favorite", Secondary),
+                self.button("queue", "btn_queue", Secondary),
+                self.button("filters", "btn_filters", Secondary),
+                self.button("lyrics", "btn_lyrics", Secondary),
+                self.button("songinfo", "btn_songinfo", Secondary),
+            ]),
+            Row::Select {
+                action: "advanced:player".into(),
+                placeholder: tr!("advanced.placeholder"),
+                choices: advanced,
+            },
+        ]
+    }
 }
 
 impl App {
@@ -117,11 +244,14 @@ impl App {
                     repeat: state.queue.loop_mode,
                     autoplay: state.autoplay,
                     stay: state.stay_247,
+                    sleeping: state.is_sleeping(),
+                    has_previous: state.queue.history().next().is_some(),
+                    vote: state.skip_vote(),
                     seekable: state.is_seekable() && !entry.track.live,
                     channel: state.channel,
                     listeners: state.presence.0.len(),
                     owner: state.session_owner,
-                    next: waiting().next().map(|e| track_line(&e.track)),
+                    next: waiting().next().map(|e| e.track.clone()),
                     waiting: state.queue.len(),
                     waiting_time: waiting().filter_map(|e| e.track.duration).sum(),
                     entry,
@@ -141,72 +271,202 @@ impl App {
             .of(caller.guild, &track.url)
             .unwrap_or(track.provider);
         let profile = self.services.profile_of(now.entry.owner).await;
-        let filters = super::audio::labels(&profile);
+        let quality = self.services.quality(caller.guild, now.entry.owner).await;
 
         let mut body = escape(&truncate(&track.artist_line(), 200));
         if let Some(album) = &track.album {
             body.push('\n');
             body.push_str(&escape(&truncate(album, 200)));
         }
-        let progress = progress_bar(now.position, track.duration.filter(|_| !track.live));
-        body = format!("{}\n\n{progress}", body.trim_start());
-
-        let mut card = Reply::info(body.trim().to_owned())
+        // An unknown length is not the same as a live stream.
+        let progress = match track.duration {
+            None if !track.live => format_time(now.position),
+            duration => self.progress(now.position, duration.filter(|_| !track.live)),
+        };
+        let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
             .title(truncate(&track.title, 200))
             .thumbnail(track.artwork.clone())
             .embed();
-        if track.url.starts_with("https://") {
+        card.panel = true;
+        if linkable(&track.url) {
             card.url = Some(track.url.clone());
         }
-        // The pairs of the specification, absent values left out.
+
+        // The provider's emoji and name, linking to the recording where the
+        // link is that provider's own.
+        let provider = |id: resonare::ProviderId| {
+            let label = self.source_label(id);
+            if id == track.provider && linkable(&track.url) {
+                let name = id.display_name();
+                label.replacen(name, &format!("[{name}]({})", track.url), 1)
+            } else {
+                label
+            }
+        };
         let who = if now.entry.autoplay {
             tr!("queue.by_autoplay")
         } else {
             format!("<@{}>", now.entry.requester)
         };
-        card = card
-            .field(tr!("field.requester"), who)
-            .field(tr!("field.source"), self.source_label(source));
+        let marked = |icon: &str, text: String| match self.icon(icon) {
+            Some(icon) => format!("{icon} {text}"),
+            None => text,
+        };
+        let mut fields = vec![
+            (tr!("field.requester"), who),
+            (tr!("field.source"), provider(source)),
+        ];
         if source != track.provider {
-            card = card.field(
-                tr!("field.requested_from"),
-                self.source_label(track.provider),
-            );
+            fields.push((tr!("field.requested_from"), provider(track.provider)));
+            fields.push((tr!("field.match"), tr!("value.matched")));
         }
+        // Nothing is fetched just to draw the panel.
+        let lyrics = if self.config().features.lyrics {
+            tr!("value.unknown")
+        } else {
+            tr!("value.disabled")
+        };
+        fields.push((tr!("field.lyrics"), lyrics));
         if let Some(language) = &track.language {
-            card = card.field(tr!("field.language"), escape(language));
+            fields.push((tr!("field.language"), escape(language)));
         }
-        card = card.field(tr!("field.seekable"), on_off(now.seekable));
+        fields.push((
+            tr!("field.quality"),
+            tr!(
+                "value.quality",
+                preset = quality.key(),
+                kbps = quality.bitrate_kbps()
+            ),
+        ));
+        fields.push((tr!("field.seekable"), yes_no(now.seekable)));
         if let Some(isrc) = &track.isrc {
-            card = card.field(tr!("field.isrc"), escape(isrc));
+            fields.push((tr!("field.isrc"), escape(isrc)));
         }
-        card = card
-            .field(tr!("field.loop"), now.repeat.label())
-            .field(tr!("field.autoplay"), on_off(now.autoplay));
+        fields.push((tr!("field.loop"), now.repeat.label().to_string()));
+        let autoplay = on_off(now.autoplay);
+        fields.push((tr!("field.autoplay"), marked("autoplay", autoplay)));
         if let Some(channel) = now.channel {
-            card = card
-                .field(tr!("field.channel"), format!("<#{channel}>"))
-                .field(tr!("field.listeners"), now.listeners.to_string());
+            fields.push((tr!("field.channel"), format!("<#{channel}>")));
+            fields.push((tr!("field.listeners"), now.listeners.to_string()));
         }
         if let Some(owner) = now.owner {
-            card = card.field(tr!("field.owner"), format!("<@{owner}>"));
+            fields.push((tr!("field.owner"), format!("<@{owner}>")));
         }
-        card = card.field(tr!("field.stay"), on_off(now.stay));
+        let stay = if now.stay {
+            tr!("value.enabled")
+        } else {
+            tr!("value.disabled")
+        };
+        fields.push((tr!("field.stay"), marked("stay", stay)));
+        if now.sleeping {
+            fields.push((tr!("field.sleep"), tr!("value.on")));
+        }
+        if let Some(speed) = super::audio::speed(&profile) {
+            fields.push((tr!("field.speed"), tr!("value.speed", speed = speed)));
+        }
+        let filters = super::audio::labels(&profile);
         if !filters.is_empty() {
-            card = card.field(tr!("field.filters"), filters.join(", "));
+            fields.push((tr!("field.filters"), filters.join(", ")));
+        }
+        if let Some((have, need)) = now.vote {
+            fields.push((
+                tr!("field.vote"),
+                tr!("value.vote", have = have, need = need),
+            ));
         }
         if let Some(next) = &now.next {
-            card = card.field(tr!("field.next"), next.clone());
+            let title = escape(&truncate(&next.title, 100));
+            let title = if linkable(&next.url) {
+                format!("[{title}]({})", next.url)
+            } else {
+                title
+            };
+            fields.push((tr!("field.next"), title));
         }
+        card.fields = in_pairs(fields);
         card = card.footer(tr!(
             "card.summary",
             waiting = counted(now.waiting as u64, "waiting_track"),
-            time = format_time(now.waiting_time)
+            time = spoken(now.waiting_time)
         ));
-        for row in controls(&now) {
+        for row in self.controls(&now) {
             card = card.row(row);
         }
         Ok(card)
+    }
+
+    /// Makes `message` the panel of its server. The one before it keeps its
+    /// content and loses its controls.
+    pub async fn keep_panel(self: &Arc<Self>, caller: Caller, message: Arc<dyn PanelMessage>) {
+        let panel = Arc::new(Panel {
+            caller,
+            message,
+            queued: AtomicBool::new(false),
+            drawing: tokio::sync::Mutex::default(),
+        });
+        let old = self.panels().insert(caller.guild, panel);
+        if let Some(old) = old {
+            self.close_panel(&old).await;
+        }
+        let Some(session) = self.session(caller.guild).await else {
+            return;
+        };
+        let app = Arc::downgrade(self);
+        let guild = caller.guild;
+        let watched = session
+            .watch(Box::new(move || {
+                if let Some(app) = app.upgrade() {
+                    app.panel_changed(guild);
+                }
+            }))
+            .await;
+        if watched.is_err() {
+            self.panel_changed(guild);
+        }
+    }
+
+    /// Asks for one redraw; changes that arrive before it runs share it.
+    fn panel_changed(self: &Arc<Self>, guild: u64) {
+        let Some(panel) = self.panels().get(&guild).cloned() else {
+            return;
+        };
+        if panel.queued.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let app = self.clone();
+        tokio::spawn(async move { app.redraw(guild, panel).await });
+    }
+
+    async fn redraw(&self, guild: u64, panel: Arc<Panel>) {
+        let _turn = panel.drawing.lock().await;
+        panel.queued.store(false, Ordering::Release);
+        let over = self.session(guild).await.is_none();
+        let shown = match self.now_playing(panel.caller).await {
+            Ok(card) if card.embed => panel.message.show(card).await,
+            // Nothing playing: the panel waits, without controls, for the
+            // next track of the session.
+            Ok(card) => panel.message.show(card.embed()).await,
+            Err(_) => false,
+        };
+        if over || !shown {
+            let mut panels = self.panels();
+            if panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, &panel)) {
+                panels.remove(&guild);
+            }
+        }
+    }
+
+    async fn close_panel(&self, panel: &Panel) {
+        let _turn = panel.drawing.lock().await;
+        let card = match self.now_playing(panel.caller).await {
+            Ok(mut card) => {
+                card.rows.clear();
+                card.embed()
+            }
+            Err(_) => return,
+        };
+        // A message that is already gone needs nothing taken from it.
+        panel.message.show(card).await;
     }
 
     /// Runs a command written as its prefix form, so that a control has the
@@ -260,6 +520,7 @@ impl App {
                         value: m.to_string(),
                         label: format_time(Duration::from_secs(u64::from(*m) * 60)),
                         selected: false,
+                        emoji: None,
                     })
                     .collect();
                 Ok(Event::Sleep
@@ -287,7 +548,22 @@ impl App {
             let minutes: u32 = value.parse()?;
             return self.run_line(caller, &format!("sleep set {minutes}")).await;
         }
+        if menu == "save" {
+            return self
+                .save_current(caller, value.parse::<PlaylistId>()?)
+                .await;
+        }
         let line = match value.as_str() {
+            "seek" => {
+                let mut ask = Reply::info("").private();
+                ask.modal = Some(Modal {
+                    id: "modal:seek".into(),
+                    title: tr!("seek.modal"),
+                    label: tr!("seek.label"),
+                });
+                return Ok(ask);
+            }
+            "save" => return Ok(self.save_menu(caller, "advanced:save").await?.private()),
             "quality" => "quality",
             "247" => {
                 let on = self
@@ -302,5 +578,15 @@ impl App {
             _ => return warn(Event::Expired, tr!("body.expired")),
         };
         Ok(self.run_line(caller, line).await?.private())
+    }
+
+    /// What the seek form was filled with.
+    pub(super) async fn seek_to(&self, caller: Caller, values: &[String]) -> Outcome {
+        let time = values.first().map_or("", |v| v.trim());
+        // One word: a time, never flags or further arguments.
+        if time.is_empty() || time.split_whitespace().count() != 1 || time.starts_with('-') {
+            return warn(Event::BadInput, tr!("playback.give_a_time_for_example"));
+        }
+        self.changed(caller, &format!("seek {time}")).await
     }
 }
