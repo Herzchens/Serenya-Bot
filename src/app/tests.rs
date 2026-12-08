@@ -850,3 +850,30 @@ async fn the_queue_panel_manages_the_chosen_entry() {
         .await;
     assert!(cleared.body.contains("No melodies"), "{}", cleared.body);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_gateway_reconnect_keeps_the_session_and_joins_again() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    // The test files are shorter than the wait for Discord, and the fake
+    // voice plays on while paused.
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+
+    rig.app.gateway_lost().await;
+    // Discord reporting us out of voice meanwhile is not a removal.
+    rig.app.bot_voice(1, None).await;
+    rig.app.restore_voice().await;
+
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    let queue = rig.say(ALICE, "queue").await;
+    for name in ["one", "two"] {
+        assert!(queue.body.contains(name), "{}", queue.body);
+    }
+    // Nothing is left to restore, so a later ready event does nothing.
+    rig.app.restore_voice().await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    // And the guard is gone: a real removal ends the session again.
+    rig.app.bot_voice(1, None).await;
+    refused(&rig.say(ALICE, "skip").await, "no track currently playing");
+}
