@@ -244,33 +244,28 @@ impl Backend for Player {
     }
 }
 
-/// Where each guild's recent audio really came from, which is not the
-/// requested source when a matching recording plays. Each bot account of a
-/// process may be playing something else in the same guild.
-#[derive(Default)]
-pub struct PlayingFrom(Mutex<HashMap<u64, Vec<(String, ProviderId)>>>);
-
 /// How long a stream waits for another one to end.
 const ADMISSION_WAIT: Duration = Duration::from_secs(2);
 
-/// Enough for every account to have a track playing and one on the way.
-const SOURCES_KEPT: usize = 24;
+/// Where the audio an account plays in a guild really came from, which is not
+/// the requested source when a matching recording plays.
+#[derive(Default)]
+pub struct PlayingFrom(Mutex<HashMap<(u64, u64), (String, ProviderId)>>);
 
 impl PlayingFrom {
-    fn set(&self, guild: u64, url: &str, provider: ProviderId) {
-        let mut guilds = lock(&self.0);
-        let recent = guilds.entry(guild).or_default();
-        recent.retain(|(playing, _)| playing != url);
-        recent.insert(0, (url.to_owned(), provider));
-        recent.truncate(SOURCES_KEPT);
+    fn set(&self, application: u64, guild: u64, url: &str, provider: ProviderId) {
+        lock(&self.0).insert((application, guild), (url.to_owned(), provider));
+    }
+
+    fn forget(&self, application: u64, guild: u64) {
+        lock(&self.0).remove(&(application, guild));
     }
 
     /// `url` is the current entry's, so that an older track does not answer.
-    pub fn of(&self, guild: u64, url: &str) -> Option<ProviderId> {
+    pub fn of(&self, application: u64, guild: u64, url: &str) -> Option<ProviderId> {
         lock(&self.0)
-            .get(&guild)?
-            .iter()
-            .find(|(playing, _)| playing == url)
+            .get(&(application, guild))
+            .filter(|(playing, _)| playing == url)
             .map(|(_, provider)| *provider)
     }
 }
@@ -357,6 +352,13 @@ impl Worker {
             }
         }
         self.release();
+        self.forget_source();
+    }
+
+    fn forget_source(&self) {
+        self.services
+            .playing_from
+            .forget(self.application, self.guild);
     }
 
     /// Stops loading and tears down the pipeline.
@@ -388,6 +390,7 @@ impl Worker {
             }
             Effect::Disconnect => {
                 self.release();
+                self.forget_source();
                 self.voice.disconnect().await;
             }
             Effect::SetPaused(paused) => {
@@ -536,9 +539,12 @@ impl Worker {
 
     /// Hands a loaded pipeline to the voice connection.
     async fn play(&mut self, session: SessionHandle, request: StartRequest, loaded: Loaded) {
-        self.services
-            .playing_from
-            .set(self.guild, &request.entry.track.url, loaded.provider);
+        self.services.playing_from.set(
+            self.application,
+            self.guild,
+            &request.entry.track.url,
+            loaded.provider,
+        );
         let pipeline = loaded.pipeline.into_pipeline();
         *lock(&self.position) = Position::Live(pipeline.handle.clone());
         let playing = self
@@ -890,16 +896,16 @@ mod playing_from_tests {
     use super::*;
 
     #[test]
-    fn two_accounts_in_a_guild_do_not_forget_each_other() {
+    fn accounts_in_a_guild_do_not_answer_for_each_other() {
         let from = PlayingFrom::default();
-        from.set(1, "a", ProviderId::Direct);
-        from.set(1, "b", ProviderId::SoundCloud);
-        assert_eq!(from.of(1, "a"), Some(ProviderId::Direct));
-        assert_eq!(from.of(1, "b"), Some(ProviderId::SoundCloud));
-        assert_eq!(from.of(2, "a"), None);
-        for n in 0..SOURCES_KEPT {
-            from.set(1, &n.to_string(), ProviderId::Direct);
-        }
-        assert_eq!(from.of(1, "a"), None);
+        from.set(1, 9, "a", ProviderId::Direct);
+        from.set(2, 9, "a", ProviderId::SoundCloud);
+        assert_eq!(from.of(1, 9, "a"), Some(ProviderId::Direct));
+        assert_eq!(from.of(2, 9, "a"), Some(ProviderId::SoundCloud));
+        from.set(1, 9, "b", ProviderId::Direct);
+        assert_eq!(from.of(1, 9, "a"), None);
+        from.forget(1, 9);
+        assert_eq!(from.of(1, 9, "b"), None);
+        assert_eq!(from.of(2, 9, "a"), Some(ProviderId::SoundCloud));
     }
 }

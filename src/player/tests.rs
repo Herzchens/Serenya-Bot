@@ -651,3 +651,32 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
     let results = opens.join_all().await;
     assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_forgets_where_the_audio_came_from() {
+    let rig = Rig::new().await;
+    rig.play(&["long"]).await;
+    let url = format!("{}/long.wav", rig.base);
+    let known = || rig.services.playing_from.of(0, 1, &url).is_some();
+    let until = async |wanted: bool| {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while known() != wanted {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok()
+    };
+    assert!(until(true).await);
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.leave(actor))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(until(false).await, "the source is still remembered");
+}
