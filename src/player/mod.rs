@@ -49,8 +49,14 @@ pub fn stored_profile(json: Option<&str>, experimental: bool) -> Profile {
 
 /// The guild's voice connection.
 pub trait Voice: Send + Sync + 'static {
-    /// Replaces whatever is playing.
-    fn play(&self, input: Input, paused: bool, bitrate: u32) -> BoxFuture<'_, Box<dyn Playing>>;
+    /// Replaces whatever is playing. `None` when there is no connection to
+    /// play on, in which case the input is dropped.
+    fn play(
+        &self,
+        input: Input,
+        paused: bool,
+        bitrate: u32,
+    ) -> BoxFuture<'_, Option<Box<dyn Playing>>>;
     fn stop(&self) -> BoxFuture<'_, ()>;
     fn disconnect(&self) -> BoxFuture<'_, ()>;
 }
@@ -183,10 +189,10 @@ enum Message {
     Opened(u64, Box<Result<Loaded, Failure>>),
     /// The playing pipeline of this generation reached its cue.
     Cue(u64),
-    /// The overlap for this generation finished opening.
-    Prepared(u64, Box<Result<Loaded, Failure>>, Option<Analysis>),
+    /// The overlap for this generation and plan finished opening.
+    Prepared(u64, u64, Box<Result<Loaded, Failure>>, Option<Analysis>),
     /// Smart Mix planned the overlap, or could not.
-    Aligned(u64, EntryId, Box<Loaded>, Option<smart::Planned>),
+    Aligned(u64, u64, EntryId, Box<Loaded>, Option<smart::Planned>),
     /// A jump ended: place the cue again.
     Rearm(u64),
 }
@@ -218,6 +224,7 @@ impl Player {
             loading: None,
             current: None,
             loads: 0,
+            plan: 0,
             announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
@@ -278,6 +285,8 @@ struct Loading {
 }
 
 struct Loaded {
+    /// The recording whose stream was opened, which a failure invalidates.
+    recording: TrackInfo,
     pipeline: Prepared,
     filters: Option<FilterControl>,
     provider: ProviderId,
@@ -325,6 +334,8 @@ struct Worker {
     loading: Option<Loading>,
     current: Option<Current>,
     loads: u64,
+    /// Counts overlap plans, so that work for a replaced one is discarded.
+    plan: u64,
     /// Link of the track last announced, so repeats stay quiet.
     announced: Option<String>,
     /// Generation last reported as started, so a reopen is not a new play.
@@ -338,11 +349,15 @@ impl Worker {
                 Message::Effect(session, effect) => self.effect(session, effect).await,
                 Message::Opened(id, result) => self.opened(id, *result).await,
                 Message::Cue(generation) => self.cue(generation).await,
-                Message::Prepared(generation, result, incoming) => {
-                    self.prepared(generation, *result, incoming);
+                Message::Prepared(generation, plan, result, incoming) => {
+                    if plan == self.plan {
+                        self.prepared(generation, *result, incoming);
+                    }
                 }
-                Message::Aligned(generation, next, loaded, planned) => {
-                    self.aligned(generation, next, *loaded, planned);
+                Message::Aligned(generation, plan, next, loaded, planned) => {
+                    if plan == self.plan {
+                        self.aligned(generation, next, *loaded, planned);
+                    }
                 }
                 Message::Rearm(generation) => {
                     if self.playing(generation) {
@@ -551,12 +566,26 @@ impl Worker {
             .voice
             .play(pipeline.input, request.paused, loaded.bitrate)
             .await;
+        let Some(playing) = playing else {
+            pipeline.handle.stop();
+            *lock(&self.position) = Position::Fixed(request.position);
+            let (generation, position) = (request.generation, request.position);
+            // A closed session wants no report.
+            let _ = session
+                .post(move |state, _| {
+                    let reason = "there is no voice connection";
+                    state.on_failed(generation, FailureKind::Host, None, position, reason);
+                })
+                .await;
+            return;
+        };
         let watcher = self.watcher(
             &session,
             &request,
             &pipeline.handle,
             pipeline.events,
             loaded.provider,
+            loaded.recording,
         );
         self.current = Some(Current {
             session,
@@ -578,6 +607,7 @@ impl Worker {
         pipeline: &PipelineHandle,
         events: mpsc::UnboundedReceiver<PipelineEvent>,
         provider: ProviderId,
+        recording: TrackInfo,
     ) -> JoinHandle<()> {
         crate::logging::spawn(watch(Watch {
             events,
@@ -586,6 +616,7 @@ impl Worker {
             generation: request.generation,
             seekable: pipeline.info().seekable,
             provider,
+            recording,
             started: self.started.clone(),
             services: self.services.clone(),
             guild: self.guild,
@@ -607,6 +638,7 @@ impl Worker {
             // The old cue must not fire while the position moves.
             current.pipeline.set_cue(None);
             current.overlap = Overlap::Off;
+            self.plan += 1;
             let pipeline = current.pipeline.clone();
             let announce = self.announce.clone();
             let inbox = self.inbox.clone();
@@ -735,7 +767,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let admitted = tokio::time::timeout(ADMISSION_WAIT, services.streams.clone().acquire_owned());
     let Ok(Ok(permit)) = admitted.await else {
         return Err(failed(
-            FailureKind::Capacity,
+            FailureKind::Host,
             entry.track.provider,
             "the host's stream limit is reached".into(),
         ));
@@ -750,6 +782,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         .await
         .map_err(|e| failed(FailureKind::Source, entry.track.provider, e.to_string()))?;
     let source = resolution.source;
+    let recording = resolution.track;
     let provider = source.provider;
     let resolve_ms = asked.elapsed().as_millis();
 
@@ -784,15 +817,20 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let pipeline = services
         .engine
         .prepare_holding(source, options, permit)
-        .await
-        .map_err(|e| {
-            let kind = if e.is_delivery() {
+        .await;
+    let pipeline = match pipeline {
+        Ok(pipeline) => pipeline,
+        Err(error) => {
+            // The address may be a substitute's, which a retry would not name.
+            services.resolver.invalidate_audio(&recording).await;
+            let kind = if error.is_delivery() {
                 FailureKind::Delivery
             } else {
                 FailureKind::Source
             };
-            failed(kind, provider, e.to_string())
-        })?;
+            return Err(failed(kind, provider, error.to_string()));
+        }
+    };
     let open_ms = asked.elapsed().as_millis() - resolve_ms;
     tracing::info!(
         provider = provider.key(),
@@ -804,6 +842,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     services.timings.record(Stage::Resolve, millis(resolve_ms));
     services.timings.record(Stage::Open, millis(open_ms));
     Ok(Loaded {
+        recording,
         pipeline,
         filters: control,
         provider,
@@ -820,6 +859,7 @@ struct Watch {
     generation: u64,
     seekable: bool,
     provider: ProviderId,
+    recording: TrackInfo,
     started: Arc<AtomicU64>,
     services: Arc<Services>,
     guild: u64,
@@ -876,6 +916,11 @@ async fn watch(mut watch: Watch) {
                     FailureKind::Source
                 };
                 let provider = watch.provider;
+                watch
+                    .services
+                    .resolver
+                    .invalidate_audio(&watch.recording)
+                    .await;
                 watch
                     .session
                     .post(move |state, _| {

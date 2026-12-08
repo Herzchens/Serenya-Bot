@@ -96,6 +96,7 @@ impl Worker {
         };
         current.pipeline.set_cue(None);
         current.overlap = Overlap::Off;
+        self.plan += 1;
         let owner = current.request.entry.owner;
         let info = current.pipeline.info();
         let duration = info.duration.or(current.request.entry.track.duration);
@@ -188,6 +189,7 @@ impl Worker {
         current.pipeline.set_cue(Some(at));
         let services = self.services.clone();
         let guild = self.guild;
+        let plan = self.plan;
         let request = StartRequest {
             entry,
             position: Duration::ZERO,
@@ -203,7 +205,12 @@ impl Worker {
                 Ok(loaded) if effect == Effect::SmartMix => smart::listen(&loaded.pipeline).await,
                 _ => None,
             };
-            let _ = inbox.send(Message::Prepared(generation, Box::new(result), incoming));
+            let _ = inbox.send(Message::Prepared(
+                generation,
+                plan,
+                Box::new(result),
+                incoming,
+            ));
         });
     }
 
@@ -260,6 +267,7 @@ impl Worker {
         };
         let heard = current.filters.as_ref().map(|filters| filters.analyse());
         let budget = self.services.budget.clone();
+        let plan = self.plan;
         crate::logging::spawn(async move {
             let heard = match heard {
                 Some(answer) => tokio::time::timeout(ANALYSIS_TIMEOUT, answer)
@@ -286,6 +294,7 @@ impl Worker {
             };
             let _ = inbox.send(Message::Aligned(
                 generation,
+                plan,
                 next,
                 Box::new(loaded),
                 planned,
@@ -388,6 +397,7 @@ impl Worker {
             (self.announce)(notice.clone());
         }
         let Loaded {
+            recording,
             pipeline,
             filters,
             provider,
@@ -404,7 +414,8 @@ impl Worker {
                     &request.entry.track.url,
                     provider,
                 );
-                let watcher = self.watcher(&session, &request, &handle, events, provider);
+                let watcher =
+                    self.watcher(&session, &request, &handle, events, provider, recording);
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);
                 self.current = Some(Current {
@@ -424,6 +435,7 @@ impl Worker {
                 old.watcher.abort();
                 old.pipeline.stop();
                 let loaded = Loaded {
+                    recording,
                     pipeline,
                     filters,
                     provider,

@@ -652,6 +652,7 @@ async fn being_removed_from_a_server_ends_its_session() {
     let session = rig.app.session(1).await.unwrap();
     rig.app.guild_removed(1).await;
     assert!(session.run(|_, _| ()).await.is_err());
+    assert!(!rig.app.sessions.lock().await.contains_key(&1), "kept");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
