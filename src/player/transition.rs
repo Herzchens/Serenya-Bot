@@ -398,9 +398,12 @@ impl Worker {
         match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
                 *lock(&self.position) = Position::Live(handle.clone());
-                self.services
-                    .playing_from
-                    .set(self.guild, &request.entry.track.url, provider);
+                self.services.playing_from.set(
+                    self.application,
+                    self.guild,
+                    &request.entry.track.url,
+                    provider,
+                );
                 let watcher = self.watcher(&session, &request, &handle, events, provider);
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);

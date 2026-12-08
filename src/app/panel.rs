@@ -314,7 +314,7 @@ impl App {
         let source = self
             .services
             .playing_from
-            .of(caller.guild, &track.url)
+            .of(self.platform.application_id(), caller.guild, &track.url)
             .unwrap_or(track.provider);
         let profile = self.services.profile_of(now.entry.owner).await;
         let quality = self.services.quality(caller.guild, now.entry.owner).await;

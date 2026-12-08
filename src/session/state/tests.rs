@@ -505,3 +505,36 @@ fn a_seek_is_shown_at_its_target_until_the_audio_gets_there() {
     s.on_sought(generation);
     assert_eq!(s.seeking(), None);
 }
+
+#[test]
+fn leaving_ends_the_wait_for_audio() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    let mut settled = s.when_settled();
+    s.leave(actor(ALICE)).unwrap();
+    assert_eq!(
+        settled.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
+}
+
+#[test]
+fn a_full_host_keeps_the_queue_for_later() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE), entry("b", ALICE)])
+        .unwrap();
+    let mut settled = s.when_settled();
+    s.take_effects();
+    s.on_failed(
+        s.generation(),
+        FailureKind::Capacity,
+        None,
+        Duration::ZERO,
+        "full",
+    );
+    assert_eq!(settled.try_recv(), Ok(false));
+    assert_eq!(current(&s), "a");
+    assert!(starts(&s.take_effects()).is_empty());
+    s.resume(actor(ALICE)).unwrap();
+    assert_eq!(starts(&s.take_effects()), [("a", Duration::ZERO)]);
+}
