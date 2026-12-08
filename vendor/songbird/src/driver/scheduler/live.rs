@@ -321,13 +321,11 @@ impl Live {
 
     #[inline]
     fn march_deadline(&mut self) {
-        #[cfg(feature = "internals")]
-        {
-            return;
+        // Benchmarks drive the ticks themselves.
+        if !cfg!(feature = "internals") {
+            #[allow(clippy::used_underscore_items)]
+            self._march_deadline();
         }
-
-        #[allow(clippy::used_underscore_items)]
-        self._march_deadline();
     }
 
     #[inline]

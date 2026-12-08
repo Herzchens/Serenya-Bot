@@ -30,8 +30,8 @@ pub type Nonce<NonceSize> = GenericArray<u8, NonceSize>;
 pub type Tag<TagSize = U16> = GenericArray<u8, TagSize>;
 
 /// Trait implemented for valid tag sizes, i.e.
-/// [`U12`][consts::U12], [`U13`][consts::U13], [`U14`][consts::U14],
-/// [`U15`][consts::U15] and [`U16`][consts::U16].
+/// `U12`, `U13`, `U14`,
+/// `U15` and `U16`.
 pub trait TagSize: private::SealedTagSize {}
 
 impl<T: private::SealedTagSize> TagSize for T {}

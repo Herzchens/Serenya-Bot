@@ -113,13 +113,13 @@ use tokio::runtime::Handle as TokioHandle;
 /// let mut lazy = YoutubeDl::new(
 ///     reqwest::Client::new(),
 ///     // Referenced under CC BY-NC-SA 3.0 -- https://creativecommons.org/licenses/by-nc-sa/3.0/
-///     "https://cloudkicker.bandcamp.com/track/94-days",
+///     "https://github.com/FelixMcFelix/songbird/raw/symphonia/resources/Cloudkicker%20-%202011%2007.mp3",
 /// );
 /// let lazy_c = lazy.clone();
 ///
 /// // With sources like `YoutubeDl`, we can get metadata from, e.g., a track's page.
 /// let aux_metadata = lazy.aux_metadata().await.unwrap();
-/// assert_eq!(aux_metadata.track, Some("94 Days".to_string()));
+/// assert!(aux_metadata.source_url.is_some());
 ///
 /// // Once we pass an `Input` to the `Driver`, we can only remotely control it via
 /// // a `TrackHandle`.

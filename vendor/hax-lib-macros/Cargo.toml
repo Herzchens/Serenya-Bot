@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "hax-lib-macros"
-version = "0.3.7"
+version = "0.3.7+1"
 authors = ["hax Authors"]
 build = false
 autolib = false
@@ -21,7 +21,6 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "Hax-specific proc-macros for Rust programs"
-homepage = "https://github.com/hacspec/hax"
 readme = "README.md"
 license = "Apache-2.0"
 repository = "https://github.com/hacspec/hax"
