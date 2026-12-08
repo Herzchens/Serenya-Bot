@@ -397,7 +397,7 @@ impl Worker {
             Effect::Seek {
                 position,
                 generation,
-            } => self.seek(position, generation),
+            } => self.seek(&session, position, generation),
             Effect::Refilter => self.refilter().await,
             Effect::Autoplay {
                 seed,
@@ -583,7 +583,7 @@ impl Worker {
         }))
     }
 
-    fn seek(&mut self, position: Duration, generation: u64) {
+    fn seek(&mut self, session: &SessionHandle, position: Duration, generation: u64) {
         if let Some(loading) = &mut self.loading
             && loading.request.generation == generation
         {
@@ -600,16 +600,20 @@ impl Worker {
             let pipeline = current.pipeline.clone();
             let announce = self.announce.clone();
             let inbox = self.inbox.clone();
+            let session = session.clone();
             tokio::spawn(async move {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
                     Err(error) => {
                         tracing::warn!(%error, "cannot seek");
-                        tracing::warn!(%error, "cannot seek");
                         announce(Event::PlaybackFailed.card(crate::tr!("notice.seek_failed")));
                     }
                 }
+                // A closed session has no panel left to correct.
+                let _ = session
+                    .post(move |state, _| state.on_sought(generation))
+                    .await;
                 if let Some(inbox) = inbox.upgrade() {
                     // The worker is gone only when the session ended.
                     let _ = inbox.send(Message::Rearm(generation));

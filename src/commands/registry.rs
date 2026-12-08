@@ -345,7 +345,7 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("lyrics", &["ly"]),
     ("autoplay", &["ap"]),
     ("settings", &["setting"]),
-    ("help", &["h"]),
+    ("help", &["h", "?"]),
     ("cleanup", &["clean"]),
 ];
 
@@ -492,7 +492,7 @@ commands! {
     "about", System, "About Serenya", &[], named(&[]), "Everyone";
     "invite", System, "Invite link", &[], named(&[]), "Everyone";
     "support", System, "Support link", &[], named(&[]), "Everyone";
-    "cleanup", Administration, "Delete recent bot and command messages", &[opt("amount", "Messages to check (1-2000)", Kind::Integer)], named(&["amount"]), "Bot owner";
+    "cleanup", Administration, "Delete recent bot and command messages", &[opt("amount", "Messages to check (1-2000)", Kind::Integer)], named(&["amount"]), "Manage Messages";
     "diagnostics guild", Administration, "Server diagnostics", &[], named(&[]), "Admin", slash_only;
     "diagnostics voice", Administration, "Voice diagnostics", &[], named(&[]), "Admin", slash_only;
     "admin reload", Administration, "Reload configuration", &[], named(&[]), "Bot owner", slash_only;
