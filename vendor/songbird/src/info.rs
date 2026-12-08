@@ -1,12 +1,14 @@
 use crate::id::{ChannelId, GuildId, UserId};
 use std::fmt;
 
+#[cfg(feature = "gateway")]
 #[derive(Clone, Debug)]
 pub(crate) enum ConnectionProgress {
     Complete(ConnectionInfo),
     Incomplete(Partial),
 }
 
+#[cfg(feature = "gateway")]
 impl ConnectionProgress {
     pub(crate) fn new(guild_id: GuildId, user_id: UserId, channel_id: ChannelId) -> Self {
         ConnectionProgress::Incomplete(Partial {
@@ -130,6 +132,7 @@ impl fmt::Debug for ConnectionInfo {
     }
 }
 
+#[cfg(feature = "gateway")]
 #[derive(Clone)]
 pub(crate) struct Partial {
     pub channel_id: ChannelId,
@@ -140,6 +143,7 @@ pub(crate) struct Partial {
     pub user_id: UserId,
 }
 
+#[cfg(feature = "gateway")]
 impl fmt::Debug for Partial {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Partial")
@@ -153,6 +157,7 @@ impl fmt::Debug for Partial {
     }
 }
 
+#[cfg(feature = "gateway")]
 impl Partial {
     fn finalise(&mut self) -> Option<ConnectionInfo> {
         if self.endpoint.is_some() && self.session_id.is_some() && self.token.is_some() {

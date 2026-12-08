@@ -125,6 +125,14 @@ fn filters(config: &Config, budget: u32) -> Result<String, String> {
     Ok(format!("{count} effects"))
 }
 
+/// NetEase offers only paid recordings for the usual word.
+fn probe_query(provider: ProviderId) -> &'static str {
+    match provider {
+        ProviderId::NetEase => "钢琴",
+        _ => PROBE_QUERY,
+    }
+}
+
 /// Search, stream resolution, delivery and decoding of one real recording.
 async fn delivery(services: &Services, provider: ProviderId) -> Result<String, String> {
     let options = ResolveOptions {
@@ -133,7 +141,7 @@ async fn delivery(services: &Services, provider: ProviderId) -> Result<String, S
     };
     let hits = services
         .resolver
-        .search(PROBE_QUERY, EntityKind::Track, &options)
+        .search(probe_query(provider), EntityKind::Track, &options)
         .await
         .map_err(|e| format!("search: {e}"))?;
     let mut last = "search returned no track".to_owned();

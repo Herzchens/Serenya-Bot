@@ -318,9 +318,11 @@ fn read_value(terminal: bool, key: &str) -> std::io::Result<Option<String>> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
-    /// `login` without a provider: walk through what is missing.
+    /// `login` without a provider: walk through what is missing, or with
+    /// `--all` through everything again.
     Guided {
         headless: bool,
+        all: bool,
     },
     Login {
         provider: String,
@@ -333,11 +335,11 @@ enum Command {
 
 pub const USAGE: &str = "\
 usage:
-  serenya [run] [--config <file>]
+  serenya [run] [--login [--headless] [--all]] [--config <file>]
   serenya import-legacy <database.yml> [--config <file>]
   serenya sync-emojis <folder> [--config <config.yml>]
   serenya migrate-config [<config.toml>] [--config <config.yml>]
-  serenya login [--headless] [--config <file>]
+  serenya login [--headless] [--all] [--config <file>]
   serenya login <provider> [--headless] [--method browser|qr|paste] [--config <file>]
   serenya status [--config <file>]
   serenya logout <provider> [--config <file>]
@@ -348,9 +350,11 @@ fn parse(arguments: &[String]) -> Result<(Command, PathBuf), CredentialError> {
     let mut words = Vec::new();
     let (mut method, mut headless, mut config) = (None, false, PathBuf::from("config.yml"));
     let mut rest = arguments.iter();
+    let mut all = false;
     while let Some(argument) = rest.next() {
         match argument.as_str() {
             "--headless" => headless = true,
+            "--all" => all = true,
             "--method" => {
                 let value = rest.next().ok_or_else(usage)?;
                 method = Some(Method::parse(value).ok_or_else(usage)?);
@@ -361,10 +365,10 @@ fn parse(arguments: &[String]) -> Result<(Command, PathBuf), CredentialError> {
             word => words.push(word.to_owned()),
         }
     }
-    let login_flags = headless || method.is_some();
+    let login_flags = headless || all || method.is_some();
     let command = match words.as_slice() {
-        [verb] if verb == "login" && method.is_none() => Command::Guided { headless },
-        [verb, provider] if verb == "login" => Command::Login {
+        [verb] if verb == "login" && method.is_none() => Command::Guided { headless, all },
+        [verb, provider] if verb == "login" && !all => Command::Login {
             provider: provider.clone(),
             method,
             headless,
@@ -472,8 +476,9 @@ fn is_spotify(name: &str) -> bool {
     name == "spotify" || name == "spotify-app"
 }
 
-/// The steps for providers that are enabled and have no credential yet.
-fn missing(document: &str) -> Result<Vec<&'static Step>, CredentialError> {
+/// The steps for enabled providers that have no credential yet, or for every
+/// enabled provider when `all` is set.
+fn missing(document: &str, all: bool) -> Result<Vec<&'static Step>, CredentialError> {
     let present = values(document)?;
     let complete =
         |name: &str| target(name).is_ok_and(|t| t.keys.iter().all(|k| present.contains(*k)));
@@ -498,8 +503,8 @@ fn missing(document: &str) -> Result<Vec<&'static Step>, CredentialError> {
     let spotify = complete("spotify") || complete("spotify-app");
     Ok(STEPS
         .iter()
-        .filter(|s| runs(s.target) && !complete(s.target))
-        .filter(|s| !(spotify && is_spotify(s.target)))
+        .filter(|s| runs(s.target) && (all || !complete(s.target)))
+        .filter(|s| all || !(spotify && is_spotify(s.target)))
         .collect())
 }
 
@@ -560,13 +565,20 @@ fn ask_operator(step: &Step) -> std::io::Result<Option<bool>> {
     Ok((read > 0).then(|| accepts(&line, step.default_yes)))
 }
 
-async fn guided(environment: Environment, config: &Path) -> Result<(), CredentialError> {
+/// The guided sign-in that `run --login` goes through before starting.
+pub async fn setup(config: &Path, headless: bool, all: bool) -> Result<(), CredentialError> {
+    let mut environment = Environment::detect();
+    environment.headless |= headless;
+    guided(environment, config, all).await
+}
+
+async fn guided(environment: Environment, config: &Path, all: bool) -> Result<(), CredentialError> {
     if !(environment.stdin_terminal && environment.stdout_terminal) {
         return Err(CredentialError::NotInteractive(
             "name a provider to pipe its values: serenya login <provider>".into(),
         ));
     }
-    let steps = missing(&store::read(config)?)?;
+    let steps = missing(&store::read(config)?, all)?;
     if steps.is_empty() {
         println!("Every enabled provider that takes a credential has one.");
         return Ok(());
@@ -592,11 +604,7 @@ async fn guided(environment: Environment, config: &Path) -> Result<(), Credentia
 pub async fn run(arguments: &[String]) -> Result<(), CredentialError> {
     let (command, config) = parse(arguments)?;
     match command {
-        Command::Guided { headless } => {
-            let mut environment = Environment::detect();
-            environment.headless |= headless;
-            guided(environment, &config).await
-        }
+        Command::Guided { headless, all } => setup(&config, headless, all).await,
         Command::Login {
             provider,
             method,

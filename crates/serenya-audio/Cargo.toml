@@ -7,6 +7,8 @@ license = "GPL-3.0-only"
 description = "FFmpeg-free native audio engine for Serenya"
 
 [dependencies]
+aes = "0.9"
+cbc = { version = "0.2", features = ["block-padding"] }
 resonare.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
