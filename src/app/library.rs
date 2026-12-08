@@ -545,19 +545,8 @@ impl App {
     async fn download(&self, url: &str, limit: usize) -> Result<Vec<u8>, Failed> {
         let http = self.services.resolver.http();
         http.check_url(url)?;
-        let mut response = http.send(ProviderId::Direct, http.get(url)).await?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| Failed::from(e.without_url()))?
-        {
-            if chunk.len() > limit - bytes.len() {
-                return refuse(tr!("library.that_file_is_too_large"));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+        let file = http.download(ProviderId::Direct, http.get(url), limit);
+        Ok(file.await?)
     }
 
     pub(super) async fn favorite(&self, caller: Caller, invocation: &Invocation) -> Outcome {

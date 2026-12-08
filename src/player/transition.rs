@@ -96,7 +96,10 @@ impl Worker {
         };
         current.pipeline.set_cue(None);
         current.overlap = Overlap::Off;
-        self.plan += 1;
+        self.replan();
+        let Some(current) = &self.current else {
+            return;
+        };
         let owner = current.request.entry.owner;
         let info = current.pipeline.info();
         let duration = info.duration.or(current.request.entry.track.duration);
@@ -199,7 +202,7 @@ impl Worker {
             refresh: false,
         };
         // A result nobody waits for is dropped, which stops its pipeline.
-        crate::logging::spawn(async move {
+        self.planning = Some(crate::logging::spawn(async move {
             let result = open(&services, guild, &request).await;
             let incoming = match &result {
                 Ok(loaded) if effect == Effect::SmartMix => smart::listen(&loaded.pipeline).await,
@@ -211,7 +214,7 @@ impl Worker {
                 Box::new(result),
                 incoming,
             ));
-        });
+        }));
     }
 
     pub(super) fn prepared(
@@ -268,7 +271,7 @@ impl Worker {
         let heard = current.filters.as_ref().map(|filters| filters.analyse());
         let budget = self.services.budget.clone();
         let plan = self.plan;
-        crate::logging::spawn(async move {
+        self.planning = Some(crate::logging::spawn(async move {
             let heard = match heard {
                 Some(answer) => tokio::time::timeout(ANALYSIS_TIMEOUT, answer)
                     .await
@@ -299,7 +302,7 @@ impl Worker {
                 Box::new(loaded),
                 planned,
             ));
-        });
+        }));
     }
 
     pub(super) fn aligned(

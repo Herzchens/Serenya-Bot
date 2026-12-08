@@ -135,7 +135,14 @@ impl App {
                     .position(|e| Some(e.id.0) == head)
                     .map(|at| at + 1);
                 let wait = place.and_then(|p| estimated_wait(state, p, position));
-                let settled = started.then(|| state.when_settled());
+                let settled = started.then(|| {
+                    // Only the entry just added may answer for it.
+                    if state.queue.current().is_some_and(|e| Some(e.id.0) == head) {
+                        state.when_settled()
+                    } else {
+                        tokio::sync::oneshot::channel().1
+                    }
+                });
                 (place, wait, queue_summary(state), settled)
             })
             .await?;

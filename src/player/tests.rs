@@ -21,8 +21,9 @@ use crate::session::state::{SessionSettings, Status};
 
 const USER: u64 = 7;
 const WAV: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/tone.wav");
+const OPUS: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/tone.opus");
 
-/// Serves `/<anything>.wav` with ranges; every other path is missing.
+/// Serves `/<anything>.wav` and `/<anything>.opus` with ranges; every other path is missing.
 pub(crate) fn serve() -> String {
     let long = Arc::new(silence(14));
     let beats = Arc::new(drums(70));
@@ -36,10 +37,13 @@ pub(crate) fn serve() -> String {
                 let mut request = [0; 4096];
                 let read = socket.read(&mut request).unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).to_lowercase();
-                let found = request
+                let found = request.split_whitespace().nth(1).is_some_and(|path| {
+                    (path.ends_with(".wav") || path.ends_with(".opus")) && !path.contains("missing")
+                });
+                let opus = request
                     .split_whitespace()
                     .nth(1)
-                    .is_some_and(|path| path.ends_with(".wav") && !path.contains("missing"));
+                    .is_some_and(|path| path.ends_with(".opus"));
                 if !found {
                     let _ = socket.write_all(
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -58,7 +62,9 @@ pub(crate) fn serve() -> String {
                 if request.contains("/beats-two.wav") {
                     std::thread::sleep(Duration::from_secs(1));
                 }
-                let body: &[u8] = if beats_wanted {
+                let body: &[u8] = if opus {
+                    OPUS
+                } else if beats_wanted {
                     &beats
                 } else if long_wanted {
                     &long
@@ -77,8 +83,9 @@ pub(crate) fn serve() -> String {
                     Some((from, to)) if from <= to => ("206 Partial Content", from, to),
                     _ => ("200 OK", 0, body.len() - 1),
                 };
+                let kind = if opus { "audio/opus" } else { "audio/wav" };
                 let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\n\
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\n\
                      Content-Range: bytes {from}-{to}/{}\r\nContent-Length: {}\r\n\
                      Connection: close\r\n\r\n",
                     body.len(),
@@ -136,6 +143,8 @@ pub(crate) struct Heard {
     /// Consume one 20 ms frame every 20 ms, as a voice connection does.
     realtime: bool,
     frames: u64,
+    /// Read a little of an input, then nothing for a while.
+    stalled: bool,
     /// There is no voice connection to play on.
     no_call: bool,
     /// Frames that arrived more than a frame after they were due.
@@ -171,6 +180,10 @@ impl Voice for FakeVoice {
             let mut buffer = [0u8; 7_680];
             if heard.lock().unwrap().realtime {
                 return consume_as_a_connection_would(&mut stream.input, &heard, index);
+            }
+            if heard.lock().unwrap().stalled {
+                let _ = stream.input.read_exact(&mut buffer[..1_024]);
+                std::thread::sleep(Duration::from_secs(10));
             }
             while let Ok(read @ 1..) = stream.input.read(&mut buffer) {
                 let pause = {
@@ -282,6 +295,19 @@ impl Rig {
             notices,
             base: serve(),
         }
+    }
+
+    /// A fresh player and session over other services.
+    async fn replace(&mut self, services: Arc<Services>) {
+        let voice = FakeVoice::default();
+        self.heard = voice.0.clone();
+        let player = Player::spawn(services.clone(), Arc::new(voice), 1, 0, Arc::new(|_| {}));
+        let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
+            state.on_connected(1);
+            state.on_presence(Presence([USER].into()), Duration::ZERO);
+        });
+        self.session = session;
+        self.services = services;
     }
 
     async fn play(&self, names: &[&str]) {
@@ -774,4 +800,46 @@ async fn a_missing_voice_connection_does_not_leave_the_session_loading() {
     })
     .await;
     assert!(paused.is_ok(), "still waiting for audio nobody plays");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filter_that_cannot_be_reopened_leaves_the_audio_playing() {
+    let mut rig = Rig::new().await;
+    // Room for the one stream that plays, none for its replacement.
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().streams = Arc::new(tokio::sync::Semaphore::new(1));
+    rig.replace(services).await;
+    // Barely heard, so that the short track outlasts the test.
+    rig.heard.lock().unwrap().stalled = true;
+    let url = format!("{}/long.opus", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "opus");
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)]))
+        .await
+        .unwrap()
+        .unwrap();
+    let status = async || rig.session.run(|s, _| s.status()).await.unwrap();
+    while status().await != Status::Playing {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    rig.services
+        .store
+        .update_user_settings(USER, |s| {
+            s.filter_profile = Some(r#"["bassboost"]"#.into());
+        })
+        .await
+        .unwrap();
+    assert!(
+        rig.session
+            .run(|s, _| s.filters_changed(USER))
+            .await
+            .unwrap()
+    );
+    tokio::time::sleep(Duration::from_millis(4_000)).await;
+    assert_eq!(status().await, Status::Playing, "the old audio still plays");
 }

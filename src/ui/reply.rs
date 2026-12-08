@@ -140,6 +140,9 @@ impl PartialEq for Settling {
 
 impl Eq for Settling {}
 
+/// Under the fifteen minutes for which Discord lets an interaction be edited.
+const SETTLE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl Settling {
     pub fn new(
         outcome: tokio::sync::oneshot::Receiver<bool>,
@@ -163,11 +166,13 @@ impl Settling {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()?;
-        Some(match pending.outcome.await {
-            Ok(true) => pending.done,
-            Ok(false) => pending.failed,
-            // Skipped or stopped before it was heard.
-            Err(_) => pending.overtaken,
+        let outcome = tokio::time::timeout(SETTLE_DEADLINE, pending.outcome).await;
+        Some(match outcome {
+            Ok(Ok(true)) => pending.done,
+            Ok(Ok(false)) => pending.failed,
+            // Skipped or stopped before it was heard, or still not heard when
+            // the card can no longer wait.
+            Ok(Err(_)) | Err(_) => pending.overtaken,
         })
     }
 }
