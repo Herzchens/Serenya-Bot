@@ -287,6 +287,17 @@ impl Engine {
         source: MediaSource,
         options: OpenOptions,
     ) -> Result<Prepared, AudioError> {
+        self.prepare_holding(source, options, ()).await
+    }
+
+    /// Like [`prepare`](Self::prepare). `permit` is dropped when the decode
+    /// thread exits, so an admission limit covers the whole life of a stream.
+    pub async fn prepare_holding(
+        &self,
+        source: MediaSource,
+        options: OpenOptions,
+        permit: impl Send + 'static,
+    ) -> Result<Prepared, AudioError> {
         let cancel = CancellationToken::new();
         let counters = Arc::new(Counters::default());
         let spec = self.source(&source, cancel.clone(), counters.clone())?;
@@ -320,6 +331,7 @@ impl Engine {
                 let commands = std::mem::take(&mut thread_shared.lock().commands);
                 drop(commands);
                 drop(active);
+                drop(permit);
                 thread_shared.exited.send_replace(true);
             })
             .map_err(|e| AudioError::Internal(format!("cannot start decode thread: {e}")))?;

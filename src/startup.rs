@@ -163,7 +163,9 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         budget: Budget::new(config.limits.dsp_budget_units),
         lyrics,
         default_quality: Quality::default(),
-        max_active_streams: config.limits.max_active_streams,
+        streams: Arc::new(tokio::sync::Semaphore::new(
+            config.limits.max_active_streams,
+        )),
         emojis: std::sync::RwLock::new(config.application_emojis.clone()),
         owned_emojis: Default::default(),
         dsp: config.features.dsp,
