@@ -101,6 +101,8 @@ pub enum FailureKind {
     Delivery,
     /// The media cannot be played from this source.
     Source,
+    /// This host plays as many streams as it may. The track is not at fault.
+    Capacity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -543,6 +545,24 @@ impl SessionState {
             return;
         }
         self.active = false;
+        if kind == FailureKind::Capacity {
+            // Keep the entry and the queue: `resume` tries again.
+            self.loading = false;
+            self.checkpoint = position;
+            self.paused = true;
+            self.settle(false);
+            let title = self.queue.current().map(|e| e.track.title.clone());
+            self.tell(
+                "play_failed",
+                Event::PlaybackFailed,
+                crate::tr!(
+                    "notice.play_failed",
+                    title = title.unwrap_or_default(),
+                    reason = reason
+                ),
+            );
+            return;
+        }
         self.attempts += 1;
         if self.attempts < ATTEMPTS_PER_ENTRY {
             // First retry refreshes the address; afterwards another source.
@@ -1020,6 +1040,8 @@ impl SessionState {
     /// Clears the session, keeping persistent preferences.
     pub fn reset(&mut self) {
         self.release_audio();
+        // Whoever waits for audio is told that none is coming.
+        self.settled.clear();
         self.queue.reset();
         self.session_owner = None;
         self.paused = false;
@@ -1040,8 +1062,6 @@ impl SessionState {
 
     pub fn on_disconnected(&mut self, departure: Departure) {
         match departure {
-        // Whoever waits for audio is told that none is coming.
-        self.settled.clear();
             Departure::Left | Departure::Removed => {
                 if departure == Departure::Removed && self.channel.is_some() {
                     self.tell("removed", Event::Disconnected, crate::tr!("notice.removed"));

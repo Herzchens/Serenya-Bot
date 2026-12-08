@@ -233,7 +233,7 @@ pub(crate) async fn services() -> Arc<Services> {
         budget: Budget::new(1000),
         lyrics: None,
         default_quality: Quality::Quality,
-        max_active_streams: 4,
+        streams: Arc::new(tokio::sync::Semaphore::new(4)),
         emojis: Default::default(),
         owned_emojis: Default::default(),
         dsp: true,
@@ -539,7 +539,7 @@ async fn many_guilds_at_once() {
     // The host limits are not what is measured.
     let host = Arc::get_mut(&mut services).unwrap();
     host.budget = Budget::new(100_000);
-    host.max_active_streams = 1_000;
+    host.streams = Arc::new(tokio::sync::Semaphore::new(1_000));
     if let Some(effect) = effect.clone() {
         services
             .store
@@ -612,4 +612,42 @@ async fn many_guilds_at_once() {
     );
     assert!(heard.frames > frames_before, "nothing played");
     drop(sessions);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn simultaneous_opens_stay_within_the_stream_limit() {
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().streams = Arc::new(tokio::sync::Semaphore::new(1));
+    let base = serve();
+    let mut opens = tokio::task::JoinSet::new();
+    for guild in 0..8 {
+        let services = services.clone();
+        let url = format!("{base}/long-{guild}.wav");
+        opens.spawn(async move {
+            let mut queue = crate::session::state::SessionState::new(SessionSettings::default());
+            queue.on_connected(1);
+            queue.on_presence(Presence([USER].into()), Duration::ZERO);
+            let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
+            let actor = Actor {
+                user: USER,
+                in_channel: true,
+                ..Actor::default()
+            };
+            queue
+                .play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)])
+                .unwrap();
+            let request = queue
+                .take_effects()
+                .into_iter()
+                .find_map(|effect| match effect {
+                    crate::session::state::Effect::Start(request) => Some(request),
+                    _ => None,
+                })
+                .unwrap();
+            super::open(&services, guild, &request).await
+        });
+    }
+    // The pipelines stay alive until all of them have been decided.
+    let results = opens.join_all().await;
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
 }

@@ -22,7 +22,7 @@ use serenya_audio::{
 use serenya_dsp::{Analysis, Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
 use songbird::input::Input;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
@@ -72,7 +72,8 @@ pub struct Services {
     /// `None` when lyrics are disabled.
     pub lyrics: Option<LyricsService>,
     pub default_quality: Quality,
-    pub max_active_streams: usize,
+    /// One permit per decode thread the host may run.
+    pub streams: Arc<Semaphore>,
     /// Application ID to the emojis that application owns, by name.
     pub emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     /// What each application turned out to own when it connected.
@@ -248,6 +249,9 @@ impl Backend for Player {
 /// process may be playing something else in the same guild.
 #[derive(Default)]
 pub struct PlayingFrom(Mutex<HashMap<u64, Vec<(String, ProviderId)>>>);
+
+/// How long a stream waits for another one to end.
+const ADMISSION_WAIT: Duration = Duration::from_secs(2);
 
 /// Enough for every account to have a track playing and one on the way.
 const SOURCES_KEPT: usize = 24;
@@ -720,13 +724,16 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         provider,
         reason,
     };
-    if services.engine.active_pipelines() >= services.max_active_streams {
+    // Taken before any work, so that simultaneous requests cannot all pass.
+    // The wait covers a replaced pipeline whose thread is still leaving.
+    let admitted = tokio::time::timeout(ADMISSION_WAIT, services.streams.clone().acquire_owned());
+    let Ok(Ok(permit)) = admitted.await else {
         return Err(failed(
-            FailureKind::Source,
+            FailureKind::Capacity,
             entry.track.provider,
             "the host's stream limit is reached".into(),
         ));
-    }
+    };
     if request.refresh {
         services.resolver.invalidate_audio(&entry.track).await;
     }
@@ -770,7 +777,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     };
     let pipeline = services
         .engine
-        .prepare(source, options)
+        .prepare_holding(source, options, permit)
         .await
         .map_err(|e| {
             let kind = if e.is_delivery() {
