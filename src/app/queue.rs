@@ -1,5 +1,6 @@
 //! Queue editing, autoplay and the sleep timer.
 
+use super::queue_panel::View;
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::domain::input::{Unit, format_time, parse_positions};
@@ -7,21 +8,14 @@ use crate::domain::queue::LoopMode;
 use crate::tr;
 use crate::ui::events::Event;
 use crate::ui::reply::{Reply, Tone, counted};
-use crate::ui::views;
 
 impl App {
     pub(super) async fn queue(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let command = invocation.command.path;
         if command == "queue" {
             let page = invocation.integer("page").unwrap_or(1);
-            let Some(session) = self.session(caller.guild).await else {
-                return Ok(Event::Queue
-                    .card(tr!("body.queue_empty"))
-                    .toned(Tone::Neutral));
-            };
-            return Ok(session
-                .run(move |state, _| views::queue(&state.queue, page))
-                .await?);
+            let view = View::page(page);
+            return self.queue_view(caller, view).await;
         }
         let number = |name| invocation.integer(name).unwrap_or(0);
         let body = match command {

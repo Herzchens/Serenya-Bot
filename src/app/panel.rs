@@ -140,7 +140,7 @@ fn in_pairs(fields: Vec<(String, String)>) -> Vec<(String, String)> {
 }
 
 impl App {
-    fn icon(&self, name: &str) -> Option<String> {
+    pub(super) fn icon(&self, name: &str) -> Option<String> {
         self.services.emoji(self.platform.application_id(), name)
     }
 

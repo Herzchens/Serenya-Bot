@@ -11,6 +11,7 @@ mod panel;
 pub use panel::PanelMessage;
 mod playback;
 mod queue;
+mod queue_panel;
 mod settings;
 mod system;
 mod voice;
@@ -414,11 +415,15 @@ impl App {
                 Some(("control", name)) => self.press_control(caller, name).await,
                 Some(("advanced", menu)) => self.advanced(caller, menu, values).await,
                 Some(("modal", "seek")) => self.seek_to(caller, values).await,
+                Some(("modal", rest)) if rest.starts_with("move:") => {
+                    self.queue_move(caller, &rest[5..], values).await
+                }
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
                 Some(("panel", "reset")) => self.reset_all_filters(caller).await,
                 Some(("panel", category)) => self.filter_menu(caller, category).await,
                 Some(("toggle", _)) => self.toggle_selected(caller, values).await,
-                Some(("view", "queue")) => self.view_queue(caller, 1).await,
+                Some(("view", "queue")) => self.view_queue(caller).await,
+                Some(("q", rest)) => self.queue_action(caller, rest, values).await,
                 Some(("batch", rest)) => self.batch_action(caller, rest, values).await,
                 _ => warn(Event::Expired, tr!("body.expired")),
             },

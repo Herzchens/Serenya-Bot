@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use resonare::TrackInfo;
 
+use super::queue_panel::View;
 use super::{App, Caller, Failed, Outcome, refuse};
 use crate::domain::input::format_time;
 use crate::domain::queue::LoopMode;
@@ -16,7 +17,7 @@ use crate::ui::reply::{
     Button, ButtonStyle, CONTROL_LIFETIME, Choice, Reply, Row, Settling, Tone, counted, escape,
     truncate,
 };
-use crate::ui::views::{self, linked_line, spoken};
+use crate::ui::views::{linked_line, spoken};
 
 /// Added collections whose buttons still work.
 const BATCHES: usize = 64;
@@ -274,16 +275,8 @@ impl App {
         }
     }
 
-    pub(super) async fn view_queue(&self, caller: Caller, page: usize) -> Outcome {
-        let Some(session) = self.session(caller.guild).await else {
-            return Ok(Event::Queue
-                .card(tr!("body.queue_empty"))
-                .toned(Tone::Neutral)
-                .private());
-        };
-        let view = session
-            .run(move |state, _| views::queue(&state.queue, page))
-            .await?;
+    pub(super) async fn view_queue(&self, caller: Caller) -> Outcome {
+        let view = self.queue_view(caller, View::page(1)).await?;
         Ok(view.private())
     }
 
