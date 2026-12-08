@@ -507,6 +507,7 @@ async fn smart_mix_without_a_beat_falls_back() {
 }
 
 /// Resident bytes and accumulated CPU milliseconds of this process.
+#[cfg(feature = "measurements")]
 fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
     let pid = sysinfo::Pid::from_u32(std::process::id());
     system.refresh_processes_specifics(
@@ -523,10 +524,10 @@ fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
 /// Many guilds playing at once through the real sessions, players and engine.
 /// Songbird's Opus encoding, encryption and network are not part of it.
 ///
-/// `cargo test --release --lib many_guilds -- --ignored --nocapture`, with
+/// `cargo test --release --features measurements --lib many_guilds -- --nocapture`, with
 /// `SERENYA_GUILDS` and `SERENYA_EFFECT` to choose the load.
+#[cfg(feature = "measurements")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement, not a check"]
 async fn many_guilds_at_once() {
     const MEASURED: Duration = Duration::from_secs(30);
     let guilds: u64 = std::env::var("SERENYA_GUILDS")

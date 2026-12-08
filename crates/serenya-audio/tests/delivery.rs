@@ -1,13 +1,11 @@
 //! Transport failures, safety limits, HLS and lifecycle.
 
-mod common;
-
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime};
 
-use common::*;
 use resonare::Container;
 use serenya_audio::{AudioError, Engine, EngineConfig, OpenOptions, PipelineEvent};
+use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
 
 fn plain() -> OpenOptions {

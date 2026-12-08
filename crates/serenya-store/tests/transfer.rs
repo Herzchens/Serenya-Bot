@@ -1,11 +1,9 @@
 //! Export, import and the Serenya 1.x importer.
 
-mod common;
-
-use common::{entries, entry, ids, limited, store};
 use serenya_store::{
     Error, ExportFormat, ImportGuard, MAX_IMPORT_BYTES, PlaylistRef, ProviderId, Quality,
 };
+use serenya_testkit::store::{entries, entry, ids, limited, store};
 
 const ATTACHMENT: &str = "https://cdn.discordapp.com/attachments/1/2/a.mp3?ex=1&is=2&hm=SECRET";
 

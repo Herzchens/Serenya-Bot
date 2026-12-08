@@ -1,9 +1,7 @@
 //! Numerical behaviour of every validated effect through the public API.
 
-mod common;
-
-use common::*;
 use serenya_dsp::{Category, Effect, TransitionMixer};
+use serenya_testkit::dsp::*;
 
 use Effect::*;
 

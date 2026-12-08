@@ -1,11 +1,9 @@
 //! Metadata, conflict rules, serialisation and admission.
 
-mod common;
-
 use std::collections::HashSet;
 
-use common::{processor, profile};
 use serenya_dsp::{Budget, Category, Effect, Processor, Profile, ProfileError, Toggle};
+use serenya_testkit::dsp::{processor, profile};
 
 use Effect::*;
 
@@ -212,7 +210,7 @@ fn rejected_swap_keeps_the_old_graph() {
     let light = profile(&[BassBoost]);
     let budget = Budget::new(light.cost_units() + 1);
     let mut p = Processor::new(&light, &budget).unwrap();
-    let input = common::sine(4800, 440.0, 0.2);
+    let input = serenya_testkit::dsp::sine(4800, 440.0, 0.2);
     let mut a = Vec::new();
     p.process(&input, &mut a);
     assert!(p.swap(&profile(&[Shimmer])).is_err());
@@ -222,7 +220,7 @@ fn rejected_swap_keeps_the_old_graph() {
     let mut b = Vec::new();
     p.process(&input, &mut b);
     let mut reference = processor(&[BassBoost]);
-    let all = common::run(
+    let all = serenya_testkit::dsp::run(
         &mut reference,
         &[input.clone(), input].concat(),
         4800,

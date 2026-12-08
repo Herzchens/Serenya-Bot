@@ -1,9 +1,7 @@
 //! Bypass, graph swapping, timeline continuity and pause.
 
-mod common;
-
-use common::*;
 use serenya_dsp::{Effect, Profile};
+use serenya_testkit::dsp::*;
 
 use Effect::*;
 

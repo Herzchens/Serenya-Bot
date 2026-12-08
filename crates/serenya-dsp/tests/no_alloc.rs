@@ -1,10 +1,8 @@
 //! The steady-state processing path must not allocate. This file holds a single
 //! test because the heap profiler is process wide.
 
-mod common;
-
-use common::{noise_value, processor, stereo};
 use serenya_dsp::{Effect, Processor, TransitionMixer};
+use serenya_testkit::dsp::{noise_value, processor, stereo};
 
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;

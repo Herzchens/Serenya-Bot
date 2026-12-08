@@ -318,9 +318,6 @@ fn update_cache_with_event(
             }
         },
         #[allow(deprecated)]
-        Event::PresencesReplace(event) => FullEvent::PresenceReplace {
-            presences: event.presences,
-        },
         Event::PresenceUpdate(mut event) => {
             update_cache!(cache, event);
 
