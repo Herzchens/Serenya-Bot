@@ -238,12 +238,14 @@ impl Surface<'_> {
         let expiry;
         let settling;
         let panel;
+        let summon;
         let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
             Ok(done) => {
                 let reply = done.unwrap_or_else(failed);
                 expiry = reply.expires_in();
                 settling = reply.then.clone();
                 panel = reply.panel && !reply.private && !reply.in_place;
+                summon = reply.summon;
                 self.send(http, reply).await
             }
             Err(_) => {
@@ -261,6 +263,7 @@ impl Surface<'_> {
                 expiry = reply.expires_in();
                 settling = reply.then.clone();
                 panel = reply.panel && !reply.private && !reply.in_place;
+                summon = reply.summon;
                 self.finish(http, reply, likely_private).await
             }
         };
@@ -271,10 +274,16 @@ impl Surface<'_> {
                 }
             }
             Ok(posted) => match settling {
-                Some(settling) => settle(http.clone(), app.clone(), posted, settling),
+                Some(settling) => {
+                    let summon = caller.filter(|_| summon);
+                    settle(http.clone(), app.clone(), posted, settling, summon);
+                }
                 None => {
                     if let Some(after) = expiry {
                         retire(http.clone(), app.clone(), posted, after);
+                    }
+                    if let Some(caller) = caller.filter(|_| summon) {
+                        summon_panel(http, app, caller).await;
                     }
                 }
             },
@@ -353,6 +362,55 @@ impl PanelMessage for ChannelPanel {
             edited.is_ok()
         })
     }
+
+    fn repost(&self, reply: Reply) -> BoxFuture<'_, Option<Arc<dyn PanelMessage>>> {
+        Box::pin(async move {
+            let new = send_panel(&self.http, self.channel, reply).await?;
+            self.remove().await;
+            Some(new)
+        })
+    }
+
+    fn remove(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let gone = self
+                .http
+                .delete_message(self.channel, self.message, None)
+                .await;
+            // Someone may have deleted it already.
+            if let Err(error) = gone {
+                tracing::debug!(%error, "cannot delete the old panel");
+            }
+        })
+    }
+}
+
+async fn send_panel(
+    http: &Arc<Http>,
+    channel: ChannelId,
+    reply: Reply,
+) -> Option<Arc<dyn PanelMessage>> {
+    let data = Rendered::from(reply).data(false);
+    match http.send_message(channel, Vec::new(), &data).await {
+        Ok(sent) => Some(Arc::new(ChannelPanel {
+            http: http.clone(),
+            channel,
+            message: sent.id,
+        })),
+        Err(error) => {
+            tracing::warn!(%error, "cannot post the panel");
+            None
+        }
+    }
+}
+
+/// Puts the panel below an answer that asked for it.
+async fn summon_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller) {
+    if let Some(card) = app.panel_card(caller).await
+        && let Some(message) = send_panel(http, ChannelId::new(caller.text_channel), card).await
+    {
+        app.keep_panel(caller, message).await;
+    }
 }
 
 async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, posted: &Posted) {
@@ -373,7 +431,13 @@ async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, po
 }
 
 /// Edits a loading card into its outcome once that is known.
-fn settle(http: Arc<Http>, app: Arc<App>, posted: Posted, settling: Settling) {
+fn settle(
+    http: Arc<Http>,
+    app: Arc<App>,
+    posted: Posted,
+    settling: Settling,
+    summon: Option<Caller>,
+) {
     tokio::spawn(async move {
         let Some(reply) = settling.wait().await else {
             return;
@@ -383,6 +447,9 @@ fn settle(http: Arc<Http>, app: Arc<App>, posted: Posted, settling: Settling) {
         let (data, expired) = (rendered.data(false), rendered.expired());
         match posted.edit(&http, &data).await {
             Ok(()) => {
+                if let Some(caller) = summon {
+                    summon_panel(&http, &app, caller).await;
+                }
                 if let Some(after) = expiry {
                     retire(http, app, posted.expiring(expired), after);
                 }
@@ -446,7 +513,7 @@ impl Handler {
         user: u64,
         guild: GuildId,
         text_channel: u64,
-        guild_admin: bool,
+        (guild_admin, moderator): (bool, bool),
     ) -> Caller {
         let voice_channel = ctx.cache.guild(guild).and_then(|g| {
             g.voice_states
@@ -460,6 +527,7 @@ impl Handler {
             text_channel,
             voice_channel,
             guild_admin,
+            moderator,
         }
     }
 
@@ -476,17 +544,17 @@ impl Handler {
                 .answer(&ctx.http, &self.app, None, true, async { reply })
                 .await;
         }
-        let admin = interaction
+        let rights = interaction
             .member
             .as_ref()
             .and_then(|m| m.permissions)
-            .is_some_and(manages);
+            .map_or((false, false), rights);
         let caller = Self::caller_of(
             &ctx,
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
-            admin,
+            rights,
         );
         tracing::info!(command = %interaction.data.name, "command received");
         let invocation = commands::invocation(&interaction);
@@ -562,17 +630,17 @@ impl Handler {
         let Some(guild) = interaction.guild_id else {
             return;
         };
-        let admin = interaction
+        let rights = interaction
             .member
             .as_ref()
             .and_then(|m| m.permissions)
-            .is_some_and(manages);
+            .map_or((false, false), rights);
         let caller = Self::caller_of(
             &ctx,
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
-            admin,
+            rights,
         );
         let values = match &interaction.data.kind {
             ComponentInteractionDataKind::StringSelect { values } => values.clone(),
@@ -603,17 +671,17 @@ impl Handler {
         let Some(guild) = interaction.guild_id else {
             return;
         };
-        let admin = interaction
+        let rights = interaction
             .member
             .as_ref()
             .and_then(|m| m.permissions)
-            .is_some_and(manages);
+            .map_or((false, false), rights);
         let caller = Self::caller_of(
             &ctx,
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
-            admin,
+            rights,
         );
         let values: Vec<String> = interaction
             .data
@@ -664,17 +732,25 @@ impl Handler {
             size: file.size.into(),
         });
         let parsed = parse_prefix(&self.words, text, attachment);
-        let admin = message.member.as_ref().is_some_and(|member| {
-            ctx.cache
-                .guild(guild)
-                .is_some_and(|g| manages(g.partial_member_permissions(message.author.id, member)))
+        // Channel overwrites count, as they do for a slash command.
+        let held = message.member.as_ref().and_then(|member| {
+            let guild = ctx.cache.guild(guild)?;
+            let channel = guild.channels.get(&message.channel_id).or_else(|| {
+                guild
+                    .threads
+                    .iter()
+                    .find(|t| t.id == message.channel_id)
+                    .and_then(|t| guild.channels.get(&t.parent_id?))
+            })?;
+            Some(guild.partial_member_permissions_in(channel, message.author.id, member))
         });
+        let rights = held.map_or((false, false), rights);
         let caller = Self::caller_of(
             &ctx,
             message.author.id.get(),
             guild,
             message.channel_id.get(),
-            admin,
+            rights,
         );
         let joins = matches!(&parsed, Ok(Some(i)) if starts_voice(i.command.path));
         // A mention names one account; a prefix reaches all of them.
@@ -700,7 +776,9 @@ impl Handler {
         };
         let (expiry, vanish) = (reply.expires_in(), reply.vanish);
         let settling = reply.then.clone();
+        let settles = settling.is_some();
         let panel = reply.panel;
+        let summon = reply.summon;
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.data(false), rendered.expired());
         match ctx
@@ -727,10 +805,14 @@ impl Handler {
                     });
                 } else if let Some(settling) = settling {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
-                    settle(ctx.http.clone(), self.app.clone(), posted, settling);
+                    let summon = summon.then_some(caller);
+                    settle(ctx.http.clone(), self.app.clone(), posted, settling, summon);
                 } else if let Some(after) = expiry {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     retire(ctx.http.clone(), self.app.clone(), posted, after);
+                }
+                if summon && !settles {
+                    summon_panel(&ctx.http, &self.app, caller).await;
                 }
             }
             Err(error) => tracing::warn!(%error, "cannot reply"),
@@ -738,8 +820,10 @@ impl Handler {
     }
 }
 
-fn manages(permissions: Permissions) -> bool {
-    permissions.administrator() || permissions.manage_guild()
+/// Whether the member runs the server, and whether they moderate messages.
+fn rights(permissions: Permissions) -> (bool, bool) {
+    let admin = permissions.administrator() || permissions.manage_guild();
+    (admin, admin || permissions.manage_messages())
 }
 
 #[async_trait]

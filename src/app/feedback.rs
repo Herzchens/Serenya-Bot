@@ -161,6 +161,8 @@ impl App {
                             ButtonStyle::Secondary,
                         );
                         let done = Event::Started.card(body).row(Row::Buttons(vec![queue]));
+                        // Shown later, so it misses the pass every answer gets.
+                        let done = self.illustrate(done);
                         let failed = Event::PlaybackFailed.card(tr!("body.playback_failed"));
                         let title = escape(&truncate(&first.title, 80));
                         let overtaken = Event::Skipped.card(tr!("body.skipped", track = title));
