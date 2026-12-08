@@ -212,6 +212,7 @@ impl App {
                 value: i.to_string(),
                 label: truncate(&format!("{}. {}", i + 1, t.title), 100),
                 selected: false,
+                emoji: None,
             })
             .collect();
         let mut pending = self.pending();
@@ -370,6 +371,23 @@ impl App {
     }
 
     /// A playlist was chosen for the saved result.
+    /// Adds what is playing to one of the caller's playlists.
+    pub(super) async fn save_current(&self, caller: Caller, playlist: PlaylistId) -> Outcome {
+        let current = match self.session(caller.guild).await {
+            Some(session) => {
+                session
+                    .run(|state, _| state.queue.current().map(|e| (e.track.clone(), e.mode)))
+                    .await?
+            }
+            None => None,
+        };
+        let Some((track, mode)) = current else {
+            return super::warn(Event::NothingPlaying, tr!("body.nothing_playing"));
+        };
+        let entry = Entry::from_track(&track, mode);
+        self.add_to(caller, playlist, vec![entry]).await
+    }
+
     pub(super) async fn save_found(
         &self,
         caller: Caller,

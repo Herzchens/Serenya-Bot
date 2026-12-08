@@ -82,7 +82,7 @@ impl Platform for FakePlatform {
 }
 
 struct Rig {
-    app: App,
+    app: Arc<App>,
     base: String,
     joins: Arc<AtomicUsize>,
 }
@@ -96,12 +96,12 @@ impl Rig {
         .unwrap();
         let joins = Arc::new(AtomicUsize::new(0));
         Self {
-            app: App::new(
+            app: Arc::new(App::new(
                 Arc::new(config),
                 None,
                 services().await,
                 Arc::new(FakePlatform(joins.clone())),
-            ),
+            )),
             base: serve(),
             joins,
         }
@@ -456,7 +456,8 @@ async fn unused_menus_and_buttons_expire() {
     rig.queue_paused(ALICE, &["one"]).await;
     assert_eq!(rig.say(ALICE, "queue").await.expires_in(), None);
     let card = rig.say(ALICE, "np").await;
-    assert_eq!(card.expires_in(), Some(Duration::from_secs(300)));
+    // The panel lives as long as its session.
+    assert_eq!(card.expires_in(), None);
 
     let url = format!("{}/found.wav", rig.base);
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
@@ -682,4 +683,93 @@ async fn tempo_takes_a_speed_and_goes_back_to_normal_without_one() {
         .component(caller(ALICE), &buttons[0].action, &[])
         .await;
     assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["tempo=200"]"#);
+}
+
+struct Shown(tokio::sync::mpsc::UnboundedSender<Reply>);
+
+impl crate::app::PanelMessage for Shown {
+    fn show(&self, reply: Reply) -> serenity::futures::future::BoxFuture<'_, bool> {
+        let sent = self.0.send(reply).is_ok();
+        Box::pin(async move { sent })
+    }
+}
+
+async fn drawn(from: &mut tokio::sync::mpsc::UnboundedReceiver<Reply>) -> Reply {
+    tokio::time::timeout(Duration::from_secs(10), from.recv())
+        .await
+        .expect("a redraw")
+        .expect("the panel is kept")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_follows_changes_made_elsewhere() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let (sender, mut first) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .await;
+    rig.say(ALICE, "loop track").await;
+    let card = drawn(&mut first).await;
+    assert!(card.embed && card.panel);
+    assert!(
+        card.fields.iter().any(|(n, v)| n == "Loop" && v != "Off"),
+        "{:?}",
+        card.fields
+    );
+
+    // A second panel takes over; the first loses its controls.
+    let (sender, mut second) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .await;
+    assert!(drawn(&mut first).await.rows.is_empty());
+    rig.say(ALICE, "leave").await;
+    let ended = drawn(&mut second).await;
+    assert!(ended.rows.is_empty(), "{ended:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_uses_icons_and_the_segment_bar() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    // A file of unknown length is not reported as a live stream.
+    let bare = rig.say(ALICE, "np").await;
+    assert!(!bare.body.contains("live"), "{}", bare.body);
+    let (at, long) = (Duration::from_secs(42), Duration::from_secs(108));
+    let ascii = rig.app.progress(at, Some(long));
+    assert_eq!(
+        ascii,
+        "`[====>-------]`
+0:42 / 1:48"
+    );
+
+    let owned = serenya_store::UI_EMOJIS
+        .iter()
+        .map(|name| ((*name).to_owned(), format!("<:{name}:5>")))
+        .collect();
+    rig.app.services.provide_emojis(7, owned);
+    let card = rig.say(ALICE, "np").await;
+    let mut icons = Vec::new();
+    for row in &card.rows {
+        match row {
+            Row::Buttons(buttons) => icons.extend(buttons.iter().map(|b| b.emoji.clone())),
+            Row::Select { choices, .. } => {
+                assert_eq!(choices.len(), 8);
+                assert!(choices.iter().all(|c| c.emoji.is_some()));
+            }
+        }
+    }
+    assert_eq!(icons.len(), 15);
+    assert!(icons.iter().all(Option::is_some), "{icons:?}");
+    for (seconds, first, last) in [
+        (0, "<:bar_cursor:5>", "<:bar_end_empty:5>"),
+        (54, "<:bar_start_full:5>", "<:bar_end_empty:5>"),
+        (108, "<:bar_start_full:5>", "<:bar_cursor:5>"),
+    ] {
+        let bar = rig.app.progress(Duration::from_secs(seconds), Some(long));
+        let line = bar.lines().next().unwrap();
+        assert_eq!(line.matches("<:bar_").count(), 12, "{line}");
+        assert!(line.starts_with(first) && line.ends_with(last), "{line}");
+    }
 }

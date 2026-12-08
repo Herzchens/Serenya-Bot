@@ -16,7 +16,7 @@ use crate::ui::reply::{
     Button, ButtonStyle, CONTROL_LIFETIME, Choice, Reply, Row, Settling, Tone, counted, escape,
     truncate,
 };
-use crate::ui::views::{self, linked_line};
+use crate::ui::views::{self, linked_line, spoken};
 
 /// Added collections whose buttons still work.
 const BATCHES: usize = 64;
@@ -86,7 +86,7 @@ fn queue_summary(state: &SessionState) -> String {
     tr!(
         "card.summary",
         waiting = counted(state.queue.len() as u64, "waiting_track"),
-        time = format_time(waiting)
+        time = spoken(waiting)
     )
 }
 
@@ -139,7 +139,7 @@ impl App {
             })
             .await?;
         let wait = || match wait {
-            Some(wait) => tr!("card.wait", time = format_time(wait)),
+            Some(wait) => tr!("card.wait", time = spoken(wait)),
             None => tr!("card.wait_unknown"),
         };
         let reply = match collection {
@@ -334,6 +334,7 @@ impl App {
                         value: entry.to_string(),
                         label: truncate(&format!("{at}. {title}"), 100),
                         selected: false,
+                        emoji: None,
                     })
                     .collect();
                 Ok(Event::Added
