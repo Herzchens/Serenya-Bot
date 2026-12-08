@@ -455,7 +455,12 @@ async fn a_search_result_offers_play_next_and_save() {
 async fn unused_menus_and_buttons_expire() {
     let rig = Rig::new().await;
     rig.queue_paused(ALICE, &["one"]).await;
-    assert_eq!(rig.say(ALICE, "queue").await.expires_in(), None);
+    // A card without controls has nothing to expire; the queue panel has.
+    assert_eq!(rig.say(ALICE, "ping").await.expires_in(), None);
+    assert_eq!(
+        rig.say(ALICE, "queue").await.expires_in(),
+        Some(crate::ui::reply::CONTROL_LIFETIME)
+    );
     let card = rig.say(ALICE, "np").await;
     // The panel lives as long as its session.
     assert_eq!(card.expires_in(), None);
@@ -802,4 +807,46 @@ async fn the_panel_uses_icons_and_the_segment_bar() {
         assert_eq!(line.matches("<:bar_").count(), 12, "{line}");
         assert!(line.starts_with(first) && line.ends_with(last), "{line}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_panel_manages_the_chosen_entry() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two", "three"]).await;
+    let queue = rig.say(ALICE, "queue").await;
+    assert!(queue.body.contains("Up Next"), "{}", queue.body);
+    let pick = queue
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            Row::Select {
+                action, choices, ..
+            } if action.ends_with(":pick") => Some((action.clone(), choices.clone())),
+            _ => None,
+        })
+        .unwrap();
+    let three = pick.1[1].value.clone();
+    let chosen = rig
+        .app
+        .component(caller(ALICE), &pick.0, std::slice::from_ref(&three))
+        .await;
+    assert!(chosen.in_place);
+    let remove = format!("q:all:1:{three}:remove");
+    let after = rig.app.component(caller(ALICE), &remove, &[]).await;
+    assert!(!after.body.contains("three"), "{}", after.body);
+    // The same press again names a track that is gone, not the next one.
+    let again = rig.app.component(caller(ALICE), &remove, &[]).await;
+    assert!(again.body.contains("no longer"), "{}", again.body);
+    assert!(rig.say(ALICE, "queue").await.body.contains("two"));
+
+    let ask = rig
+        .app
+        .component(caller(ALICE), "q:all:1:0:clear", &[])
+        .await;
+    assert!(ask.body.contains("Remove all 1"), "{}", ask.body);
+    let cleared = rig
+        .app
+        .component(caller(ALICE), "q:all:1:0:confirm", &[])
+        .await;
+    assert!(cleared.body.contains("No melodies"), "{}", cleared.body);
 }

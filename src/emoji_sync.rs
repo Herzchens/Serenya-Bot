@@ -20,6 +20,12 @@ use crate::player::Services;
 /// Discord's limit for an emoji image.
 /// The artwork shipped with the bot, rendered from `assets/emoji/src`.
 const BUNDLED: &[(&str, &[u8])] = &[
+    ("q_first", include_bytes!("../assets/emoji/q_first.png")),
+    ("q_prev", include_bytes!("../assets/emoji/q_prev.png")),
+    ("q_next", include_bytes!("../assets/emoji/q_next.png")),
+    ("q_last", include_bytes!("../assets/emoji/q_last.png")),
+    ("q_move", include_bytes!("../assets/emoji/q_move.png")),
+    ("q_clear", include_bytes!("../assets/emoji/q_clear.png")),
     ("btn_steer", include_bytes!("../assets/emoji/btn_steer.png")),
     (
         "btn_remove",

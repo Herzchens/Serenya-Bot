@@ -9,7 +9,6 @@ use crate::commands::registry::{COMMANDS, Group};
 use resonare::ProviderId;
 
 use crate::domain::input::format_time;
-use crate::domain::queue::{Entry, Queue};
 
 pub const PAGE_SIZE: usize = 10;
 
@@ -46,43 +45,11 @@ pub fn linked_line(track: &TrackInfo) -> String {
     }
 }
 
-fn entry_line(entry: &Entry) -> String {
-    let who = if entry.autoplay {
-        crate::tr!("queue.by_autoplay")
-    } else {
-        format!("<@{}>", entry.owner)
-    };
-    format!("{} · {who}", track_line(&entry.track))
-}
-
 /// Clamps a requested 1-based page to the available range.
 pub fn page_bounds(len: usize, page: usize) -> (usize, usize, usize) {
     let pages = len.div_ceil(PAGE_SIZE).max(1);
     let page = page.clamp(1, pages);
     (page, pages, (page - 1) * PAGE_SIZE)
-}
-
-pub fn queue(queue: &Queue, page: usize) -> Reply {
-    let (page, pages, skip) = page_bounds(queue.len(), page);
-    let mut body = String::new();
-    match queue.current() {
-        Some(current) => body.push_str(&crate::tr!("queue.now", track = entry_line(current))),
-        None => body.push_str(&crate::tr!("queue.nothing_playing")),
-    }
-    for (index, entry) in queue.waiting().enumerate().skip(skip).take(PAGE_SIZE) {
-        body.push_str(&format!("`{}.` {}\n", index + 1, entry_line(entry)));
-    }
-    let total: Duration = queue.waiting().filter_map(|e| e.track.duration).sum();
-    Reply::info(body)
-        .title(crate::tr!("queue.title"))
-        .footer(crate::tr!(
-            "queue.footer",
-            page = page,
-            pages = pages,
-            waiting = queue.len(),
-            time = format_time(total),
-            mode = queue.loop_mode.label()
-        ))
 }
 
 /// `31m 52s`, as the specification writes a total or a wait.
