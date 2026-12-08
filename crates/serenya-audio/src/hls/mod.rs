@@ -7,12 +7,15 @@ mod ts;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::time::{Duration, Instant};
 
+use aes::Aes128;
+use cbc::cipher::block_padding::Pkcs7;
+use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
 use reqwest::Url;
 use symphonia::core::io::MediaSource as SymphoniaSource;
 use tokio::task::JoinHandle;
 
 pub(crate) use self::playlist::Resource;
-use self::playlist::{MediaPlaylist, Playlist, Segment};
+use self::playlist::{Init, Key, MediaPlaylist, Playlist, Segment};
 use self::ts::TsDemuxer;
 use crate::error::{AudioError, Fault};
 use crate::http::Fetcher;
@@ -21,6 +24,7 @@ const MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES: usize = 32 * 1024 * 1024;
 /// A live stream starts this many segments behind its edge.
 const LIVE_EDGE_SEGMENTS: usize = 3;
+const KEY_BYTES: usize = 16;
 const MIN_STALL: Duration = Duration::from_secs(15);
 
 /// A resolved media playlist, reusable across seeks.
@@ -89,6 +93,15 @@ fn fetch_playlist(fetch: &Fetcher, url: &Url) -> Result<(Playlist, Url), AudioEr
     Ok((playlist::parse(&text, &final_url)?, final_url))
 }
 
+fn decrypt(key: [u8; 16], iv: [u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, AudioError> {
+    let plain = cbc::Decryptor::<Aes128>::new(&key.into(), &iv.into())
+        .decrypt_padded::<Pkcs7>(&mut data)
+        .map_err(|_| AudioError::Unsupported("HLS segment does not decrypt".into()))?
+        .len();
+    data.truncate(plain);
+    Ok(data)
+}
+
 type Prefetch = JoinHandle<Result<(Vec<u8>, Url), AudioError>>;
 
 pub(crate) struct HlsStream {
@@ -99,7 +112,9 @@ pub(crate) struct HlsStream {
     buffer: Vec<u8>,
     cursor: usize,
     demuxer: TsDemuxer,
-    init: Option<Resource>,
+    init: Option<Init>,
+    /// The last key fetched, by address.
+    key: Option<(Url, [u8; 16])>,
     prefetch: Option<(Resource, Prefetch)>,
     last_progress: Instant,
     fault: Fault,
@@ -136,6 +151,7 @@ impl HlsStream {
             cursor: 0,
             demuxer: TsDemuxer::default(),
             init: None,
+            key: None,
             prefetch: None,
             last_progress: Instant::now(),
             fault,
@@ -211,6 +227,21 @@ impl HlsStream {
         Ok(body)
     }
 
+    fn decrypt(&mut self, key: &Key, sequence: u64, data: Vec<u8>) -> Result<Vec<u8>, AudioError> {
+        let secret = match &self.key {
+            Some((url, secret)) if *url == key.url => *secret,
+            _ => {
+                let (body, _) = self.fetch.get_all(&key.url, None, KEY_BYTES)?;
+                let secret = <[u8; KEY_BYTES]>::try_from(body)
+                    .map_err(|_| AudioError::Unsupported("HLS key of the wrong size".into()))?;
+                self.key = Some((key.url.clone(), secret));
+                secret
+            }
+        };
+        let iv = key.iv.unwrap_or_else(|| u128::from(sequence).to_be_bytes());
+        decrypt(secret, iv, data)
+    }
+
     fn prefetch_next(&mut self) {
         let Some(segment) = self.pending_segment() else {
             return;
@@ -235,7 +266,13 @@ impl HlsStream {
             };
             self.next_sequence = segment.sequence.saturating_add(1);
             match self.download(&segment.resource) {
-                Ok(data) => break (segment, data),
+                Ok(data) => {
+                    let data = match &segment.key {
+                        Some(key) => self.decrypt(key, segment.sequence, data)?,
+                        None => data,
+                    };
+                    break (segment, data);
+                }
                 // A live segment can leave the window before it is fetched.
                 Err(AudioError::HttpStatus(404)) if !self.media.ended => continue,
                 Err(e) => return Err(e),
@@ -250,7 +287,10 @@ impl HlsStream {
                         "HLS initialisation segment changes mid-stream".into(),
                     ));
                 }
-                let mut head = self.download(init)?;
+                let mut head = self.download(&init.resource)?;
+                if let Some(key) = &init.key {
+                    head = self.decrypt(key, segment.sequence, head)?;
+                }
                 self.buffer.append(&mut head);
                 self.init = Some(init.clone());
             }
@@ -302,5 +342,25 @@ impl SymphoniaSource for HlsStream {
 
     fn byte_len(&self) -> Option<u64> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cbc::cipher::BlockModeEncrypt;
+
+    #[test]
+    fn a_segment_decrypts_to_what_was_encrypted() {
+        let (key, iv) = ([7u8; 16], [9u8; 16]);
+        let clear = b"twenty-one bytes here".to_vec();
+        let mut data = clear.clone();
+        data.resize(32, 0);
+        cbc::Encryptor::<Aes128>::new(&key.into(), &iv.into())
+            .encrypt_padded::<Pkcs7>(&mut data, clear.len())
+            .unwrap();
+        assert_eq!(decrypt(key, iv, data.clone()).unwrap(), clear);
+        data.pop();
+        assert!(decrypt(key, iv, data).is_err());
     }
 }
