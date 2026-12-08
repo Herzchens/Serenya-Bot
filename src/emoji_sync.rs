@@ -4,6 +4,8 @@
 //! uploaded, and nothing is ever deleted or replaced, so running it again
 //! changes nothing. The IDs go into the configuration file.
 
+use crate::cli::Output;
+use serenya_store::Secret;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -329,30 +331,69 @@ fn record(path: &Path, application: u64, values: &[(&str, String)]) -> Result<()
     })
 }
 
-pub async fn run(folder: &Path, config: &Path) -> Result<(), String> {
+/// What one account ended with: emojis recorded and uploaded, or why not.
+type Synced = Result<(usize, usize), String>;
+
+/// Runs `one` for every account; a failing account does not stop the others.
+async fn across<A>(
+    accounts: Vec<(String, A)>,
+    one: impl AsyncFn(A) -> Synced,
+) -> Vec<(String, Synced)> {
+    let mut results = Vec::with_capacity(accounts.len());
+    for (key, account) in accounts {
+        results.push((key, one(account).await));
+    }
+    results
+}
+
+pub async fn run(folder: &Path, config: &Path, output: Output) -> Result<(), String> {
     let images = images(folder)?;
     let loaded = Config::load(config).map_err(|e| e.to_string())?;
-    for (key, token) in loaded.bot.accounts() {
+    let results = across(loaded.bot.accounts(), async |token: &Secret| {
         let http = Http::new(token.expose());
         let info = http
             .get_current_application_info()
             .await
-            .map_err(|e| format!("bot.{key}: {e}"))?;
+            .map_err(|e| e.to_string())?;
         let application: ApplicationId = info.id;
         http.set_application_id(application);
         let (done, uploaded, failed) = sync(&http, &images).await;
         if !done.is_empty() {
             record(config, application.get(), &done)?;
         }
-        println!(
-            "bot.{key}: {} emojis recorded, {uploaded} uploaded",
-            done.len()
-        );
-        if let Some(error) = failed {
-            return Err(format!("bot.{key}: {error}"));
+        failed.map_or(Ok((done.len(), uploaded)), Err)
+    })
+    .await;
+    if output.json {
+        let accounts: Vec<_> = results
+            .iter()
+            .map(|(key, result)| match result {
+                Ok((recorded, uploaded)) => serde_json::json!({
+                    "account": key, "ok": true, "recorded": recorded, "uploaded": uploaded,
+                }),
+                Err(error) => {
+                    serde_json::json!({ "account": key, "ok": false, "error": error })
+                }
+            })
+            .collect();
+        println!("{:#}", serde_json::Value::from(accounts));
+    } else {
+        for (key, result) in &results {
+            match result {
+                Ok((recorded, uploaded)) if !output.quiet => {
+                    println!("bot.{key}: {recorded} emojis recorded, {uploaded} uploaded");
+                }
+                Ok(_) => {}
+                Err(error) => println!("bot.{key}: FAIL: {error}"),
+            }
         }
     }
-    Ok(())
+    let failed = results.iter().filter(|(_, result)| result.is_err()).count();
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failed} of {} accounts failed", results.len()))
+    }
 }
 
 #[cfg(test)]
@@ -360,6 +401,26 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_failing_account_does_not_stop_the_others() {
+        let accounts = vec![("a".to_owned(), 0), ("b".to_owned(), 1)];
+        let results = across(accounts, async |n| {
+            if n == 0 {
+                Err("refused".into())
+            } else {
+                Ok((n, 0))
+            }
+        })
+        .await;
+        assert_eq!(
+            results,
+            [
+                ("a".into(), Err("refused".into())),
+                ("b".into(), Ok((1, 0)))
+            ]
+        );
+    }
 
     #[derive(Default)]
     struct Fake(Mutex<Vec<String>>);

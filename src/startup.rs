@@ -62,7 +62,7 @@ impl From<serenity::Error> for StartError {
 }
 
 /// Keeps every configured secret out of the logs.
-fn register_secrets(config: &Config) {
+pub(crate) fn register_secrets(config: &Config) {
     let c = &config.resolver.credentials;
     let optional = [
         &config.logging.webhook_url,
@@ -95,7 +95,7 @@ fn targets(level: LevelFilter) -> Targets {
         .with_target("resonare", level)
 }
 
-fn init_logging(config: &Config) -> Result<(), StartError> {
+fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
     register_secrets(config);
     let level = |name: &str| {
         name.parse::<tracing::Level>()
@@ -103,6 +103,7 @@ fn init_logging(config: &Config) -> Result<(), StartError> {
     };
     let console = tracing_subscriber::fmt::layer()
         .with_writer(MakeRedactingWriter)
+        .with_ansi(!no_color)
         .with_filter(targets(level(config.logging.level.as_str())?.into()));
     let remote = match &config.logging.webhook_url {
         Some(url) if config.logging.webhook_enabled => {
@@ -190,9 +191,8 @@ async fn interrupted() {
     }
 }
 
-/// Signs every account in once, so that a bad or repeated one stops the start
-/// before any of them connects.
-async fn verify_accounts(config: &Config) -> Result<(), StartError> {
+/// Signs every account in once.
+pub(crate) async fn check_accounts(config: &Config) -> preflight::Report {
     let accounts = config.bot.accounts().into_iter().map(|(key, token)| {
         let http = Http::new(token.expose());
         let identity = async move {
@@ -204,7 +204,12 @@ async fn verify_accounts(config: &Config) -> Result<(), StartError> {
         (key, identity)
     });
     let limit = Duration::from_millis(config.startup.check_timeout_ms);
-    let report = preflight::accounts(accounts, limit).await;
+    preflight::accounts(accounts, limit).await
+}
+
+/// A bad or repeated account stops the start before any of them connects.
+async fn verify_accounts(config: &Config) -> Result<(), StartError> {
+    let report = check_accounts(config).await;
     if !report.passed() {
         return Err(StartError::Preflight(report));
     }
@@ -406,9 +411,9 @@ pub async fn import_legacy(database: &Path, config: &Path) -> Result<LegacyRepor
 }
 
 /// Runs the bot until it is interrupted.
-pub async fn run(path: &Path) -> Result<(), StartError> {
+pub async fn run(path: &Path, no_color: bool) -> Result<(), StartError> {
     let config = Config::load(path)?;
-    init_logging(&config)?;
+    init_logging(&config, no_color)?;
     crate::language::use_configured(&config.bot)?;
     let result = serve(config, path.to_path_buf()).await;
     if let Err(error) = &result {
