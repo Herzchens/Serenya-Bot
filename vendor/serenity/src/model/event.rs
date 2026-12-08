@@ -587,9 +587,6 @@ pub struct MessageUpdateEvent {
     pub flags: Option<Option<MessageFlags>>,
     #[serde(default, deserialize_with = "deserialize_some")]
     pub referenced_message: Option<Option<Box<Message>>>,
-    #[cfg_attr(not(ignore_serenity_deprecated), deprecated = "Use interaction_metadata")]
-    #[serde(default, deserialize_with = "deserialize_some")]
-    pub interaction: Option<Option<Box<MessageInteraction>>>,
     pub interaction_metadata: Option<Option<Box<MessageInteractionMetadata>>>,
     #[serde(default, deserialize_with = "deserialize_some")]
     pub thread: Option<Option<GuildChannel>>,
@@ -634,7 +631,6 @@ impl MessageUpdateEvent {
             message_reference,
             flags,
             referenced_message,
-            interaction: _,
             interaction_metadata,
             thread,
             components,

@@ -65,7 +65,7 @@ impl UdpRx {
                     let mut pkt = byte_dest.take().unwrap();
                     pkt.truncate(len);
 
-                    self.process_udp_message(interconnect, pkt).await;
+                    self.process_udp_message(interconnect, pkt);
                 },
                 msg = self.rx.recv_async() => {
                     match msg {
@@ -150,7 +150,7 @@ impl UdpRx {
         }
     }
 
-    async fn process_udp_message(&mut self, interconnect: &Interconnect, mut packet: BytesMut) {
+    fn process_udp_message(&mut self, interconnect: &Interconnect, mut packet: BytesMut) {
         // NOTE: errors here (and in general for UDP) are not fatal to the connection.
         // Panics should be avoided due to adversarial nature of rx'd packets,
         // but correct handling should not prompt a reconnect.
@@ -233,12 +233,14 @@ impl UdpRx {
                                 ));
                                 body[..decrypted_body.len()].copy_from_slice(&decrypted_body);
                             },
-                            Err(davey::errors::DecryptError::NoDecryptorForUser)
-                            | Err(davey::errors::DecryptError::DecryptionFailed(
+                            Err(
+                                davey::errors::DecryptError::NoDecryptorForUser
+                                | davey::errors::DecryptError::DecryptionFailed(
                                 davey::errors::DecryptorDecryptError::NoValidCryptorFound {
                                     ..
                                 },
-                            )) => {
+                            ),
+                            ) => {
                                 // Silently drop encrypted packets for users whose ratchets are not configured yet.
                                 return;
                             },
@@ -321,30 +323,32 @@ impl UdpRx {
     }
 }
 
-#[instrument(skip(interconnect, rx, cipher))]
-pub(crate) async fn runner(
-    mut interconnect: Interconnect,
-    rx: Receiver<UdpRxMessage>,
-    cipher: Cipher,
-    crypto_mode: CryptoMode,
-    config: Config,
-    udp_socket: UdpSocket,
-    ssrc_signalling: Arc<SsrcTracker>,
-    dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
-    dave_protocol_version: Arc<AtomicU16>,
-) {
+/// What a connection hands to its receive task.
+pub(crate) struct UdpRxSetup {
+    pub(crate) rx: Receiver<UdpRxMessage>,
+    pub(crate) cipher: Cipher,
+    pub(crate) crypto_mode: CryptoMode,
+    pub(crate) config: Config,
+    pub(crate) udp_socket: UdpSocket,
+    pub(crate) ssrc_signalling: Arc<SsrcTracker>,
+    pub(crate) dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
+    pub(crate) dave_protocol_version: Arc<AtomicU16>,
+}
+
+#[instrument(skip(interconnect, setup), fields(crypto_mode = ?setup.crypto_mode))]
+pub(crate) async fn runner(mut interconnect: Interconnect, setup: UdpRxSetup) {
     trace!("UDP receive handle started.");
 
     let mut state = UdpRx {
-        cipher,
-        crypto_mode,
+        cipher: setup.cipher,
+        crypto_mode: setup.crypto_mode,
         decoder_map: HashMap::new(),
-        config,
-        rx,
-        ssrc_signalling,
-        udp_socket,
-        dave_session,
-        dave_protocol_version,
+        config: setup.config,
+        rx: setup.rx,
+        ssrc_signalling: setup.ssrc_signalling,
+        udp_socket: setup.udp_socket,
+        dave_session: setup.dave_session,
+        dave_protocol_version: setup.dave_protocol_version,
     };
 
     state.run(&mut interconnect).await;

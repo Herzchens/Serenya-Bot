@@ -507,6 +507,7 @@ impl Mixer {
         }
     }
 
+    #[must_use]
     pub fn crypto_mode(&self) -> CryptoMode {
         let mode = self.conn_active.as_ref().map(|v| v.crypto_state.kind());
         if cfg!(not(test)) {

@@ -88,10 +88,11 @@ pub const DAVE_MAGIC_MARKER: [u8; 2] = [0xfa, 0xfa];
 #[cfg(test)]
 #[allow(clippy::doc_markdown, missing_docs)]
 pub mod test_data {
-    /// URL for a source which YTDL must extract.
+    /// URL for a source which YTDL must extract. A plain file, because music sites
+    /// answer CI runners with bot challenges.
     ///
     /// Referenced under CC BY-NC-SA 3.0 -- https://creativecommons.org/licenses/by-nc-sa/3.0/
-    pub const YTDL_TARGET: &str = "https://cloudkicker.bandcamp.com/track/94-days";
+    pub const YTDL_TARGET: &str = HTTP_TARGET;
 
     /// URL for a source that has both a playlist and a music video,
     /// which YTDL should extract.

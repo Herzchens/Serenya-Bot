@@ -114,7 +114,14 @@ pub(crate) struct MaybeOwnedArc<T>(
 #[cfg(feature = "temp_cache")]
 impl<T> MaybeOwnedArc<T> {
     pub(crate) fn new(inner: T) -> Self {
-        Self(Arc::new(inner).into())
+        Self::from_arc(Arc::new(inner))
+    }
+
+    fn from_arc(inner: Arc<T>) -> Self {
+        #[cfg(feature = "typesize")]
+        let inner = inner.into();
+
+        Self(inner)
     }
 
     pub(crate) fn get_inner(self) -> Arc<T> {
@@ -150,6 +157,6 @@ impl<T> std::ops::Deref for MaybeOwnedArc<T> {
 #[cfg(feature = "temp_cache")]
 impl<T> Clone for MaybeOwnedArc<T> {
     fn clone(&self) -> Self {
-        Self(self.0.clone().into())
+        Self::from_arc(Arc::clone(&self.0))
     }
 }

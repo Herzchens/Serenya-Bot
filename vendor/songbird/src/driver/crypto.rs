@@ -318,9 +318,12 @@ impl From<&Cipher> for EncryptionAlgorithm {
     }
 }
 
+/// A transport cipher keyed for one voice connection.
 #[derive(Clone)]
 pub enum Cipher {
+    /// Keyed for [`CryptoMode::XChaCha20Poly1305`].
     XChaCha20Poly1305(XChaCha20Poly1305),
+    /// Keyed for [`CryptoMode::Aes256Gcm`].
     Aes256Gcm(Box<Aes256Gcm>),
 }
 

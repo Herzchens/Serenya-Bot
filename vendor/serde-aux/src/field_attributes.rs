@@ -1359,12 +1359,7 @@ impl<'a, T, E> StringOrVecToVec<'a, T, E> {
             StringOrVec::String(s) => Ok(separator
                 .split(&s)
                 .into_iter()
-                .filter(|s| {
-                    if skip_empty && s.is_empty() {
-                        return false;
-                    }
-                    true
-                })
+                .filter(|s| !(skip_empty && s.is_empty()))
                 .map(&mut parser)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(serde::de::Error::custom)?),
