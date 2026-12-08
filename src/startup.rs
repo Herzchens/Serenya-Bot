@@ -272,18 +272,43 @@ fn failure(error: serenity::Error) -> Failure {
     }
 }
 
-/// One connection of one account, with sessions and voice of its own.
+/// What an account keeps while its gateway client is rebuilt: sessions,
+/// queues and the voice manager.
+#[derive(Clone)]
+struct Account {
+    songbird: Arc<Songbird>,
+    platform: Arc<Discord>,
+    app: Arc<App>,
+}
+
+impl Account {
+    fn new(host: &Host) -> Self {
+        let songbird = Songbird::serenity();
+        let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone()));
+        let app = Arc::new(host.template.sibling(platform.clone()));
+        platform.report_to(Arc::downgrade(&app));
+        Self {
+            songbird,
+            platform,
+            app,
+        }
+    }
+}
+
+/// One gateway connection of one account.
 async fn connect(
     host: Arc<Host>,
+    account: Account,
     index: usize,
     key: String,
     token: Secret,
     mut stop: watch::Receiver<bool>,
 ) -> Result<(), Failure> {
-    let songbird = Songbird::serenity();
-    let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone()));
-    let app = Arc::new(host.template.sibling(platform.clone()));
-    platform.report_to(Arc::downgrade(&app));
+    let Account {
+        songbird,
+        platform,
+        app,
+    } = account;
     let handler =
         Handler::new(app.clone(), host.fleet.clone(), index, key).map_err(|reason| Failure {
             reason,
@@ -309,7 +334,12 @@ async fn connect(
         _ = stop.wait_for(|stop| *stop) => None,
     };
     host.fleet.detach(index);
-    app.shutdown().await;
+    if ended.is_none() {
+        // Asked to stop: listeners are told while the gateway still works.
+        app.shutdown().await;
+    } else {
+        app.gateway_lost().await;
+    }
     shards.shutdown_all().await;
     let lost = |reason: String| Failure {
         reason,
@@ -347,10 +377,20 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
         let (host, token, stopping) = (host.clone(), token.clone(), stopping.clone());
         accounts.spawn(async move {
             let name = key.clone();
+            let account = Account::new(&host);
             let ended = supervise(&name, Policy::default(), stopping, |stop| {
-                connect(host.clone(), index, key.clone(), token.clone(), stop)
+                connect(
+                    host.clone(),
+                    account.clone(),
+                    index,
+                    key.clone(),
+                    token.clone(),
+                    stop,
+                )
             })
             .await;
+            // Given up on, or stopped while waiting to reconnect.
+            account.app.shutdown().await;
             if let Err(failure) = &ended {
                 tracing::error!(
                     account = %name,

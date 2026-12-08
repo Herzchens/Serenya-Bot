@@ -1,7 +1,7 @@
 //! The serenity and songbird implementation of [`Platform`].
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
@@ -23,6 +23,7 @@ use crate::player::{Announce, Voice};
 use crate::ui::reply::Reply;
 
 /// What exists only once the client has been built.
+#[derive(Clone)]
 pub struct Handles {
     pub http: Arc<Http>,
     pub cache: Arc<Cache>,
@@ -31,7 +32,8 @@ pub struct Handles {
 
 pub struct Discord {
     songbird: Arc<Songbird>,
-    handles: OnceLock<Handles>,
+    /// Replaced each time the gateway client is rebuilt.
+    handles: RwLock<Option<Handles>>,
     app: OnceLock<Weak<App>>,
     fleet: Arc<Fleet>,
 }
@@ -41,7 +43,7 @@ impl Discord {
         Self {
             songbird,
             fleet,
-            handles: OnceLock::new(),
+            handles: RwLock::default(),
             app: OnceLock::new(),
         }
     }
@@ -67,8 +69,14 @@ impl Discord {
     }
 
     pub fn attach(&self, handles: Handles) {
-        // Attached once, right after the client is built.
-        let _ = self.handles.set(handles);
+        *self.handles.write().unwrap_or_else(PoisonError::into_inner) = Some(handles);
+    }
+
+    fn handles(&self) -> Option<Handles> {
+        self.handles
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -135,7 +143,7 @@ impl Platform for Discord {
 
     /// Unknown members count as people, so that playback is not held by mistake.
     fn listeners(&self, guild: u64, channel: u64) -> Presence {
-        let Some(handles) = self.handles.get() else {
+        let Some(handles) = self.handles() else {
             return Presence::default();
         };
         let own = handles.cache.current_user().id;
@@ -172,19 +180,19 @@ impl Platform for Discord {
     }
 
     fn application_id(&self) -> u64 {
-        let id = self.handles.get().and_then(|h| h.http.application_id());
+        let id = self.handles().and_then(|h| h.http.application_id());
         id.map_or(0, |id| id.get())
     }
 
     fn account_name(&self) -> String {
-        match self.handles.get() {
+        match self.handles() {
             Some(handles) => handles.cache.current_user().name.clone(),
             None => String::new(),
         }
     }
 
     fn announce(&self, _: u64, text_channel: u64) -> Announce {
-        let http = self.handles.get().map(|h| h.http.clone());
+        let http = self.handles().map(|h| h.http.clone());
         Arc::new(move |card: Reply| {
             let Some(http) = http.clone() else {
                 return;
@@ -202,7 +210,7 @@ impl Platform for Discord {
     }
 
     fn latency(&self, _: u64) -> Option<Duration> {
-        let shards = &self.handles.get()?.shards;
+        let shards = &self.handles()?.shards;
         let runners = shards.runners.try_lock().ok()?;
         runners.values().find_map(|runner| runner.latency)
     }
@@ -215,7 +223,7 @@ impl Platform for Discord {
         prefix: Option<String>,
     ) -> BoxFuture<'_, Result<Cleaned, String>> {
         Box::pin(async move {
-            let Some(handles) = self.handles.get() else {
+            let Some(handles) = self.handles() else {
                 return Err("not connected".into());
             };
             let own = handles.cache.current_user().id.get();

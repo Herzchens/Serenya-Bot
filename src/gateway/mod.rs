@@ -868,6 +868,11 @@ impl EventHandler for Handler {
         self.text(ctx, message).await;
     }
 
+    /// Every server has arrived, so voice can be joined again.
+    async fn cache_ready(&self, _: Context, _: Vec<GuildId>) {
+        self.app.restore_voice().await;
+    }
+
     async fn resume(&self, _: Context, _: ResumedEvent) {
         tracing::info!(account = %self.key, "gateway connection resumed");
     }

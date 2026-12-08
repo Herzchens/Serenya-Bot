@@ -1,8 +1,16 @@
 //! What happens to the bot's voice connection outside of commands.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::Notify;
+
 use super::App;
 use crate::session::actor::SessionHandle;
 use crate::session::state::Departure;
+
+/// How long a rejoin waits for Discord to report that the bot left.
+const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl App {
     /// The session of `guild` and the channel it believes it is in.
@@ -81,6 +89,60 @@ impl App {
                 .run(move |state, _| state.on_server_mute(muted))
                 .await;
         }
+    }
+
+    /// The gateway connection is gone. Sessions and queues stay as they are;
+    /// what Discord now says about our own voice state is not a removal.
+    pub async fn gateway_lost(&self) {
+        for (guild, session) in self.sessions().await {
+            let Ok(Some(channel)) = session.run(|s, _| s.channel).await else {
+                continue;
+            };
+            self.rejoining().entry(guild).or_default();
+            let mut suspended = self.suspended();
+            if !suspended.iter().any(|(known, _)| *known == guild) {
+                suspended.push((guild, channel));
+            }
+        }
+    }
+
+    /// The gateway is back: joins voice again and plays on.
+    pub async fn restore_voice(&self) {
+        let suspended = std::mem::take(&mut *self.suspended());
+        for (guild, channel) in suspended {
+            let Some(session) = self.session(guild).await else {
+                self.rejoining().remove(&guild);
+                continue;
+            };
+            if let Err(error) = self.rejoin(&session, guild, channel).await {
+                tracing::warn!(guild_id = guild, %error, "cannot restore the voice connection");
+                let _ = session.run(|state, _| state.on_voice_lost()).await;
+            }
+        }
+    }
+
+    /// Leaves and joins `channel` again, resuming where playback was.
+    pub(super) async fn rejoin(
+        &self,
+        session: &SessionHandle,
+        guild: u64,
+        channel: u64,
+    ) -> Result<(), String> {
+        let closed = |_| "the session has ended".to_owned();
+        let position = session.run(|_, position| position).await.map_err(closed)?;
+        let left = Arc::new(Notify::new());
+        self.rejoining().insert(guild, left.clone());
+        self.platform.voice(guild).disconnect().await;
+        // Joining before Discord reports the departure would let that late
+        // report cancel the join. Without a report, try anyway.
+        let _ = tokio::time::timeout(DEPARTURE_TIMEOUT, left.notified()).await;
+        let joined = self.platform.join(guild, channel).await;
+        self.rejoining().remove(&guild);
+        joined?;
+        session
+            .run(move |state, _| state.reconnected(position))
+            .await
+            .map_err(closed)
     }
 
     /// Ends every session and leaves voice, before the process exits.
