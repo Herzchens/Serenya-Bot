@@ -52,7 +52,7 @@ use crate::model::gateway::GatewayIntents;
 /// use std::sync::{Arc, OnceLock};
 ///
 /// use serenity::client::{EventHandler, RawEventHandler};
-/// use serenity::framework::{Framework, StandardFramework};
+/// use serenity::framework::Framework;
 /// use serenity::gateway::{ShardManager, ShardManagerOptions};
 /// use serenity::http::Http;
 /// use serenity::model::gateway::GatewayIntents;
@@ -68,13 +68,13 @@ use crate::model::gateway::GatewayIntents;
 /// let ws_url = Arc::new(Mutex::new(http.get_gateway().await?.url));
 /// let data = Arc::new(RwLock::new(TypeMap::new()));
 /// let event_handler = Arc::new(Handler) as Arc<dyn EventHandler>;
-/// let framework = Arc::new(StandardFramework::new()) as Arc<dyn Framework + 'static>;
+/// let framework = Arc::new(OnceLock::<Arc<dyn Framework>>::new());
 ///
 /// ShardManager::new(ShardManagerOptions {
 ///     data,
 ///     event_handlers: vec![event_handler],
 ///     raw_event_handlers: vec![],
-///     framework: Arc::new(OnceLock::from(framework)),
+///     framework,
 ///     // the shard index to start initiating from
 ///     shard_index: 0,
 ///     // the number of shards to initiate (this initiates 0, 1, and 2)

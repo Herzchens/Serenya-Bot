@@ -6,7 +6,7 @@ use super::{
     crypto::Cipher,
     tasks::{
         message::*,
-        ws::{self as ws_task, AuxNetwork},
+        ws::{self as ws_task, AuxNetwork, AuxNetworkSetup},
     },
     Config,
     CryptoMode,
@@ -240,38 +240,40 @@ impl Connection {
         #[cfg(feature = "receive")]
         let ssrc_tracker = Arc::new(SsrcTracker::default());
 
-        let ws_state = AuxNetwork::new(
-            ws_msg_rx,
-            client,
+        let ws_state = AuxNetwork::new(AuxNetworkSetup {
+            evt_rx: ws_msg_rx,
+            ws_client: client,
             ssrc,
-            hello.heartbeat_interval,
-            idx,
-            info.clone(),
+            heartbeat_interval: hello.heartbeat_interval,
+            attempt_idx: idx,
+            info: info.clone(),
             #[cfg(not(feature = "receive"))]
             dave_session,
             #[cfg(not(feature = "receive"))]
             dave_protocol_version,
             #[cfg(feature = "receive")]
-            dave_session.clone(),
+            dave_session: dave_session.clone(),
             #[cfg(feature = "receive")]
-            dave_protocol_version.clone(),
+            dave_protocol_version: dave_protocol_version.clone(),
             #[cfg(feature = "receive")]
-            ssrc_tracker.clone(),
-        );
+            ssrc_signalling: ssrc_tracker.clone(),
+        });
 
         spawn(ws_task::runner(interconnect.clone(), ws_state));
 
         #[cfg(feature = "receive")]
         spawn(udp_rx::runner(
             interconnect.clone(),
-            udp_receiver_msg_rx,
-            cipher,
-            chosen_crypto,
-            config.clone(),
-            udp_rx,
-            ssrc_tracker,
-            dave_session,
-            dave_protocol_version,
+            udp_rx::UdpRxSetup {
+                rx: udp_receiver_msg_rx,
+                cipher,
+                crypto_mode: chosen_crypto,
+                config: config.clone(),
+                udp_socket: udp_rx,
+                ssrc_signalling: ssrc_tracker,
+                dave_session,
+                dave_protocol_version,
+            },
         ));
 
         Ok(Connection {

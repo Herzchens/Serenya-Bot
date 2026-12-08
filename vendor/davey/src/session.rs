@@ -65,7 +65,7 @@ fn dave_protocol_version_to_capabilities(
 pub const DAVE_PROTOCOL_VERSION: u16 = 1;
 
 /// The operation type of the proposals payload.
-/// @see https://daveprotocol.com/#dave_mls_proposals-27
+/// @see <https://daveprotocol.com/#dave_mls_proposals-27>
 #[cfg_attr(feature = "napi", napi)]
 #[cfg_attr(
   feature = "pyo3",

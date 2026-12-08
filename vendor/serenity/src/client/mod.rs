@@ -101,7 +101,7 @@ impl ClientBuilder {
     /// automatically be prefixed "Bot " if not already.
     ///
     /// **Panic**: If you have enabled the `framework`-feature (on by default), you must specify a
-    /// framework via the [`Self::framework`] method, otherwise awaiting the builder will cause a
+    /// framework via the `framework` method, otherwise awaiting the builder will cause a
     /// panic.
     pub fn new(token: impl AsRef<str>, intents: GatewayIntents) -> Self {
         Self::new_(Http::new(token.as_ref()), intents)
@@ -111,7 +111,7 @@ impl ClientBuilder {
     /// construction.
     ///
     /// **Panic**: If you have enabled the `framework`-feature (on by default), you must specify a
-    /// framework via the [`Self::framework`] method, otherwise awaiting the builder will cause a
+    /// framework via the `framework` method, otherwise awaiting the builder will cause a
     /// panic.
     pub fn new_with_http(http: Http, intents: GatewayIntents) -> Self {
         Self::new_(http, intents)

@@ -17,7 +17,7 @@ use super::*;
 /// All of the above challenges often happen at once. The rough pipeline in processing is:
 ///
 /// until source end or 20 ms taken:
-///   (use previous frame 'til empty / get new frame) -> [resample] -> [audio += vol * (sample as f32)]
+///   (use previous frame 'til empty / get new frame) -> \[resample\] -> \[audio += vol * (sample as f32)\]
 ///
 /// Typically, we mix between a subset of the input packet and the output buf because the 20ms window
 /// straddles packet boundaries. If there's enough space AND 48kHz AND receive f32s, then we use a fast

@@ -167,13 +167,10 @@ pub fn attributes(_attr: TokenStream, item: TokenStream) -> TokenStream {
         fn visit_item_mut(&mut self, item: &mut Item) {
             visit_mut::visit_item_mut(self, item);
 
-            match item {
-                Item::Struct(s) => {
-                    for field in s.fields.iter_mut() {
-                        field.attrs.retain(not_field_attribute)
-                    }
+            if let Item::Struct(s) = item {
+                for field in s.fields.iter_mut() {
+                    field.attrs.retain(not_field_attribute)
                 }
-                _ => (),
             }
         }
     }

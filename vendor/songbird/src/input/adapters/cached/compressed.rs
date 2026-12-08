@@ -228,7 +228,7 @@ fn create_metadata(
         tool: Tool {
             name: env!("CARGO_PKG_NAME").into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            url: Some(env!("CARGO_PKG_HOMEPAGE").into()),
+            url: Some(env!("CARGO_PKG_REPOSITORY").into()),
             author: Some(env!("CARGO_PKG_AUTHORS").into()),
         },
     };

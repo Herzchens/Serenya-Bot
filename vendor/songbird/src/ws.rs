@@ -167,7 +167,7 @@ pub(crate) fn convert_ws_message(message: Option<Message>) -> Result<Option<Even
     #[cfg(feature = "tws")]
     match message {
         Some(ref message) if message.is_text() => {
-            return if let Some(text) = message.as_text() {
+            if let Some(text) = message.as_text() {
                 Ok(serde_json::from_str(text)
                     .map_err(|e| {
                         debug!("Unexpected JSON: {e}. Payload: {text}");
@@ -176,20 +176,20 @@ pub(crate) fn convert_ws_message(message: Option<Message>) -> Result<Option<Even
                     .ok())
             } else {
                 Ok(None)
-            };
+            }
         },
         Some(message) if message.is_binary() => {
-            return Ok(deserialize_binary_event(&message.into_payload())
+            Ok(deserialize_binary_event(&message.into_payload())
                 .map_err(|e| {
                     debug!("Unexpected binary: {e}");
                     e
                 })
-                .ok());
+                .ok())
         },
         Some(message) if message.is_close() => {
-            return Err(Error::WsClosed(message.as_close().map(|(c, _)| c)));
+            Err(Error::WsClosed(message.as_close().map(|(c, _)| c)))
         },
         // ping/pong; will also be internally handled by tokio-websockets.
-        _ => return Ok(None),
-    };
+        _ => Ok(None),
+    }
 }

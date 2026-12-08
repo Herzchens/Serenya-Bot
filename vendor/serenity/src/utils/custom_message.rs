@@ -5,7 +5,7 @@ use crate::model::prelude::*;
 /// This can be useful for emitting a manual [`dispatch`] to the framework, but you don't have a
 /// message in hand, or just have a fragment of its data.
 ///
-/// [`dispatch`]: crate::framework::Framework::dispatch
+/// [`dispatch`]: https://docs.rs/serenity/0.12.5/serenity/framework/trait.Framework.html#tymethod.dispatch
 #[derive(Clone, Default, Debug)]
 pub struct CustomMessage {
     msg: Message,

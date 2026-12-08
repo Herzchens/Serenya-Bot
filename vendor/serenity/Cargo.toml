@@ -13,7 +13,7 @@
 edition = "2021"
 rust-version = "1.74"
 name = "serenity"
-version = "0.12.5"
+version = "0.13.0"
 authors = ["Alex M. M. <acdenissk69@gmail.com>"]
 build = "build.rs"
 include = [
@@ -54,10 +54,6 @@ cache = [
     "dashmap",
     "parking_lot",
 ]
-chrono = [
-    "dep:chrono",
-    "typesize?/chrono",
-]
 client = [
     "http",
     "typemap_rev",
@@ -70,20 +66,14 @@ default = [
     "default_no_backend",
     "rustls_backend",
 ]
-default_native_tls = [
-    "default_no_backend",
-    "native_tls_backend",
-]
 default_no_backend = [
     "builder",
     "cache",
-    "chrono",
     "client",
     "framework",
     "gateway",
     "model",
     "http",
-    "standard_framework",
     "utils",
 ]
 framework = [
@@ -110,11 +100,6 @@ model = [
     "http",
     "utils",
 ]
-native_tls_backend = [
-    "reqwest/native-tls",
-    "tokio-tungstenite/native-tls",
-    "bytes",
-]
 rustls_backend = [
     "reqwest/rustls-tls",
     "tokio-tungstenite/rustls-tls-webpki-roots",
@@ -123,14 +108,6 @@ rustls_backend = [
 simd_json = [
     "simd-json",
     "typesize?/simd_json",
-]
-standard_framework = [
-    "framework",
-    "uwl",
-    "levenshtein",
-    "command_attr",
-    "static_assertions",
-    "parking_lot",
 ]
 temp_cache = [
     "cache",
@@ -167,26 +144,13 @@ version = "2.4.2"
 version = "1.5.0"
 optional = true
 
-[dependencies.chrono]
-version = "0.4.31"
-features = [
-    "clock",
-    "serde",
-]
-optional = true
-default-features = false
-
-[dependencies.command_attr]
-version = "0.5.4"
-optional = true
-
 [dependencies.dashmap]
 version = "5.5.3"
 features = ["serde"]
 optional = true
 
 [dependencies.ed25519-dalek]
-version = "2.0.0"
+version = "3.0.0"
 optional = true
 
 [dependencies.flate2]
@@ -197,10 +161,6 @@ optional = true
 version = "0.3.29"
 features = ["std"]
 default-features = false
-
-[dependencies.levenshtein]
-version = "1.0.5"
-optional = true
 
 [dependencies.mime_guess]
 version = "2.0.4"
@@ -253,10 +213,6 @@ optional = true
 version = "0.13.4"
 optional = true
 
-[dependencies.static_assertions]
-version = "1.1.0"
-optional = true
-
 [dependencies.time]
 version = "0.3.36"
 features = [
@@ -278,6 +234,7 @@ features = [
 
 [dependencies.tokio-tungstenite]
 version = "0.26.2"
+features = ["url"]
 optional = true
 
 [dependencies.tracing]
@@ -304,10 +261,6 @@ optional = true
 [dependencies.url]
 version = "2.4.1"
 features = ["serde"]
-
-[dependencies.uwl]
-version = "0.6.0"
-optional = true
 
 [dev-dependencies.http_crate]
 version = ">=0.2.11"
