@@ -16,6 +16,8 @@ env:
   CARGO_TERM_COLOR: always
   LIBOPUS_BUNDLED: "1"
   LIBOPUS_STATIC: "1"
+  # Warnings fail the build, in the vendored crates too.
+  RUSTFLAGS: "-D warnings"
 
 defaults:
   run:
@@ -72,7 +74,7 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
       - name: Cargo clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features serenya/live-tests,serenya/measurements,serenya-audio/measurements -- -D warnings
 
       - name: Cargo test
         run: cargo test --workspace --all-targets --locked

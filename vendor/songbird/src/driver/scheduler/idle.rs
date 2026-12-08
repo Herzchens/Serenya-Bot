@@ -4,6 +4,7 @@ use nohash_hasher::{BuildNoHashHasher, IntMap};
 use tokio::time::{Instant as TokInstant, Interval};
 use tracing::info;
 
+#[cfg(test)]
 use crate::constants::*;
 
 use super::*;

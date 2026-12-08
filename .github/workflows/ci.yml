@@ -14,6 +14,8 @@ env:
   # Link the vendored libopus statically so binaries run without it installed.
   LIBOPUS_BUNDLED: "1"
   LIBOPUS_STATIC: "1"
+  # Warnings fail the build, in the vendored crates too.
+  RUSTFLAGS: "-D warnings"
 
 defaults:
   run:
@@ -33,7 +35,7 @@ jobs:
           components: rustfmt, clippy
 
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --features serenya/live-tests,serenya/measurements,serenya-audio/measurements -- -D warnings
 
       - name: Install pinned cargo-deny
         run: |
