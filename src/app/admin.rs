@@ -1,6 +1,7 @@
 //! Voice recovery, statistics, diagnostics and Bot Owner administration.
 
 use crate::tr;
+use crate::ui::events::Event;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -182,7 +183,9 @@ impl App {
     }
 
     pub(super) async fn cleanup(&self, caller: Caller, invocation: &Invocation) -> Outcome {
-        self.require_owner(caller)?;
+        if !caller.moderator && !self.is_owner(caller.user) {
+            return super::warn(Event::NotAllowed, tr!("admin.cleanup_permission"));
+        }
         let amount = invocation.integer("amount").unwrap_or(CLEANUP_DEFAULT);
         if !(1..=CLEANUP_MOST).contains(&amount) {
             return refuse(tr!("admin.amount_range", most = CLEANUP_MOST));

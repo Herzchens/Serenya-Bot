@@ -19,6 +19,7 @@ pub(super) async fn slash(rig: &Rig, who: Caller, path: &str, options: &[(&str, 
 pub(super) fn admin(user: u64) -> Caller {
     Caller {
         guild_admin: true,
+        moderator: true,
         ..caller(user)
     }
 }
@@ -219,7 +220,12 @@ async fn maintenance_refuses_new_requests_from_all_but_the_owner() {
 async fn system_commands_check_who_asks() {
     let rig = Rig::new().await;
     assert_eq!(rig.say(ALICE, "ping").await.body, "Gateway latency: 37 ms.");
-    refused(&rig.say(ALICE, "cleanup 5").await, "owner");
+    refused(&rig.say(ALICE, "cleanup 5").await, "Manage Messages");
+    let moderator = Caller {
+        moderator: true,
+        ..caller(ALICE)
+    };
+    ok(&slash(&rig, moderator, "cleanup", &[]).await);
     let report = rig.say(OWNER, "cleanup").await;
     assert_eq!(
         report.body,

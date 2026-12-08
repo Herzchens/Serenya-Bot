@@ -45,17 +45,32 @@ struct Snapshot {
 pub trait PanelMessage: Send + Sync {
     /// Replaces the panel; `false` once the message can no longer be edited.
     fn show(&self, reply: Reply) -> BoxFuture<'_, bool>;
+
+    /// Sends the panel anew at the bottom of the channel and removes this
+    /// message. `None` when it could not be sent.
+    fn repost(&self, reply: Reply) -> BoxFuture<'_, Option<Arc<dyn PanelMessage>>>;
+
+    fn remove(&self) -> BoxFuture<'_, ()>;
 }
 
 /// The one panel of a server's session.
 pub(crate) struct Panel {
     caller: Caller,
-    message: Arc<dyn PanelMessage>,
     /// A redraw is already waiting to run.
     queued: AtomicBool,
     /// Held while drawing, so that edits go out in order.
-    drawing: tokio::sync::Mutex<()>,
+    drawing: tokio::sync::Mutex<Drawn>,
 }
+
+/// The message in the channel and the queue entry it was posted for.
+struct Drawn {
+    message: Arc<dyn PanelMessage>,
+    entry: Option<u64>,
+}
+
+/// Lets the announcement of a new track arrive before the panel moves
+/// below it.
+const AFTER_ANNOUNCEMENT: Duration = Duration::from_millis(1200);
 
 /// Sleep choices offered by the panel, in minutes.
 const SLEEP_MINUTES: [u32; 4] = [15, 30, 60, 120];
@@ -92,6 +107,13 @@ fn on_off(on: bool) -> String {
     } else {
         tr!("value.off")
     }
+}
+
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// `https` page links only, written so that they cannot break the markdown.
@@ -159,6 +181,28 @@ impl App {
             Some(bar) => format!("{bar}\n{times}"),
             None => format!("{}\n{times}", ascii_bar(at, SEGMENTS)),
         }
+    }
+
+    /// Gives the actions of the other cards their icons too.
+    pub(super) fn illustrate(&self, mut reply: Reply) -> Reply {
+        for row in &mut reply.rows {
+            let Row::Buttons(buttons) = row else {
+                continue;
+            };
+            for button in buttons {
+                let mut parts = button.action.split(':');
+                let icon = match (parts.next(), button.action.rsplit(':').next()) {
+                    (Some("view"), Some("queue")) => "btn_queue",
+                    (Some("batch"), Some("steer")) | (Some("found"), Some("next")) => "btn_steer",
+                    (Some("batch"), Some("remove")) => "btn_remove",
+                    (Some("found"), Some("play")) => "btn_resume",
+                    (Some("found"), Some("save")) => "adv_save",
+                    _ => continue,
+                };
+                button.emoji = self.icon(icon);
+            }
+        }
+        reply
     }
 
     fn controls(&self, now: &Snapshot) -> Vec<Row> {
@@ -235,7 +279,9 @@ impl App {
                 let entry = state.queue.current()?.clone();
                 let waiting = || state.queue.waiting();
                 Some(Snapshot {
-                    position: if status == Status::Held {
+                    position: if let Some(target) = state.seeking() {
+                        target
+                    } else if status == Status::Held {
                         state.checkpoint()
                     } else {
                         position
@@ -334,7 +380,7 @@ impl App {
             tr!("field.quality"),
             tr!(
                 "value.quality",
-                preset = quality.key(),
+                preset = capital(quality.key()),
                 kbps = quality.bitrate_kbps()
             ),
         ));
@@ -342,7 +388,7 @@ impl App {
         if let Some(isrc) = &track.isrc {
             fields.push((tr!("field.isrc"), escape(isrc)));
         }
-        fields.push((tr!("field.loop"), now.repeat.label().to_string()));
+        fields.push((tr!("field.loop"), capital(now.repeat.label())));
         let autoplay = on_off(now.autoplay);
         fields.push((tr!("field.autoplay"), marked("autoplay", autoplay)));
         if let Some(channel) = now.channel {
@@ -395,18 +441,37 @@ impl App {
         Ok(card)
     }
 
-    /// Makes `message` the panel of its server. The one before it keeps its
-    /// content and loses its controls.
+    /// The panel to post, when there is something to show.
+    pub async fn panel_card(&self, caller: Caller) -> Option<Reply> {
+        self.now_playing(caller)
+            .await
+            .ok()
+            .filter(|card| card.panel)
+    }
+
+    /// The queue entry being heard, and whether it is ready to be shown.
+    async fn playing(&self, guild: u64) -> Option<(u64, bool)> {
+        let session = self.session(guild).await?;
+        session
+            .run(|state, _| {
+                let id = state.queue.current()?.id.0;
+                Some((id, state.status() != Status::Loading))
+            })
+            .await
+            .ok()?
+    }
+
+    /// Makes `message` the panel of its server and removes the one before it.
     pub async fn keep_panel(self: &Arc<Self>, caller: Caller, message: Arc<dyn PanelMessage>) {
+        let entry = self.playing(caller.guild).await.map(|(id, _)| id);
         let panel = Arc::new(Panel {
             caller,
-            message,
             queued: AtomicBool::new(false),
-            drawing: tokio::sync::Mutex::default(),
+            drawing: tokio::sync::Mutex::new(Drawn { message, entry }),
         });
         let old = self.panels().insert(caller.guild, panel);
         if let Some(old) = old {
-            self.close_panel(&old).await;
+            old.drawing.lock().await.message.remove().await;
         }
         let Some(session) = self.session(caller.guild).await else {
             return;
@@ -438,14 +503,29 @@ impl App {
     }
 
     async fn redraw(&self, guild: u64, panel: Arc<Panel>) {
-        let _turn = panel.drawing.lock().await;
+        let mut drawn = panel.drawing.lock().await;
+        // Cleared before anything is read, so that a later change is not lost.
         panel.queued.store(false, Ordering::Release);
+        let mut playing = self.playing(guild).await;
+        let moves = matches!(playing, Some((id, true)) if drawn.entry != Some(id));
+        if moves {
+            tokio::time::sleep(AFTER_ANNOUNCEMENT).await;
+            playing = self.playing(guild).await;
+        }
         let over = self.session(guild).await.is_none();
         let shown = match self.now_playing(panel.caller).await {
-            Ok(card) if card.embed => panel.message.show(card).await,
+            Ok(card) if card.embed && moves => match drawn.message.repost(card).await {
+                Some(message) => {
+                    drawn.message = message;
+                    drawn.entry = playing.map(|(id, _)| id);
+                    true
+                }
+                None => false,
+            },
+            Ok(card) if card.embed => drawn.message.show(card).await,
             // Nothing playing: the panel waits, without controls, for the
             // next track of the session.
-            Ok(card) => panel.message.show(card.embed()).await,
+            Ok(card) => drawn.message.show(card.embed()).await,
             Err(_) => false,
         };
         if over || !shown {
@@ -454,19 +534,6 @@ impl App {
                 panels.remove(&guild);
             }
         }
-    }
-
-    async fn close_panel(&self, panel: &Panel) {
-        let _turn = panel.drawing.lock().await;
-        let card = match self.now_playing(panel.caller).await {
-            Ok(mut card) => {
-                card.rows.clear();
-                card.embed()
-            }
-            Err(_) => return,
-        };
-        // A message that is already gone needs nothing taken from it.
-        panel.message.show(card).await;
     }
 
     /// Runs a command written as its prefix form, so that a control has the

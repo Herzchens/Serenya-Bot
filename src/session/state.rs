@@ -170,6 +170,8 @@ pub struct SessionState {
     autoplay_token: u64,
     sleeping: bool,
     outbox: Vec<Effect>,
+    /// Where a seek that has not finished is heading.
+    seeking: Option<Duration>,
     /// Told whether the audio that was being prepared started.
     settled: Vec<tokio::sync::oneshot::Sender<bool>>,
 }
@@ -202,6 +204,7 @@ impl SessionState {
             autoplay_token: 0,
             sleeping: false,
             outbox: Vec::new(),
+            seeking: None,
             settled: Vec::new(),
         }
     }
@@ -258,6 +261,17 @@ impl SessionState {
     }
 
     /// Position to resume from when no pipeline exists.
+    /// The target of a seek that the audio has not reached yet.
+    pub fn seeking(&self) -> Option<Duration> {
+        self.seeking
+    }
+
+    pub fn on_sought(&mut self, generation: u64) {
+        if generation == self.generation {
+            self.seeking = None;
+        }
+    }
+
     pub fn is_seekable(&self) -> bool {
         self.seekable
     }
@@ -274,6 +288,7 @@ impl SessionState {
                 self.paused,
                 self.held,
                 self.checkpoint,
+                self.seeking,
             ),
             (
                 self.channel,
@@ -347,6 +362,7 @@ impl SessionState {
         }
         self.active = true;
         self.loading = true;
+        self.seeking = None;
         if self.server_muted && !self.paused {
             self.paused = true;
             self.tell("muted", Event::Muted, crate::tr!("notice.muted"));
@@ -738,6 +754,7 @@ impl SessionState {
         }
         self.checkpoint = target;
         if self.active {
+            self.seeking = Some(target);
             self.emit(Effect::Seek {
                 position: target,
                 generation: self.generation,
