@@ -760,8 +760,12 @@ async fn the_panel_follows_changes_made_elsewhere() {
         .await;
     while drawn(&mut first).await.is_some() {}
     rig.say(ALICE, "leave").await;
-    let ended = drawn(&mut second).await.unwrap();
-    assert!(ended.rows.is_empty(), "{ended:?}");
+    // The looping file keeps redrawing, so a card drawn before the leave may
+    // still be on its way.
+    let mut ended = drawn(&mut second).await.unwrap();
+    while !ended.rows.is_empty() {
+        ended = drawn(&mut second).await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
