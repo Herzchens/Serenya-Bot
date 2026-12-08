@@ -1040,6 +1040,8 @@ impl SessionState {
 
     pub fn on_disconnected(&mut self, departure: Departure) {
         match departure {
+        // Whoever waits for audio is told that none is coming.
+        self.settled.clear();
             Departure::Left | Departure::Removed => {
                 if departure == Departure::Removed && self.channel.is_some() {
                     self.tell("removed", Event::Disconnected, crate::tr!("notice.removed"));
