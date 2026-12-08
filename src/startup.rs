@@ -182,6 +182,7 @@ async fn prepare(config: &Config) -> Result<Services, StartError> {
         return Err(StartError::Preflight(report));
     }
     tracing::info!("preflight passed\n{report}");
+    tracing::info!(counts = %services.resolver.metrics(), "preflight requests");
     services.timings.mark_checked();
     Ok(services)
 }
@@ -453,6 +454,8 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
             },
         }
     }
+    let counts = host.template.services.resolver.metrics();
+    tracing::info!(%counts, "provider requests since the start");
     if *stop.borrow() {
         Ok(())
     } else {
