@@ -254,9 +254,9 @@ y",
             Some("SAPISID=s; PREF=p")
         );
     }
+    #[cfg(feature = "live-tests")]
     /// Needs an installed browser; signs in to nothing.
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "starts a real browser"]
     async fn reads_a_cookie_from_a_real_browser() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

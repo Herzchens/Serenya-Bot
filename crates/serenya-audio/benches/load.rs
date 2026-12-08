@@ -4,7 +4,7 @@
 //! of at least `SECONDS` plus a few seconds:
 //!
 //! ```text
-//! SERENYA_LOAD_DIR=<dir> cargo test --release -p serenya-audio --test load -- --ignored --nocapture
+//! SERENYA_LOAD_DIR=<dir> cargo bench -p serenya-audio --features measurements --bench load
 //! ```
 //!
 //! Both sides read from the same local server. Memory and late frames come from
@@ -13,16 +13,14 @@
 //! clock tick, which misses most of the short bursts of paced playback.
 //! Opus encoding in songbird is not included; passthrough avoids it altogether.
 
-mod common;
-
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::*;
 use resonare::Container;
 use serenya_audio::{Engine, EngineConfig, Mode, OpenOptions};
+use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -260,8 +258,6 @@ fn ffmpeg_cpu(url: &str, seconds: f64) -> f64 {
     total / (seconds * f64::from(REPEATS)) * 60.0
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "load measurement; needs ffmpeg and SERENYA_LOAD_DIR"]
 async fn load_against_ffmpeg() {
     let dir =
         std::path::PathBuf::from(std::env::var("SERENYA_LOAD_DIR").expect("SERENYA_LOAD_DIR"));
@@ -427,8 +423,6 @@ async fn read_times(server: &Server, file: &str, container: Container, mode: Mod
     percentiles(times)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "latency measurement; needs ffmpeg and SERENYA_LOAD_DIR"]
 async fn latency_against_ffmpeg() {
     let dir =
         std::path::PathBuf::from(std::env::var("SERENYA_LOAD_DIR").expect("SERENYA_LOAD_DIR"));
@@ -482,4 +476,10 @@ async fn latency_against_ffmpeg() {
         let read = read_times(&server, file, container, mode).await;
         println!("| {label} | {path} | {read} |");
     }
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+async fn main() {
+    load_against_ffmpeg().await;
+    latency_against_ffmpeg().await;
 }

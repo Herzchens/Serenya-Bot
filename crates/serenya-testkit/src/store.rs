@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use serenya_store::{Entry, MatchMode, ProviderId, Store, StoreLimits};
 
 pub async fn store() -> Store {

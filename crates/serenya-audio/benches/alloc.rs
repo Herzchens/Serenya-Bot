@@ -3,24 +3,20 @@
 //! test server that feeds the pipeline.
 //!
 //! ```text
-//! SERENYA_LOAD_DIR=<dir> cargo test --release -p serenya-audio --test alloc -- --ignored --nocapture
+//! SERENYA_LOAD_DIR=<dir> cargo bench -p serenya-audio --features measurements --bench alloc
 //! ```
-
-mod common;
 
 use std::io::Read;
 use std::time::Duration;
 
-use common::*;
 use resonare::Container;
 use serenya_audio::{Engine, EngineConfig, Mode, OpenOptions};
+use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
 
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "allocation measurement; needs SERENYA_LOAD_DIR"]
 async fn allocations_per_second_of_audio() {
     let _profiler = dhat::Profiler::builder().testing().build();
     let dir =
@@ -106,4 +102,9 @@ async fn allocations_per_second_of_audio() {
         drop(stream);
         handle.closed().await;
     }
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+async fn main() {
+    allocations_per_second_of_audio().await;
 }

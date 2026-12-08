@@ -4,16 +4,14 @@
 //! only panics from anywhere else fail here.
 //! Mutations come from a fixed seed, so a failure reproduces.
 
-mod common;
-
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::*;
 use resonare::{Container, MediaSource};
 use serenya_audio::{Engine, Mode, OpenOptions};
+use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
 use tokio::task::JoinSet;
 
