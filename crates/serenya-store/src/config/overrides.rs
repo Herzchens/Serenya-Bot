@@ -4,7 +4,6 @@
 use std::sync::OnceLock;
 
 use resonare::ProviderId;
-use serde_json::Value;
 
 use super::{Config, ConfigError, Credentials, LogLevel, Secret};
 
@@ -83,6 +82,10 @@ impl Config {
         }
         if overrides.no_webhook {
             self.logging.webhook_enabled = false;
+            self.logging.request_webhook_url = None;
+            for hooks in self.logging.instances.values_mut() {
+                hooks.request_webhook_url = None;
+            }
         }
         for wanted in &overrides.instances {
             if !self.bot.accounts().iter().any(|(key, _)| key == wanted) {
@@ -115,36 +118,4 @@ impl Config {
         }
         Ok(())
     }
-}
-
-const SHOWN_AS_SET: &str = "<set>";
-
-fn hide(slot: Option<&mut Value>) {
-    if let Some(value) = slot
-        && !value.is_null()
-        && value.as_str() != Some("")
-    {
-        *value = Value::String(SHOWN_AS_SET.into());
-    }
-}
-
-/// The file as JSON (which is also YAML) with every secret replaced. `text`
-/// must already have passed [`Config::load`].
-pub fn redacted_document(text: &str) -> Result<Value, ConfigError> {
-    let mut document = super::parse(text)?;
-    if let Some(bot) = document.get_mut("bot").and_then(Value::as_object_mut) {
-        for (key, value) in bot.iter_mut() {
-            if key == "bot-token" || key.starts_with("instance-") {
-                hide(Some(value));
-            }
-        }
-    }
-    let credentials = document
-        .pointer_mut("/providers/credentials")
-        .and_then(Value::as_object_mut);
-    for (_, value) in credentials.into_iter().flatten() {
-        hide(Some(value));
-    }
-    hide(document.pointer_mut("/logging/webhook-url"));
-    Ok(document)
 }

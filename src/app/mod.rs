@@ -18,6 +18,7 @@ mod voice;
 
 use crate::domain::perms::Denied;
 use crate::domain::queue::QueueError;
+use crate::logging::requests::{RequestLog, public_link};
 use crate::tr;
 use crate::ui::events::Event;
 use std::collections::HashMap;
@@ -167,6 +168,8 @@ pub struct App {
     rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
     /// Guilds whose voice has to be joined again once the gateway is back.
     suspended: SyncMutex<Vec<(u64, u64)>>,
+    /// Where requested songs are listed, if anywhere.
+    requests: Option<RequestLog>,
     maintenance: Arc<AtomicBool>,
     started: Instant,
     /// Held while a benchmark samples, so that two do not disturb each other.
@@ -193,6 +196,7 @@ impl App {
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
+            requests: None,
             maintenance: Arc::default(),
             started: Instant::now(),
             benchmarking: Arc::default(),
@@ -214,9 +218,24 @@ impl App {
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
+            requests: None,
             maintenance: self.maintenance.clone(),
             started: self.started,
             benchmarking: self.benchmarking.clone(),
+        }
+    }
+
+    pub fn with_requests(mut self, requests: Option<RequestLog>) -> Self {
+        self.requests = requests;
+        self
+    }
+
+    /// Lists a song or collection someone asked for, if its link is public.
+    fn requested(&self, user: u64, provider: ProviderId, link: &str) {
+        if let Some(log) = &self.requests
+            && let Some(link) = public_link(provider, link)
+        {
+            log.record(user, link);
         }
     }
 

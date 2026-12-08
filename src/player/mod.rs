@@ -220,7 +220,7 @@ impl Player {
             announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
-        tokio::spawn(worker.run(messages));
+        crate::logging::spawn(worker.run(messages));
         Arc::new(Self { inbox, position })
     }
 }
@@ -447,7 +447,7 @@ impl Worker {
         let services = self.services.clone();
         let guild = self.guild;
         let wanted = request.clone();
-        let task = tokio::spawn(async move {
+        let task = crate::logging::spawn(async move {
             let result = open(&services, guild, &wanted).await;
             // The worker is gone only when the session ended.
             let _ = inbox.send(Message::Opened(id, Box::new(result)));
@@ -569,7 +569,7 @@ impl Worker {
         events: mpsc::UnboundedReceiver<PipelineEvent>,
         provider: ProviderId,
     ) -> JoinHandle<()> {
-        tokio::spawn(watch(Watch {
+        crate::logging::spawn(watch(Watch {
             events,
             inbox: self.inbox.clone(),
             session: session.clone(),
@@ -601,7 +601,7 @@ impl Worker {
             let announce = self.announce.clone();
             let inbox = self.inbox.clone();
             let session = session.clone();
-            tokio::spawn(async move {
+            crate::logging::spawn(async move {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
@@ -679,7 +679,7 @@ impl Worker {
         token: u64,
     ) {
         let resolver = self.services.resolver.clone();
-        tokio::spawn(async move {
+        crate::logging::spawn(async move {
             let found = match resolver.related(&seed, AUTOPLAY_CANDIDATES).await {
                 Ok(tracks) => tracks.into_iter().find(|track| {
                     !exclude

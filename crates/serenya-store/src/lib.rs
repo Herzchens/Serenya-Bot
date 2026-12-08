@@ -21,9 +21,9 @@ mod types;
 mod user;
 
 pub use config::{
-    CREDENTIAL_KEYS, Config, ConfigError, Instance, LogLevel, Overrides, Secret, UI_EMOJIS,
-    credential_env, credential_names, migrate_toml, redacted_document, set_application_emojis,
-    set_credentials, set_overrides,
+    AccountWebhooks, CREDENTIAL_KEYS, Config, ConfigError, Instance, LogLevel, LoggingConfig,
+    Overrides, Secret, UI_EMOJIS, credential_env, credential_names, migrate_toml,
+    set_application_emojis, set_credentials, set_overrides,
 };
 pub use db::{Store, StoreLimits};
 pub use entry::Entry;
