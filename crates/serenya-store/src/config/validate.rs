@@ -5,8 +5,8 @@ use resonare::{ProviderId, ResonareConfig};
 use url::Url;
 
 use super::{
-    BotConfig, Config, ConfigError, Credentials, EFFECT_KEYS, Features, Instance, RawCache,
-    RawConfig, RawResolver, ResolverConfig, Secret,
+    BotConfig, Config, ConfigError, Credentials, EFFECT_KEYS, Features, INSTANCE_SLOTS, Instance,
+    RawCache, RawConfig, RawResolver, ResolverConfig, Secret,
 };
 
 const MAX_PREFIX_CHARS: usize = 16;
@@ -363,18 +363,28 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     }
 
     unset_if_empty(&mut logging.webhook_url);
+    unset_if_empty(&mut logging.request_webhook_url);
+    for (account, hooks) in &mut logging.instances {
+        unset_if_empty(&mut hooks.webhook_url);
+        unset_if_empty(&mut hooks.request_webhook_url);
+        let slot = account
+            .strip_prefix("instance-")
+            .and_then(|n| n.parse::<u8>().ok());
+        p.check(
+            account == "bot-token" || slot.is_some_and(|n| (1..=INSTANCE_SLOTS).contains(&n)),
+            "logging.instances keys are bot-token or instance-1 to instance-9",
+        );
+    }
     if logging.webhook_enabled {
         p.check(
-            logging.webhook_url.is_some(),
+            logging.webhook_url.is_some()
+                || logging.instances.values().any(|h| h.webhook_url.is_some()),
             "logging.webhook-url is required when the webhook is enabled",
         );
     }
     p.check(
-        logging
-            .webhook_url
-            .as_ref()
-            .is_none_or(|u| is_web_url(u.expose(), true)),
-        "logging.webhook-url must be an https URL",
+        logging.webhooks().all(|u| is_web_url(u.expose(), true)),
+        "logging webhook URLs must be https URLs",
     );
 
     let mut seen = Vec::new();

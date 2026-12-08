@@ -497,10 +497,24 @@ fn credentials_can_come_from_the_environment_and_are_never_shown() {
     let cookie = config.resolver.credentials.youtube_cookie.unwrap();
     assert_eq!(cookie.expose(), "from-env");
 
-    let shown = redacted_document(text).unwrap().to_string();
-    assert!(!shown.contains("hunter"), "{shown}");
-    assert!(
-        shown.contains("<set>") && shown.contains("\"netease-cookie\":\"\""),
-        "{shown}"
+    // What is shown is what runs: defaults and environment values included.
+    let text_with_hooks = format!(
+        "{text}logging:\n  instances:\n    bot-token:\n      \
+         request-webhook-url: https://example.test/hunter4\n"
+    );
+    let shown = Config::from_yaml_with(&text_with_hooks, |name| {
+        (name == "SERENYA_BILIBILI_COOKIE").then(|| "hunter5".to_owned())
+    })
+    .unwrap()
+    .effective();
+    assert!(!shown.to_string().contains("hunter"), "{shown}");
+    let credentials = &shown["providers"]["credentials"];
+    assert_eq!(credentials["bilibili-cookie"], "<set>");
+    assert_eq!(credentials["netease-cookie"], "");
+    assert_eq!(shown["bot"]["bot-token"], "<set>");
+    assert_eq!(shown["bot"]["prefix"], "s.");
+    assert_eq!(
+        shown["logging"]["instances"]["bot-token"]["request-webhook-url"],
+        "<set>"
     );
 }

@@ -189,12 +189,9 @@ pub fn validate(path: &Path, output: Output) -> Result<(), String> {
     Ok(())
 }
 
-/// The file with its secrets hidden. The output is JSON, which is also YAML.
+/// The configuration in force, secrets hidden. The output is JSON, which is
+/// also YAML.
 pub fn show(path: &Path) -> Result<(), String> {
-    load(path)?;
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let document = serenya_store::redacted_document(&text).map_err(|e| e.to_string())?;
-    println!("{document:#}");
+    println!("{:#}", load(path)?.effective());
     Ok(())
 }

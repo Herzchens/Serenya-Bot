@@ -2,7 +2,7 @@ use aho_corasick::AhoCorasick;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
-const MAX_FIXED_SECRETS: usize = 32;
+const MAX_FIXED_SECRETS: usize = 64;
 
 #[derive(Default)]
 struct RedactorState {
