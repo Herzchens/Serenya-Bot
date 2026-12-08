@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::fmt;
 use tokio::sync::mpsc;
 use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
+use tracing_subscriber::registry::LookupSpan;
 
 const WEBHOOK_CHANNEL_CAPACITY: usize = 512;
 const WEBHOOK_BATCH_SIZE: usize = 10;
@@ -20,7 +23,9 @@ pub fn dropped_webhook_logs() -> u64 {
 
 /// A tracing layer that forwards log entries above a minimum level to a Discord webhook.
 pub struct WebhookLayer {
-    sender: mpsc::Sender<LogEntry>,
+    /// For lines that belong to no account with a webhook of its own.
+    common: Option<mpsc::Sender<LogEntry>>,
+    accounts: HashMap<String, mpsc::Sender<LogEntry>>,
     min_level: Level,
 }
 
@@ -105,17 +110,25 @@ impl Visit for MessageVisitor {
 
 use std::sync::Mutex;
 
-static SHUTDOWN_TX: Mutex<Option<tokio::sync::oneshot::Sender<tokio::sync::oneshot::Sender<()>>>> =
-    Mutex::new(None);
+type Stop = tokio::sync::oneshot::Sender<tokio::sync::oneshot::Sender<()>>;
+
+static SHUTDOWN_TX: Mutex<Vec<Stop>> = Mutex::new(Vec::new());
 
 pub async fn shutdown() {
-    if let Some(shutdown_tx) = SHUTDOWN_TX.lock().ok().and_then(|mut guard| guard.take()) {
+    let flushers = SHUTDOWN_TX
+        .lock()
+        .map(|mut guard| std::mem::take(&mut *guard))
+        .unwrap_or_default();
+    let waits = flushers.into_iter().filter_map(|stop| {
         let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
-        if shutdown_tx.send(ack_tx).is_ok() {
-            // Wait up to 5 seconds for final logs to flush
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ack_rx).await;
-        }
-    }
+        stop.send(ack_tx).ok().map(|()| ack_rx)
+    });
+    // Wait up to 5 seconds for final logs to flush.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        futures_util::future::join_all(waits),
+    )
+    .await;
 }
 
 fn tag_and_color(level: Level, message: &str) -> (&'static str, u32) {
@@ -152,30 +165,79 @@ impl WebhookLayer {
         min_level: Level,
         plain_text: bool,
     ) -> Self {
-        let (tx, rx) = mpsc::channel(WEBHOOK_CHANNEL_CAPACITY);
-        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-
-        if let Ok(mut guard) = SHUTDOWN_TX.lock() {
-            *guard = Some(shutdown_tx);
-        }
-
-        tokio::spawn(flush_loop(
-            rx,
-            shutdown_rx,
-            webhook_url,
-            http_client,
-            min_level,
-            plain_text,
-        ));
         Self {
-            sender: tx,
+            common: Some(flusher(webhook_url, http_client, min_level, plain_text)),
+            accounts: HashMap::new(),
             min_level,
+        }
+    }
+
+    /// A layer that sorts lines by account; see [`Self::account`].
+    pub fn routed(common: Option<String>, http_client: reqwest::Client, min_level: Level) -> Self {
+        Self {
+            common: common.map(|url| flusher(url, http_client, min_level, false)),
+            accounts: HashMap::new(),
+            min_level,
+        }
+    }
+
+    /// Sends the lines of `account` to a webhook of its own.
+    pub fn account(mut self, account: String, url: String, http_client: reqwest::Client) -> Self {
+        let sender = flusher(url, http_client, self.min_level, false);
+        self.accounts.insert(account, sender);
+        self
+    }
+}
+
+fn flusher(
+    webhook_url: String,
+    http_client: reqwest::Client,
+    min_level: Level,
+    plain_text: bool,
+) -> mpsc::Sender<LogEntry> {
+    let (tx, rx) = mpsc::channel(WEBHOOK_CHANNEL_CAPACITY);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    if let Ok(mut guard) = SHUTDOWN_TX.lock() {
+        guard.push(shutdown_tx);
+    }
+    tokio::spawn(flush_loop(
+        rx,
+        shutdown_rx,
+        webhook_url,
+        http_client,
+        min_level,
+        plain_text,
+    ));
+    tx
+}
+
+/// The account a span was opened for.
+struct Account(String);
+
+#[derive(Default)]
+struct AccountVisitor(Option<String>);
+
+impl Visit for AccountVisitor {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "account" {
+            self.0 = Some(format!("{value:?}"));
         }
     }
 }
 
-impl<S: Subscriber> Layer<S> for WebhookLayer {
-    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+impl<S> Layer<S> for WebhookLayer
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(&self, attributes: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+        let mut visitor = AccountVisitor::default();
+        attributes.record(&mut visitor);
+        if let (Some(account), Some(span)) = (visitor.0, ctx.span(id)) {
+            span.extensions_mut().insert(Account(account));
+        }
+    }
+
+    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let meta = event.metadata();
         let level = *meta.level();
 
@@ -183,7 +245,15 @@ impl<S: Subscriber> Layer<S> for WebhookLayer {
             return;
         }
 
-        let target = meta.target();
+        let own = ctx.event_scope(event).and_then(|mut scope| {
+            scope.find_map(|span| {
+                let extensions = span.extensions();
+                self.accounts.get(&extensions.get::<Account>()?.0)
+            })
+        });
+        let Some(sender) = own.or(self.common.as_ref()) else {
+            return;
+        };
 
         let mut visitor = MessageVisitor {
             message: String::new(),
@@ -191,9 +261,9 @@ impl<S: Subscriber> Layer<S> for WebhookLayer {
         };
         event.record(&mut visitor);
 
-        let entry = prepare_log_entry(level, target, visitor.into_message());
+        let entry = prepare_log_entry(level, meta.target(), visitor.into_message());
 
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.sender.try_send(entry) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = sender.try_send(entry) {
             DROPPED_WEBHOOK_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -284,7 +354,7 @@ async fn retry_after(response: reqwest::Response) -> Option<std::time::Duration>
         .and_then(|seconds| std::time::Duration::try_from_secs_f64(seconds).ok())
 }
 
-async fn post_webhook_payload(
+pub(super) async fn post_webhook_payload(
     http_client: &reqwest::Client,
     webhook_url: &str,
     body: &serde_json::Value,
@@ -510,6 +580,28 @@ mod tests {
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n{body}",
             body.len()
         )
+    }
+
+    #[test]
+    fn an_account_with_its_own_webhook_gets_its_own_lines() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let (common, mut shared) = mpsc::channel(8);
+        let (own, mut private) = mpsc::channel(8);
+        let layer = WebhookLayer {
+            common: Some(common),
+            accounts: HashMap::from([("instance-1".to_owned(), own)]),
+            min_level: Level::WARN,
+        };
+        let subscriber = tracing_subscriber::registry().with(layer);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!("nobody's");
+            crate::logging::account_span("instance-1").in_scope(|| tracing::warn!("its own"));
+            crate::logging::account_span("bot-token").in_scope(|| tracing::warn!("no webhook"));
+        });
+        assert_eq!(private.try_recv().unwrap().message, "its own");
+        assert!(private.try_recv().is_err());
+        assert_eq!(shared.try_recv().unwrap().message, "nobody's");
+        assert_eq!(shared.try_recv().unwrap().message, "no webhook");
     }
 
     #[tokio::test]
