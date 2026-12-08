@@ -1,10 +1,8 @@
-mod common;
-
-use common::{entry, limited, store};
 use serenya_store::{
     Config, Error, GuildSettings, GuildStats, LyricsFormat, MatchMode, ProviderId, Quality,
     StoreLimits, UserSettings,
 };
+use serenya_testkit::store::{entry, limited, store};
 
 #[tokio::test]
 async fn guild_settings_round_trip_and_stats_survive_reset() {

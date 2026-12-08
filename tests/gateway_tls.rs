@@ -9,7 +9,6 @@ use tokio::sync::Mutex;
 
 /// Opens the public gateway. Nothing is identified, so no token is sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs network access to Discord"]
 async fn the_gateway_websocket_connects() {
     let url = Arc::new(Mutex::new("wss://gateway.discord.gg".to_owned()));
     let shard = Shard::new(

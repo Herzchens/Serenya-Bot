@@ -344,9 +344,9 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "live-tests")]
     /// Contacts the real services without signing in.
     #[tokio::test]
-    #[ignore = "network"]
     async fn live_services_issue_a_code_that_waits_for_a_scan() {
         for service in [Service::Bilibili, Service::NetEase] {
             let flow = Flow::new(service, service.base(), false).unwrap();

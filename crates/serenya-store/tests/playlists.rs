@@ -1,9 +1,7 @@
-mod common;
-
-use common::{entries, entry, ids, limited, store};
 use serenya_store::{
     Error, LimitKind, Playlist, PlaylistId, PlaylistKind, PlaylistRef, Store, Visibility,
 };
+use serenya_testkit::store::{entries, entry, ids, limited, store};
 
 const OWNER: u64 = 1;
 const OTHER: u64 = 2;

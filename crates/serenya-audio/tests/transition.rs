@@ -1,12 +1,10 @@
 //! Splicing a prepared pipeline onto a playing one.
 
-mod common;
-
 use std::time::Duration;
 
-use common::*;
 use resonare::Container;
 use serenya_audio::{Mixer, Mode, OpenOptions, PipelineEvent};
+use serenya_testkit::audio::*;
 
 /// Averages both sides for a fixed number of frames.
 struct Average {
