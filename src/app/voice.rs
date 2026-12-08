@@ -42,7 +42,9 @@ impl App {
 
     /// The bot was removed from `guild`: nothing of its session can go on.
     pub async fn guild_removed(&self, guild: u64) {
-        if let Some(session) = self.session(guild).await {
+        // Taken out, not only closed: the server is not coming back to it.
+        let removed = self.sessions.lock().await.remove(&guild);
+        if let Some(session) = removed.filter(|s| !s.is_closed()) {
             tracing::info!(
                 guild_id = guild,
                 "removed from a server; ending its session"
