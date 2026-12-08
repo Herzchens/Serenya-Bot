@@ -1,5 +1,6 @@
 //! The Discord gateway: turns events into [`App`] calls and renders replies.
 
+mod admission;
 mod commands;
 mod fleet;
 mod platform;
@@ -490,6 +491,7 @@ pub struct Handler {
     key: String,
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
+    admission: Arc<admission::Admission>,
 }
 
 impl Handler {
@@ -506,6 +508,7 @@ impl Handler {
             key,
             words: prefix_words()?,
             registered: AtomicBool::new(false),
+            admission: Arc::default(),
         })
     }
 
@@ -565,19 +568,23 @@ impl Handler {
         match invocation {
             Some(Ok(invocation)) => {
                 let private = usually_private(invocation.command.path);
+                let admission = self.admission.clone();
+                let user = interaction.user.id.get();
+                let work = async move {
+                    let ping = invocation.command.path == "ping";
+                    let mut reply = app.dispatch(caller, invocation).await;
+                    if ping {
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default();
+                        let age = interaction_age(received, now.as_millis());
+                        reply.body = format!("{} Interaction: {age} ms.", reply.body);
+                    }
+                    reply
+                };
+                let work = admission.run(user, work);
                 surface
-                    .answer(&ctx.http, &self.app, Some(caller), private, async move {
-                        let ping = invocation.command.path == "ping";
-                        let mut reply = app.dispatch(caller, invocation).await;
-                        if ping {
-                            let now = SystemTime::now()
-                                .duration_since(UNIX_EPOCH)
-                                .unwrap_or_default();
-                            let age = interaction_age(received, now.as_millis());
-                            reply.body = format!("{} Interaction: {age} ms.", reply.body);
-                        }
-                        reply
-                    })
+                    .answer(&ctx.http, &self.app, Some(caller), private, work)
                     .await;
             }
             Some(Err(error)) => {
@@ -658,13 +665,14 @@ impl Handler {
         // the session themselves.
         let panel = action.starts_with("control:") || action == "advanced:player";
         let old = !panel && stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+        let work = self.admission.clone().run(caller.user, async move {
+            if old {
+                return Reply::error(tr!("gateway.these_controls_have_expired"));
+            }
+            app.component(caller, &action, &values).await
+        });
         Surface::Component(&interaction)
-            .answer(&ctx.http, &self.app, Some(caller), private, async move {
-                if old {
-                    return Reply::error(tr!("gateway.these_controls_have_expired"));
-                }
-                app.component(caller, &action, &values).await
-            })
+            .answer(&ctx.http, &self.app, Some(caller), private, work)
             .await;
     }
 
@@ -696,10 +704,11 @@ impl Handler {
             .collect();
         let action = interaction.data.custom_id.clone();
         let app = self.app.clone();
+        let work = self.admission.clone().run(caller.user, async move {
+            app.component(caller, &action, &values).await
+        });
         Surface::Modal(&interaction)
-            .answer(&ctx.http, &self.app, Some(caller), true, async move {
-                app.component(caller, &action, &values).await
-            })
+            .answer(&ctx.http, &self.app, Some(caller), true, work)
             .await;
     }
 
@@ -766,6 +775,10 @@ impl Handler {
         {
             return;
         }
+        // Silent when full: answering every message of a flood only adds to it.
+        let Some(_permit) = self.admission.enter(caller.user) else {
+            return;
+        };
         let reply = match parsed {
             Ok(Some(invocation)) => {
                 tracing::info!(command = invocation.command.path, "prefix command received");
