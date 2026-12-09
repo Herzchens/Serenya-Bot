@@ -1,0 +1,20 @@
+# Pins for the preserved optimisation profile pack (pack version 1.0, created 2026-12-09 on the production VPS).
+# The pack and the BOLT YAML profile are release assets (see PROFILE_RELEASE in the workflow); nothing here is secret.
+pack_asset=serenya-optpack-1.0.tar.xz
+pack_sha256=fc934bd64213e0fbce7ad495edf9e2b996413fc111aa41edea883de906706c1f
+pgo_asset=serenya-pgo-profile-1.0.profdata.xz
+pgo_asset_sha256=6c096d6a66953bfdf57e94cc6e366c52f7cb7f0b5702900aff616ec289d19db1
+pgo_profdata_sha256=1bd533724730ecc64fb3cb58745be615cda42626459265e0399eda880e183063
+bolt_fdata_sha256=6eca361eea6e821cdc3f53d42738220a952474f30fabf3b1be1501a7404e978a
+bolt_yaml_asset=serenya-bolt-profile-1.0.yaml.xz
+bolt_yaml_sha256=b186afb13e3b8192d65373decd53520ea97dfbc87d1f1681cebee92473deb942
+bolt_yaml_source_binary_sha256=ca9c24e8194e067296edf009b45bb50a535dd38c98601d881ef2afa3d8b5e13a
+# Source fingerprint the profiles were collected for (build inputs only, independent of commit ids).
+serenya_inputs=c2ba221a44738646869608a9a23cf2daf9f2548330b19c7b94616dd54546dbd1
+resonare_inputs=937e87e4760d523eb3354c3e3291acff6500d43cc75191cecb982c24549c8a22
+cargo_lock_sha256=4586bef35967d0153ee161bb0995d9ec706b72128da9c6f26807896b51b317c1
+resonare_cargo_lock_sha256=1f63b82d4a34eb14c6a052389092e2a9260314fb52aded6fa69deea0101f9c98
+# Toolchain the profiles were collected with.
+rust=1.100.1
+llvm=23.1.5
+bolt=23.1.5

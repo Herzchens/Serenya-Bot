@@ -1,0 +1,181 @@
+name: Optimized release
+
+# Manual only. Builds the eight optimized targets and uploads each straight to a DRAFT release (no Actions artifacts).
+# Publishing stays manual. Profiles come from the preserved profile pack (release assets pinned in .github/release/profiles.lock);
+# no Discord, tokens or runtime training. Every optimization is verified per target and recorded in an optimization manifest.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag (must match the crate version, for example v2.0.0)
+        required: true
+      profile_release:
+        description: Release tag that holds the profile assets
+        required: true
+        default: profiles-v1
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBOPUS_BUNDLED: "1"
+  LIBOPUS_STATIC: "1"
+  # BOLT comes from the official LLVM release that matches rustc's LLVM; digests are pinned.
+  LLVM_VERSION: "23.1.5"
+  LLVM_SHA256_X64: c3107384835f788768f614db610e87fba7077f125ca950eb02a78bab0a308065
+  LLVM_SHA256_ARM64: 830ceb70edf63849ce66e97bf85310a3bf2bdd04c860a9f2fa4ef1560e290cef
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check inputs
+        env:
+          TAG: ${{ inputs.tag }}
+          PROFILES: ${{ inputs.profile_release }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          [[ "$TAG" == "v$version" ]] || { echo "tag $TAG != v$version" >&2; exit 1; }
+          lock=.github/release/profiles.lock
+          for key in pgo_asset bolt_yaml_asset; do
+            asset="$(sed -n "s/^$key=//p" "$lock")"
+            gh release view "$PROFILES" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "$asset" \
+              || { echo "profile asset $asset missing from release $PROFILES" >&2; exit 1; }
+          done
+      - name: Create the draft release if it does not exist
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] \
+              || { echo "release $TAG exists and is not a draft; refusing to modify it" >&2; exit 1; }
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$TAG" --notes "Draft: optimized builds. See each optimization manifest."
+          fi
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # BOLT rewrites ELF only, so it is attempted on Linux; Windows and macOS record "unsupported format".
+          - { name: linux-x86_64,              os: ubuntu-22.04,    target: x86_64-unknown-linux-gnu,  os_kind: linux,   arch: x86_64,  cpu: "",             bolt: 1 }
+          - { name: linux-x86_64-v3,           os: ubuntu-22.04,    target: x86_64-unknown-linux-gnu,  os_kind: linux,   arch: x86_64,  cpu: x86-64-v3,     bolt: 1 }
+          - { name: linux-x86_64-broadwell,    os: ubuntu-22.04,    target: x86_64-unknown-linux-gnu,  os_kind: linux,   arch: x86_64,  cpu: broadwell,     bolt: 1 }
+          - { name: linux-aarch64,             os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, os_kind: linux,   arch: aarch64, cpu: "",             bolt: 1 }
+          - { name: windows-x86_64,            os: windows-2025,    target: x86_64-pc-windows-msvc,    os_kind: windows, arch: x86_64,  cpu: "",             bolt: 0 }
+          - { name: windows-x86_64-v3,         os: windows-2025,    target: x86_64-pc-windows-msvc,    os_kind: windows, arch: x86_64,  cpu: x86-64-v3,     bolt: 0 }
+          - { name: macos-aarch64,             os: macos-15,        target: aarch64-apple-darwin,      os_kind: macos,   arch: aarch64, cpu: "",             bolt: 0 }
+          - { name: macos-x86_64,              os: macos-15-intel,  target: x86_64-apple-darwin,       os_kind: macos,   arch: x86_64,  cpu: "",             bolt: 0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: serenya
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: serenya
+          persist-credentials: false
+
+      - name: Resonare revision
+        id: resonare
+        run: |
+          rev="$(tr -d '[:space:]' < .github/resonare.rev)"
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "resonare.rev must be a full commit SHA" >&2; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Herzchens/resonare
+          ref: ${{ steps.resonare.outputs.rev }}
+          path: resonare
+          persist-credentials: false
+
+      # No rust-cache here on purpose: eight large caches would fill the repository cache quota.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+          components: llvm-tools
+
+      - name: Linux build tools
+        if: matrix.os_kind == 'linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld binutils zstd
+
+      - name: Profile assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROFILES: ${{ inputs.profile_release }}
+        run: |
+          lock=.github/release/profiles.lock
+          mkdir -p "$RUNNER_TEMP/profiles"
+          gh release download "$PROFILES" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/profiles" \
+            -p "$(sed -n 's/^pgo_asset=//p' "$lock")" -p "$(sed -n 's/^bolt_yaml_asset=//p' "$lock")"
+
+      - name: LLVM BOLT (pinned, digest checked)
+        if: matrix.os_kind == 'linux'
+        run: |
+          if [[ "${{ matrix.arch }}" == x86_64 ]]; then flavor=X64; sha="$LLVM_SHA256_X64"; else flavor=ARM64; sha="$LLVM_SHA256_ARM64"; fi
+          file="LLVM-$LLVM_VERSION-Linux-$flavor.tar.zst"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$file"
+          echo "$sha  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/llvm"
+          tar --use-compress-program='zstd -d --long=31' -xf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/llvm" --strip-components=1 --wildcards '*/bin/llvm-bolt'
+          "$RUNNER_TEMP/llvm/bin/llvm-bolt" --version | head -n 3
+          rm -f "$RUNNER_TEMP/$file"
+
+      - name: Build, validate and package
+        env:
+          NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
+          OS_KIND: ${{ matrix.os_kind }}
+          ARCH: ${{ matrix.arch }}
+          CPU: ${{ matrix.cpu }}
+          BOLT_REQUEST: ${{ matrix.bolt }}
+          TAG: ${{ inputs.tag }}
+          PROFILE_DIR: ${{ runner.temp }}/profiles
+          OUT: ${{ runner.temp }}/out
+        run: |
+          rustup target add "$TARGET"
+          if [[ "$OS_KIND" == linux ]]; then
+            export LLVM_BIN="$RUNNER_TEMP/llvm/bin"
+            # The crate hashes in symbol names depend on the source path. BOLT matched 94.8% of the profile when built at the
+            # path the profile was recorded at and 31% elsewhere, so Linux builds run from that canonical path (bind mounts).
+            canon=/home/herzchen/serenya-bench/src
+            sudo mkdir -p "$canon/Serenya-Bot" "$canon/resonare" /home/herzchen/.cargo
+            sudo mount --bind "$GITHUB_WORKSPACE/serenya" "$canon/Serenya-Bot"
+            sudo mount --bind "$GITHUB_WORKSPACE/resonare" "$canon/resonare"
+            sudo chown -R "$(id -u):$(id -g)" /home/herzchen/.cargo
+            export CARGO_HOME=/home/herzchen/.cargo
+            export PATH="$HOME/.cargo/bin:$PATH"
+            cd "$canon/Serenya-Bot"
+          fi
+          bash .github/release/build-target.sh
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/out/serenya-${{ inputs.tag }}-${{ matrix.name }}.${{ matrix.os_kind == 'windows' && 'zip' || 'tar.gz' }}
+
+      - name: Upload to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          out="$RUNNER_TEMP/out"; pkg="serenya-$TAG-${{ matrix.name }}"
+          # archive, its .sha256 and the optimization manifest; nothing goes to Actions artifact storage
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$out/$pkg".*
