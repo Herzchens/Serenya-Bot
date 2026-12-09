@@ -137,8 +137,8 @@ impl App {
         Ok(session)
     }
 
-    /// Ends a session that never joined and holds nothing.
-    async fn discard_unused(&self, guild: u64) {
+    /// Ends a session that is in no channel and holds nothing.
+    pub(super) async fn discard_unused(&self, guild: u64) {
         let mut sessions = self.sessions.lock().await;
         let Some(session) = sessions.get(&guild) else {
             return;
@@ -682,6 +682,7 @@ impl App {
                 state.leave(actor).map(|()| channel)
             })
             .await?;
+        self.discard_unused(caller.guild).await;
         Ok(Event::Left.card(match channel {
             Some(channel) => tr!("body.left", channel = channel),
             None => tr!("playback.left_the_channel_and_cleared"),
