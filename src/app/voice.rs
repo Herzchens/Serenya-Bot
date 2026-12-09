@@ -82,6 +82,7 @@ impl App {
                     .run(|state, _| state.on_disconnected(Departure::Removed))
                     .await;
                 self.platform.voice(guild).disconnect().await;
+                self.discard_unused(guild).await;
             }
         }
     }

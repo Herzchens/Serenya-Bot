@@ -843,3 +843,38 @@ async fn a_filter_that_cannot_be_reopened_leaves_the_audio_playing() {
     tokio::time::sleep(Duration::from_millis(4_000)).await;
     assert_eq!(status().await, Status::Playing, "the old audio still plays");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
+    let services = services().await;
+    let url = format!("{}/long.wav", serve());
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
+    let request = start_request(track, MatchMode::Exact);
+    let Ok(loaded) = super::open(&services, 1, &request).await else {
+        panic!("the track should open");
+    };
+    let pipeline = loaded.pipeline.into_pipeline();
+    let mut seeks = tokio::task::JoinSet::new();
+    for n in 0..500u64 {
+        let handle = pipeline.handle.clone();
+        seeks.spawn(async move { handle.seek(Duration::from_millis(n % 100 * 100)).await });
+    }
+    let results = tokio::time::timeout(Duration::from_secs(30), seeks.join_all())
+        .await
+        .expect("every seek answers");
+    assert!(results.iter().any(Result::is_ok));
+    // A replaced seek reports `Stopped`, and nothing else goes wrong.
+    assert!(
+        results
+            .iter()
+            .all(|r| matches!(r, Ok(()) | Err(serenya_audio::AudioError::Stopped)))
+    );
+    pipeline.handle.stop();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while services.engine.active_pipelines() != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the decoder leaves");
+}

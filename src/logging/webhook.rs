@@ -61,7 +61,8 @@ fn is_safe_webhook_field(name: &str) -> bool {
     )
 }
 
-fn push_safe_webhook_field(fields: &mut Vec<String>, name: &str, rendered: String) {
+/// Renders a field only if it may be sent at all.
+fn push_safe_webhook_field(fields: &mut Vec<String>, name: &str, rendered: impl fmt::Display) {
     if is_safe_webhook_field(name) {
         fields.push(format!("{name}={rendered}"));
     }
@@ -92,17 +93,19 @@ fn truncate_chars(text: &str, max: usize) -> String {
 fn prepare_log_entry(level: Level, target: &str, message: String) -> LogEntry {
     LogEntry {
         level,
-        message: crate::logging::redact_secrets(&message),
+        // Redacted first, so that the cut cannot split a secret in two. No
+        // post shows more than this, so the queue need not hold it.
+        message: truncate_chars(&crate::logging::redact_secrets(&message), 2_000),
         target: crate::logging::redact_secrets(target),
     }
 }
 
 impl Visit for MessageVisitor {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        let rendered = format!("{value:?}");
         if field.name() == "message" {
-            self.message = rendered;
+            self.message = format!("{value:?}");
         } else {
+            let rendered = format_args!("{value:?}");
             push_safe_webhook_field(&mut self.fields, field.name(), rendered);
         }
     }
