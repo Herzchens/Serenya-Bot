@@ -30,7 +30,6 @@ use super::{
 };
 use crate::builder::{CreateAllowedMentions, CreateAttachment};
 use crate::constants;
-use crate::internal::prelude::*;
 use crate::json::*;
 use crate::model::prelude::*;
 
@@ -5256,14 +5255,8 @@ impl Http {
     }
 }
 
-#[cfg(not(feature = "native_tls_backend"))]
 fn configure_client_backend(builder: ClientBuilder) -> ClientBuilder {
     builder.use_rustls_tls()
-}
-
-#[cfg(feature = "native_tls_backend")]
-fn configure_client_backend(builder: ClientBuilder) -> ClientBuilder {
-    builder.use_native_tls()
 }
 
 impl AsRef<Http> for Http {

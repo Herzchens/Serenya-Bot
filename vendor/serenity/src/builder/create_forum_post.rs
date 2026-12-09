@@ -3,8 +3,6 @@ use super::Builder;
 use super::CreateMessage;
 #[cfg(feature = "http")]
 use crate::http::CacheHttp;
-#[cfg(feature = "http")]
-use crate::internal::prelude::*;
 use crate::model::prelude::*;
 
 /// [Discord docs](https://discord.com/developers/docs/resources/channel#start-thread-in-forum-channel).

@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "davey"
-version = "0.1.5"
+version = "0.2.0"
 authors = ["Snazzah <me@snazzah.com>"]
 build = false
 autolib = false
@@ -21,7 +21,6 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "A Rust implementation of Discord Audio & Video End-to-End Encryption (DAVE) Protocol"
-homepage = "https://github.com/Snazzah/davey"
 readme = "README.md"
 keywords = [
     "MLS",
@@ -113,3 +112,19 @@ version = "2.0.12"
 
 [dependencies.tracing]
 version = "0.1.41"
+
+[[test]]
+name = "dave_group"
+path = "tests/dave_group.rs"
+
+[dev-dependencies.openmls]
+version = "=0.10.0-rc.1"
+
+[dev-dependencies.openmls_basic_credential]
+version = "=0.7.0-rc.1"
+
+[dev-dependencies.openmls_rust_crypto]
+version = "=0.7.0-rc.1"
+
+[dev-dependencies.openmls_traits]
+version = "=0.7.0-rc.1"

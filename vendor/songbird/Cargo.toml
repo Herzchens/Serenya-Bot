@@ -13,7 +13,7 @@
 edition = "2021"
 rust-version = "1.83.0"
 name = "songbird"
-version = "0.6.1"
+version = "0.7.0"
 authors = ["Kyle Simpson <kyleandrew.simpson@gmail.com>"]
 build = "build.rs"
 include = [
@@ -27,7 +27,6 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "An async Rust library for the Discord voice API."
-homepage = "https://github.com/serenity-rs/songbird"
 documentation = "https://docs.rs/songbird"
 readme = "README.md"
 keywords = [
@@ -112,14 +111,6 @@ gateway = [
     "tokio?/time",
 ]
 internals = ["dep:byteorder"]
-native = [
-    "reqwest?/native-tls",
-    "serenity?/native_tls_backend",
-    "stream_lib?/native-tls",
-    "tokio-tungstenite?/native-tls",
-    "tokio-websockets?/native-tls",
-    "twilight-gateway?/native-tls",
-]
 receive = [
     "dep:bytes",
     "discortp?/demux",
@@ -180,7 +171,7 @@ version = "6.1.0"
 optional = true
 
 [dependencies.davey]
-version = "0.1.2"
+version = "0.2.0"
 optional = true
 
 [dependencies.discortp]
@@ -251,14 +242,14 @@ version = "1"
 features = ["derive"]
 
 [dependencies.serde-aux]
-version = "4"
+version = "5"
 optional = true
 
 [dependencies.serde_json]
 version = "1"
 
 [dependencies.serenity]
-version = "0.12.0"
+version = "0.13.0"
 features = [
     "voice",
     "gateway",
@@ -320,9 +311,6 @@ optional = true
 [dependencies.tracing]
 version = "0.1"
 features = ["log"]
-
-[dependencies.tracing-futures]
-version = "0.2"
 
 [dependencies.twilight-gateway]
 version = ">= 0.16.0, <= 0.17"

@@ -65,18 +65,34 @@ pub(crate) struct AuxNetwork {
     ssrc_signalling: Arc<SsrcTracker>,
 }
 
+/// What a connection hands to its voice gateway task.
+pub(crate) struct AuxNetworkSetup {
+    pub(crate) evt_rx: Receiver<WsMessage>,
+    pub(crate) ws_client: WsStream,
+    pub(crate) ssrc: u32,
+    pub(crate) heartbeat_interval: f64,
+    pub(crate) attempt_idx: usize,
+    pub(crate) info: ConnectionInfo,
+    pub(crate) dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
+    pub(crate) dave_protocol_version: Arc<AtomicU16>,
+    #[cfg(feature = "receive")]
+    pub(crate) ssrc_signalling: Arc<SsrcTracker>,
+}
+
 impl AuxNetwork {
-    pub(crate) fn new(
-        evt_rx: Receiver<WsMessage>,
-        ws_client: WsStream,
-        ssrc: u32,
-        heartbeat_interval: f64,
-        attempt_idx: usize,
-        info: ConnectionInfo,
-        dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
-        dave_protocol_version: Arc<AtomicU16>,
-        #[cfg(feature = "receive")] ssrc_signalling: Arc<SsrcTracker>,
-    ) -> Self {
+    pub(crate) fn new(setup: AuxNetworkSetup) -> Self {
+        let AuxNetworkSetup {
+            evt_rx,
+            ws_client,
+            ssrc,
+            heartbeat_interval,
+            attempt_idx,
+            info,
+            dave_session,
+            dave_protocol_version,
+            #[cfg(feature = "receive")]
+            ssrc_signalling,
+        } = setup;
         let mut recognized_user_ids = HashSet::new();
 
         recognized_user_ids.insert(info.user_id.into());

@@ -43,6 +43,8 @@ impl<T: Copy> ResId<T> {
         Self::default()
     }
 
+    /// Advances the counter and returns the value it had before.
+    #[must_use]
     pub fn incr(&mut self) -> Self {
         let out = *self;
         self.0 = self.0.wrapping_add(1);
@@ -61,6 +63,19 @@ impl<T: Copy> Default for ResId<T> {
         Self(0, PhantomData)
     }
 }
+
+/// The mixer could not rebuild its event or connection state, so it has to be
+/// removed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MixerGone;
+
+impl std::fmt::Display for MixerGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the mixer lost its event or connection task")
+    }
+}
+
+impl std::error::Error for MixerGone {}
 
 /// An idle mixer instance, externally controlled by a `Driver`.
 ///
@@ -135,7 +150,11 @@ impl ParkedMixer {
     }
 
     /// Returns whether the mixer should exit and be cleaned up.
-    pub fn handle_message(&mut self, msg: MixerMessage) -> Result<bool, ()> {
+    ///
+    /// # Errors
+    ///
+    /// [`MixerGone`] if the mixer could not rebuild its state.
+    pub fn handle_message(&mut self, msg: MixerMessage) -> Result<bool, MixerGone> {
         match msg {
             MixerMessage::SetConn(conn, ssrc) => {
                 // Overridden because payload-specific fields are carried
@@ -161,7 +180,7 @@ impl ParkedMixer {
 
                 self.mixer
                     .do_rebuilds(events_failure, conn_failure)
-                    .map_err(|_| ())
+                    .map_err(|_| MixerGone)
                     .map(|()| should_exit)
             },
         }
@@ -172,7 +191,11 @@ impl ParkedMixer {
     ///
     /// As we init our UDP sockets as non-blocking via Tokio -> `into_std`, it is
     /// safe to call UDP packet sends like this.
-    pub fn tick_and_keepalive(&mut self, now: Instant) -> Result<(), ()> {
+    ///
+    /// # Errors
+    ///
+    /// [`MixerGone`] if the mixer could not rebuild its state.
+    pub fn tick_and_keepalive(&mut self, now: Instant) -> Result<(), MixerGone> {
         // TODO: should we include an atomic which signals whether the event
         //  thread *cares*, so we can prevent wakeups?
         //  Can we do the same for live tracks?
@@ -192,17 +215,22 @@ impl ParkedMixer {
 
         self.mixer
             .do_rebuilds(events_failure, conn_failure)
-            .map_err(|_| ())
+            .map_err(|_| MixerGone)
     }
 
-    pub fn send_gateway_speaking(&mut self) -> Result<(), ()> {
+    /// Tells the voice gateway that this mixer is about to speak.
+    ///
+    /// # Errors
+    ///
+    /// [`MixerGone`] if that failed and the mixer could not rebuild its state.
+    pub fn send_gateway_speaking(&mut self) -> Result<(), MixerGone> {
         if let Err(e) = self.mixer.send_gateway_speaking() {
             self.mixer
                 .do_rebuilds(
                     e.should_trigger_interconnect_rebuild(),
                     e.should_trigger_connect(),
                 )
-                .map_err(|_| ())
+                .map_err(|_| MixerGone)
         } else {
             Ok(())
         }

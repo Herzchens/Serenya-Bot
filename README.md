@@ -6,7 +6,21 @@ Upgrading from 1.x? Read [MIGRATION.md](MIGRATION.md).
 
 ## Status
 
-2.0 is not released yet. Its automated tests exercise the resolver, audio pipeline, storage, sessions and commands against local servers. It has **not** yet been run against Discord, and providers that need credentials have not been checked against the live services.
+2.0 is not released yet. Its automated tests exercise the resolver, audio pipeline, storage, sessions and commands against local servers. It has been run against Discord only for the measurements below (one guild, one voice channel, the YouTube provider); the other providers that need credentials have not been checked against the live services.
+
+### Memory and CPU compared with 1.x
+
+Measured on a 1 vCPU, 2 GB VPS (Broadwell) with real Discord voice, playing the same track for 300 seconds in one guild. 1.x is counted together with its ffmpeg process.
+
+| | 2.0 (PGO + BOLT build) | 1.x (with ffmpeg) |
+| --- | --- | --- |
+| Resident memory, average / peak | 34.1 / 36.5 MiB | 85.0 / 106.0 MiB |
+| Proportional memory (PSS), average / peak | 31.8 / 34.2 MiB | 89.2 / 101.8 MiB |
+| Idle resident memory | 25.8 MiB | 43.0 MiB (main process only) |
+| CPU, average | 1.2% | 2.5% |
+| Threads / open files | 10 / 28 | 12 / 24 |
+
+These are single runs per cell. They do not cover several guilds, latency, throughput, audio underruns, effects, provider accuracy or long-running stability, and 2.0 ran with only the YouTube provider enabled. Treat them as a data point, not a guarantee.
 
 The `smart-mix` transition is not offered yet. `smooth` and `crossfade` overlap two tracks only when both were queued by people who have the same transition on. 24/7 keeps the bot connected while it runs; it does not rejoin after a restart.
 
@@ -93,6 +107,56 @@ that breaks these rules stops the bot from starting (or `/admin reload` from
 applying it), with the file and key named. Slash command names and
 descriptions are not translated yet.
 
+## Downloads
+
+Release builds are standard portable builds, published as a draft first. They are **not** the PGO + BOLT build behind the measurements above.
+
+| Asset | Platform | Minimum OS |
+| --- | --- | --- |
+| `Serenya-Windows.exe` | Windows x86-64 | Windows 10 |
+| `Serenya-macOS.dmg` | macOS, universal (Intel and Apple Silicon) | macOS 11 |
+| `Serenya-Linux.tar.gz` | Linux x86-64 | glibc 2.35 (Ubuntu 22.04, Debian 12) |
+
+None of them is code-signed or notarized, and the macOS binary has an ad-hoc signature only, so Windows SmartScreen and macOS Gatekeeper will warn. Check the SHA-256 in the release notes against your download. Nothing but the binary, the licence, the docs and `config.example.yml` is packaged.
+
+Linux (the archive contains `config.example.yml`):
+
+```bash
+tar -xzf Serenya-Linux.tar.gz && cd Serenya-Linux
+cp config.example.yml config.yml   # set bot.bot-token and optionally bot.owner-id
+./serenya run --config config.yml
+```
+
+macOS (open the image and copy the folder somewhere writable first):
+
+```bash
+cp config.example.yml config.yml
+xattr -dr com.apple.quarantine serenya   # the binary is not notarized
+./serenya run --config config.yml
+```
+
+Windows (take `config.example.yml` from this repository; SmartScreen: More info, then Run anyway):
+
+```powershell
+Copy-Item config.example.yml config.yml
+.\Serenya-Windows.exe run --config config.yml
+```
+
+### Release build configuration
+
+| | |
+| --- | --- |
+| Compiler | Rust 1.100.1, `cargo build --release --locked` |
+| Targets | `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-apple-darwin` and `aarch64-apple-darwin` (joined with `lipo`) |
+| Optimisation | `opt-level = 3`, fat LTO, 1 codegen unit, `panic = "unwind"`, stripped |
+| CPU | the architecture baseline, no `target-cpu` |
+| libopus | built from source, linked statically |
+| Linker | the default of each target: rust-lld on Linux, MSVC `link.exe` on Windows, Apple `ld` on macOS |
+| macOS deployment target | 11.0 for both architectures |
+| PGO / BOLT | not used |
+
+Every binary is started with `status --config config.example.yml` before the draft is created.
+
 ## Building
 
 Requirements: Rust 1.100.1, a C toolchain and CMake (libopus is built from source), and Resonare checked out next to this repository.
@@ -101,15 +165,34 @@ Requirements: Rust 1.100.1, a C toolchain and CMake (libopus is built from sourc
 cargo build --release --locked
 ```
 
-Builds target the baseline CPU of the platform, so a binary runs on any machine of the same architecture. To tune a build for the machine it will run on, opt in and do not copy the result elsewhere:
+### Native build
+
+Builds target the baseline CPU of the platform. To tune a build for the machine it will run on, opt in and do not copy the result elsewhere:
 
 ```bash
-RUSTFLAGS="-C target-cpu=native" cargo build --release
+RUSTFLAGS="-C target-cpu=native" cargo build --release --locked
 ```
 
-### Profile-guided optimisation
+### PGO build
 
-Needs `rustup component add llvm-tools`. Run `.\build-pgo.ps1` (Windows) or `./build-pgo.sh` (Linux): it builds an instrumented binary, waits while you use the bot, then builds the optimised one in `target/pgo-use/`.
+Needs `rustup component add llvm-tools`. Run `.uild-pgo.ps1` (Windows) or `./build-pgo.sh` (Linux): it builds an instrumented binary, waits while you use the bot, then builds the optimised one in `target/pgo-use/`. A profile only fits the source it was recorded from; record a new one after code changes.
+
+### BOLT build (Linux x86-64 and AArch64)
+
+BOLT rewrites ELF files, so it does not apply to Windows or macOS. Use the `llvm-bolt` release that matches rustc's LLVM (`rustc -vV` prints it; Rust 1.100.1 uses LLVM 23.1.5), keep a few GB of RAM free for instrumentation, and build and optimise from the same source path, because crate hashes in symbol names depend on it.
+
+```bash
+# 1. PGO build that keeps symbols and relocations
+RUSTFLAGS="-C profile-use=$PWD/target/pgo-data/merged.profdata -C link-arg=-Wl,--emit-relocs"   CARGO_PROFILE_PGO_USE_STRIP=none cargo build --profile pgo-use --locked
+# 2. Instrument, then run it under a representative load (it writes /tmp/prof.fdata)
+llvm-bolt target/pgo-use/serenya -instrument -o serenya.inst
+# 3. Optimise with the collected profile
+llvm-bolt target/pgo-use/serenya -data=/tmp/prof.fdata   -reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -split-all-cold -split-eh -dyno-stats -o serenya.bolt
+# 4. Strip last (llvm-objcopy comes with the llvm-tools component)
+llvm-objcopy --strip-all serenya.bolt serenya
+```
+
+Do not trust a BOLT build blindly: check that `serenya --version` and `serenya status` run, and compare the match percentage `llvm-bolt` prints.
 
 ## Development
 

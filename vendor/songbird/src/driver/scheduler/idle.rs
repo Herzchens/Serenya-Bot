@@ -4,8 +4,6 @@ use nohash_hasher::{BuildNoHashHasher, IntMap};
 use tokio::time::{Instant as TokInstant, Interval};
 use tracing::info;
 
-use crate::constants::*;
-
 use super::*;
 
 const THREAD_CULL_TIMER: Duration = Duration::from_secs(60);
@@ -99,7 +97,7 @@ impl Idle {
                                 }
                             },
                             Ok(false) => {},
-                            Ok(true) | Err(()) => self.to_cull.push(id),
+                            Ok(true) | Err(MixerGone) => self.to_cull.push(id),
                         }
                     } else {
                         info!("Received post-cull message for {id:?}, discarding.");

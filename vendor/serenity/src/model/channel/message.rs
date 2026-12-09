@@ -109,8 +109,6 @@ pub struct Message {
     /// An array of message snapshots, known as forwarded messages.
     #[serde(default, deserialize_with = "deserialize_snapshots")]
     pub message_snapshots: Vec<MessageSnapshot>,
-    #[cfg_attr(not(ignore_serenity_deprecated), deprecated = "Use interaction_metadata")]
-    pub interaction: Option<Box<MessageInteraction>>,
     /// Sent if the message is a response to an [`Interaction`].
     ///
     /// [`Interaction`]: crate::model::application::Interaction
@@ -238,10 +236,8 @@ impl Message {
         let guild = cache.as_ref().guild(guild_id)?;
         let (channel, is_thread) = if let Some(channel) = guild.channels.get(&self.channel_id) {
             (channel, false)
-        } else if let Some(thread) = guild.threads.iter().find(|th| th.id == self.channel_id) {
-            (thread, true)
         } else {
-            return None;
+            (guild.threads.iter().find(|th| th.id == self.channel_id)?, true)
         };
 
         let mut permissions = if let Some(member) = &self.member {
