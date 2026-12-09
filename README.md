@@ -6,7 +6,21 @@ Upgrading from 1.x? Read [MIGRATION.md](MIGRATION.md).
 
 ## Status
 
-2.0 is not released yet. Its automated tests exercise the resolver, audio pipeline, storage, sessions and commands against local servers. It has **not** yet been run against Discord, and providers that need credentials have not been checked against the live services.
+2.0 is not released yet. Its automated tests exercise the resolver, audio pipeline, storage, sessions and commands against local servers. It has been run against Discord only for the measurements below (one guild, one voice channel, the YouTube provider); the other providers that need credentials have not been checked against the live services.
+
+### Memory and CPU compared with 1.x
+
+Measured on a 1 vCPU, 2 GB VPS (Broadwell) with real Discord voice, playing the same track for 300 seconds in one guild. 1.x is counted together with its ffmpeg process.
+
+| | 2.0 (PGO + BOLT build) | 1.x (with ffmpeg) |
+| --- | --- | --- |
+| Resident memory, average / peak | 34.1 / 36.5 MiB | 85.0 / 106.0 MiB |
+| Proportional memory (PSS), average / peak | 31.8 / 34.2 MiB | 89.2 / 101.8 MiB |
+| Idle resident memory | 25.8 MiB | 43.0 MiB (main process only) |
+| CPU, average | 1.2% | 2.5% |
+| Threads / open files | 10 / 28 | 12 / 24 |
+
+These are single runs per cell. They do not cover several guilds, latency, throughput, audio underruns, effects, provider accuracy or long-running stability, and 2.0 ran with only the YouTube provider enabled. Treat them as a data point, not a guarantee.
 
 The `smart-mix` transition is not offered yet. `smooth` and `crossfade` overlap two tracks only when both were queued by people who have the same transition on. 24/7 keeps the bot connected while it runs; it does not rejoin after a restart.
 
@@ -110,6 +124,10 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release
 ### Profile-guided optimisation
 
 Needs `rustup component add llvm-tools`. Run `.\build-pgo.ps1` (Windows) or `./build-pgo.sh` (Linux): it builds an instrumented binary, waits while you use the bot, then builds the optimised one in `target/pgo-use/`.
+
+### Release builds
+
+Release archives come from `.github/workflows/release-optimized.yml` (manual, draft release only): Linux x86-64 (generic, `x86-64-v3`, Broadwell with AES), Linux ARM64, Windows x86-64 (generic and `x86-64-v3`), and macOS on Intel and Apple Silicon. They use fat LTO, one codegen unit and `panic = "unwind"`. A stored profile pack feeds PGO, and BOLT runs on Linux only because it rewrites ELF files, so Windows and macOS builds are never BOLT-optimised. Every archive ships an `optimization-manifest.json` that records, per optimization, whether it was applied, partially applied or rejected and why, so a missing or mismatched profile shows up there instead of being hidden. The profile was recorded on x86-64, so PGO and BOLT are expected to apply only partly or not at all on the other architectures. See [.github/release/README.md](.github/release/README.md).
 
 ## Development
 
