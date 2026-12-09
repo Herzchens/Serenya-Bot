@@ -33,7 +33,7 @@ fn percentiles(times: &mut [Duration]) -> [f64; 3] {
     [50, 95, 99].map(|p| times[(times.len() - 1) * p / 100].as_secs_f64() * 1e6)
 }
 
-/// Seconds of CPU time per second of source audio, best of `RUNS`.
+/// Seconds of wall time per second of source audio, best of `RUNS`.
 fn load(mut run: impl FnMut()) -> f64 {
     (0..RUNS)
         .map(|_| {
