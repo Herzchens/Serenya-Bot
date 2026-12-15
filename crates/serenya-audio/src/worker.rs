@@ -91,7 +91,14 @@ pub(crate) struct Worker {
     drained: bool,
     /// A seek waiting for its first audio before the old queue is replaced.
     swap: Option<(u64, Reply)>,
+    /// Size of the last packet, and bytes of packets since read number `read`.
+    last_packet: u64,
+    unpacked: u64,
+    read: u64,
 }
+
+/// Cap on what a packet is taken to need, well under any read-ahead budget.
+const MAX_NEED: u64 = 16 * 1024;
 
 impl Worker {
     pub fn new(
@@ -130,7 +137,29 @@ impl Worker {
             pending_end: 0,
             drained: false,
             swap: None,
+            last_packet: 0,
+            unpacked: 0,
+            read: 0,
         }
+    }
+
+    /// Bytes the next packet can be expected to need, with room to spare.
+    fn needs(&self) -> u64 {
+        (self.last_packet * 2).clamp(1, MAX_NEED)
+    }
+
+    /// Whether the next packet would probably have to wait for the network.
+    /// A guess: when it is wrong, the thread waits as it would have anyway.
+    fn starved(&self) -> bool {
+        let chunk_left = self.pending.len() >= CHUNK_FRAMES * 2;
+        if chunk_left || self.drained || !self.peeked.is_empty() || self.media.is_none() {
+            return false;
+        }
+        let supply = &self.shared.counters.supply;
+        // What the demuxer has read and not used up comes first.
+        let (read, size) = supply.last_read();
+        let unpacked = if read == self.read { self.unpacked } else { 0 };
+        size < unpacked + self.needs() && !supply.has(self.needs())
     }
 
     fn adopt(&mut self, opened: OpenedMedia) {
@@ -140,6 +169,12 @@ impl Worker {
         self.media = Some(opened.media);
     }
 
+    fn drop_unused(&mut self) {
+        if let (Mode::Passthrough, Some(media)) = (self.mode, &mut self.media) {
+            media.drop_decoder();
+        }
+    }
+
     fn start(&mut self, start: Duration) -> Result<StreamInfo, AudioError> {
         let opened = self.spec.open(start)?;
         let duration = opened.duration;
@@ -147,6 +182,7 @@ impl Worker {
         if self.mode == Mode::Passthrough && !self.passthrough_compatible()? {
             self.mode = Mode::Transcode;
         }
+        self.drop_unused();
         let media = self.media.as_ref().ok_or(AudioError::Stopped)?;
         let info = StreamInfo {
             mode: self.mode,
@@ -188,10 +224,20 @@ impl Worker {
         if let Some(packet) = self.peeked.pop_front() {
             return Ok(Some(packet));
         }
-        match &mut self.media {
-            Some(media) => media.next_packet(),
-            None => Err(AudioError::Stopped),
+        let Some(media) = &mut self.media else {
+            return Err(AudioError::Stopped);
+        };
+        let packet = media.next_packet()?;
+        if let Some(packet) = &packet {
+            let (read, _) = self.shared.counters.supply.last_read();
+            self.last_packet = packet.buf().len() as u64;
+            self.unpacked = match read == self.read {
+                true => self.unpacked + self.last_packet,
+                false => 0,
+            };
+            self.read = read;
         }
+        Ok(packet)
     }
 
     /// Forgets everything derived from the old demuxer position.
@@ -206,6 +252,7 @@ impl Worker {
         self.media = None;
         let opened = self.spec.open(at)?;
         self.adopt(opened);
+        self.drop_unused();
         self.reset_timeline();
         Ok(())
     }
@@ -538,7 +585,8 @@ impl Drop for Guard {
 
 /// What a worker does next when it stops decoding.
 enum Pause {
-    /// Enough is queued: wait for the reader or a command.
+    /// Enough is queued, or the network has nothing: wait for the reader, the
+    /// transfer or a command.
     Waiting,
     Over,
 }
@@ -622,20 +670,33 @@ impl Run {
         let shared = self.worker.shared.clone();
         let mut state = shared.lock();
         let capacity = self.worker.capacity;
+        // Looked at with the state locked: what arrives from here on finds the
+        // worker parked.
+        let starved = !self.done && self.ready.is_none() && self.worker.starved();
+        // A seek replaces what is queued, however much that is.
+        let seeking = self.worker.swap.is_some();
+        let full = !seeking && state.queued_frames >= capacity;
         let idle = !state.closed
             && !state.consumed_end
             && !shared.cancel.is_cancelled()
             && state.commands.is_empty()
-            && (self.done || state.queued_frames >= capacity);
+            && (self.done || full || starved);
         if !idle {
             return Some(self);
         }
         // Not at every chunk taken: a thread then works once for many of them,
         // and three quarters of the buffer are still there when it starts.
-        let refill_below = (!self.done).then_some(capacity - capacity / 4);
+        // A starved one goes on as soon as there is something to read.
+        let refill_below = match full {
+            _ if self.done => None,
+            true => Some(capacity - capacity / 4),
+            false => Some(u64::MAX),
+        };
+        let needs = if starved { self.worker.needs() } else { 0 };
         state.parked = Some(Parked {
             run: self,
             refill_below,
+            needs,
         });
         None
     }
@@ -672,6 +733,9 @@ impl Run {
             if let Some(command) = command {
                 worker.handle(command, &mut self.failure, &mut self.done);
                 continue;
+            }
+            if self.ready.is_none() && worker.starved() {
+                return Pause::Waiting;
             }
             let produced = match worker.mode {
                 Mode::Transcode => worker.produce_pcm(),

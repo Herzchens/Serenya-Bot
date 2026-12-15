@@ -57,7 +57,8 @@ pub(crate) struct Media {
     format: Box<dyn FormatReader>,
     track_id: u32,
     time_base: TimeBase,
-    decoder: TrackDecoder,
+    /// `None` once packets are passed on undecoded.
+    decoder: Option<TrackDecoder>,
     pub details: TrackDetails,
     fault: Fault,
 }
@@ -273,10 +274,15 @@ impl Media {
             format,
             track_id,
             time_base,
-            decoder,
+            decoder: Some(decoder),
             details,
             fault,
         })
+    }
+
+    /// Frees the decoder: the packets are going to be passed on as they are.
+    pub fn drop_decoder(&mut self) {
+        self.decoder = None;
     }
 
     /// Next packet of the audio track; `None` only at a genuine end of stream.
@@ -298,7 +304,7 @@ impl Media {
                     let (id, params) = (track.id, track.codec_params.clone());
                     let (decoder, details) = build_decoder(&params)?;
                     self.track_id = id;
-                    self.decoder = decoder;
+                    self.decoder = self.decoder.is_some().then_some(decoder);
                     self.details = TrackDetails {
                         duration: None,
                         ..details
@@ -331,7 +337,10 @@ impl Media {
         out: &mut Vec<f32>,
     ) -> Result<Option<u32>, AudioError> {
         out.clear();
-        match &mut self.decoder {
+        let Some(decoder) = &mut self.decoder else {
+            return Err(AudioError::Internal("the decoder was dropped".into()));
+        };
+        match decoder {
             TrackDecoder::Opus {
                 decoder,
                 gain,
@@ -389,12 +398,13 @@ impl Media {
         let landed48 =
             ((landed.seconds as f64 + landed.frac) * f64::from(OUTPUT_RATE)).round() as i64;
         match &mut self.decoder {
-            TrackDecoder::Opus { decoder, .. } => {
+            None => {}
+            Some(TrackDecoder::Opus { decoder, .. }) => {
                 decoder
                     .reset_state()
                     .map_err(|e| AudioError::Internal(e.to_string()))?;
             }
-            TrackDecoder::Native { decoder, .. } => decoder.reset(),
+            Some(TrackDecoder::Native { decoder, .. }) => decoder.reset(),
         }
         Ok(landed48)
     }

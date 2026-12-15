@@ -19,6 +19,7 @@ use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{AudioError, Fault};
+use crate::supply::Supply;
 
 /// Response chunks buffered ahead of the demuxer.
 const READ_AHEAD_CHUNKS: usize = 32;
@@ -51,6 +52,7 @@ const MAX_TOTAL_RECONNECTS: u64 = 128;
 pub(crate) struct Counters {
     pub reconnects: AtomicU64,
     pub bytes: AtomicU64,
+    pub supply: Arc<Supply>,
 }
 
 /// Request context shared by every fetch of one media source.
@@ -166,13 +168,15 @@ impl Fetcher {
 
     /// Sleeps before retry number `attempt` (from 1).
     pub fn backoff(&self, attempt: u32) -> Result<(), AudioError> {
+        self.block_on(self.pause(attempt))
+    }
+
+    async fn pause(&self, attempt: u32) {
         let delay = self
             .retry_backoff
             .saturating_mul(1 << attempt.saturating_sub(1).min(5));
-        // The timer must be created inside the runtime, not on this thread.
-        self.block_on(async { tokio::time::sleep(delay).await })?;
+        tokio::time::sleep(delay).await;
         self.counters.reconnects.fetch_add(1, Ordering::Relaxed);
-        Ok(())
     }
 
     /// Fetches a whole bounded resource (playlist or segment) with retries.
@@ -262,10 +266,10 @@ impl Fetcher {
     }
 }
 
-/// An open response being pumped into a bounded channel.
 /// A chunk and its share of the read-ahead budget, returned when dropped.
 type Chunk = (Bytes, OwnedSemaphorePermit);
 
+/// A transfer running in a task of its own, read through a bounded channel.
 struct Connection {
     rx: mpsc::Receiver<Result<Chunk, AudioError>>,
     task: AbortHandle,
@@ -274,8 +278,16 @@ struct Connection {
     chunk: Bytes,
     /// Budget held by `chunk`.
     held: Option<OwnedSemaphorePermit>,
-    /// Exclusive end of the range this response covers, when announced.
-    end: Option<u64>,
+}
+
+impl Connection {
+    /// Returns the budget of a chunk that is used up at once: the transfer may
+    /// need it for the next one while the reader waits to be told of that.
+    fn settle(&mut self) {
+        if self.chunk.is_empty() {
+            self.held = None;
+        }
+    }
 }
 
 impl Drop for Connection {
@@ -284,41 +296,198 @@ impl Drop for Connection {
     }
 }
 
-async fn pump(
-    mut response: reqwest::Response,
+/// Reads a resource to its end, resuming it when the connection breaks. Runs
+/// in the runtime, so that no thread waits for a slow or failing server.
+struct Transfer {
+    fetch: Fetcher,
+    url: Url,
+    /// Absolute offset of the next byte to hand over.
+    at: u64,
+    total: Option<u64>,
+    /// Cleared when the server turns out to ignore ranges.
+    ranged: Arc<AtomicBool>,
+    reconnects: Arc<AtomicU64>,
+    failures: u32,
+    number: u64,
     tx: mpsc::Sender<Result<Chunk, AudioError>>,
-    read_timeout: Duration,
-    budget_kib: u32,
-) {
-    let budget = Arc::new(Semaphore::new(budget_kib as usize));
-    loop {
-        let item = match tokio::time::timeout(read_timeout, response.chunk()).await {
-            Err(_) => Err(AudioError::Network("read timed out".into())),
-            Ok(Err(e)) => Err(network_error(e)),
-            Ok(Ok(Some(chunk))) => {
-                let kib = u32::try_from(chunk.len().div_ceil(1024))
-                    .unwrap_or(budget_kib)
-                    .clamp(1, budget_kib);
-                // Backpressure in bytes: waits while the demuxer is behind.
-                let Ok(permit) = budget.clone().acquire_many_owned(kib).await else {
-                    return;
-                };
-                Ok((chunk, permit))
+}
+
+impl Transfer {
+    async fn run(mut self, mut reply: Reply) {
+        let budget_kib = self.fetch.read_ahead_kib;
+        let budget = Arc::new(Semaphore::new(budget_kib as usize));
+        let failure = loop {
+            let error = match self.read(&mut reply, &budget, budget_kib).await {
+                // Nobody reads any more.
+                Ok(false) => return,
+                Ok(true) => match self.total {
+                    // The server delivered the whole of a partial range.
+                    Some(total) if self.at < total && reply.end == Some(self.at) => None,
+                    // Premature end: never report it as end-of-stream.
+                    Some(total) if self.at < total => Some(self.truncated(total)),
+                    _ => break None,
+                },
+                // A body that breaks off early is a truncation, however the
+                // transport words it.
+                Err(error) => match self.total {
+                    Some(total) if self.at < total => {
+                        tracing::debug!(%error, "media body broke off");
+                        Some(self.truncated(total))
+                    }
+                    _ => Some(error),
+                },
+            };
+            match self.resume(error).await {
+                Ok(next) => reply = next,
+                Err(error) => break Some(error),
             }
-            Ok(Ok(None)) => return,
         };
-        let failed = item.is_err();
-        // Backpressure: waits while the demuxer is behind.
-        if tx.send(item).await.is_err() || failed {
-            return;
+        // First, so that the reader comes even if the channel is full.
+        self.fetch.counters.supply.end(self.number);
+        if let Some(error) = failure {
+            let _ = self.tx.send(Err(error)).await;
+        }
+    }
+
+    fn truncated(&self, total: u64) -> AudioError {
+        AudioError::Truncated {
+            received: self.at,
+            expected: Some(total),
+        }
+    }
+
+    /// Hands over one body. `Ok(false)` once the reader is gone.
+    async fn read(
+        &mut self,
+        reply: &mut Reply,
+        budget: &Arc<Semaphore>,
+        budget_kib: u32,
+    ) -> Result<bool, AudioError> {
+        let supply = self.fetch.counters.supply.clone();
+        loop {
+            let chunk = tokio::time::timeout(self.fetch.read_timeout, reply.response.chunk());
+            let mut chunk = match chunk.await {
+                Err(_) => return Err(AudioError::Network("read timed out".into())),
+                Ok(Err(e)) => return Err(network_error(e)),
+                Ok(Ok(None)) => return Ok(true),
+                Ok(Ok(Some(chunk))) => chunk,
+            };
+            // A server that ignored the range sends again what was read.
+            let skip = self.at.saturating_sub(reply.at).min(chunk.len() as u64);
+            reply.at += chunk.len() as u64;
+            chunk.advance(skip as usize);
+            if chunk.is_empty() {
+                continue;
+            }
+            self.failures = 0;
+            let kib = u32::try_from(chunk.len().div_ceil(1024))
+                .unwrap_or(budget_kib)
+                .clamp(1, budget_kib);
+            // Backpressure in bytes and in chunks: waits while the demuxer is
+            // behind. It is told first, or both would wait.
+            let held_back = budget.available_permits() < kib as usize || self.tx.capacity() == 0;
+            let bytes = chunk.len();
+            supply.arrived(self.number, bytes, held_back);
+            let Ok(permit) = budget.clone().acquire_many_owned(kib).await else {
+                return Ok(false);
+            };
+            if self.tx.send(Ok((chunk, permit))).await.is_err() {
+                return Ok(false);
+            }
+            self.at += bytes as u64;
+            if held_back {
+                supply.arrived(self.number, 0, false);
+            }
+        }
+    }
+
+    /// Asks for the rest, after `error` if there was one, for as long as
+    /// another attempt is allowed.
+    async fn resume(&mut self, mut error: Option<AudioError>) -> Result<Reply, AudioError> {
+        loop {
+            if let Some(error) = error.take() {
+                self.failures += 1;
+                let reconnects = self.reconnects.fetch_add(1, Ordering::Relaxed) + 1;
+                if !error.is_transient()
+                    || self.failures > self.fetch.max_retries
+                    || reconnects > MAX_TOTAL_RECONNECTS
+                {
+                    return Err(error);
+                }
+                tracing::debug!(offset = self.at, %error, "resuming media transfer");
+                self.fetch.pause(self.failures).await;
+            }
+            match request(&self.fetch, &self.url, self.at, None).await {
+                Ok(reply)
+                    if self.total.is_some()
+                        && reply.total.is_some_and(|t| Some(t) != self.total) =>
+                {
+                    error = Some(AudioError::Network("resource length changed".into()));
+                }
+                Ok(reply) => {
+                    if self.at == 0 {
+                        self.ranged.store(reply.ranged, Ordering::Relaxed);
+                    } else if reply.at != self.at {
+                        self.ranged.store(false, Ordering::Relaxed);
+                    }
+                    self.total = self.total.or(reply.total);
+                    return Ok(reply);
+                }
+                Err(e) => error = Some(e),
+            }
         }
     }
 }
 
-struct Opened {
-    connection: Connection,
+/// The answer to a request for a resource from some offset on.
+struct Reply {
+    response: reqwest::Response,
+    /// Offset of the next byte of the body; 0 when the range was ignored.
+    at: u64,
+    /// Exclusive end of the range this response covers, when announced.
+    end: Option<u64>,
     total: Option<u64>,
     ranged: bool,
+}
+
+async fn request(
+    fetch: &Fetcher,
+    url: &Url,
+    offset: u64,
+    hint: Option<u64>,
+) -> Result<Reply, AudioError> {
+    let response = fetch.send(url, Some((offset, None))).await?;
+    let headers = response.headers();
+    let text = |name| {
+        headers
+            .get(name)
+            .and_then(|v: &HeaderValue| v.to_str().ok())
+    };
+    let (at, end, total, ranged) = if response.status() == StatusCode::PARTIAL_CONTENT {
+        let Some((first, last, total)) = text(CONTENT_RANGE).and_then(content_range) else {
+            return Err(AudioError::Network("invalid Content-Range".into()));
+        };
+        if first != offset || last < first {
+            return Err(AudioError::Network("server returned another range".into()));
+        }
+        (first, Some(last.saturating_add(1)), total, true)
+    } else {
+        let length = text(CONTENT_LENGTH).and_then(|v| v.parse().ok());
+        let accepts = text(ACCEPT_RANGES).is_some_and(|v| v.eq_ignore_ascii_case("bytes"));
+        // Only a close-delimited body can be cut short unnoticed.
+        let close_delimited = length.is_none()
+            && text(TRANSFER_ENCODING).is_none()
+            && response.version() < Version::HTTP_2;
+        let total = length.or(if close_delimited { hint } else { None });
+        (0, length, total, accepts && offset == 0)
+    };
+    Ok(Reply {
+        response,
+        at,
+        end,
+        total,
+        ranged,
+    })
 }
 
 /// `bytes first-last/total`
@@ -332,19 +501,27 @@ fn content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
     ))
 }
 
+/// What whoever opens a demuxer tells the stream under it.
+#[derive(Default)]
+pub(crate) struct Opening {
+    /// The stream must look unseekable while the format is probed.
+    pub hide_seek: AtomicBool,
+    /// The demuxer is open and does not go back to the head of the file.
+    pub done: AtomicBool,
+}
+
 pub(crate) struct HttpStream {
     fetch: Fetcher,
     url: Url,
     pos: u64,
     total: Option<u64>,
     hint: Option<u64>,
-    ranged: bool,
+    ranged: Arc<AtomicBool>,
     connection: Option<Connection>,
     head: Vec<u8>,
     failures: u32,
-    reconnects: u64,
-    /// Set while a demuxer must treat the stream as unseekable during probing.
-    hide_seek: Arc<AtomicBool>,
+    reconnects: Arc<AtomicU64>,
+    opening: Arc<Opening>,
     seek_allowed: bool,
     fault: Fault,
 }
@@ -363,12 +540,12 @@ impl HttpStream {
             pos: 0,
             total: None,
             hint: length_hint,
-            ranged: false,
+            ranged: Arc::default(),
             connection: None,
             head: Vec::new(),
             failures: 0,
-            reconnects: 0,
-            hide_seek: Arc::new(AtomicBool::new(false)),
+            reconnects: Arc::default(),
+            opening: Arc::default(),
             seek_allowed,
             fault,
         };
@@ -376,82 +553,52 @@ impl HttpStream {
         Ok(stream)
     }
 
-    pub fn seek_hider(&self) -> Arc<AtomicBool> {
-        self.hide_seek.clone()
+    pub fn opening(&self) -> Arc<Opening> {
+        self.opening.clone()
     }
 
     /// Whether range requests work, independent of the temporary hiding.
     pub fn supports_ranges(&self) -> bool {
-        self.seek_allowed && self.ranged && self.total.is_some()
-    }
-
-    async fn request(&self, offset: u64) -> Result<Opened, AudioError> {
-        let response = self.fetch.send(&self.url, Some((offset, None))).await?;
-        let headers = response.headers();
-        let text = |name| {
-            headers
-                .get(name)
-                .and_then(|v: &HeaderValue| v.to_str().ok())
-        };
-        let (start, end, total, ranged) = if response.status() == StatusCode::PARTIAL_CONTENT {
-            let Some((first, last, total)) = text(CONTENT_RANGE).and_then(content_range) else {
-                return Err(AudioError::Network("invalid Content-Range".into()));
-            };
-            if first != offset || last < first {
-                return Err(AudioError::Network("server returned another range".into()));
-            }
-            (first, Some(last.saturating_add(1)), total, true)
-        } else {
-            let length = text(CONTENT_LENGTH).and_then(|v| v.parse().ok());
-            let accepts = text(ACCEPT_RANGES).is_some_and(|v| v.eq_ignore_ascii_case("bytes"));
-            // Only a close-delimited body can be cut short unnoticed.
-            let close_delimited = length.is_none()
-                && text(TRANSFER_ENCODING).is_none()
-                && response.version() < Version::HTTP_2;
-            let total = length.or(if close_delimited { self.hint } else { None });
-            (0, length, total, accepts && offset == 0)
-        };
-        let (tx, rx) = mpsc::channel(READ_AHEAD_CHUNKS);
-        let task = self
-            .fetch
-            .handle
-            .spawn(pump(
-                response,
-                tx,
-                self.fetch.read_timeout,
-                self.fetch.read_ahead_kib,
-            ))
-            .abort_handle();
-        Ok(Opened {
-            connection: Connection {
-                rx,
-                task,
-                next: start,
-                chunk: Bytes::new(),
-                held: None,
-                end,
-            },
-            total,
-            ranged,
-        })
+        self.seek_allowed && self.ranged.load(Ordering::Relaxed) && self.total.is_some()
     }
 
     fn connect_once(&mut self, offset: u64) -> Result<(), AudioError> {
         self.connection = None;
-        let opened = self.fetch.block_on(self.request(offset))??;
-        if let (Some(known), Some(now)) = (self.total, opened.total)
+        let request = request(&self.fetch, &self.url, offset, self.hint);
+        let reply = self.fetch.block_on(request)??;
+        if let (Some(known), Some(now)) = (self.total, reply.total)
             && known != now
         {
             return Err(AudioError::Network("resource length changed".into()));
         }
-        self.total = self.total.or(opened.total);
+        self.total = self.total.or(reply.total);
         if offset == 0 {
-            self.ranged = opened.ranged;
-        } else if opened.connection.next != offset {
+            self.ranged.store(reply.ranged, Ordering::Relaxed);
+        } else if reply.at != offset {
             // The range was ignored: skip forward from the start instead.
-            self.ranged = false;
+            self.ranged.store(false, Ordering::Relaxed);
         }
-        self.connection = Some(opened.connection);
+        let (tx, rx) = mpsc::channel(READ_AHEAD_CHUNKS);
+        let next = reply.at;
+        let number = self.fetch.counters.supply.begin();
+        let transfer = Transfer {
+            fetch: self.fetch.clone(),
+            url: self.url.clone(),
+            at: next,
+            total: self.total,
+            ranged: self.ranged.clone(),
+            reconnects: self.reconnects.clone(),
+            failures: 0,
+            number,
+            tx,
+        };
+        self.connection = Some(Connection {
+            rx,
+            task: self.fetch.handle.spawn(transfer.run(reply)).abort_handle(),
+            next,
+            chunk: Bytes::new(),
+            held: None,
+        });
         Ok(())
     }
 
@@ -468,10 +615,10 @@ impl HttpStream {
     fn retry(&mut self, error: AudioError) -> Result<(), AudioError> {
         self.connection = None;
         self.failures += 1;
-        self.reconnects += 1;
+        let reconnects = self.reconnects.fetch_add(1, Ordering::Relaxed) + 1;
         if !error.is_transient()
             || self.failures > self.fetch.max_retries
-            || self.reconnects > MAX_TOTAL_RECONNECTS
+            || reconnects > MAX_TOTAL_RECONNECTS
         {
             return Err(error);
         }
@@ -488,7 +635,8 @@ impl HttpStream {
                 return Ok(0);
             }
             let reusable = self.connection.as_ref().is_some_and(|c| {
-                c.next <= self.pos && (!self.ranged || self.pos - c.next <= SKIP_LIMIT)
+                let ranged = self.ranged.load(Ordering::Relaxed);
+                c.next <= self.pos && (!ranged || self.pos - c.next <= SKIP_LIMIT)
             });
             if !reusable {
                 self.connect_with_retry(self.pos)?;
@@ -502,20 +650,19 @@ impl HttpStream {
                     let skip = (self.pos - connection.next).min(connection.chunk.len() as u64);
                     connection.chunk.advance(skip as usize);
                     connection.next += skip;
+                    self.fetch.counters.supply.taken(skip as usize);
+                    connection.settle();
                     continue;
                 }
                 let n = buf.len().min(connection.chunk.len());
                 connection.chunk.copy_to_slice(&mut buf[..n]);
                 connection.next += n as u64;
+                self.fetch.counters.supply.taken(n);
+                connection.settle();
                 self.pos += n as u64;
                 self.failures = 0;
                 return Ok(n);
             }
-            let received = connection.next;
-            let range_end = connection.end;
-            // The chunk is used up: its budget goes back before the next one
-            // is awaited, or a chunk as large as the budget would block it.
-            connection.held = None;
             match self.fetch.block_on(connection.rx.recv())? {
                 Some(Ok((chunk, permit))) => {
                     self.fetch
@@ -525,30 +672,12 @@ impl HttpStream {
                     connection.chunk = chunk;
                     connection.held = Some(permit);
                 }
-                // A body that breaks off early is a truncation, however
-                // the transport words it.
-                Some(Err(e)) => match self.total {
-                    Some(total) if received < total => {
-                        tracing::debug!(error = %e, "media body broke off");
-                        self.retry(AudioError::Truncated {
-                            received,
-                            expected: Some(total),
-                        })?
-                    }
-                    _ => self.retry(e)?,
-                },
-                None => match self.total {
-                    // The server delivered the whole of a partial range.
-                    Some(total) if received < total && range_end == Some(received) => {
-                        self.connection = None;
-                    }
-                    // Premature end: never report it as end-of-stream.
-                    Some(total) if received < total => self.retry(AudioError::Truncated {
-                        received,
-                        expected: Some(total),
-                    })?,
-                    _ => return Ok(0),
-                },
+                // The transfer has tried again for as long as it may.
+                Some(Err(e)) => {
+                    self.connection = None;
+                    return Err(e);
+                }
+                None => return Ok(0),
             }
         }
     }
@@ -565,13 +694,17 @@ impl Read for HttpStream {
             let n = buf.len().min(self.head.len() - pos);
             buf[..n].copy_from_slice(&self.head[pos..pos + n]);
             self.pos += n as u64;
+            self.fetch.counters.supply.read(n);
             return Ok(n);
         }
         let n = self.read_remote(buf).map_err(|e| self.fault.set(e))?;
-        if pos == self.head.len() && pos < HEAD_LIMIT {
+        if self.opening.done.load(Ordering::Relaxed) {
+            self.head = Vec::new();
+        } else if pos == self.head.len() && pos < HEAD_LIMIT {
             let keep = n.min(HEAD_LIMIT - pos);
             self.head.extend_from_slice(&buf[..keep]);
         }
+        self.fetch.counters.supply.read(n);
         Ok(n)
     }
 }
@@ -590,7 +723,7 @@ impl Seek for HttpStream {
 
 impl SymphoniaSource for HttpStream {
     fn is_seekable(&self) -> bool {
-        !self.hide_seek.load(Ordering::Relaxed) && self.supports_ranges()
+        !self.opening.hide_seek.load(Ordering::Relaxed) && self.supports_ranges()
     }
 
     fn byte_len(&self) -> Option<u64> {
@@ -624,6 +757,24 @@ mod tests {
         Url::parse(&format!("http://{address}/segment")).unwrap()
     }
 
+    fn fetcher(handle: Handle, url: &Url) -> Fetcher {
+        Fetcher {
+            client: resonare::net::guarded_client_builder(true).build().unwrap(),
+            handle,
+            headers: HeaderMap::new(),
+            origin: url.origin(),
+            allow_private: true,
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(5),
+            max_retries: 0,
+            retry_backoff: Duration::from_millis(1),
+            expires_at: None,
+            cancel: CancellationToken::new(),
+            counters: Arc::new(Counters::default()),
+            read_ahead_kib: READ_AHEAD_MAX_KIB,
+        }
+    }
+
     /// Bytes the pump queues for a reader that never reads.
     fn queued_ahead(budget_kib: u32, chunk_kib: usize) -> usize {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -633,7 +784,29 @@ mod tests {
             let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
             let response = reqwest::Response::from(http::Response::new(body));
             let (tx, mut rx) = mpsc::channel(READ_AHEAD_CHUNKS);
-            let task = tokio::spawn(pump(response, tx, Duration::from_secs(5), budget_kib));
+            let url = Url::parse("http://127.0.0.1/track").unwrap();
+            let reply = Reply {
+                response,
+                at: 0,
+                end: None,
+                total: None,
+                ranged: false,
+            };
+            let transfer = Transfer {
+                fetch: Fetcher {
+                    read_ahead_kib: budget_kib,
+                    ..fetcher(Handle::current(), &url)
+                },
+                url,
+                at: 0,
+                total: None,
+                ranged: Arc::default(),
+                reconnects: Arc::default(),
+                failures: 0,
+                number: 0,
+                tx,
+            };
+            let task = tokio::spawn(transfer.run(reply));
             // Give the pump time to fill whatever it may.
             tokio::time::sleep(Duration::from_millis(200)).await;
             // Held until counted: a dropped chunk gives its budget back and
@@ -693,21 +866,7 @@ mod tests {
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().unwrap();
-            let fetch = Fetcher {
-                client: resonare::net::guarded_client_builder(true).build().unwrap(),
-                handle: runtime.handle().clone(),
-                headers: HeaderMap::new(),
-                origin: url.origin(),
-                allow_private: true,
-                connect_timeout: Duration::from_secs(5),
-                read_timeout: Duration::from_secs(5),
-                max_retries: 0,
-                retry_backoff: Duration::from_millis(1),
-                expires_at: None,
-                cancel: CancellationToken::new(),
-                counters: Arc::new(Counters::default()),
-                read_ahead_kib: READ_AHEAD_MAX_KIB,
-            };
+            let fetch = fetcher(runtime.handle().clone(), &url);
             let mut stream = HttpStream::open(fetch, url, None, false, Fault::default()).unwrap();
             let mut read = Vec::new();
             let _ = done.send(stream.read_to_end(&mut read).map(|_| read.len()));
@@ -724,21 +883,7 @@ mod tests {
         // up to the range length.
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let url = serve(&[7; 64]);
-        let fetch = Fetcher {
-            client: resonare::net::guarded_client_builder(true).build().unwrap(),
-            handle: runtime.handle().clone(),
-            headers: HeaderMap::new(),
-            origin: url.origin(),
-            allow_private: true,
-            connect_timeout: Duration::from_secs(5),
-            read_timeout: Duration::from_secs(5),
-            max_retries: 0,
-            retry_backoff: Duration::from_millis(1),
-            expires_at: None,
-            cancel: CancellationToken::new(),
-            counters: Arc::new(Counters::default()),
-            read_ahead_kib: READ_AHEAD_MAX_KIB,
-        };
+        let fetch = fetcher(runtime.handle().clone(), &url);
         let result = fetch.get_all(&url, Some((0, 64)), 16);
         assert!(
             matches!(result, Err(AudioError::Unsupported(_))),

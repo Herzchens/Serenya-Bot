@@ -60,7 +60,8 @@ pub struct Mixer {
     pub conn_active: Option<MixerConnection>,
     pub deadline: Instant,
     pub disposer: DisposalThread,
-    pub encoder: OpusEncoder,
+    /// Built for the first frame that is mixed: passed-through Opus needs none.
+    pub encoder: Option<OpusEncoder>,
     pub interconnect: Interconnect,
     pub mix_rx: Receiver<MixerMessage>,
     pub muted: bool,
@@ -104,8 +105,6 @@ impl Mixer {
         config: Config,
     ) -> Self {
         let bitrate = DEFAULT_BITRATE;
-        let encoder = new_encoder(bitrate, config.mix_mode)
-            .expect("Failed to create encoder in mixing thread with known-good values.");
         let soft_clip = SoftClip::new(config.mix_mode.to_opus());
 
         let keepalive_packet = [0u8; MutableKeepalivePacket::minimum_packet_size()];
@@ -147,7 +146,7 @@ impl Mixer {
             conn_active: None,
             deadline,
             disposer,
-            encoder,
+            encoder: None,
             interconnect,
             mix_rx,
             muted: false,
@@ -175,7 +174,23 @@ impl Mixer {
     }
 
     fn set_bitrate(&mut self, bitrate: Bitrate) -> Result<()> {
-        self.encoder.set_bitrate(bitrate).map_err(Into::into)
+        match &mut self.encoder {
+            Some(encoder) => encoder.set_bitrate(bitrate).map_err(Into::into),
+            None => Ok(()),
+        }
+    }
+
+    fn ensure_encoder(&mut self) {
+        if self.encoder.is_some() {
+            return;
+        }
+        let encoder = new_encoder(self.bitrate, self.config.mix_mode).unwrap_or_else(|e| {
+            error!("Failed to build encoder. Resetting bitrate. {:?}", e);
+            self.bitrate = DEFAULT_BITRATE;
+            new_encoder(self.bitrate, self.config.mix_mode)
+                .expect("Failed fallback rebuild of OpusEncoder with safe inputs.")
+        });
+        self.encoder = Some(encoder);
     }
 
     pub(crate) fn do_rebuilds(
@@ -291,13 +306,7 @@ impl Mixer {
             MixerMessage::SetConfig(new_config) => {
                 if new_config.mix_mode != self.config.mix_mode {
                     self.soft_clip = SoftClip::new(new_config.mix_mode.to_opus());
-                    if let Ok(enc) = new_encoder(self.bitrate, new_config.mix_mode) {
-                        self.encoder = enc;
-                    } else {
-                        self.bitrate = DEFAULT_BITRATE;
-                        self.encoder = new_encoder(self.bitrate, new_config.mix_mode)
-                            .expect("Failed fallback rebuild of OpusEncoder with safe inputs.");
-                    }
+                    self.encoder = None;
 
                     let sl = new_config.mix_mode.symph_layout();
                     self.sample_buffer = SampleBuffer::<f32>::new(
@@ -333,18 +342,9 @@ impl Mixer {
 
                 Ok(())
             },
-            MixerMessage::RebuildEncoder => match new_encoder(self.bitrate, self.config.mix_mode) {
-                Ok(encoder) => {
-                    self.encoder = encoder;
-                    Ok(())
-                },
-                Err(e) => {
-                    error!("Failed to rebuild encoder. Resetting bitrate. {:?}", e);
-                    self.bitrate = DEFAULT_BITRATE;
-                    self.encoder = new_encoder(self.bitrate, self.config.mix_mode)
-                        .expect("Failed fallback rebuild of OpusEncoder with safe inputs.");
-                    Ok(())
-                },
+            MixerMessage::RebuildEncoder => {
+                self.encoder = None;
+                Ok(())
             },
             MixerMessage::Ws(new_ws_handle) => {
                 self.ws = new_ws_handle;
@@ -618,6 +618,9 @@ impl Mixer {
 
     #[inline]
     fn prep_packet(&mut self, mix_len: MixType, packet: &mut [u8]) -> Result<usize> {
+        if matches!(mix_len, MixType::MixedPcm(_)) {
+            self.ensure_encoder();
+        }
         let send_buffer = self.sample_buffer.samples();
 
         let conn = self
@@ -639,10 +642,15 @@ impl Mixer {
         // Else encode into buffer with space for AEAD encryption headers.
         let mut payload_len = match mix_len {
             MixType::Passthrough(opus_len) => opus_len,
-            MixType::MixedPcm(_samples) => self.encoder.encode_float(
-                &send_buffer[..self.config.mix_mode.sample_count_in_frame()],
-                &mut payload[first_payload_byte..total_payload_space],
-            )?,
+            MixType::MixedPcm(_samples) => {
+                let Some(encoder) = &mut self.encoder else {
+                    return Ok(0);
+                };
+                encoder.encode_float(
+                    &send_buffer[..self.config.mix_mode.sample_count_in_frame()],
+                    &mut payload[first_payload_byte..total_payload_space],
+                )?
+            },
         };
 
         // Once a call has negotiated DAVE, a frame leaves end-to-end encrypted or
@@ -933,6 +941,21 @@ mod dave_tests {
         let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
         set_dave(&mut mixer, 0, None);
         assert!(prepared_len(&mut mixer) > 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_mixed_audio_builds_an_encoder() {
+        let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
+        set_dave(&mut mixer, 0, None);
+        assert!(prepared_len(&mut mixer) > 0);
+        assert!(mixer.encoder.is_none());
+
+        let mut packet = vec![0u8; VOICE_PACKET_MAX];
+        mixer.symph_mix.render_reserved(Some(MONO_FRAME_SIZE));
+        mixer.sample_buffer.copy_interleaved_typed(&mixer.symph_mix);
+        let silence = MixType::MixedPcm(MONO_FRAME_SIZE);
+        assert!(mixer.prep_packet(silence, &mut packet).unwrap() > 0);
+        assert!(mixer.encoder.is_some());
     }
 
     #[tokio::test(flavor = "multi_thread")]

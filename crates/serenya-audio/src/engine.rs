@@ -350,6 +350,7 @@ impl Engine {
         let counters = Arc::new(Counters::default());
         let spec = self.source(&source, cancel.clone(), counters.clone())?;
         let (shared, events) = Shared::new(cancel.clone(), counters, to_frames(options.start));
+        shared.counters.supply.set_reader(Arc::downgrade(&shared));
         let floor = u64::from(OUTPUT_RATE) / 25;
         let worker = Worker::new(
             shared.clone(),

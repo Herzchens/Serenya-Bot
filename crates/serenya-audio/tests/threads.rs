@@ -5,7 +5,7 @@ use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
 use resonare::Container;
-use serenya_audio::{Engine, Mode, OpenOptions};
+use serenya_audio::{Engine, EngineConfig, Mode, OpenOptions};
 use serenya_testkit::audio::*;
 
 async fn server() -> Server {
@@ -78,4 +78,101 @@ async fn an_open_abandoned_once_ready_leaves_nothing_behind() {
         until(Duration::from_secs(5), || engine.active_pipelines() == 0).await,
         "the abandoned pipeline is still alive"
     );
+}
+
+async fn streams_starve_without_a_thread(mode: Mode) {
+    const STREAMS: usize = 8;
+    let data = fixture("tone_cues_front.webm");
+    // Buffers that the half which arrives cannot fill.
+    let engine = Engine::new(EngineConfig {
+        buffer: Duration::from_secs(5),
+        passthrough_buffer: Duration::from_secs(5),
+        ..config()
+    })
+    .unwrap();
+    // Half of the file, then nothing more on a connection that stays open.
+    let server = Server::start(move |request| Reply {
+        cut_after: Some(data.len() / 2),
+        stall: true,
+        ..Reply::ranged(&data, request)
+    })
+    .await;
+    let mut pipelines = Vec::new();
+    for _ in 0..STREAMS {
+        let source = server.source("a.webm", Container::WebM);
+        let options = OpenOptions {
+            mode,
+            ..OpenOptions::default()
+        };
+        pipelines.push(engine.open(source, options).await.unwrap());
+    }
+    let released = until(Duration::from_secs(10), || engine.decode_threads() == 0).await;
+    assert!(released, "{} threads held", engine.decode_threads());
+    assert_eq!(engine.active_pipelines(), STREAMS);
+    drop(pipelines);
+    assert!(until(Duration::from_secs(5), || engine.active_pipelines() == 0).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starved_transcodes_wait_without_a_thread() {
+    streams_starve_without_a_thread(Mode::Transcode).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starved_passthrough_waits_without_a_thread() {
+    streams_starve_without_a_thread(Mode::Passthrough).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn audio_that_arrives_in_small_pieces_is_played_whole() {
+    let data = fixture("tone_cues_front.webm");
+    let engine = engine();
+    for mode in [Mode::Transcode, Mode::Passthrough] {
+        for piece in [100, 1000, 5000] {
+            let data = data.clone();
+            let server = Server::start(move |request| Reply {
+                trickle: Some((piece, Duration::from_millis(5))),
+                ..Reply::ranged(&data, request)
+            })
+            .await;
+            let options = OpenOptions {
+                mode,
+                ..OpenOptions::default()
+            };
+            let source = server.source("a.webm", Container::WebM);
+            let pipeline = engine.open(source, options).await.unwrap();
+            let rest = Consumer::new(pipeline.input, pipeline.handle.clone());
+            let played = async { seconds(&rest.await.rest().await) };
+            let seconds = tokio::time::timeout(Duration::from_secs(20), played)
+                .await
+                .unwrap_or_else(|_| panic!("{mode:?} in pieces of {piece} never ended"));
+            assert!((seconds - 3.0).abs() < 0.1, "{mode:?} {piece}: {seconds}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_seek_on_a_slow_network_does_not_wait_for_the_old_audio() {
+    let data = fixture("tone_cues_front.webm");
+    let engine = engine();
+    let server = Server::start(move |request| Reply {
+        trickle: (request.hit > 0).then_some((60, Duration::from_millis(2))),
+        ..Reply::ranged(&data, request)
+    })
+    .await;
+    let options = OpenOptions {
+        mode: Mode::Passthrough,
+        ..OpenOptions::default()
+    };
+    let source = server.source("a.webm", Container::WebM);
+    let pipeline = engine.open(source, options).await.unwrap();
+    // The queue is full and nobody reads it.
+    assert!(until(Duration::from_secs(5), || engine.decode_threads() == 0).await);
+    for to in [2000, 500] {
+        let seek = pipeline.handle.seek(Duration::from_millis(to));
+        tokio::time::timeout(Duration::from_secs(10), seek)
+            .await
+            .unwrap_or_else(|_| panic!("the seek to {to} ms never ended"))
+            .unwrap();
+    }
 }

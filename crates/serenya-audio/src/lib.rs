@@ -31,6 +31,7 @@ mod pool;
 mod processor;
 mod resample;
 mod source;
+mod supply;
 mod worker;
 
 pub use check::{DeliveryReport, SelfTestReport, self_test};

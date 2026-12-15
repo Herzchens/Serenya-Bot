@@ -32,6 +32,8 @@ pub struct Reply {
     pub stall: bool,
     /// Never answer.
     pub silent: bool,
+    /// Send this many body bytes at a time, with a pause between them.
+    pub trickle: Option<(usize, Duration)>,
 }
 
 impl Reply {
@@ -143,10 +145,17 @@ impl Server {
                         .cut_after
                         .unwrap_or(reply.body.len())
                         .min(reply.body.len());
-                    if socket.write_all(head.as_bytes()).await.is_err()
-                        || socket.write_all(&reply.body[..sent]).await.is_err()
-                    {
+                    if socket.write_all(head.as_bytes()).await.is_err() {
                         return;
+                    }
+                    let (piece, pause) = reply.trickle.unwrap_or((usize::MAX, Duration::ZERO));
+                    for part in reply.body[..sent].chunks(piece) {
+                        if socket.write_all(part).await.is_err() {
+                            return;
+                        }
+                        if !pause.is_zero() {
+                            tokio::time::sleep(pause).await;
+                        }
                     }
                     let _ = socket.flush().await;
                     if reply.stall {

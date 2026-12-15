@@ -121,6 +121,8 @@ pub(crate) struct Parked {
     /// Goes on once fewer frames than this are queued; `None` when the source
     /// is exhausted and only a command can need it.
     pub refill_below: Option<u64>,
+    /// Bytes the network must have ready first.
+    pub needs: u64,
 }
 
 #[derive(Default)]
@@ -194,7 +196,10 @@ impl Shared {
             let over = state.closed || state.consumed_end || self.cancel.is_cancelled();
             let (asked, queued) = (!state.commands.is_empty(), state.queued_frames);
             state.parked.take_if(|parked| {
-                over || asked || parked.refill_below.is_some_and(|below| queued < below)
+                over || asked || {
+                    let wanted = parked.refill_below.is_some_and(|below| queued < below);
+                    wanted && self.counters.supply.has(parked.needs)
+                }
             })
         };
         if let Some(parked) = parked {
