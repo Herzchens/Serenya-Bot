@@ -1,9 +1,14 @@
 mod file;
+#[cfg(feature = "http-inputs")]
 mod hls;
+#[cfg(feature = "http-inputs")]
 mod http;
+#[cfg(feature = "http-inputs")]
 mod ytdl;
 
-pub use self::{file::*, hls::*, http::*, ytdl::*};
+pub use self::file::*;
+#[cfg(feature = "http-inputs")]
+pub use self::{hls::*, http::*, ytdl::*};
 
 use std::{
     io::{ErrorKind as IoErrorKind, Result as IoResult, SeekFrom},

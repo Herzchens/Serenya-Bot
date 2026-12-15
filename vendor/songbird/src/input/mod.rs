@@ -12,9 +12,11 @@
 //! ## Common sources
 //! * Any owned byte slice: `&'static [u8]`, `Bytes`, or `Vec<u8>`,
 //! * [`File`] offers a lazy way to open local audio files,
-//! * [`HttpRequest`] streams a given file from a URL using the reqwest HTTP library,
-//! * [`YoutubeDl`] uses `yt-dlp` (or any other `youtube-dl`-like program) to scrape
-//!   a target URL for a usable audio stream, before opening an [`HttpRequest`].
+//! * `HttpRequest` streams a given file from a URL using the reqwest HTTP library,
+//! * `YoutubeDl` uses `yt-dlp` (or any other `youtube-dl`-like program) to scrape
+//!   a target URL for a usable audio stream, before opening an `HttpRequest`.
+//!
+//! The last two need the `http-inputs` feature.
 //!
 //! ## Adapters
 //! Songbird includes several adapters to make developing your own inputs easier:
@@ -86,16 +88,21 @@ use tokio::runtime::Handle as TokioHandle;
 /// This can be created from a wide variety of sources:
 /// * Any owned byte slice: `&'static [u8]`, `Bytes`, or `Vec<u8>`,
 /// * [`File`] offers a lazy way to open local audio files,
-/// * [`HttpRequest`] streams a given file from a URL using the reqwest HTTP library,
-/// * [`YoutubeDl`] uses `yt-dlp` (or any other `youtube-dl`-like program) to scrape
-///   a target URL for a usable audio stream, before opening an [`HttpRequest`].
+/// * `HttpRequest` streams a given file from a URL using the reqwest HTTP library,
+/// * `YoutubeDl` uses `yt-dlp` (or any other `youtube-dl`-like program) to scrape
+///   a target URL for a usable audio stream, before opening an `HttpRequest`.
+///
+/// The last two need the `http-inputs` feature.
 ///
 /// Any [`Input`] (or struct with `impl Into<Input>`) can also be made into a [`Track`] via
 /// `From`/`Into`.
 ///
 /// # Example
 ///
-/// ```
+/// The example plays a `YoutubeDl` input, which needs the `http-inputs` feature.
+///
+#[cfg_attr(feature = "http-inputs", doc = "```")]
+#[cfg_attr(not(feature = "http-inputs"), doc = "```ignore")]
 /// # use tokio::runtime;
 /// #
 /// # let basic_rt = runtime::Builder::new_current_thread().enable_io().build().unwrap();

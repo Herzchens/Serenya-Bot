@@ -7,7 +7,7 @@ use std::{collections::HashMap, time::Duration};
 
 /// Information returned by yt-dlp about a URL.
 ///
-/// Returned by [`crate::input::YoutubeDl::query`].
+/// Returned by `YoutubeDl::query`, with the `http-inputs` feature.
 #[derive(Deserialize, Serialize, Debug)]
 pub struct Output {
     /// The main artist.

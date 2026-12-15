@@ -50,6 +50,7 @@ builtin-queue = []
 default = [
     "driver",
     "gateway",
+    "http-inputs",
     "rustls",
     "serenity",
     "tungstenite",
@@ -69,14 +70,12 @@ driver = [
     "dep:nohash-hasher",
     "dep:parking_lot",
     "dep:rand",
-    "dep:reqwest",
     "dep:ringbuf",
     "dep:rubato",
     "dep:rusty_pool",
     "dep:serde-aux",
     "dep:serenity-voice-model",
     "dep:socket2",
-    "dep:stream_lib",
     "dep:streamcatcher",
     "dep:symphonia",
     "dep:symphonia-core",
@@ -111,6 +110,11 @@ gateway = [
     "tokio?/time",
 ]
 internals = ["dep:byteorder"]
+http-inputs = [
+    "driver",
+    "dep:reqwest",
+    "dep:stream_lib",
+]
 receive = [
     "dep:bytes",
     "discortp?/demux",

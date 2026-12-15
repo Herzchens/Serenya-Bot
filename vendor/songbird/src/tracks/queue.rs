@@ -366,7 +366,7 @@ impl TrackQueueCore {
     }
 }
 
-#[cfg(all(test, feature = "builtin-queue"))]
+#[cfg(all(test, feature = "builtin-queue", feature = "http-inputs"))]
 mod tests {
     use crate::{
         driver::Driver,

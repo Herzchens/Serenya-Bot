@@ -37,7 +37,7 @@ impl TrackState {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "http-inputs"))]
 mod tests {
     use super::*;
     use crate::{constants::test_data::YTDL_TARGET, driver::Driver, input::YoutubeDl, Config};
