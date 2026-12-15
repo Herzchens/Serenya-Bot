@@ -248,3 +248,11 @@ fn a_large_queue_gives_its_memory_back_when_cleared_or_stopped() {
         assert!(q.waiting.capacity() <= 128, "{}", q.waiting.capacity());
     }
 }
+
+#[test]
+fn entries_of_different_sessions_never_share_an_id() {
+    // A control left over from a session that ended names its entries.
+    let (old, new) = (queue(&["a", "b"]), queue(&["c", "d"]));
+    let ids = |q: &Queue| q.waiting().map(|e| e.id).collect::<Vec<_>>();
+    assert!(ids(&old).iter().all(|id| !ids(&new).contains(id)));
+}

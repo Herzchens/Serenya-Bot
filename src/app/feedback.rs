@@ -301,13 +301,14 @@ impl App {
             return refuse(tr!("queue.empty"));
         };
         // Positions are looked up now: the queue may have changed since.
+        let wanted = entries.clone();
         let waiting: Vec<(usize, u64, String)> = session
             .run(move |state, _| {
                 state
                     .queue
                     .waiting()
                     .enumerate()
-                    .filter(|(_, e)| entries.contains(&e.id.0))
+                    .filter(|(_, e)| wanted.contains(&e.id.0))
                     .map(|(at, e)| (at + 1, e.id.0, e.track.title.clone()))
                     .collect()
             })
@@ -317,9 +318,14 @@ impl App {
         }
         match verb {
             "remove" => {
-                let positions: Vec<usize> = waiting.iter().map(|(at, ..)| *at).collect();
                 let removed = self
                     .control(caller, move |state, actor, _| {
+                        // In one step with the removal: positions move.
+                        let waiting = state.queue.waiting().zip(1..);
+                        let positions: Vec<usize> = waiting
+                            .filter(|(e, _)| entries.contains(&e.id.0))
+                            .map(|(_, at)| at)
+                            .collect();
                         state.remove(actor, &positions, None)
                     })
                     .await?;
@@ -351,12 +357,12 @@ impl App {
             "next" => {
                 let chosen = values.first().and_then(|v| v.parse::<u64>().ok());
                 let found = waiting.iter().find(|(_, entry, _)| Some(*entry) == chosen);
-                let Some((from, _, title)) = found else {
+                let Some((_, entry, title)) = found else {
                     return refuse(tr!("card.batch_gone"));
                 };
-                let (from, title) = (*from, escape(&truncate(title, 100)));
-                self.control(caller, move |state, actor, _| {
-                    state.move_entry(actor, from, 1)
+                let (entry, title) = (*entry, escape(&truncate(title, 100)));
+                self.on_entry(caller, entry, |state, actor, at| {
+                    state.move_entry(actor, at, 1)
                 })
                 .await?;
                 Ok(Event::Added

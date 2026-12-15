@@ -2,6 +2,7 @@
 //! loop behaviour. No I/O, no clocks.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rand::RngExt;
 use resonare::{MatchMode, TrackInfo};
@@ -14,6 +15,15 @@ pub const SESSION_HISTORY_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EntryId(pub u64);
+
+impl EntryId {
+    /// Never the same twice while the bot runs, so that a control left over
+    /// from a session that ended finds nothing in the next one.
+    fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
 
 /// One queued playback of a track. Identity is the entry, not the track.
 #[derive(Debug, Clone)]
@@ -116,7 +126,6 @@ pub struct Queue {
     waiting: VecDeque<Entry>,
     history: VecDeque<Entry>,
     pub loop_mode: LoopMode,
-    next_id: u64,
     next_order: u64,
     revision: u64,
 }
@@ -166,9 +175,8 @@ impl Queue {
     }
 
     fn make(&mut self, new: NewEntry, order: u64) -> Entry {
-        self.next_id += 1;
         Entry {
-            id: EntryId(self.next_id),
+            id: EntryId::next(),
             order,
             order_owner: new.requester,
             track: new.track,
@@ -482,9 +490,8 @@ impl Queue {
 
     /// Forget everything (leave or join without keeping the session).
     pub fn reset(&mut self) {
-        let (next_id, next_order, revision) = (self.next_id, self.next_order, self.revision);
+        let (next_order, revision) = (self.next_order, self.revision);
         *self = Self {
-            next_id,
             next_order,
             revision: revision + 1,
             ..Self::default()

@@ -364,7 +364,7 @@ impl App {
     }
 
     /// Runs `work` on the current position of one waiting entry.
-    async fn on_entry(
+    pub(super) async fn on_entry(
         &self,
         caller: Caller,
         id: u64,
