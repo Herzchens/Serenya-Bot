@@ -725,7 +725,7 @@ impl App {
 }
 
 /// A raw ID, `<#id>` mention or `discord.com/channels/<guild>/<id>` link.
-fn channel_id(text: &str) -> Option<u64> {
+pub(crate) fn channel_id(text: &str) -> Option<u64> {
     let text = text.trim().trim_start_matches("<#").trim_end_matches('>');
     text.rsplit('/').next()?.parse().ok().filter(|id| *id != 0)
 }

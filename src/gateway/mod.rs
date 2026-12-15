@@ -24,7 +24,7 @@ use serenity::all::{
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
-    EventHandler, GatewayIntents, GuildId, Http, Interaction, Message, Permissions, Ready,
+    EventHandler, GatewayIntents, GuildId, Http, Interaction, Message, Permissions, Ready, RoleId,
     VoiceState,
 };
 use serenity::async_trait;
@@ -33,8 +33,8 @@ pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
-use crate::app::{App, Caller, PanelMessage};
-use crate::commands::invocation::{Attachment, parse_prefix};
+use crate::app::{App, Caller, PanelMessage, channel_id};
+use crate::commands::invocation::{Attachment, Invocation, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling};
 use serenity::futures::future::BoxFuture;
@@ -534,6 +534,29 @@ impl Handler {
         }
     }
 
+    /// Whether the command names a voice channel that the caller could not
+    /// enter: the bot, which may have more rights, does not go there for them.
+    fn barred(&self, caller: Caller, roles: &[RoleId], invocation: &Invocation) -> bool {
+        let named = match invocation.command.path {
+            "join" => invocation.text("channel").and_then(channel_id),
+            _ => None,
+        };
+        // Without a valid ID the command itself says what is wrong.
+        let Some(channel) = named else {
+            return false;
+        };
+        let has = |role: u64| roles.iter().any(|r| r.get() == role);
+        let admitted = self
+            .fleet
+            .servers
+            .read_server(self.index, caller.guild, |server| {
+                server.admits(caller.guild, channel, caller.user, has)
+            });
+        caller.voice_channel != Some(channel)
+            && caller.user != self.app.config().bot.owner_id
+            && !admitted.unwrap_or(false)
+    }
+
     async fn command(&self, ctx: Context, interaction: CommandInteraction) {
         let Some(guild) = interaction.guild_id else {
             return;
@@ -562,7 +585,14 @@ impl Handler {
         let surface = Surface::Command(&interaction);
         let app = self.app.clone();
         let received = interaction.id.get();
+        let roles = interaction.member.as_ref().map(|m| m.roles.as_slice());
         match invocation {
+            Some(Ok(invocation)) if self.barred(caller, roles.unwrap_or_default(), &invocation) => {
+                let reply = Reply::warn(tr!("playback.channel_closed"));
+                surface
+                    .answer(&ctx.http, &self.app, None, true, async { reply })
+                    .await;
+            }
             Some(Ok(invocation)) => {
                 let private = usually_private(invocation.command.path);
                 let admission = self.admission.clone();
@@ -607,11 +637,17 @@ impl Handler {
             interaction
                 .guild_id
                 .and_then(|guild| {
-                    self.fleet
-                        .servers
-                        .read_server(self.index, guild.get(), |server| {
-                            channel_matches(server.voice_channels(), typed)
-                        })
+                    let (guild, user) = (guild.get(), interaction.user.id.get());
+                    let roles = interaction.member.as_ref().map(|m| m.roles.as_slice());
+                    let roles = roles.unwrap_or_default();
+                    let has = |role: u64| roles.iter().any(|r| r.get() == role);
+                    let servers = &self.fleet.servers;
+                    servers.read_server(self.index, guild, |server| {
+                        let open = server
+                            .voice_channels()
+                            .filter(|(id, _)| server.admits(guild, *id, user, has));
+                        channel_matches(open, typed)
+                    })
                 })
                 .unwrap_or_default()
         } else {
@@ -771,7 +807,11 @@ impl Handler {
         let Some(_permit) = self.admission.enter(caller.user) else {
             return;
         };
+        let roles = message.member.as_ref().map(|m| m.roles.as_slice());
         let reply = match parsed {
+            Ok(Some(invocation)) if self.barred(caller, roles.unwrap_or_default(), &invocation) => {
+                Reply::warn(tr!("playback.channel_closed"))
+            }
             Ok(Some(invocation)) => {
                 tracing::info!(command = invocation.command.path, "prefix command received");
                 self.app.dispatch(caller, invocation).await

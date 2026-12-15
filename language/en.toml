@@ -197,6 +197,7 @@ playback.position_must_be_now_next = "Position must be `now`, `next` or a queue 
 playback.steer_takes_a_single_track = "`steer` takes a single track."
 playback.give_a_time_for_example = "Give a time, for example `seek 1m30s`."
 playback.give_a_voice_channel_id = "Give a voice channel ID, mention or link."
+playback.channel_closed = "You cannot enter that voice channel."
 playback.already_there = "Already in that voice channel."
 playback.left_the_channel_and_cleared = "Disconnected."
 admin.there_is_no_voice_session = "There is no voice session."

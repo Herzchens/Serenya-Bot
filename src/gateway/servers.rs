@@ -116,6 +116,15 @@ impl Server {
             .filter_map(|c| Some((c.id, c.voice_name.as_deref()?)))
     }
 
+    /// Whether `user` sees a voice channel and may enter it.
+    pub fn admits(&self, guild: u64, channel: u64, user: u64, roles: impl Fn(u64) -> bool) -> bool {
+        let needed = Permissions::VIEW_CHANNEL | Permissions::CONNECT;
+        self.voice_channels().any(|(id, _)| id == channel)
+            && self
+                .permissions_in(guild, channel, user, roles)
+                .is_some_and(|held| held.contains(needed))
+    }
+
     /// What `user` may do in a channel or thread; `None` if it is not known.
     pub fn permissions_in(
         &self,

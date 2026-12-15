@@ -38,6 +38,7 @@ use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionError, SessionSettings, SessionState};
 use crate::ui::reply::Reply;
+pub(crate) use playback::channel_id;
 
 /// What the handlers need from the chat platform.
 pub trait Platform: Send + Sync + 'static {

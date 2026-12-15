@@ -243,6 +243,47 @@ fn a_thread_list_takes_the_place_of_the_threads_known() {
     assert!(!known());
 }
 
+#[test]
+fn a_voice_channel_admits_those_who_could_enter_it() {
+    let servers = two_accounts();
+    let role = |p: Permissions| {
+        let role = json!({
+            "id": GUILD.to_string(), "guild_id": GUILD.to_string(), "name": "r", "color": 0,
+            "colors": {"primary_color": 0}, "hoist": false, "managed": false,
+            "mentionable": false, "position": 0, "permissions": p.bits().to_string(),
+        });
+        event(
+            "GUILD_ROLE_UPDATE",
+            json!({"guild_id": GUILD.to_string(), "role": role}),
+        )
+    };
+    let admits = |channel| {
+        let read = |s: &Server| s.admits(GUILD, channel, ALICE, |_| false);
+        servers.read_server(0, GUILD, read).unwrap()
+    };
+    let both = Permissions::VIEW_CHANNEL | Permissions::CONNECT;
+    for (held, admitted) in [
+        (Permissions::CONNECT, false),
+        (Permissions::VIEW_CHANNEL, false),
+        (both, true),
+    ] {
+        servers.apply(0, &role(held));
+        assert_eq!(admits(VOICE), admitted, "{held:?}");
+    }
+    // Neither text channels nor those of other servers.
+    assert!(!admits(TEXT));
+    assert!(!admits(12_345));
+    let deny = json!([{
+        "id": GUILD.to_string(), "type": 0, "allow": "0",
+        "deny": Permissions::VIEW_CHANNEL.bits().to_string(),
+    }]);
+    servers.apply(
+        0,
+        &event("CHANNEL_UPDATE", channel(VOICE, 2, "Private", deny)),
+    );
+    assert!(!admits(VOICE));
+}
+
 /// Small and deterministic: which cases are drawn does not matter, only that
 /// there are many different ones.
 struct Draw(u64);
