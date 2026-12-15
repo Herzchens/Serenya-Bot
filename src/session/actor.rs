@@ -101,6 +101,12 @@ impl SessionHandle {
         let _ = self.tx.send(Message::Close).await;
     }
 
+    /// Whether this is the only handle: no command or playback is at work on
+    /// the session.
+    pub fn is_alone(&self) -> bool {
+        self.tx.strong_count() == 1
+    }
+
     pub fn is_closed(&self) -> bool {
         self.tx.is_closed()
     }

@@ -28,9 +28,10 @@ const ROOM: u64 = 100;
 struct FakePlatform(Arc<AtomicUsize>);
 
 impl Platform for FakePlatform {
-    fn join(&self, _: u64, _: u64) -> BoxFuture<'_, Result<(), String>> {
+    fn join(&self, _: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(()) })
+        // Channel 98 stands for one the bot cannot enter.
+        Box::pin(async move { (channel != 98).then_some(()).ok_or("closed".to_owned()) })
     }
 
     fn listeners(&self, _: u64, _: u64) -> Presence {
@@ -881,6 +882,27 @@ async fn a_gateway_reconnect_keeps_the_session_and_joins_again() {
     // And the guard is gone: a real removal ends the session again.
     rig.app.bot_voice(1, None).await;
     refused(&rig.say(ALICE, "skip").await, "no track currently playing");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_in_no_channel_does_not_stay() {
+    let rig = Rig::new().await;
+    assert_ne!(rig.say(ALICE, "join 98").await.tone, Tone::Success);
+    assert!(rig.app.session(1).await.is_none());
+
+    rig.say(ALICE, "join").await;
+    let session = rig.app.session(1).await.unwrap();
+    // As when the room stays empty: the session leaves, then Discord says so.
+    session
+        .run(|state, _| state.on_disconnected(crate::session::state::Departure::Left))
+        .await
+        .unwrap();
+    // Not while somebody is at work on it: a command may be about to join.
+    rig.app.bot_voice(1, None).await;
+    assert!(rig.app.session(1).await.is_some());
+    drop(session);
+    rig.app.bot_voice(1, None).await;
+    assert!(rig.app.session(1).await.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -66,6 +66,10 @@ impl App {
     /// The bot itself is now in `channel`, or in none.
     pub async fn bot_voice(&self, guild: u64, channel: Option<u64>) {
         let Some((session, current)) = self.connected(guild).await else {
+            // It left on its own, and that is all the session was for.
+            if channel.is_none() && !self.rejoining().contains_key(&guild) {
+                self.discard_unused(guild).await;
+            }
             return;
         };
         match channel {
@@ -82,6 +86,7 @@ impl App {
                     .run(|state, _| state.on_disconnected(Departure::Removed))
                     .await;
                 self.platform.voice(guild).disconnect().await;
+                drop(session);
                 self.discard_unused(guild).await;
             }
         }
