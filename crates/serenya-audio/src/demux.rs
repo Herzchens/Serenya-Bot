@@ -13,7 +13,9 @@ use symphonia::core::codecs::{
 };
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, Packet, SeekMode, SeekTo, Track};
-use symphonia::core::io::{MediaSource as SymphoniaSource, MediaSourceStream};
+use symphonia::core::io::{
+    MediaSource as SymphoniaSource, MediaSourceStream, MediaSourceStreamOptions,
+};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
@@ -210,14 +212,33 @@ fn push_stereo(samples: &[f32], layout: Channels, out: &mut Vec<f32>) {
     }
 }
 
+/// Symphonia's read-ahead ring, which every demuxer reads through.
+pub const RING: usize = 64 * 1024;
+
+/// Ring for Matroska and WebM, whose demuxer never reads back: 8 KiB ahead and
+/// 8 KiB behind, against 32 KiB each for the default.
+const MATROSKA_RING: usize = 16 * 1024;
+
+/// The ring for a stream that starts with `head`. Other formats read back
+/// after a lost sync, some without asking for room first, so they keep the
+/// default.
+pub fn ring_for(head: &[u8]) -> usize {
+    if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        MATROSKA_RING
+    } else {
+        RING
+    }
+}
+
 impl Media {
     pub fn open(
         source: Box<dyn SymphoniaSource>,
         extension: Option<&str>,
         fault: Fault,
         gapless: bool,
+        buffer_len: usize,
     ) -> Result<Self, AudioError> {
-        let stream = MediaSourceStream::new(source, Default::default());
+        let stream = MediaSourceStream::new(source, MediaSourceStreamOptions { buffer_len });
         let mut hint = Hint::new();
         if let Some(extension) = extension {
             hint.with_extension(extension);
@@ -412,6 +433,40 @@ mod downmix_tests {
     }
 }
 
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    #[test]
+    fn only_matroska_gets_the_small_ring_and_demuxes_the_same() {
+        for (file, ring) in [
+            ("tone.webm", MATROSKA_RING),
+            ("tone.mka", MATROSKA_RING),
+            ("tone_vorbis.webm", MATROSKA_RING),
+            ("tone.opus", RING),
+            ("tone.flac", RING),
+        ] {
+            let data = std::fs::read(format!("tests/fixtures/{file}")).unwrap();
+            assert_eq!(ring_for(&data), ring, "{file}");
+            let small = demuxed(&data, MATROSKA_RING.min(ring));
+            assert_eq!(small, demuxed(&data, RING), "{file}");
+            assert!(small.0 > 30, "{file}: {small:?}");
+        }
+    }
+
+    /// Packets and bytes the demuxer reads with a ring of `buffer_len`.
+    fn demuxed(data: &[u8], buffer_len: usize) -> (usize, usize) {
+        let source = Box::new(std::io::Cursor::new(data.to_vec()));
+        let mut media = Media::open(source, None, Fault::default(), true, buffer_len).unwrap();
+        let (mut packets, mut bytes) = (0, 0);
+        while let Some(packet) = media.next_packet().unwrap() {
+            packets += 1;
+            bytes += packet.buf().len();
+        }
+        (packets, bytes)
+    }
+}
+
 #[cfg(all(test, unix))]
 mod hostile_tests {
     use super::*;
@@ -447,6 +502,7 @@ mod hostile_tests {
             Some(extension),
             Fault::default(),
             true,
+            RING,
         )
     }
 

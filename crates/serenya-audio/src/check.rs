@@ -8,7 +8,7 @@ use std::time::Duration;
 use resonare::{Codec, MediaSource};
 use tokio_util::sync::CancellationToken;
 
-use crate::demux::{Media, OUTPUT_RATE};
+use crate::demux::{Media, OUTPUT_RATE, RING};
 use crate::engine::Engine;
 use crate::error::{AudioError, Fault};
 use crate::http::Counters;
@@ -47,6 +47,7 @@ fn decode_fixture(data: &'static [u8], extension: &str) -> Result<Vec<f32>, Audi
         Some(extension),
         Fault::default(),
         true,
+        RING,
     )?;
     let (mut block, mut audio) = (Vec::new(), Vec::new());
     let mut resampler: Option<To48k> = None;

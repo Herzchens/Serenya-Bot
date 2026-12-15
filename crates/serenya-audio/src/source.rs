@@ -7,7 +7,7 @@ use std::time::Duration;
 use reqwest::Url;
 use resonare::{Container, Delivery, MediaSource};
 
-use crate::demux::Media;
+use crate::demux::{Media, RING, ring_for};
 use crate::error::{AudioError, Fault};
 use crate::hls::{HlsSource, HlsStream};
 use crate::http::{Fetcher, HttpStream};
@@ -118,7 +118,7 @@ impl SourceSpec {
             let stream = HlsStream::open(self.fetch.clone(), &source, index, fault.clone())?;
             let kind = stream.extension();
             // Not gapless: the first segment's length tag would trim all the rest.
-            let media = Media::open(Box::new(stream), Some(kind), fault, false)?;
+            let media = Media::open(Box::new(stream), Some(kind), fault, false, RING)?;
             let (live, duration) = (source.is_live(), source.duration());
             self.hls = Some(source);
             return Ok(OpenedMedia {
@@ -147,7 +147,7 @@ impl SourceSpec {
         // Seekable probing would walk the whole file for fragmented MP4 and
         // ADTS; both can be parsed front to back instead.
         hider.store(moov_first(&head) || adts, Ordering::Relaxed);
-        let media = Media::open(Box::new(stream), hint, fault, true)?;
+        let media = Media::open(Box::new(stream), hint, fault, true, ring_for(&head))?;
         hider.store(false, Ordering::Relaxed);
         let duration = media.details.duration;
         let jumpable = jumpable && media.details.exact_seek;

@@ -20,7 +20,8 @@ fn end_of_stream_error<T>() -> io::Result<T> {
 
 /// `MediaSourceStreamOptions` specifies the buffering behaviour of a `MediaSourceStream`.
 pub struct MediaSourceStreamOptions {
-    /// The maximum buffer size. Must be a power of 2. Must be > 32kB.
+    /// The maximum buffer size. Must be a power of 2 of at least 2kB. Below 64kB, each read
+    /// from the source is at most half of it.
     pub buffer_len: usize,
 }
 
@@ -62,6 +63,8 @@ pub struct MediaSourceStream {
     write_pos: usize,
     /// The current block size for a new read.
     read_block_len: usize,
+    /// The largest block read at once: half the ring, up to `MAX_BLOCK_LEN`.
+    max_block_len: usize,
     /// Absolute position of the inner stream.
     abs_pos: u64,
     /// Relative position of the inner stream from the last seek or 0. This is a count of bytes
@@ -76,7 +79,8 @@ impl MediaSourceStream {
     pub fn new(source: Box<dyn MediaSource>, options: MediaSourceStreamOptions) -> Self {
         // The buffer length must be a power of 2, and > the maximum read block length.
         assert!(options.buffer_len.count_ones() == 1);
-        assert!(options.buffer_len > Self::MAX_BLOCK_LEN);
+        assert!(options.buffer_len >= 2 * Self::MIN_BLOCK_LEN);
+        let max_block_len = cmp::min(options.buffer_len / 2, Self::MAX_BLOCK_LEN);
 
         MediaSourceStream {
             inner: source,
@@ -85,6 +89,7 @@ impl MediaSourceStream {
             read_pos: 0,
             write_pos: 0,
             read_block_len: Self::MIN_BLOCK_LEN,
+            max_block_len,
             abs_pos: 0,
             rel_pos: 0,
         }
@@ -129,7 +134,7 @@ impl MediaSourceStream {
 
             // Grow the read block length exponentially to reduce the overhead of buffering on
             // consecutive seeks.
-            self.read_block_len = cmp::min(self.read_block_len << 1, Self::MAX_BLOCK_LEN);
+            self.read_block_len = cmp::min(self.read_block_len << 1, self.max_block_len);
         }
 
         Ok(())
@@ -379,10 +384,10 @@ impl SeekBuffered for MediaSourceStream {
     fn ensure_seekback_buffer(&mut self, len: usize) {
         let ring_len = self.ring.len();
 
-        // A fetch can overwrite a maximum of MAX_BLOCK_LEN bytes in the ring. Therefore, for there
-        // to always be `len` bytes available for seekback, the ring must be len + MAX_BLOCK_LEN in
+        // A fetch can overwrite a maximum of max_block_len bytes in the ring. Therefore, for there
+        // to always be `len` bytes available for seekback, the ring must be len + max_block_len in
         // length. Round-up to the next power-of-2 as that is an invariant of the ring.
-        let new_ring_len = (Self::MAX_BLOCK_LEN + len).next_power_of_two();
+        let new_ring_len = (self.max_block_len + len).next_power_of_two();
 
         // Only grow the ring if necessary.
         if ring_len < new_ring_len {
@@ -467,7 +472,7 @@ impl SeekBuffered for MediaSourceStream {
 
 #[cfg(test)]
 mod tests {
-    use super::{MediaSourceStream, ReadBytes, SeekBuffered};
+    use super::{MediaSourceStream, MediaSourceStreamOptions, ReadBytes, SeekBuffered};
     use std::io::{Cursor, Read};
 
     /// Generate a random vector of bytes of the specified length using a PRNG.
@@ -570,6 +575,37 @@ mod tests {
         assert_eq!(mss.read_buffer_len(), 5122);
 
         assert_eq!(upper, mss.read_byte().unwrap());
+    }
+
+    #[test]
+    fn a_small_ring_reads_back_everything_and_keeps_half_for_seekback() {
+        let data = generate_random_bytes(5 * 96 * 1024);
+        let options = MediaSourceStreamOptions { buffer_len: 16 * 1024 };
+        let mut mss = MediaSourceStream::new(Box::new(Cursor::new(data.clone())), options);
+
+        // Single bytes, then blocks larger than the ring, across many wrap-arounds.
+        for byte in &data[..40 * 1024] {
+            assert_eq!(*byte, mss.read_byte().unwrap());
+        }
+        let mut block = vec![0; 40 * 1024];
+        ReadBytes::read_buf_exact(&mut mss, &mut block).unwrap();
+        assert_eq!(block[..], data[40 * 1024..80 * 1024]);
+
+        // Half the ring stays behind whatever the last read was.
+        mss.read_byte().unwrap();
+        assert_eq!(mss.seek_buffered_rel(-8 * 1024), 80 * 1024 + 1 - 8 * 1024);
+        for byte in &data[80 * 1024 + 1 - 8 * 1024..96 * 1024] {
+            assert_eq!(*byte, mss.read_byte().unwrap());
+        }
+
+        // A demuxer that asks for more seekback still gets it.
+        mss.ensure_seekback_buffer(20 * 1024);
+        mss.ignore_bytes(64 * 1024).unwrap();
+        let pos = mss.pos();
+        assert_eq!(mss.seek_buffered_rel(-20 * 1024), pos - 20 * 1024);
+        let mut rest = Vec::new();
+        mss.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest[..], data[(pos - 20 * 1024) as usize..]);
     }
 
     #[test]
