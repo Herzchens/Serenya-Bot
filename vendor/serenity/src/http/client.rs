@@ -150,8 +150,11 @@ impl HttpBuilder {
         });
 
         let ratelimiter = (!self.ratelimiter_disabled).then(|| {
-            self.ratelimiter
-                .unwrap_or_else(|| Ratelimiter::new(client.clone(), self.token.expose_secret()))
+            let mut ratelimiter = self
+                .ratelimiter
+                .unwrap_or_else(|| Ratelimiter::new(client.clone(), self.token.expose_secret()));
+            ratelimiter.set_proxy(self.proxy.clone());
+            ratelimiter
         });
 
         Http {
@@ -5262,5 +5265,34 @@ fn configure_client_backend(builder: ClientBuilder) -> ClientBuilder {
 impl AsRef<Http> for Http {
     fn as_ref(&self) -> &Http {
         self
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn rate_limited_requests_go_through_the_proxy() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let http = HttpBuilder::new("Bot not.a.token").proxy(proxy).build();
+        assert!(http.ratelimiter.is_some());
+
+        let request = tokio::spawn(async move { http.get_current_user().await });
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the request never reached the proxy")
+            .unwrap();
+        let mut head = [0u8; 1024];
+        let read = stream.read(&mut head).await.unwrap();
+        stream.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n").await.unwrap();
+
+        assert!(String::from_utf8_lossy(&head[..read]).starts_with("GET /api/v10/users/@me "));
+        assert!(request.await.unwrap().is_err());
     }
 }

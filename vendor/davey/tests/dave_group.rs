@@ -123,3 +123,38 @@ fn members_join_and_exchange_media_across_epochs() {
     crosses(&mut second, &mut first);
     assert_eq!(second.voice_privacy_code(), third.voice_privacy_code());
 }
+
+/// Two members in an established group, ready to exchange media.
+fn pair(server: &Server) -> (DaveSession, DaveSession) {
+    let mut first = session(server, 1);
+    let mut second = session(server, 2);
+    let proposals = server.propose(&mut second, 0);
+    let output = first
+        .process_proposals(ProposalsOperationType::APPEND, &proposals, Some(&[2]))
+        .unwrap()
+        .expect("a commit");
+    first.process_commit(&output.commit).unwrap();
+    second
+        .process_welcome(&output.welcome.expect("a welcome"))
+        .unwrap();
+    (first, second)
+}
+
+#[test]
+fn reset_forgets_the_old_epoch_keys() {
+    let server = Server::new();
+    let (mut first, mut second) = pair(&server);
+    crosses(&mut first, &mut second);
+
+    // A downgrade to transport-only encryption resets the session. Until a new
+    // group exists, nothing may be encrypted with the keys of the one that ended.
+    first.reset().unwrap();
+    assert!(!first.is_ready());
+    assert!(first.encrypt_opus(FRAME).is_err());
+    assert!(first.voice_privacy_code().is_none());
+    let packet = second.encrypt_opus(FRAME).unwrap().into_owned();
+    assert!(matches!(
+        first.decrypt(2, MediaType::AUDIO, &packet),
+        Err(davey::errors::DecryptError::NoDecryptorForUser)
+    ));
+}

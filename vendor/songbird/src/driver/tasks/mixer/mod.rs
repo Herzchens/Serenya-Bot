@@ -645,20 +645,23 @@ impl Mixer {
             )?,
         };
 
+        // Once a call has negotiated DAVE, a frame leaves end-to-end encrypted or
+        // not at all: without a ready session, or with a lock poisoned by a panic
+        // elsewhere, the frame is dropped, as libdave's encryptor does.
         if conn.dave_protocol_version.load(Ordering::Relaxed) != 0 {
-            if let Some(ref mut dave_session) = *conn.dave_session.write().unwrap() {
-                if dave_session.is_ready() {
-                    let encrypted = dave_session
-                        .encrypt_opus(
-                            &payload[first_payload_byte..first_payload_byte + payload_len],
-                        )?
-                        .into_owned();
-                    payload_len = encrypted.len();
+            let Ok(mut session) = conn.dave_session.write() else {
+                return Ok(0);
+            };
+            let Some(dave_session) = session.as_mut().filter(|s| s.is_ready()) else {
+                return Ok(0);
+            };
+            let encrypted = dave_session
+                .encrypt_opus(&payload[first_payload_byte..first_payload_byte + payload_len])?
+                .into_owned();
+            payload_len = encrypted.len();
 
-                    payload[first_payload_byte..first_payload_byte + payload_len]
-                        .copy_from_slice(&encrypted);
-                }
-            }
+            payload[first_payload_byte..first_payload_byte + payload_len]
+                .copy_from_slice(&encrypted);
         }
 
         let final_payload_size = conn
@@ -881,5 +884,67 @@ impl Mixer {
         }
 
         MixType::MixedPcm(len)
+    }
+}
+
+#[cfg(test)]
+mod dave_tests {
+    use super::*;
+    use std::{num::NonZeroU16, sync::atomic::Ordering};
+    use tokio::runtime::Handle;
+
+    /// What `prep_packet` writes for a 3-byte Opus payload under the given DAVE state.
+    fn prepared_len(mixer: &mut Mixer) -> usize {
+        let mut packet = vec![0u8; VOICE_PACKET_MAX];
+        {
+            let mut rtp = MutableRtpPacket::new(&mut packet[..]).unwrap();
+            let start = mixer.crypto_mode().payload_prefix_len();
+            rtp.payload_mut()[start..start + 3].copy_from_slice(&[0xf8, 0xff, 0xfe]);
+        }
+        mixer.prep_packet(MixType::Passthrough(3), &mut packet).unwrap()
+    }
+
+    fn set_dave(mixer: &mut Mixer, version: u16, session: Option<davey::DaveSession>) {
+        let conn = mixer.conn_active.as_mut().unwrap();
+        conn.dave_protocol_version.store(version, Ordering::Relaxed);
+        *conn.dave_session.write().unwrap() = session;
+    }
+
+    fn pending_session() -> davey::DaveSession {
+        davey::DaveSession::new(NonZeroU16::new(1).unwrap(), 1, 1, None).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn negotiated_dave_without_ready_session_sends_nothing() {
+        let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
+        set_dave(&mut mixer, 1, Some(pending_session()));
+        assert_eq!(prepared_len(&mut mixer), 0, "frame left without E2EE");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn negotiated_dave_without_session_sends_nothing() {
+        let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
+        set_dave(&mut mixer, 1, None);
+        assert_eq!(prepared_len(&mut mixer), 0, "frame left without E2EE");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn transport_only_call_still_sends() {
+        let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
+        set_dave(&mut mixer, 0, None);
+        assert!(prepared_len(&mut mixer) > 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn poisoned_dave_lock_drops_the_frame_instead_of_panicking() {
+        let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
+        set_dave(&mut mixer, 1, Some(pending_session()));
+        let lock = Arc::clone(&mixer.conn_active.as_ref().unwrap().dave_session);
+        let _ = std::thread::spawn(move || {
+            let _guard = lock.write().unwrap();
+            panic!("poison the DAVE lock");
+        })
+        .join();
+        assert_eq!(prepared_len(&mut mixer), 0);
     }
 }

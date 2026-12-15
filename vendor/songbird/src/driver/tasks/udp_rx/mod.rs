@@ -214,7 +214,10 @@ impl UdpRx {
                         let Some(user_id) = self.ssrc_signalling.ssrc_user_map.get(&ssrc) else {
                             return;
                         };
-                        let Some(ref mut dave_session) = *self.dave_session.write().unwrap() else {
+                        let Ok(mut session) = self.dave_session.write() else {
+                            return;
+                        };
+                        let Some(dave_session) = session.as_mut() else {
                             return;
                         };
 

@@ -194,6 +194,9 @@ impl Decryptor {
 
   pub fn transition_to_key_ratchet(&mut self, ratchet: HashRatchet) {
     trace!("Transitioning to new key ratchet");
+    // Prune here too: a member that only sends never calls `decrypt`, and the
+    // ratchets of every past epoch would otherwise stay for the whole call.
+    self.cleanup_expired_cryptor_managers();
     self.update_cryptor_manager_expiry(RATCHET_EXPIRY);
     self
       .cryptor_managers
@@ -248,5 +251,24 @@ impl Decryptor {
 
   fn return_frame_processor(&mut self, frame_processor: InboundFrameProcessor) {
     self.frame_processors.push(frame_processor);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn expired_key_ratchets_are_dropped_without_receiving() {
+    let mut decryptor = Decryptor::new();
+    decryptor.transition_to_key_ratchet(HashRatchet::new(vec![1; 16]));
+    decryptor.transition_to_key_ratchet(HashRatchet::new(vec![2; 16]));
+    // As if the transition window of the older ratchets had passed.
+    decryptor.update_cryptor_manager_expiry(Duration::ZERO);
+    std::thread::sleep(Duration::from_millis(2));
+
+    // A sender that never decrypts (songbird without `receive`) still commits.
+    decryptor.transition_to_key_ratchet(HashRatchet::new(vec![3; 16]));
+    assert_eq!(decryptor.cryptor_managers.len(), 1);
   }
 }

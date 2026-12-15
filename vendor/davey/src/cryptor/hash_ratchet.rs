@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use tracing::{debug, trace};
+use zeroize::Zeroize;
 
 use crate::errors::{GetKeyError, InvalidLength};
 
@@ -14,7 +15,7 @@ pub struct HashRatchet {
 
 impl HashRatchet {
   pub fn new(secret: Vec<u8>) -> Self {
-    trace!("Creating hash ratchet with secret: {:x?}", secret);
+    trace!("Creating hash ratchet");
     Self {
       next_generation: 0,
       next_secret: secret,
@@ -76,7 +77,20 @@ impl HashRatchet {
   }
 
   pub fn erase(&mut self, generation: u32) {
-    self.cache.remove(&generation);
+    if let Some((mut key, mut nonce)) = self.cache.remove(&generation) {
+      key.zeroize();
+      nonce.zeroize();
+    }
+  }
+}
+
+impl Drop for HashRatchet {
+  fn drop(&mut self) {
+    self.next_secret.zeroize();
+    for (key, nonce) in self.cache.values_mut() {
+      key.zeroize();
+      nonce.zeroize();
+    }
   }
 }
 

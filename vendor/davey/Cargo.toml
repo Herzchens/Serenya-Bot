@@ -113,6 +113,9 @@ version = "2.0.12"
 [dependencies.tracing]
 version = "0.1.41"
 
+[dependencies.zeroize]
+version = "1.8"
+
 [[test]]
 name = "dave_group"
 path = "tests/dave_group.rs"

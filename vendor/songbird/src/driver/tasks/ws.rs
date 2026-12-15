@@ -31,6 +31,7 @@ use std::{
         atomic::{AtomicU16, Ordering},
         Arc,
         RwLock,
+        RwLockWriteGuard,
     },
     time::Duration,
 };
@@ -40,7 +41,7 @@ use tokio::{
 };
 #[cfg(feature = "tungstenite")]
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tracing::{debug, info, instrument, trace, warn};
+use tracing::{debug, error, info, instrument, trace, warn};
 
 pub(crate) struct AuxNetwork {
     rx: Receiver<WsMessage>,
@@ -320,7 +321,7 @@ impl AuxNetwork {
                 if ev.transition_id == 0 {
                     self.execute_dave_transition(ev.transition_id);
                 } else if ev.protocol_version == 0 {
-                    if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+                    if let Some(ref mut dave_session) = *dave_lock(&self.dave_session) {
                         dave_session.set_passthrough_mode(true, Some(120));
                     }
 
@@ -347,7 +348,7 @@ impl AuxNetwork {
                 }
             },
             GatewayEvent::DaveMlsExternalSender(ev) => {
-                if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+                if let Some(ref mut dave_session) = *dave_lock(&self.dave_session) {
                     if let Err(e) = dave_session.set_external_sender(&ev.external_sender) {
                         warn!(error = ?e, "error setting MLS external sender");
                     }
@@ -358,7 +359,7 @@ impl AuxNetwork {
                     DaveMlsProposalsOperationType::Append => davey::ProposalsOperationType::APPEND,
                     DaveMlsProposalsOperationType::Revoke => davey::ProposalsOperationType::REVOKE,
                 };
-                let result = if let Some(ref mut dave_session) = *self.dave_session.write().unwrap()
+                let result = if let Some(ref mut dave_session) = *dave_lock(&self.dave_session)
                 {
                     match dave_session.process_proposals(
                         operation_type,
@@ -465,7 +466,7 @@ impl AuxNetwork {
         &mut self,
         commit_message: &[u8],
     ) -> Option<Result<(), davey::errors::ProcessCommitError>> {
-        let mut dave_session_lock = self.dave_session.write().unwrap();
+        let mut dave_session_lock = dave_lock(&self.dave_session);
         let dave_session = (*dave_session_lock).as_mut()?;
 
         Some(dave_session.process_commit(commit_message))
@@ -475,7 +476,7 @@ impl AuxNetwork {
         &mut self,
         welcome: &[u8],
     ) -> Option<Result<(), davey::errors::ProcessWelcomeError>> {
-        let mut dave_session_lock = self.dave_session.write().unwrap();
+        let mut dave_session_lock = dave_lock(&self.dave_session);
         let dave_session = (*dave_session_lock).as_mut()?;
 
         Some(dave_session.process_welcome(welcome))
@@ -489,7 +490,7 @@ impl AuxNetwork {
             let channel_id = self.info.channel_id.0.into();
 
             let key_package =
-                if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+                if let Some(ref mut dave_session) = *dave_lock(&self.dave_session) {
                     dave_session.reinit(dave_protocol_version, user_id, channel_id, None)?;
                     dave_session.create_key_package()?
                 } else {
@@ -497,7 +498,7 @@ impl AuxNetwork {
                         davey::DaveSession::new(dave_protocol_version, user_id, channel_id, None)?;
                     let key_package = dave_session.create_key_package()?;
 
-                    *self.dave_session.write().unwrap() = Some(dave_session);
+                    *dave_lock(&self.dave_session) = Some(dave_session);
 
                     key_package
                 };
@@ -507,7 +508,7 @@ impl AuxNetwork {
                     key_package,
                 }))
                 .await?;
-        } else if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+        } else if let Some(ref mut dave_session) = *dave_lock(&self.dave_session) {
             dave_session.reset()?;
             dave_session.set_passthrough_mode(true, Some(10));
         }
@@ -527,13 +528,28 @@ impl AuxNetwork {
 
         // Upgraded from transport-only encryption
         if transition_id > 0 && old_version == 0 && new_version != 0 {
-            if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
+            if let Some(ref mut dave_session) = *dave_lock(&self.dave_session) {
                 dave_session.set_passthrough_mode(true, Some(10));
             }
         }
 
         self.dave_pending_transitions.remove(&transition_id);
     }
+}
+
+/// The DAVE session behind its lock. A panic while it was held may have left the
+/// session half-updated, so a poisoned lock yields no session: the mixer then
+/// drops outgoing frames until the next epoch builds a fresh one.
+fn dave_lock(
+    session: &RwLock<Option<davey::DaveSession>>,
+) -> RwLockWriteGuard<'_, Option<davey::DaveSession>> {
+    session.write().unwrap_or_else(|poisoned| {
+        error!("DAVE session lock was poisoned; discarding the session");
+        session.clear_poison();
+        let mut guard = poisoned.into_inner();
+        *guard = None;
+        guard
+    })
 }
 
 #[instrument(skip(interconnect, aux))]

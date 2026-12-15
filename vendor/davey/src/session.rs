@@ -213,6 +213,12 @@ impl DaveSession {
     // Clear storage
     self.provider.storage().values.write().unwrap().clear();
 
+    // Nothing of the ended group may outlive it: no frame is encrypted with its
+    // keys and none of its members' frames is accepted until a new group exists.
+    self.encryptor = Encryptor::new();
+    self.decryptors.clear();
+    self.privacy_code.clear();
+    self.is_ready = false;
     self.status = SessionStatus::INACTIVE;
 
     Ok(())

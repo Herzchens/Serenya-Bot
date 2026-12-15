@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use futures::channel::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
+use futures::StreamExt;
 use tokio::sync::RwLock;
 use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::tungstenite::error::Error as TungsteniteError;
@@ -20,7 +21,7 @@ use crate::client::dispatch::dispatch_model;
 use crate::client::{Context, EventHandler, RawEventHandler};
 #[cfg(feature = "framework")]
 use crate::framework::Framework;
-use crate::gateway::{GatewayError, ReconnectType, Shard, ShardAction};
+use crate::gateway::{GatewayError, ReconnectType, Shard, ShardAction, WsClient};
 use crate::http::Http;
 use crate::internal::prelude::*;
 use crate::internal::tokio::spawn_named;
@@ -36,6 +37,8 @@ pub struct ShardRunner {
     manager: Arc<ShardManager>,
     // channel to receive messages from the shard manager and dispatches
     runner_rx: Receiver<ShardRunnerMessage>,
+    // a message that arrived while waiting for the gateway, handled first
+    pending: Option<ShardRunnerMessage>,
     // channel to send messages to the shard runner from the shard manager
     runner_tx: Sender<ShardRunnerMessage>,
     pub(crate) shard: Shard,
@@ -55,6 +58,7 @@ impl ShardRunner {
 
         Self {
             runner_rx: rx,
+            pending: None,
             runner_tx: tx,
             data: opt.data,
             event_handlers: opt.event_handlers,
@@ -359,6 +363,12 @@ impl ShardRunner {
     // Returns whether the shard runner is in a state that can continue.
     #[instrument(skip(self))]
     async fn recv(&mut self) -> bool {
+        if let Some(value) = self.pending.take() {
+            if !self.handle_rx_value(value).await {
+                return false;
+            }
+        }
+
         loop {
             match self.runner_rx.try_recv() {
                 Ok(value) => {
@@ -388,7 +398,13 @@ impl ShardRunner {
     /// successful.
     #[instrument(skip(self))]
     async fn recv_event(&mut self) -> Result<(Option<Event>, Option<ShardAction>, bool)> {
-        let gw_event = match self.shard.client.recv_json().await {
+        let Some(gw_event) =
+            next_input(&mut self.runner_rx, &mut self.shard.client, &mut self.pending).await
+        else {
+            // Handled at the top of the next iteration.
+            return Ok((None, None, true));
+        };
+        let gw_event = match gw_event {
             Ok(inner) => Ok(inner),
             Err(Error::Tungstenite(TungsteniteError::Io(_))) => {
                 debug!("Attempting to auto-reconnect");
@@ -485,6 +501,29 @@ impl ShardRunner {
     }
 }
 
+/// Waits for a message for the shard or an event from the gateway, whichever
+/// comes first, and returns the event. A message goes to `pending` instead, and
+/// then there is no event. Reading the gateway first delayed every message, a
+/// voice join among them, by up to the gateway read timeout of 500 ms.
+///
+/// Dropping the gateway read is safe: it is only waiting for the next frame,
+/// which the stream keeps.
+async fn next_input(
+    rx: &mut Receiver<ShardRunnerMessage>,
+    client: &mut WsClient,
+    pending: &mut Option<ShardRunnerMessage>,
+) -> Option<Result<Option<GatewayEvent>>> {
+    tokio::select! {
+        biased;
+        message = rx.next() => {
+            // A closed channel leaves nothing; the next `recv` notices it.
+            *pending = message;
+            None
+        },
+        event = client.recv_json() => Some(event),
+    }
+}
+
 /// Options to be passed to [`ShardRunner::new`].
 pub struct ShardRunnerOptions {
     pub data: Arc<RwLock<TypeMap>>,
@@ -499,4 +538,49 @@ pub struct ShardRunnerOptions {
     #[cfg(feature = "cache")]
     pub cache: Arc<Cache>,
     pub http: Arc<Http>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::model::user::OnlineStatus;
+
+    /// A gateway that accepts the connection and then says nothing.
+    async fn silent_gateway() -> (WsClient, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let url = url::Url::parse(&format!("ws://{addr}")).unwrap();
+        (WsClient::connect(url).await.unwrap(), server)
+    }
+
+    #[tokio::test]
+    async fn a_message_for_the_shard_does_not_wait_for_the_gateway() {
+        let (mut client, server) = silent_gateway().await;
+        let (tx, mut rx) = mpsc::unbounded();
+
+        // Songbird asks to join while the runner is already waiting on the gateway.
+        let send = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            tx.unbounded_send(ShardRunnerMessage::SetStatus(OnlineStatus::Online)).unwrap();
+            tx
+        });
+        let start = Instant::now();
+        let mut pending = None;
+        while let Some(event) = next_input(&mut rx, &mut client, &mut pending).await {
+            assert!(matches!(event, Ok(None)), "the gateway sent nothing");
+        }
+        let waited = start.elapsed();
+
+        assert!(pending.is_some());
+        assert!(waited < Duration::from_millis(200), "waited {waited:?}");
+        drop(send.await);
+        server.abort();
+    }
 }

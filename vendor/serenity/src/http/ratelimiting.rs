@@ -88,6 +88,9 @@ pub struct Ratelimiter {
     // passes.
     routes: Arc<RwLock<HashMap<RatelimitingBucket, Arc<Mutex<Ratelimit>>>>>,
     token: SecretString,
+    // The same API proxy as the owning `Http`, so that rate limited requests go
+    // where unlimited ones do.
+    proxy: Option<String>,
     absolute_ratelimits: bool,
     ratelimit_callback: Box<dyn Fn(RatelimitInfo) + Send + Sync>,
 }
@@ -99,6 +102,7 @@ impl fmt::Debug for Ratelimiter {
             .field("global", &self.global)
             .field("routes", &self.routes)
             .field("token", &self.token)
+            .field("proxy", &self.proxy)
             .field("absolute_ratelimits", &self.absolute_ratelimits)
             .field("ratelimit_callback", &"Fn(RatelimitInfo)")
             .finish()
@@ -120,9 +124,15 @@ impl Ratelimiter {
             global: Arc::default(),
             routes: Arc::default(),
             token: SecretString::new(token),
+            proxy: None,
             ratelimit_callback: Box::new(|_| {}),
             absolute_ratelimits: false,
         }
+    }
+
+    /// Sends every request through the given API proxy, as [`Http`] does.
+    pub(crate) fn set_proxy(&mut self, proxy: Option<String>) {
+        self.proxy = proxy;
     }
 
     /// Sets a callback to be called when a route is rate limited.
@@ -196,7 +206,8 @@ impl Ratelimiter {
 
             bucket.lock().await.pre_hook(&req, &self.ratelimit_callback).await;
 
-            let request = req.clone().build(&self.client, self.token.expose_secret(), None)?;
+            let request =
+                req.clone().build(&self.client, self.token.expose_secret(), self.proxy.as_deref())?;
             let response = self.client.execute(request.build()?).await?;
 
             // Check if the request got ratelimited by checking for status 429, and if so, sleep
