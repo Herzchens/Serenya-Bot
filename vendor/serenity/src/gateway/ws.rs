@@ -28,6 +28,7 @@ use crate::constants::{self, Opcode};
 #[cfg(feature = "client")]
 use crate::gateway::GatewayError;
 #[cfg(feature = "client")]
+#[cfg(all(feature = "client", feature = "simd_json"))]
 use crate::json::from_str;
 use crate::json::to_string;
 #[cfg(feature = "client")]
@@ -96,6 +97,17 @@ struct WebSocketMessage<'a> {
     d: WebSocketMessageData<'a>,
 }
 
+/// Reads a gateway payload without building it as a [`crate::json::Value`] first.
+#[cfg(all(feature = "client", not(feature = "simd_json")))]
+fn parse_event(text: &str) -> Result<GatewayEvent> {
+    Ok(GatewayEvent::from_json_str(text)?)
+}
+
+#[cfg(all(feature = "client", feature = "simd_json"))]
+fn parse_event(text: &str) -> Result<GatewayEvent> {
+    from_str(text)
+}
+
 pub struct WsClient(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 #[cfg(feature = "client")]
@@ -131,14 +143,14 @@ impl WsClient {
                     why
                 })?;
 
-                from_str(&decompressed).map_err(|why| {
+                parse_event(&decompressed).map_err(|why| {
                     warn!("Err deserializing bytes: {why:?}");
                     debug!("Failing bytes: {bytes:?}");
 
                     why
                 })?
             },
-            Message::Text(payload) => from_str(payload.as_str()).map_err(|why| {
+            Message::Text(payload) => parse_event(payload.as_str()).map_err(|why| {
                 warn!("Err deserializing text: {why:?}; text: {payload}");
 
                 why

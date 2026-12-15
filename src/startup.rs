@@ -396,10 +396,11 @@ async fn connect(
             fatal: true,
         })?;
     let intents = gateway::intents(host.config.bot.prefix_enabled);
-    // The users map is never read here; members and voice states, which are,
-    // stay cached per server.
+    // Only what is read is kept: members, voice states, channels and roles of
+    // each server. Users, emojis and stickers never are.
     let mut cache = serenity::cache::Settings::default();
     cache.cache_users = false;
+    cache.cache_expressions = false;
     let http = account_http(token.expose()).map_err(|error| Failure {
         reason: error.to_string(),
         fatal: true,

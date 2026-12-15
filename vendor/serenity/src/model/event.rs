@@ -1189,6 +1189,154 @@ impl<'de> Deserialize<'de> for GatewayEvent {
     }
 }
 
+#[cfg(not(feature = "simd_json"))]
+impl GatewayEvent {
+    /// Reads a gateway payload from its JSON text.
+    ///
+    /// The [`Deserialize`] implementation builds the whole payload as a [`Value`] tree, and
+    /// [`Event`] buffers it once more because of its untagged [`Event::Unknown`] variant. A
+    /// `GUILD_CREATE` of a large guild spends megabytes on those copies. Here the envelope is
+    /// read first, the events a bot receives most, or that are largest, go straight into their
+    /// types, and every other event, or one of those that does not parse, takes the general path
+    /// with the same result as before.
+    pub(crate) fn from_json_str(text: &str) -> serde_json::Result<Self> {
+        use std::borrow::Cow;
+
+        use serde_json::value::RawValue;
+
+        #[derive(Deserialize)]
+        struct Envelope<'a> {
+            op: Opcode,
+            #[serde(default)]
+            s: Option<u64>,
+            #[serde(default, borrow)]
+            t: Option<Cow<'a, str>>,
+            #[serde(default, borrow, deserialize_with = "present")]
+            d: Option<&'a RawValue>,
+        }
+
+        /// Keeps `"d": null` as a `null` payload; only a missing `d` is `None`.
+        fn present<'a, D: Deserializer<'a>>(
+            deserializer: D,
+        ) -> StdResult<Option<&'a RawValue>, D::Error> {
+            <&RawValue>::deserialize(deserializer).map(Some)
+        }
+
+        let envelope: Envelope<'_> = serde_json::from_str(text)?;
+        let data = || envelope.d.ok_or_else(|| DeError::missing_field("d"));
+        Ok(match envelope.op {
+            Opcode::Dispatch => {
+                let seq = envelope.s.ok_or_else(|| DeError::missing_field("s"))?;
+                let kind = envelope.t.as_deref().ok_or_else(|| DeError::missing_field("t"))?;
+                Self::Dispatch(seq, dispatch_event(kind, data()?)?)
+            },
+            Opcode::Heartbeat => GatewayEvent::Heartbeat(0),
+            Opcode::InvalidSession => GatewayEvent::InvalidateSession(bool::deserialize(data()?)?),
+            Opcode::Hello => {
+                #[derive(Deserialize)]
+                struct HelloPayload {
+                    heartbeat_interval: u64,
+                }
+
+                let inner = HelloPayload::deserialize(data()?)?;
+                GatewayEvent::Hello(inner.heartbeat_interval)
+            },
+            Opcode::Reconnect => GatewayEvent::Reconnect,
+            Opcode::HeartbeatAck => GatewayEvent::HeartbeatAck,
+            _ => return Err(DeError::custom("invalid opcode")),
+        })
+    }
+}
+
+/// The event named `kind` with the payload `data`, as [`Event`]'s derived implementation reads
+/// it from `{"t": kind, "d": data}`.
+#[cfg(not(feature = "simd_json"))]
+fn dispatch_event(kind: &str, data: &serde_json::value::RawValue) -> serde_json::Result<Event> {
+    macro_rules! direct {
+        ($($name:literal => $variant:ident($event:ty),)*) => {
+            match kind {
+                $($name => <$event>::deserialize(data).map(Event::$variant).ok(),)*
+                _ => None,
+            }
+        };
+    }
+
+    let direct = direct! {
+        "GUILD_CREATE" => GuildCreate(GuildCreateEvent),
+        "READY" => Ready(ReadyEvent),
+        "INTERACTION_CREATE" => InteractionCreate(InteractionCreateEvent),
+        "MESSAGE_CREATE" => MessageCreate(MessageCreateEvent),
+        "MESSAGE_UPDATE" => MessageUpdate(MessageUpdateEvent),
+        "VOICE_STATE_UPDATE" => VoiceStateUpdate(VoiceStateUpdateEvent),
+        "VOICE_SERVER_UPDATE" => VoiceServerUpdate(VoiceServerUpdateEvent),
+        "GUILD_UPDATE" => GuildUpdate(GuildUpdateEvent),
+        "CHANNEL_UPDATE" => ChannelUpdate(ChannelUpdateEvent),
+    };
+    match direct {
+        Some(event) => Ok(event),
+        None => Event::deserialize(TaggedEvent {
+            kind,
+            data,
+            read: 0,
+        }),
+    }
+}
+
+/// `{"t": kind, "d": data}` without writing it out: `data` is read in place.
+#[cfg(not(feature = "simd_json"))]
+struct TaggedEvent<'a, 'de> {
+    kind: &'a str,
+    data: &'de serde_json::value::RawValue,
+    read: u8,
+}
+
+#[cfg(not(feature = "simd_json"))]
+impl<'de> serde::Deserializer<'de> for TaggedEvent<'_, 'de> {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> StdResult<V::Value, Self::Error> {
+        visitor.visit_map(self)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier
+        ignored_any
+    }
+}
+
+#[cfg(not(feature = "simd_json"))]
+impl<'de> serde::de::MapAccess<'de> for TaggedEvent<'_, 'de> {
+    type Error = serde_json::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> StdResult<Option<K::Value>, Self::Error> {
+        let key = match self.read {
+            0 => "t",
+            1 => "d",
+            _ => return Ok(None),
+        };
+        seed.deserialize(serde::de::value::BorrowedStrDeserializer::new(key)).map(Some)
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> StdResult<V::Value, Self::Error> {
+        self.read += 1;
+        if self.read == 1 {
+            seed.deserialize(serde::de::value::StrDeserializer::new(self.kind))
+        } else {
+            seed.deserialize(self.data)
+        }
+    }
+}
+
 /// Event received over a websocket connection
 ///
 /// [Discord docs](https://discord.com/developers/docs/topics/gateway-events#receive-events).
@@ -1418,6 +1566,72 @@ impl Event {
         } else {
             let map = serde_json::to_value(self).ok()?;
             Some(map.get("t")?.as_str()?.to_string())
+        }
+    }
+}
+
+#[cfg(all(test, not(feature = "simd_json")))]
+mod direct_parse_tests {
+    use super::GatewayEvent;
+
+    const GUILD: &str = r#"{"id":"2001","name":"guild-1","icon":null,"icon_hash":null,"splash":null,"discovery_splash":null,"owner_id":"5000","afk_channel_id":null,"afk_timeout":300,"widget_enabled":false,"widget_channel_id":null,"verification_level":0,"default_message_notifications":0,"explicit_content_filter":0,"roles":[{"id":"2001","name":"@everyone","color":0,"hoist":false,"icon":null,"unicode_emoji":null,"position":0,"permissions":"1125899906842623","managed":false,"mentionable":false,"flags":0,"colors":{"primary_color":0,"secondary_color":null,"tertiary_color":null}}],"emojis":[{"id":"41","name":"wave","roles":[],"require_colons":true,"managed":false,"animated":false,"available":true}],"features":[],"mfa_level":0,"application_id":null,"system_channel_id":null,"system_channel_flags":0,"rules_channel_id":null,"max_presences":null,"max_members":500000,"vanity_url_code":null,"description":null,"banner":null,"premium_tier":0,"premium_subscription_count":0,"preferred_locale":"en-US","public_updates_channel_id":null,"max_video_channel_users":25,"max_stage_video_channel_users":50,"nsfw_level":0,"stickers":[],"premium_progress_bar_enabled":false,"safety_alerts_channel_id":null,"joined_at":"2026-01-01T00:00:00.000000+00:00","large":false,"unavailable":false,"member_count":2,"voice_states":[{"guild_id":"2001","channel_id":"3001","user_id":"5000","session_id":"s","deaf":false,"mute":false,"self_deaf":false,"self_mute":false,"self_video":false,"suppress":false,"request_to_speak_timestamp":null}],"members":[{"user":{"id":"5000","username":"listener","discriminator":"0","global_name":"listener","avatar":null,"bot":false,"system":false,"public_flags":0,"flags":0},"nick":null,"avatar":null,"roles":[],"joined_at":"2026-01-01T00:00:00.000000+00:00","premium_since":null,"deaf":false,"mute":false,"flags":0,"pending":false,"permissions":"1125899906842623","guild_id":"2001"},{"user":{"id":"999","username":"serenya","discriminator":"0","global_name":"serenya","avatar":null,"bot":true,"system":false,"public_flags":0,"flags":0},"nick":null,"avatar":null,"roles":[],"joined_at":"2026-01-01T00:00:00.000000+00:00","premium_since":null,"deaf":false,"mute":false,"flags":0,"pending":false,"permissions":"1125899906842623","guild_id":"2001"}],"channels":[{"id":"3001","guild_id":"2001","type":2,"name":"voice","position":0,"permission_overwrites":[],"nsfw":false,"parent_id":null,"flags":0,"bitrate":128000,"user_limit":0,"rtc_region":null},{"id":"4001","guild_id":"2001","type":0,"name":"text","position":0,"permission_overwrites":[],"nsfw":false,"parent_id":null,"flags":0,"topic":null,"last_message_id":null,"rate_limit_per_user":0}],"threads":[],"presences":[],"stage_instances":[],"guild_scheduled_events":[]}"#;
+
+    /// Sorts every array, so that maps serialized in hash order compare equal.
+    fn normal(value: serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Array(items) => {
+                let mut items: Vec<_> = items.into_iter().map(normal).collect();
+                items.sort_by_key(ToString::to_string);
+                serde_json::Value::Array(items)
+            },
+            serde_json::Value::Object(map) => {
+                serde_json::Value::Object(map.into_iter().map(|(k, v)| (k, normal(v))).collect())
+            },
+            other => other,
+        }
+    }
+
+    /// Both paths, compared through what they serialize back to.
+    fn same(text: &str) {
+        let general = crate::json::from_str::<GatewayEvent>(text)
+            .map(|e| normal(serde_json::to_value(e).expect("serializes")));
+        let direct = GatewayEvent::from_json_str(text)
+            .map(|e| normal(serde_json::to_value(e).expect("serializes")));
+        match (general, direct) {
+            (Ok(general), Ok(direct)) => assert_eq!(general, direct, "{text}"),
+            (Err(_), Err(_)) => {},
+            (general, direct) => panic!("{text}: general {general:?}, direct {direct:?}"),
+        }
+    }
+
+    #[test]
+    fn a_guild_create_reads_the_same_as_through_a_value() {
+        same(&format!(r#"{{"t":"GUILD_CREATE","s":2,"op":0,"d":{GUILD}}}"#));
+        same(&format!(r#"{{"op":0,"d":{GUILD},"s":2,"t":"GUILD_CREATE"}}"#));
+    }
+
+    #[test]
+    fn other_events_read_the_same_as_through_a_value() {
+        let voice = r#"{"guild_id":"2001","channel_id":"3001","user_id":"1","session_id":"s","deaf":false,"mute":false,"self_deaf":false,"self_mute":false,"self_video":false,"suppress":false,"request_to_speak_timestamp":null}"#;
+        for text in [
+            format!(r#"{{"t":"VOICE_STATE_UPDATE","s":3,"op":0,"d":{voice}}}"#),
+            r#"{"t":"VOICE_SERVER_UPDATE","s":4,"op":0,"d":{"token":"t","guild_id":"2001","endpoint":"e:1"}}"#.to_owned(),
+            r#"{"t":"SOMETHING_NEW","s":5,"op":0,"d":{"a":[1,{"b":null}]}}"#.to_owned(),
+            r#"{"t":"INTERACTION_CREATE","s":6,"op":0,"d":{"not":"an interaction"}}"#.to_owned(),
+            r#"{"t":"GUILD_DELETE","s":7,"op":0,"d":{"id":"2001","unavailable":true}}"#.to_owned(),
+            r#"{"t":"RESUMED","s":8,"op":0,"d":null}"#.to_owned(),
+            r#"{"t":"RESUMED","op":0,"d":null}"#.to_owned(),
+            r#"{"t":"RESUMED","s":9,"op":0}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":11}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":10}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":9,"d":true}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":11,"d":null}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":7,"d":null}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":1,"d":null}"#.to_owned(),
+            r#"{"t":null,"s":null,"op":42,"d":null}"#.to_owned(),
+        ] {
+            same(&text);
         }
     }
 }

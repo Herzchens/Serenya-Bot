@@ -777,6 +777,32 @@ mod test {
     use crate::model::prelude::*;
 
     #[test]
+    fn a_guild_is_cached_without_expressions_when_asked() {
+        let mut guild = r#"{"id":"2001","name":"g","icon":null,"splash":null,"discovery_splash":null,"owner_id":"5000","afk_channel_id":null,"afk_timeout":300,"verification_level":0,"default_message_notifications":0,"explicit_content_filter":0,"roles":[],"emojis":[{"id":"41","name":"wave","roles":[],"require_colons":true,"managed":false,"animated":false,"available":true}],"features":[],"mfa_level":0,"application_id":null,"system_channel_id":null,"system_channel_flags":0,"rules_channel_id":null,"vanity_url_code":null,"description":null,"banner":null,"premium_tier":0,"preferred_locale":"en-US","public_updates_channel_id":null,"nsfw_level":0,"stickers":[{"id":"42","name":"s","description":null,"tags":"smile","type":2,"format_type":1,"available":true,"guild_id":"2001"}],"premium_progress_bar_enabled":false,"joined_at":"2026-01-01T00:00:00.000000+00:00","large":false,"unavailable":false,"member_count":0,"voice_states":[],"members":[],"channels":[],"threads":[],"presences":[],"stage_instances":[],"guild_scheduled_events":[]}"#;
+        let mut event = GuildCreateEvent {
+            guild: serde_json::from_str(std::mem::take(&mut guild)).unwrap(),
+        };
+
+        let settings = Settings {
+            cache_expressions: false,
+            ..Default::default()
+        };
+        let cache = Cache::new_with_settings(settings);
+        cache.update(&mut event);
+        let cached = cache.guild(GuildId::new(2001)).unwrap();
+        assert!(cached.emojis.is_empty() && cached.stickers.is_empty());
+        assert_eq!(cached.owner_id, UserId::new(5000));
+        // The handler still receives them.
+        assert_eq!((event.guild.emojis.len(), event.guild.stickers.len()), (1, 1));
+        drop(cached);
+
+        let cache = Cache::new_with_settings(Settings::default());
+        cache.update(&mut event);
+        let cached = cache.guild(GuildId::new(2001)).unwrap();
+        assert_eq!((cached.emojis.len(), cached.stickers.len()), (1, 1));
+    }
+
+    #[test]
     fn test_cache_messages() {
         let settings = Settings {
             max_messages: 2,

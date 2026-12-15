@@ -96,7 +96,18 @@ impl CacheUpdate for GuildCreateEvent {
 
     fn update(&mut self, cache: &Cache) -> Option<()> {
         cache.unavailable_guilds.remove(&self.guild.id);
-        let mut guild = self.guild.clone();
+        // Left out of the copy without cloning them first; the event itself
+        // keeps them for the handler.
+        let mut guild = if cache.settings().cache_expressions {
+            self.guild.clone()
+        } else {
+            let emojis = std::mem::take(&mut self.guild.emojis);
+            let stickers = std::mem::take(&mut self.guild.stickers);
+            let guild = self.guild.clone();
+            self.guild.emojis = emojis;
+            self.guild.stickers = stickers;
+            guild
+        };
 
         for (user_id, member) in &mut guild.members {
             cache.update_user_entry(&member.user);
@@ -146,6 +157,9 @@ impl CacheUpdate for GuildEmojisUpdateEvent {
     type Output = ();
 
     fn update(&mut self, cache: &Cache) -> Option<()> {
+        if !cache.settings().cache_expressions {
+            return None;
+        }
         if let Some(mut guild) = cache.guilds.get_mut(&self.guild_id) {
             guild.emojis.clone_from(&self.emojis);
         }
@@ -297,6 +311,9 @@ impl CacheUpdate for GuildStickersUpdateEvent {
     type Output = ();
 
     fn update(&mut self, cache: &Cache) -> Option<()> {
+        if !cache.settings().cache_expressions {
+            return None;
+        }
         if let Some(mut guild) = cache.guilds.get_mut(&self.guild_id) {
             guild.stickers.clone_from(&self.stickers);
         }
@@ -314,7 +331,10 @@ impl CacheUpdate for GuildUpdateEvent {
             guild.banner.clone_from(&self.guild.banner);
             guild.description.clone_from(&self.guild.description);
             guild.discovery_splash.clone_from(&self.guild.discovery_splash);
-            guild.emojis.clone_from(&self.guild.emojis);
+            if cache.settings().cache_expressions {
+                guild.emojis.clone_from(&self.guild.emojis);
+                guild.stickers.clone_from(&self.guild.stickers);
+            }
             guild.features.clone_from(&self.guild.features);
             guild.icon.clone_from(&self.guild.icon);
             guild.icon_hash.clone_from(&self.guild.icon_hash);
@@ -323,7 +343,6 @@ impl CacheUpdate for GuildUpdateEvent {
             guild.preferred_locale.clone_from(&self.guild.preferred_locale);
             guild.roles.clone_from(&self.guild.roles);
             guild.splash.clone_from(&self.guild.splash);
-            guild.stickers.clone_from(&self.guild.stickers);
             guild.vanity_url_code.clone_from(&self.guild.vanity_url_code);
             guild.welcome_screen.clone_from(&self.guild.welcome_screen);
             guild.application_id = self.guild.application_id;

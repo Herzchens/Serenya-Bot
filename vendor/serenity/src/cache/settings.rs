@@ -36,6 +36,12 @@ pub struct Settings {
     ///
     /// Defaults to true.
     pub cache_users: bool,
+    /// Whether to cache the emojis and stickers of each cached guild. They are
+    /// often most of a guild's size, and a bot that never reads them can leave
+    /// them out.
+    ///
+    /// Defaults to true.
+    pub cache_expressions: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +52,7 @@ impl Default for Settings {
             cache_guilds: true,
             cache_channels: true,
             cache_users: true,
+            cache_expressions: true,
         }
     }
 }
