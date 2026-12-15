@@ -758,19 +758,20 @@ impl ClientBuilder {
                         }
 
                         let verifier = if config.root_certs.is_empty() {
-                            rustls_platform_verifier::Verifier::new(provider)
-                                .map_err(crate::error::builder)?
+                            shared_platform_verifier(provider)?
                         } else {
                             #[cfg(any(
                                 all(unix, not(target_os = "android")),
                                 target_os = "windows"
                             ))]
                             {
-                                rustls_platform_verifier::Verifier::new_with_extra_roots(
-                                    crate::tls::rustls_der(config.root_certs)?,
-                                    provider,
+                                Arc::new(
+                                    rustls_platform_verifier::Verifier::new_with_extra_roots(
+                                        crate::tls::rustls_der(config.root_certs)?,
+                                        provider,
+                                    )
+                                    .map_err(crate::error::builder)?,
                                 )
-                                .map_err(crate::error::builder)?
                             }
 
                             #[cfg(not(any(
@@ -784,7 +785,7 @@ impl ClientBuilder {
 
                         config_builder
                             .dangerous()
-                            .with_custom_certificate_verifier(Arc::new(verifier))
+                            .with_custom_certificate_verifier(verifier)
                     } else {
                         if config.crls.is_empty() {
                             config_builder.with_root_certificates(crate::tls::rustls_store(
@@ -3211,4 +3212,33 @@ mod tests {
         let s = std::mem::size_of::<super::Pending>();
         assert!(s < 128, "size_of::<Pending>() == {s}, too big");
     }
+}
+
+/// The platform verifier of every client that adds no roots of its own.
+///
+/// The verifier loads the system roots on its first handshake and keeps them,
+/// so one per client held one copy of the roots per client. Clients built with
+/// the same crypto provider now share it; another provider gets its own.
+#[cfg(feature = "__rustls")]
+fn shared_platform_verifier(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> crate::Result<Arc<rustls_platform_verifier::Verifier>> {
+    type Shared = (
+        Arc<rustls::crypto::CryptoProvider>,
+        Arc<rustls_platform_verifier::Verifier>,
+    );
+    static SHARED: std::sync::Mutex<Option<Shared>> = std::sync::Mutex::new(None);
+    let mut shared = SHARED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((known, verifier)) = shared.as_ref() {
+        if Arc::ptr_eq(known, &provider) {
+            return Ok(verifier.clone());
+        }
+    }
+    let verifier = Arc::new(
+        rustls_platform_verifier::Verifier::new(provider.clone()).map_err(crate::error::builder)?,
+    );
+    *shared = Some((provider, verifier.clone()));
+    Ok(verifier)
 }
