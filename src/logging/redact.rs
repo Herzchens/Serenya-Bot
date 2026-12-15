@@ -1,14 +1,11 @@
-use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
-const MAX_FIXED_SECRETS: usize = 64;
-
-/// A handful of secrets, each searched for directly: an automaton over them
+/// The configured secrets, none of which is ever dropped, each searched for directly: an automaton over them
 /// would take a state per byte of every cookie, hundreds of KiB, to speed up
 /// log lines that are rare.
 #[derive(Default)]
 struct RedactorState {
-    fixed: VecDeque<String>,
+    fixed: Vec<String>,
 }
 
 impl RedactorState {
@@ -28,10 +25,7 @@ impl RedactorState {
         if self.fixed.iter().any(|value| value == &secret) {
             return;
         }
-        if self.fixed.len() == MAX_FIXED_SECRETS {
-            self.fixed.pop_front();
-        }
-        self.fixed.push_back(secret);
+        self.fixed.push(secret);
     }
 
     /// Replaces every byte covered by any occurrence of any secret, so that
@@ -124,16 +118,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixed_registry_is_bounded_and_deduplicated() {
+    fn every_secret_is_kept_once() {
         let mut state = RedactorState::default();
-        for i in 0..(MAX_FIXED_SECRETS + 10) {
-            state.register_fixed(&format!("fixed-secret-{i:03}"));
+        for _ in 0..2 {
+            for i in 0..200 {
+                state.register_fixed(&format!("fixed-secret-{i:03}"));
+            }
         }
-        state.register_fixed("fixed-secret-041");
-        assert_eq!(state.fixed.len(), MAX_FIXED_SECRETS);
-        assert_eq!(state.redact("fixed-secret-041"), "[REDACTED]");
-        // The oldest ten were dropped.
-        assert_eq!(state.redact("fixed-secret-005"), "fixed-secret-005");
+        assert_eq!(state.fixed.len(), 200);
+        assert_eq!(state.redact("fixed-secret-000"), "[REDACTED]");
     }
 
     #[test]
