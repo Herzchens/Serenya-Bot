@@ -5,6 +5,7 @@ mod playlist;
 mod ts;
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aes::Aes128;
@@ -31,7 +32,7 @@ const MIN_STALL: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone)]
 pub(crate) struct HlsSource {
     url: Url,
-    media: MediaPlaylist,
+    media: Arc<MediaPlaylist>,
 }
 
 impl HlsSource {
@@ -48,7 +49,7 @@ impl HlsSource {
                     }
                     return Ok(Self {
                         url: final_url,
-                        media,
+                        media: Arc::new(media),
                     });
                 }
             }
@@ -107,12 +108,12 @@ type Prefetch = JoinHandle<Result<(Vec<u8>, Url), AudioError>>;
 pub(crate) struct HlsStream {
     fetch: Fetcher,
     url: Url,
-    media: MediaPlaylist,
+    media: Arc<MediaPlaylist>,
     next_sequence: u64,
     buffer: Vec<u8>,
     cursor: usize,
     demuxer: TsDemuxer,
-    init: Option<Init>,
+    init: Option<Arc<Init>>,
     /// The last key fetched, by address.
     key: Option<(Url, [u8; 16])>,
     prefetch: Option<(Resource, Prefetch)>,
@@ -200,7 +201,7 @@ impl HlsStream {
                 .block_on(async { tokio::time::sleep(pause).await })?;
             match fetch_playlist(&self.fetch, &self.url)? {
                 (Playlist::Media(media), url) => {
-                    self.media = media;
+                    self.media = Arc::new(media);
                     self.url = url;
                 }
                 (Playlist::Master(_), _) => {
