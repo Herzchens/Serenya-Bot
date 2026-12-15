@@ -358,6 +358,27 @@ async fn hls_master_playlist_and_encryption() {
     assert!(matches!(error, AudioError::Unsupported(_)), "{error:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hls_refuses_another_range_than_it_asked_for() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/a.m3u8" => Reply::ok(
+            b"#EXTM3U\n#EXTINF:1,\n#EXT-X-BYTERANGE:1880@188\nall.ts\n#EXT-X-ENDLIST\n".to_vec(),
+        ),
+        _ => {
+            let mut reply = Reply::ok(fixture("hls_ts/seg0.ts")[..1880].to_vec());
+            reply.status = 206;
+            reply
+                .headers
+                .push(("Content-Range".into(), "bytes 0-1879/99999".into()));
+            reply
+        }
+    })
+    .await;
+    let source = server.source("a.m3u8", Container::Unknown);
+    let error = engine().open(source, plain()).await.err().unwrap();
+    assert!(error.to_string().contains("another range"), "{error}");
+}
+
 /// `AES-128` segments, as niconico delivers them: the vector is the media
 /// sequence number when the playlist names none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

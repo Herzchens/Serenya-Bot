@@ -215,15 +215,33 @@ impl Fetcher {
         range: Option<(u64, u64)>,
         limit: usize,
     ) -> Result<(Vec<u8>, Url), AudioError> {
+        let too_big = || AudioError::Unsupported(format!("resource larger than {limit} bytes"));
+        if range.is_some_and(|(_, len)| len > limit as u64) {
+            return Err(too_big());
+        }
         let wanted = range.map(|(offset, len)| (offset, Some(offset + len.saturating_sub(1))));
         let mut response = self.send(url, wanted).await?;
         let final_url = response.url().clone();
-        let too_big = || AudioError::Unsupported(format!("resource larger than {limit} bytes"));
         // A server that ignores `Range` returns the whole resource.
+        let partial = response.status() == StatusCode::PARTIAL_CONTENT;
         let mut skip = match range {
-            Some((offset, _)) if response.status() == StatusCode::OK => offset,
-            _ => 0,
+            Some((offset, _)) if partial => {
+                let value = response.headers().get(CONTENT_RANGE);
+                let first = value
+                    .and_then(|v| content_range(v.to_str().ok()?))
+                    .map(|(first, ..)| first);
+                if first != Some(offset) {
+                    return Err(AudioError::Network("server returned another range".into()));
+                }
+                0
+            }
+            Some((offset, _)) => offset,
+            None => 0,
         };
+        // What is skipped is downloaded all the same.
+        if skip > limit as u64 {
+            return Err(too_big());
+        }
         let expected = response.content_length();
         if skip == 0 && expected.is_some_and(|len| len > limit as u64) {
             return Err(too_big());
