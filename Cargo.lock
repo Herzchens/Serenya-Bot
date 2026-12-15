@@ -4627,9 +4627,7 @@ dependencies = [
 
 [[package]]
 name = "symphonia-core"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea00cc4f79b7f6bb7ff87eddc065a1066f3a43fe1875979056672c9ef948c2af"
+version = "0.5.5+1"
 dependencies = [
  "arrayvec",
  "bitflags 1.3.2",
@@ -4651,9 +4649,7 @@ dependencies = [
 
 [[package]]
 name = "symphonia-format-isomp4"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "243739585d11f81daf8dac8d9f3d18cc7898f6c09a259675fc364b382c30e0a5"
+version = "0.5.5+1"
 dependencies = [
  "encoding_rs",
  "log",

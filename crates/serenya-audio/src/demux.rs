@@ -411,3 +411,84 @@ mod downmix_tests {
         assert!((out[0] - 1.0).abs() < 1e-6 && (out[1] - 1.0).abs() < 1e-6);
     }
 }
+
+#[cfg(all(test, unix))]
+mod hostile_tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::process::Command;
+
+    const INSIDE: &str = "SERENYA_SMALL_HOST";
+
+    /// Runs `test` again in a child limited to 2 GiB of address space, as on a
+    /// small server: a host that overcommits would otherwise grant the huge
+    /// allocations these files ask for and hide the abort. Only Linux enforces
+    /// the limit; elsewhere the test runs as it is.
+    fn on_small_host(test: &str, body: impl FnOnce()) {
+        if !cfg!(target_os = "linux") || std::env::var_os(INSIDE).is_some() {
+            body();
+            return;
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let status = Command::new("sh")
+            .arg("-c")
+            .arg("ulimit -v 2097152 && exec \"$0\" --exact \"$1\" --test-threads=1 -q")
+            .arg(exe)
+            .arg(format!("demux::hostile_tests::{test}"))
+            .env(INSIDE, "1")
+            .status()
+            .expect("run the test under a memory limit");
+        assert!(status.success(), "{test} failed on a 2 GiB host: {status}");
+    }
+
+    fn open(data: Vec<u8>, extension: &str) -> Result<Media, AudioError> {
+        Media::open(
+            Box::new(Cursor::new(data)),
+            Some(extension),
+            Fault::default(),
+            true,
+        )
+    }
+
+    fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len() + 8)
+            .expect("small atom")
+            .to_be_bytes()
+            .to_vec();
+        out.extend(kind);
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn a_matroska_element_claiming_petabytes_is_refused() {
+        on_small_host("a_matroska_element_claiming_petabytes_is_refused", || {
+            // An EBML header whose DocType claims 2^55 bytes; the file
+            // ends right after it.
+            let mut data = vec![0x1A, 0x45, 0xDF, 0xA3];
+            data.extend([0x01, 0x80, 0, 0, 0, 0, 0, 0x0C]);
+            data.extend([0x42, 0x82]);
+            data.extend([0x01, 0x80, 0, 0, 0, 0, 0, 0]);
+            data.extend(b"webm");
+            assert!(open(data, "webm").is_err());
+        });
+    }
+
+    #[test]
+    fn an_mp4_table_claiming_billions_of_entries_is_refused() {
+        on_small_host(
+            "an_mp4_table_claiming_billions_of_entries_is_refused",
+            || {
+                // A sample-to-chunk table of 2^32 - 1 entries, 64 GiB, inside a
+                // 16-byte atom.
+                let mut stsc = vec![0u8; 4];
+                stsc.extend(u32::MAX.to_be_bytes());
+                let stbl = atom(b"stbl", &atom(b"stsc", &stsc));
+                let trak = atom(b"trak", &atom(b"mdia", &atom(b"minf", &stbl)));
+                let mut data = atom(b"ftyp", b"isom\0\0\0\0isom");
+                data.extend(atom(b"moov", &trak));
+                assert!(open(data, "mp4").is_err());
+            },
+        );
+    }
+}
