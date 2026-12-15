@@ -156,7 +156,7 @@ fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
 /// Builds what the configuration enables. Disabled features allocate nothing.
 pub async fn services(config: &Config) -> Result<Services, StartError> {
     let resolver = Resonare::new(config.resonare_config())?;
-    let engine = Engine::new(EngineConfig::default())?;
+    let engine = Engine::with_client(EngineConfig::default(), resolver.http().client().clone())?;
     let store = Store::open(&config.storage.path, StoreLimits::from_config(config)).await?;
     let lyrics = config
         .features

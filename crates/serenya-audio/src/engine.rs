@@ -227,11 +227,19 @@ impl Engine {
     /// Must be called inside a tokio runtime, which then drives all media I/O.
     /// A multi-thread runtime is expected.
     pub fn new(config: EngineConfig) -> Result<Self, AudioError> {
-        let runtime =
-            Handle::try_current().map_err(|_| AudioError::Internal("no tokio runtime".into()))?;
         let client = resonare::net::guarded_client_builder(config.allow_private_network)
             .build()
             .map_err(|e| AudioError::Internal(e.to_string()))?;
+        Self::with_client(config, client)
+    }
+
+    /// Like [`Engine::new`], fetching through `client`, which must come from
+    /// [`resonare::net::guarded_client_builder`] with the same
+    /// `allow_private_network`. Sharing the resolver's client lets playback
+    /// reuse the connection its probe of the same source just opened.
+    pub fn with_client(config: EngineConfig, client: reqwest::Client) -> Result<Self, AudioError> {
+        let runtime =
+            Handle::try_current().map_err(|_| AudioError::Internal("no tokio runtime".into()))?;
         Ok(Self {
             client,
             config,
