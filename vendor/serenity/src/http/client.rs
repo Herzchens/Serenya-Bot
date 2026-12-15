@@ -5295,4 +5295,37 @@ mod proxy_tests {
         assert!(String::from_utf8_lossy(&head[..read]).starts_with("GET /api/v10/users/@me "));
         assert!(request.await.unwrap().is_err());
     }
+
+    #[tokio::test]
+    async fn rate_limits_are_forgotten_once_they_have_reset() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut head = [0u8; 2048];
+                let read = stream.read(&mut head).await.unwrap();
+                // Interactions are over at once, the one channel is not.
+                let long = String::from_utf8_lossy(&head[..read]).contains("/channels/");
+                let reset = if long { 3600 } else { 0 };
+                let answer = format!(
+                    "HTTP/1.1 204 No Content\r\nconnection: close\r\nx-ratelimit-limit: 5\r\n\
+                     x-ratelimit-remaining: 4\r\nx-ratelimit-reset-after: {reset}\r\n\r\n"
+                );
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let http = HttpBuilder::new("Bot not.a.token").proxy(proxy).build();
+        let channel_id = ChannelId::new(7);
+        http.broadcast_typing(channel_id).await.unwrap();
+        for id in 1..=300 {
+            let answer = serde_json::json!({"type": 5});
+            http.create_interaction_response(id.into(), "t", &answer, vec![]).await.unwrap();
+        }
+        let routes = http.ratelimiter.as_ref().unwrap().routes();
+        let routes = routes.read().await;
+        assert!(routes.len() < 100, "{} buckets are kept", routes.len());
+        let typing = Route::ChannelTyping { channel_id };
+        assert!(routes.contains_key(&typing.ratelimiting_bucket()));
+    }
 }

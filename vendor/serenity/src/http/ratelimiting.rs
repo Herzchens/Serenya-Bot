@@ -84,8 +84,7 @@ pub struct RatelimitInfo {
 pub struct Ratelimiter {
     client: Client,
     global: Arc<Mutex<()>>,
-    // When futures is implemented, make tasks clear out their respective entry when the 'reset'
-    // passes.
+    // Entries whose 'reset' has passed are cleared out whenever the map would have to grow.
     routes: Arc<RwLock<HashMap<RatelimitingBucket, Arc<Mutex<Ratelimit>>>>>,
     token: SecretString,
     // The same API proxy as the owning `Http`, so that rate limited requests go
@@ -201,8 +200,13 @@ impl Ratelimiter {
             // - sleep if there is 0 remaining
             // - then, perform the request
             let ratelimiting_bucket = req.route.ratelimiting_bucket();
-            let bucket =
-                Arc::clone(self.routes.write().await.entry(ratelimiting_bucket).or_default());
+            let bucket = {
+                let mut routes = self.routes.write().await;
+                if routes.len() == routes.capacity() && !routes.contains_key(&ratelimiting_bucket) {
+                    forget_reset(&mut routes);
+                }
+                Arc::clone(routes.entry(ratelimiting_bucket).or_default())
+            };
 
             bucket.lock().await.pre_hook(&req, &self.ratelimit_callback).await;
 
@@ -264,6 +268,20 @@ impl Ratelimiter {
             }
         }
     }
+}
+
+/// Drops what is known of the routes that have reset and that no request is using: it says nothing
+/// about the next request. Interactions have a bucket each, so the map would grow with every one.
+fn forget_reset(routes: &mut HashMap<RatelimitingBucket, Arc<Mutex<Ratelimit>>>) {
+    let now = SystemTime::now();
+    routes.retain(|_, bucket| {
+        Arc::strong_count(bucket) > 1
+            || bucket
+                .try_lock()
+                .map_or(true, |limits| limits.reset.is_some_and(|reset| reset > now))
+    });
+    // Room for as many again, so that the next pass is not due after a few requests.
+    routes.reserve(routes.len());
 }
 
 /// A set of data containing information about the ratelimits for a particular
