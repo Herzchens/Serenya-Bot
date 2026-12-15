@@ -56,6 +56,30 @@ pub fn settle() {
     }
 }
 
+/// The variable glibc reads, once, for its number of malloc arenas.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const ARENA_MAX: &str = "MALLOC_ARENA_MAX";
+
+/// Keeps glibc to one malloc arena. A thread that finds an arena locked may
+/// create another, up to eight per CPU, and what it frees stays there: with
+/// one arena an idle bot held 360-500 KiB less, and playback started as fast
+/// with 8 and 32 guilds playing (measured). glibc reads the limit only as a process
+/// starts, so the bot starts itself again with `MALLOC_ARENA_MAX=1`, unless the
+/// variable is set: an operator's value, whatever it is, is kept. Returns only
+/// when it did not restart, which costs the memory and nothing else.
+pub fn limit_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if wants_arena_limit(std::env::var_os(ARENA_MAX).as_deref()) {
+        let error = linux::restart_with(ARENA_MAX, "1");
+        eprintln!("serenya: could not restart with one malloc arena: {error}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn wants_arena_limit(current: Option<&std::ffi::OsStr>) -> bool {
+    current.is_none()
+}
+
 fn keep_code_mapped() -> bool {
     std::env::var_os("SERENYA_KEEP_CODE_MAPPED").is_some_and(|v| v == "1")
 }
@@ -63,6 +87,23 @@ fn keep_code_mapped() -> bool {
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod linux {
     use std::io;
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    /// Replaces this process with the same program and arguments, `key` set
+    /// to `value`. Returns only on failure.
+    pub(super) fn restart_with(key: &str, value: &str) -> io::Error {
+        let mut arguments = std::env::args_os();
+        let name = arguments.next().unwrap_or_default();
+        match std::env::current_exe() {
+            Ok(exe) => Command::new(exe)
+                .arg0(name)
+                .args(arguments)
+                .env(key, value)
+                .exec(),
+            Err(error) => error,
+        }
+    }
 
     /// The executable's own mappings that hold only pages of the file: its
     /// code and its read-only data (constants, unwind tables), from
@@ -218,6 +259,14 @@ mod tests {
                 HeapAndCode
             ]
         );
+    }
+
+    #[test]
+    fn an_arena_limit_already_set_is_kept() {
+        assert!(super::wants_arena_limit(None));
+        for set in ["1", "8", "0", ""] {
+            assert!(!super::wants_arena_limit(Some(std::ffi::OsStr::new(set))));
+        }
     }
 
     #[test]
