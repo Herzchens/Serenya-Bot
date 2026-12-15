@@ -27,6 +27,7 @@ mod hls;
 mod http;
 mod pipeline;
 mod plan;
+mod pool;
 mod processor;
 mod resample;
 mod source;

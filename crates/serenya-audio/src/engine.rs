@@ -1,6 +1,5 @@
 //! Engine configuration and pipeline construction.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -19,9 +18,10 @@ use crate::error::AudioError;
 use crate::http::{Counters, Fetcher, header_map, parse_url};
 use crate::pipeline::{Item, OpusFeed, PipelineEvent, PipelineHandle, Reader, Shared, to_frames};
 use crate::plan::Mode;
+use crate::pool::Pool;
 use crate::processor::Processor;
 use crate::source::SourceSpec;
-use crate::worker::Worker;
+use crate::worker::{Guard, Run, Worker};
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -121,7 +121,7 @@ impl Prepared {
                 tokio::time::sleep(Duration::from_millis(5)).await;
                 continue;
             };
-            shared.wake.notify_all();
+            shared.wake();
             samples.clear();
             samples.extend(
                 chunk
@@ -213,10 +213,22 @@ pub struct Engine {
     config: EngineConfig,
     runtime: Handle,
     active: Arc<AtomicUsize>,
+    pool: Arc<Pool>,
 }
 
-/// Counts a decode thread for as long as it lives.
-struct Active(Arc<AtomicUsize>);
+/// Closes a pipeline whose opening was given up, whatever its worker is doing.
+struct Abandon(Option<Arc<Shared>>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if let Some(shared) = self.0.take() {
+            shared.close();
+        }
+    }
+}
+
+/// Counts a decode worker for as long as it lives.
+pub(crate) struct Active(Arc<AtomicUsize>);
 
 impl Active {
     fn new(count: &Arc<AtomicUsize>) -> Self {
@@ -266,10 +278,16 @@ impl Engine {
             config,
             runtime,
             active: Arc::new(AtomicUsize::new(0)),
+            pool: Arc::new(Pool::new()),
         })
     }
 
-    /// Decode threads currently alive.
+    /// Threads decoding now or kept for the next piece of work.
+    pub fn decode_threads(&self) -> usize {
+        self.pool.threads()
+    }
+
+    /// Pipelines whose worker has not ended, decoding or waiting.
     pub fn active_pipelines(&self) -> usize {
         self.active.load(Ordering::SeqCst)
     }
@@ -321,7 +339,7 @@ impl Engine {
     }
 
     /// Like [`prepare`](Self::prepare). `permit` is dropped when the decode
-    /// thread exits, so an admission limit covers the whole life of a stream.
+    /// worker ends, so an admission limit covers the whole life of a stream.
     pub async fn prepare_holding(
         &self,
         source: MediaSource,
@@ -342,29 +360,9 @@ impl Engine {
             to_frames(self.config.passthrough_buffer).max(floor),
         );
         let (ready, opened) = oneshot::channel();
-        let abandon = cancel.drop_guard();
-        let active = Active::new(&self.active);
-        let thread_shared = shared.clone();
-        let start = options.start;
-        // Detached on purpose: joining would block the runtime. `exited` is the
-        // completion signal and `cancel` the way to stop the thread.
-        std::thread::Builder::new()
-            .name("serenya-decode".into())
-            .spawn(move || {
-                let run = AssertUnwindSafe(|| worker.run(start, ready));
-                if catch_unwind(run).is_err() {
-                    let error = AudioError::Internal("decoder panicked".into());
-                    thread_shared.lock().queue.push_back(Item::Failed(error));
-                    thread_shared.decode_done.store(true, Ordering::Relaxed);
-                }
-                // Dropping pending seek replies reports `Stopped`.
-                let commands = std::mem::take(&mut thread_shared.lock().commands);
-                drop(commands);
-                drop(active);
-                drop(permit);
-                thread_shared.exited.send_replace(true);
-            })
-            .map_err(|e| AudioError::Internal(format!("cannot start decode thread: {e}")))?;
+        let mut abandon = Abandon(Some(shared.clone()));
+        let guard = Guard::new(shared.clone(), Active::new(&self.active), permit);
+        Run::new(worker, options.start, ready, self.pool.clone(), guard).submit();
         let info = match opened
             .await
             .map_err(|_| AudioError::Internal("decoder exited while opening".into()))
@@ -372,14 +370,14 @@ impl Engine {
         {
             Ok(info) => info,
             Err(e) => {
-                // Do not report the failure while the thread still holds resources.
+                // Do not report the failure while the worker still holds resources.
                 drop(abandon);
                 let _ = shared.exited.subscribe().wait_for(|done| *done).await;
                 return Err(e);
             }
         };
         // Keep running: the reader and handle own cancellation from here.
-        let _ = abandon.disarm();
+        abandon.0 = None;
         let mode = info.mode;
         let handle = PipelineHandle {
             shared,

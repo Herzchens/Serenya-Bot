@@ -1,8 +1,9 @@
-//! The decode thread: demux, decode, resample, process and fill the queue.
+//! The decode worker: demux, decode, resample, process and fill the queue.
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use resonare::Codec;
@@ -10,11 +11,14 @@ use symphonia::core::formats::Packet;
 use tokio::sync::oneshot;
 
 use crate::demux::{Media, OUTPUT_RATE};
+use crate::engine::Active;
 use crate::error::AudioError;
 use crate::pipeline::{
-    CHUNK_FRAMES, Chunk, Command, Item, PCM_CHUNK_BYTES, Shared, StreamInfo, to_duration, to_frames,
+    CHUNK_FRAMES, Chunk, Command, Item, PCM_CHUNK_BYTES, Parked, Shared, StreamInfo, to_duration,
+    to_frames,
 };
 use crate::plan::Mode;
+use crate::pool::Pool;
 use crate::processor::Processor;
 use crate::resample::To48k;
 use crate::source::{OpenedMedia, SourceSpec};
@@ -505,78 +509,203 @@ impl Worker {
             }
         }
     }
+}
 
-    pub fn run(mut self, start: Duration, ready: Ready) {
-        let info = match self.start(start) {
-            Ok(info) => info,
-            Err(e) => {
-                let _ = ready.send(Err(e));
-                return;
-            }
-        };
-        if self.mode == Mode::Passthrough {
-            self.capacity = self.passthrough_capacity;
+/// Reports the end of a worker and returns what it was admitted with.
+pub(crate) struct Guard {
+    shared: Arc<Shared>,
+    held: Option<(Active, Box<dyn Send>)>,
+}
+
+impl Guard {
+    pub fn new(shared: Arc<Shared>, active: Active, permit: impl Send + 'static) -> Self {
+        Self {
+            shared,
+            held: Some((active, Box::new(permit))),
         }
-        let mut ready = Some((ready, info));
-        let mut failure = None;
-        let mut done = false;
-        let mut queued_any = false;
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        // Dropping pending seek replies reports `Stopped`.
+        let commands = std::mem::take(&mut self.shared.lock().commands);
+        drop(commands);
+        drop(self.held.take());
+        self.shared.exited.send_replace(true);
+    }
+}
+
+/// What a worker does next when it stops decoding.
+enum Pause {
+    /// Enough is queued: wait for the reader or a command.
+    Waiting,
+    Over,
+}
+
+/// A worker with its progress. It moves between the threads of the pool, one
+/// piece of work at a time, and waits in its `Shared` without any.
+pub(crate) struct Run {
+    worker: Worker,
+    /// Where to start, until it has.
+    start: Option<Duration>,
+    ready: Option<Ready>,
+    info: Option<StreamInfo>,
+    failure: Option<AudioError>,
+    done: bool,
+    queued_any: bool,
+    pool: Arc<Pool>,
+    /// Last, so that the transport is gone when the end is reported.
+    _guard: Guard,
+}
+
+impl Run {
+    pub fn new(
+        worker: Worker,
+        start: Duration,
+        ready: Ready,
+        pool: Arc<Pool>,
+        guard: Guard,
+    ) -> Box<Self> {
+        Box::new(Self {
+            worker,
+            start: Some(start),
+            ready: Some(ready),
+            info: None,
+            failure: None,
+            done: false,
+            queued_any: false,
+            pool,
+            _guard: guard,
+        })
+    }
+
+    /// Hands the worker to a thread.
+    pub fn submit(self: Box<Self>) {
+        let pool = self.pool.clone();
+        if let Err((run, error)) = pool.submit(self) {
+            run.fail(format!("cannot start decode thread: {error}"));
+        }
+    }
+
+    /// Ends the pipeline: buffered audio plays out, then the error is reported.
+    fn fail(mut self: Box<Self>, reason: String) {
+        let error = AudioError::Internal(reason);
+        if let Some(ready) = self.ready.take() {
+            let _ = ready.send(Err(error.clone()));
+        }
+        let mut state = self.worker.shared.lock();
+        state.queue.push_back(Item::Failed(error));
+        drop(state);
+        self.worker
+            .shared
+            .decode_done
+            .store(true, Ordering::Relaxed);
+    }
+
+    /// Works until there is nothing to do, on a thread of the pool.
+    pub fn resume(mut self: Box<Self>) {
+        loop {
+            match catch_unwind(AssertUnwindSafe(|| self.advance())) {
+                Ok(Pause::Waiting) => match self.park() {
+                    Some(run) => self = run,
+                    None => return,
+                },
+                Ok(Pause::Over) => return,
+                Err(_) => return self.fail("decoder panicked".into()),
+            }
+        }
+    }
+
+    /// Waits in `Shared`, unless something changed since `advance` looked.
+    fn park(self: Box<Self>) -> Option<Box<Self>> {
+        let shared = self.worker.shared.clone();
+        let mut state = shared.lock();
+        let capacity = self.worker.capacity;
+        let idle = !state.closed
+            && !state.consumed_end
+            && !shared.cancel.is_cancelled()
+            && state.commands.is_empty()
+            && (self.done || state.queued_frames >= capacity);
+        if !idle {
+            return Some(self);
+        }
+        // Not at every chunk taken: a thread then works once for many of them,
+        // and three quarters of the buffer are still there when it starts.
+        let refill_below = (!self.done).then_some(capacity - capacity / 4);
+        state.parked = Some(Parked {
+            run: self,
+            refill_below,
+        });
+        None
+    }
+
+    fn advance(&mut self) -> Pause {
+        let worker = &mut self.worker;
+        if let Some(start) = self.start.take() {
+            match worker.start(start) {
+                Ok(info) => self.info = Some(info),
+                Err(e) => {
+                    if let Some(ready) = self.ready.take() {
+                        let _ = ready.send(Err(e));
+                    }
+                    return Pause::Over;
+                }
+            }
+            if worker.mode == Mode::Passthrough {
+                worker.capacity = worker.passthrough_capacity;
+            }
+        }
         loop {
             let command = {
-                let mut state = self.shared.lock();
-                loop {
-                    if state.closed || state.consumed_end || self.shared.cancel.is_cancelled() {
-                        return;
-                    }
-                    if let Some(command) = state.commands.pop_front() {
-                        break Some(command);
-                    }
-                    let wanted = self.swap.is_some() || state.queued_frames < self.capacity;
-                    if wanted && !done {
-                        break None;
-                    }
-                    state = self
-                        .shared
-                        .wake
-                        .wait(state)
-                        .unwrap_or_else(PoisonError::into_inner);
+                let mut state = worker.shared.lock();
+                if state.closed || state.consumed_end || worker.shared.cancel.is_cancelled() {
+                    return Pause::Over;
                 }
+                let command = state.commands.pop_front();
+                let wanted = worker.swap.is_some() || state.queued_frames < worker.capacity;
+                if command.is_none() && (self.done || !wanted) {
+                    return Pause::Waiting;
+                }
+                command
             };
             if let Some(command) = command {
-                self.handle(command, &mut failure, &mut done);
+                worker.handle(command, &mut self.failure, &mut self.done);
                 continue;
             }
-            let produced = match self.mode {
-                Mode::Transcode => self.produce_pcm(),
-                Mode::Passthrough => self.produce_opus(),
+            let produced = match worker.mode {
+                Mode::Transcode => worker.produce_pcm(),
+                Mode::Passthrough => worker.produce_opus(),
             };
             match produced {
-                Ok(Some(true)) => queued_any = true,
+                Ok(Some(true)) => self.queued_any = true,
                 Ok(Some(false)) => continue,
                 Ok(None) => {
-                    self.push(Item::End);
-                    done = true;
+                    worker.push(Item::End);
+                    self.done = true;
                 }
-                Err(AudioError::Stopped) => return,
+                Err(AudioError::Stopped) => return Pause::Over,
                 Err(e) => {
                     // Release the transport; buffered audio still plays out.
-                    self.media = None;
-                    if !queued_any && let Some((ready, _)) = ready.take() {
+                    worker.media = None;
+                    if !self.queued_any
+                        && let Some(ready) = self.ready.take()
+                    {
                         let _ = ready.send(Err(e));
-                        return;
+                        return Pause::Over;
                     }
-                    failure = Some(e.clone());
-                    self.push(Item::Failed(e));
-                    done = true;
+                    self.failure = Some(e.clone());
+                    worker.push(Item::Failed(e));
+                    self.done = true;
                 }
             }
-            if ready.is_some() {
-                let queued = self.shared.lock().queued_frames;
-                if (done || queued >= PREBUFFER_FRAMES.min(self.capacity))
-                    && let Some((ready, info)) = ready.take()
+            if self.ready.is_some() {
+                let queued = worker.shared.lock().queued_frames;
+                if (self.done || queued >= PREBUFFER_FRAMES.min(worker.capacity))
+                    && let (Some(ready), Some(info)) = (self.ready.take(), self.info.take())
                     && ready.send(Ok(info)).is_err()
                 {
-                    return;
+                    return Pause::Over;
                 }
             }
         }

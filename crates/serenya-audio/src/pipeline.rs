@@ -1,10 +1,10 @@
-//! The bounded queue between the decode thread and songbird's mixer, the
+//! The bounded queue between the decode worker and songbird's mixer, the
 //! non-blocking reader songbird consumes, and the host's control handle.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use resonare::Codec;
@@ -28,6 +28,7 @@ use crate::error::AudioError;
 use crate::http::Counters;
 use crate::plan::Mode;
 use crate::processor::Processor;
+use crate::worker::Run;
 
 const NO_CUE: u64 = u64::MAX;
 
@@ -114,6 +115,14 @@ pub(crate) struct Splice {
     at48: u64,
 }
 
+/// A worker waiting, without a thread, for the reader or a command.
+pub(crate) struct Parked {
+    pub run: Box<Run>,
+    /// Goes on once fewer frames than this are queued; `None` when the source
+    /// is exhausted and only a command can need it.
+    pub refill_below: Option<u64>,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub queue: VecDeque<Item>,
@@ -126,6 +135,8 @@ pub(crate) struct State {
     pub seeking: bool,
     /// The pipeline the reader takes over next.
     pub splice: Option<Splice>,
+    /// Refers back to the `Shared` this is in; `close` breaks the circle.
+    pub parked: Option<Parked>,
 }
 
 impl State {
@@ -139,7 +150,6 @@ impl State {
 
 pub(crate) struct Shared {
     state: Mutex<State>,
-    pub wake: Condvar,
     pub position48: AtomicU64,
     /// Position that raises `Reached`; `NO_CUE` when unset.
     cue48: AtomicU64,
@@ -160,7 +170,6 @@ impl Shared {
         let (events, receiver) = mpsc::unbounded_channel();
         let shared = Self {
             state: Mutex::default(),
-            wake: Condvar::new(),
             position48: AtomicU64::new(start48),
             cue48: AtomicU64::new(NO_CUE),
             underruns: AtomicU64::new(0),
@@ -177,7 +186,23 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Stops the decode thread and releases queued audio.
+    /// Lets a parked worker go on if it has something to do. Called after every
+    /// change it may be waiting for, without the state locked.
+    pub fn wake(&self) {
+        let parked = {
+            let mut state = self.lock();
+            let over = state.closed || state.consumed_end || self.cancel.is_cancelled();
+            let (asked, queued) = (!state.commands.is_empty(), state.queued_frames);
+            state.parked.take_if(|parked| {
+                over || asked || parked.refill_below.is_some_and(|below| queued < below)
+            })
+        };
+        if let Some(parked) = parked {
+            parked.run.submit();
+        }
+    }
+
+    /// Stops the decode worker and releases queued audio.
     pub fn close(&self) {
         let (commands, splice) = {
             let mut state = self.lock();
@@ -193,7 +218,7 @@ impl Shared {
             splice.next.close();
         }
         self.cancel.cancel();
-        self.wake.notify_all();
+        self.wake();
     }
 
     fn position(&self) -> Duration {
@@ -365,8 +390,8 @@ impl Reader {
             self.current.extend_from_slice(&sample.to_le_bytes());
         }
         let done = blend.mixer.is_done();
-        blend.outgoing.wake.notify_all();
-        self.shared.wake.notify_all();
+        blend.outgoing.wake();
+        self.shared.wake();
         if done {
             self.finish_blend();
         }
@@ -425,7 +450,7 @@ impl Reader {
             }
         }
         drop(state);
-        shared.wake.notify_all();
+        shared.wake();
     }
 }
 
@@ -671,7 +696,7 @@ impl PipelineHandle {
         }
         state.commands.push_back(command);
         drop(state);
-        self.shared.wake.notify_all();
+        self.shared.wake();
         Ok(())
     }
 
@@ -708,7 +733,7 @@ impl PipelineHandle {
         position
     }
 
-    /// Resolves when the decode thread has exited and released its resources.
+    /// Resolves when the decode worker has ended and released its resources.
     pub async fn closed(&self) {
         let mut exited = self.shared.exited.subscribe();
         // The sender lives in `shared`, so this cannot fail while `self` exists.
