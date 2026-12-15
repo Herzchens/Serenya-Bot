@@ -4,14 +4,19 @@
 
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 use futures_util::future::join_all;
 use resonare::provider::SearchHit;
 use resonare::{EntityKind, MatchMode, ProviderId, ResolveOptions};
+use serde_json::{Value, json};
 use serenya_dsp::{Budget, Effect, Profile};
 use serenya_store::Config;
 use tokio::time::Instant;
+
+use crate::logging::redact_secrets;
 
 use crate::player::Services;
 
@@ -40,6 +45,113 @@ impl Report {
     pub fn passed(&self) -> bool {
         self.checks.iter().all(|c| !c.required || c.result.is_ok())
     }
+
+    /// The report as `check --json` prints it.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "passed": self.passed(),
+            "checks": self.checks.iter().map(|check| {
+                let (ok, detail) = match &check.result {
+                    Ok(detail) => (true, detail),
+                    Err(error) => (false, error),
+                };
+                json!({
+                    "name": check.name,
+                    "ok": ok,
+                    "required": check.required,
+                    "detail": redact_secrets(detail),
+                })
+            }).collect::<Vec<_>>(),
+            "skipped": self.skipped.iter().map(|p| p.key()).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Reads what [`Report::to_json`] wrote. Anything else is an error, never
+    /// a passing report.
+    pub fn from_json(value: &Value) -> Result<Self, String> {
+        let malformed = || "the check process printed a malformed report".to_owned();
+        let checks = value["checks"]
+            .as_array()
+            .ok_or_else(malformed)?
+            .iter()
+            .map(|check| {
+                let name = check["name"].as_str().ok_or_else(malformed)?.to_owned();
+                let detail = check["detail"].as_str().ok_or_else(malformed)?.to_owned();
+                let required = check["required"].as_bool().ok_or_else(malformed)?;
+                let result = match check["ok"].as_bool().ok_or_else(malformed)? {
+                    true => Ok(detail),
+                    false => Err(detail),
+                };
+                Ok(Check {
+                    name,
+                    result,
+                    required,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let skipped = value["skipped"]
+            .as_array()
+            .ok_or_else(malformed)?
+            .iter()
+            .map(|key| {
+                let key = key.as_str().ok_or_else(malformed)?;
+                ProviderId::ALL
+                    .into_iter()
+                    .find(|id| id.key() == key)
+                    .ok_or_else(malformed)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let report = Self { checks, skipped };
+        if value["passed"].as_bool() != Some(report.passed()) {
+            return Err(malformed());
+        }
+        Ok(report)
+    }
+}
+
+/// Runs the checks in a short-lived `program check` process. Searching,
+/// resolving and decoding with every provider touches most of the code and
+/// leaves a heap behind; done in a child, all of it goes when the child ends,
+/// and the bot that keeps running starts from what it actually uses.
+pub async fn in_child(program: &Path, config: &Path) -> Result<Report, String> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .arg("check")
+        .arg("--json")
+        .arg("--config")
+        .arg(config);
+    if let Some(overrides) = serenya_store::active_overrides() {
+        for id in &overrides.only_providers {
+            command.arg("--only-provider").arg(id.key());
+        }
+        for id in &overrides.exclude_providers {
+            command.arg("--exclude-provider").arg(id.key());
+        }
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    let output = command
+        .output()
+        .await
+        .map_err(|e| format!("could not start the check process: {e}"))?;
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+        format!(
+            "the check process ended ({}) without a report",
+            output.status
+        )
+    })?;
+    let report = Report::from_json(&value)?;
+    // A passing report from a process that failed is not a pass.
+    if report.passed() != output.status.success() {
+        return Err(format!(
+            "the check process ended ({}) against its report",
+            output.status
+        ));
+    }
+    Ok(report)
 }
 
 impl fmt::Display for Report {
@@ -301,3 +413,46 @@ where
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn sample() -> Report {
+        Report {
+            checks: vec![
+                Check {
+                    name: "database".into(),
+                    result: Ok("integrity ok".into()),
+                    required: true,
+                },
+                Check {
+                    name: "lyrics".into(),
+                    result: Err("down".into()),
+                    required: false,
+                },
+            ],
+            skipped: vec![ProviderId::Spotify],
+        }
+    }
+
+    #[test]
+    fn a_report_survives_the_trip_through_json() {
+        let back = Report::from_json(&sample().to_json()).unwrap();
+        assert_eq!(back.to_string(), sample().to_string());
+        assert!(back.passed());
+    }
+
+    #[test]
+    fn a_report_that_claims_a_pass_it_does_not_hold_is_refused() {
+        let mut value = sample().to_json();
+        value["checks"][0]["ok"] = json!(false);
+        assert!(Report::from_json(&value).is_err());
+    }
+
+    #[test]
+    fn anything_but_a_report_is_refused() {
+        assert!(Report::from_json(&json!({"passed": true})).is_err());
+        assert!(Report::from_json(&json!(null)).is_err());
+    }
+}

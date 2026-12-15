@@ -102,3 +102,53 @@ fn the_exit_status_tells_a_bad_command_line_from_a_failed_run() {
         Some(1)
     );
 }
+
+fn scratch_config(name: &str, extra: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(format!("serenya-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let config = directory.join("config.yml");
+    std::fs::write(
+        &config,
+        format!(
+            "bot:\n  bot-token: t\n  owner-id: 1\nresolver:\n  providers: [direct]\n\
+             features:\n  lyrics: false\nstorage:\n  path: '{}'\n{extra}",
+            directory.join("bot.db").display()
+        ),
+    )
+    .unwrap();
+    config
+}
+
+#[tokio::test]
+async fn checks_in_a_child_process_report_a_pass() {
+    let config = scratch_config("child-ok", "");
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_serenya"));
+    let report = serenya::preflight::in_child(program, &config)
+        .await
+        .unwrap();
+    assert!(report.passed(), "{report}");
+    assert!(
+        report.checks.iter().any(|c| c.name == "database"),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn checks_in_a_child_process_report_a_failure() {
+    // Too small for the heavier effects.
+    let config = scratch_config("child-fail", "limits:\n  dsp-budget-units: 1\n");
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_serenya"));
+    let report = serenya::preflight::in_child(program, &config)
+        .await
+        .unwrap();
+    assert!(!report.passed(), "{report}");
+}
+
+#[tokio::test]
+async fn a_missing_check_program_is_an_error_not_a_pass() {
+    let config = scratch_config("child-none", "");
+    let error = serenya::preflight::in_child(std::path::Path::new("/nonexistent/serenya"), &config)
+        .await
+        .unwrap_err();
+    assert!(error.contains("could not start"), "{error}");
+}

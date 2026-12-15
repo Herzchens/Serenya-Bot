@@ -22,7 +22,7 @@ mod user;
 
 pub use config::{
     AccountWebhooks, CREDENTIAL_KEYS, Config, ConfigError, Instance, LogLevel, LoggingConfig,
-    Overrides, Secret, UI_EMOJIS, credential_env, credential_names, migrate_toml,
+    Overrides, Secret, UI_EMOJIS, active_overrides, credential_env, credential_names, migrate_toml,
     set_application_emojis, set_credentials, set_overrides,
 };
 pub use db::{Store, StoreLimits};

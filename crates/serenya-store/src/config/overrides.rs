@@ -70,7 +70,8 @@ pub fn set_overrides(overrides: Overrides) {
     let _ = ACTIVE.set(overrides);
 }
 
-pub(super) fn active() -> Option<&'static Overrides> {
+/// What [`set_overrides`] recorded for this process.
+pub fn active() -> Option<&'static Overrides> {
     ACTIVE.get()
 }
 

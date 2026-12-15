@@ -21,7 +21,9 @@ use serde_json::{Map, Value};
 
 pub use edit::{credential_names, set_application_emojis, set_credentials};
 pub use migrate::{Migrated, from_toml_text as migrate_toml};
-pub use overrides::{CREDENTIAL_KEYS, Overrides, credential_env, set_overrides};
+pub use overrides::{
+    CREDENTIAL_KEYS, Overrides, active as active_overrides, credential_env, set_overrides,
+};
 pub use secret::Secret;
 pub use validate::validate_prefix;
 

@@ -16,29 +16,10 @@ use crate::startup::{self, StartError};
 
 const EXAMPLE: &str = include_str!("../config.example.yml");
 
-fn json_report(report: &Report) -> Value {
-    json!({
-        "passed": report.passed(),
-        "checks": report.checks.iter().map(|check| {
-            let (ok, detail) = match &check.result {
-                Ok(detail) => (true, detail),
-                Err(error) => (false, error),
-            };
-            json!({
-                "name": check.name,
-                "ok": ok,
-                "required": check.required,
-                "detail": redact_secrets(detail),
-            })
-        }).collect::<Vec<_>>(),
-        "skipped": report.skipped.iter().map(|p| p.key()).collect::<Vec<_>>(),
-    })
-}
-
 /// Prints the report and fails when a required check did.
 fn finish(report: &Report, output: Output) -> Result<(), String> {
     if output.json {
-        println!("{:#}", json_report(report));
+        println!("{:#}", report.to_json());
     } else if !output.quiet || !report.passed() {
         print!("{}", redact_secrets(&report.to_string()));
     }

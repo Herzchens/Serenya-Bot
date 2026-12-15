@@ -182,15 +182,28 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
     })
 }
 
-/// Services that have passed every check.
-async fn prepare(config: &Config) -> Result<Services, StartError> {
+/// Services that have passed every check. The checks run in a child process
+/// of this same binary (see [`preflight::in_child`]).
+async fn prepare(config: &Config, path: &Path) -> Result<Services, StartError> {
     let services = services(config).await?;
-    let report = preflight::run(config, &services).await;
+    let program = std::env::current_exe()
+        .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
+    let report = preflight::in_child(&program, path)
+        .await
+        .map_err(StartError::Internal)?;
+    admit(config, services, report)
+}
+
+/// Lets `services` serve when `report` has passed.
+fn admit(
+    config: &Config,
+    services: Services,
+    report: preflight::Report,
+) -> Result<Services, StartError> {
     if !report.passed() {
         return Err(StartError::Preflight(report));
     }
     tracing::info!("preflight passed\n{report}");
-    tracing::info!(counts = %services.resolver.metrics(), "preflight requests");
     services.timings.mark_checked();
     tokio::spawn(crate::memory::release_while_idle(
         services.streams.clone(),
@@ -425,7 +438,7 @@ async fn connect(
 /// Runs every configured account until interrupted. An account that fails is
 /// restarted or given up on by itself; the process ends only without any left.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
-    let services = Arc::new(prepare(&config).await?);
+    let services = Arc::new(prepare(&config, &path).await?);
     verify_accounts(&config).await?;
     let config = Arc::new(config);
     let tokens = config.bot.accounts();
@@ -591,11 +604,18 @@ mod tests {
         }
     }
 
+    /// `prepare` with the checks run in this process, as the child runs them.
+    async fn prepare_here(config: &Config) -> Result<Services, StartError> {
+        let services = services(config).await?;
+        let report = preflight::run(config, &services).await;
+        admit(config, services, report)
+    }
+
     #[tokio::test]
     async fn a_direct_only_host_passes_preflight_without_a_network() {
         let scratch = Scratch::new("ok");
         let config = config(&scratch.0.join("bot.db"), "");
-        let services = prepare(&config).await.unwrap();
+        let services = prepare_here(&config).await.unwrap();
         assert!(services.lyrics.is_none());
         services.store.health_check().await.unwrap();
     }
@@ -609,7 +629,7 @@ mod tests {
             "limits:\n  dsp-budget-units: 1\n",
         );
         assert!(matches!(
-            prepare(&config).await,
+            prepare_here(&config).await,
             Err(StartError::Preflight(_))
         ));
     }
