@@ -186,6 +186,10 @@ async fn prepare(config: &Config) -> Result<Services, StartError> {
     tracing::info!("preflight passed\n{report}");
     tracing::info!(counts = %services.resolver.metrics(), "preflight requests");
     services.timings.mark_checked();
+    tokio::spawn(crate::memory::release_while_idle(
+        services.streams.clone(),
+        config.limits.max_active_streams,
+    ));
     Ok(services)
 }
 

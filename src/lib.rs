@@ -8,6 +8,7 @@ pub mod emoji_sync;
 pub mod gateway;
 pub mod language;
 pub mod logging;
+pub mod memory;
 pub mod player;
 pub mod preflight;
 pub mod session;

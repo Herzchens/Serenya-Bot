@@ -4124,6 +4124,7 @@ dependencies = [
  "base64 0.22.1",
  "davey",
  "futures-util",
+ "libc",
  "openmls",
  "openmls_basic_credential",
  "openmls_rust_crypto",
