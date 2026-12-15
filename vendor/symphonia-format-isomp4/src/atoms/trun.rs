@@ -51,25 +51,9 @@ impl TrunAtom {
         self.flags & TrunAtom::SAMPLE_DURATION_PRESENT != 0
     }
 
-    // Indicates if the duration of the first sample is provided.
-    pub fn is_first_sample_duration_present(&self) -> bool {
-        match self.first_sample_flags {
-            Some(flags) => flags & TrunAtom::FIRST_SAMPLE_FLAGS_PRESENT != 0,
-            None => false,
-        }
-    }
-
     /// Indicates if sample sizes are provided.
     pub fn is_sample_size_present(&self) -> bool {
         self.flags & TrunAtom::SAMPLE_SIZE_PRESENT != 0
-    }
-
-    /// Indicates if the size for the first sample is provided.
-    pub fn is_first_sample_size_present(&self) -> bool {
-        match self.first_sample_flags {
-            Some(flags) => flags & TrunAtom::SAMPLE_SIZE_PRESENT != 0,
-            None => false,
-        }
     }
 
     /// Indicates if sample flags are provided.
@@ -90,16 +74,8 @@ impl TrunAtom {
             self.total_sample_duration
         }
         else {
-            // The duration of all samples in the track fragment are not explictly known.
-            if self.sample_count > 0 && self.is_first_sample_duration_present() {
-                // The first sample has an explictly recorded duration.
-                u64::from(self.sample_duration[0])
-                    + u64::from(self.sample_count - 1) * u64::from(default_dur)
-            }
-            else {
-                // All samples have the default duration.
-                u64::from(self.sample_count) * u64::from(default_dur)
-            }
+            // All samples have the default duration.
+            u64::from(self.sample_count) * u64::from(default_dur)
         }
     }
 
@@ -107,10 +83,6 @@ impl TrunAtom {
     pub fn total_size(&self, default_size: u32) -> u64 {
         if self.is_sample_size_present() {
             self.total_sample_size
-        }
-        else if self.sample_count > 0 && self.is_first_sample_size_present() {
-            u64::from(self.sample_size[0])
-                + u64::from(self.sample_count - 1) * u64::from(default_size)
         }
         else {
             u64::from(self.sample_count) * u64::from(default_size)
@@ -139,18 +111,8 @@ impl TrunAtom {
             (ts, dur)
         }
         else {
-            // The duration of all samples in the track fragment are not unique.
-            let ts = if sample_num_rel > 0 && self.is_first_sample_duration_present() {
-                // The first sample has a unique duration.
-                u64::from(self.sample_duration[0])
-                    + u64::from(sample_num_rel - 1) * u64::from(default_dur)
-            }
-            else {
-                // Zero or more samples with identical durations.
-                u64::from(sample_num_rel) * u64::from(default_dur)
-            };
-
-            (ts, default_dur)
+            // All samples have the default duration.
+            (u64::from(sample_num_rel) * u64::from(default_dur), default_dur)
         }
     }
 
@@ -161,9 +123,6 @@ impl TrunAtom {
 
         if self.is_sample_size_present() {
             self.sample_size[sample_num_rel as usize]
-        }
-        else if sample_num_rel == 0 && self.is_first_sample_size_present() {
-            self.sample_size[0]
         }
         else {
             default_size
@@ -190,18 +149,8 @@ impl TrunAtom {
             (offset, self.sample_size[sample_num_rel as usize])
         }
         else {
-            // The size of all samples in the track are not unique.
-            let offset = if sample_num_rel > 0 && self.is_first_sample_size_present() {
-                // The first sample has a unique size.
-                u64::from(self.sample_size[0])
-                    + u64::from(sample_num_rel - 1) * u64::from(default_size)
-            }
-            else {
-                // Zero or more identically sized samples.
-                u64::from(sample_num_rel) * u64::from(default_size)
-            };
-
-            (offset, default_size)
+            // All samples have the default size.
+            (u64::from(sample_num_rel) * u64::from(default_size), default_size)
         }
     }
 
@@ -223,20 +172,7 @@ impl TrunAtom {
             }
         }
         else {
-            if self.sample_count > 0 && self.is_first_sample_duration_present() {
-                // The first sample duration is unique.
-                let first_sample_dur = u64::from(self.sample_duration[0]);
-
-                if ts_delta >= first_sample_dur {
-                    ts_delta -= first_sample_dur;
-                    sample_num += 1;
-                }
-                else {
-                    ts_delta -= ts_delta;
-                }
-            }
-
-            sample_num += ts_delta.checked_div(u64::from(default_dur)).unwrap_or(0) as u32;
+            sample_num = ts_delta.checked_div(u64::from(default_dur)).unwrap_or(0) as u32;
         }
 
         sample_num
@@ -317,5 +253,28 @@ impl Atom for TrunAtom {
             total_sample_size,
             total_sample_duration,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use symphonia_core::io::BufReader;
+
+    use super::*;
+    use crate::atoms::AtomType;
+
+    #[test]
+    fn the_flags_of_the_first_sample_say_nothing_about_its_size_or_duration() {
+        // Version and flags, two samples, then flags for the first sample with every bit set.
+        let body = [0, 0, 0, 4, 0, 0, 0, 2, 0xff, 0xff, 0xff, 0xff];
+        let header = AtomHeader { atype: AtomType::TrackFragmentRun, atom_len: 20, data_len: 12 };
+        let trun = TrunAtom::read(&mut BufReader::new(&body), header).unwrap();
+
+        assert_eq!(trun.total_duration(1024), 2048);
+        assert_eq!(trun.total_size(128), 256);
+        assert_eq!(trun.sample_timing(1, 1024), (1024, 1024));
+        assert_eq!(trun.sample_size(0, 128), 128);
+        assert_eq!(trun.sample_offset(1, 128), (128, 128));
+        assert_eq!(trun.ts_sample(1024, 1024), 1);
     }
 }
