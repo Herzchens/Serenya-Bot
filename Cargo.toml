@@ -115,3 +115,4 @@ songbird = { path = "vendor/songbird" }
 reqwest = { path = "vendor/reqwest" }
 symphonia-core = { path = "vendor/symphonia-core" }
 symphonia-format-isomp4 = { path = "vendor/symphonia-format-isomp4" }
+tungstenite = { path = "vendor/tungstenite" }

@@ -1,6 +1,6 @@
 # Vendored crates
 
-These directories are copies of `crates/` in [Arsenal](https://github.com/Herzchens/Arsenal) at `d0de3c51fe2543055f4c73741a7f2c29feaa1947`. Arsenal records why each one is patched, keeps the patch against the published package and runs the audits, lints and tests. Change a crate there first, then copy it here and update this commit.
+These directories are copies of `crates/` in [Arsenal](https://github.com/Herzchens/Arsenal) at `38b0f9c5625f7baa6efd214487fcb9ff2f1a72c7`. Arsenal records why each one is patched, keeps the patch against the published package and runs the audits, lints and tests. Change a crate there first, then copy it here and update this commit.
 
 | Crate | Based on | License |
 |---|---|---|
@@ -12,6 +12,7 @@ These directories are copies of `crates/` in [Arsenal](https://github.com/Herzch
 | reqwest 0.13.5+1 | 0.13.5 | MIT or Apache-2.0, `reqwest/LICENSE-MIT`, `reqwest/LICENSE-APACHE` |
 | symphonia-core 0.5.5+1 | 0.5.5 | MPL-2.0, notice in each source file |
 | symphonia-format-isomp4 0.5.5+1 | 0.5.5 | MPL-2.0, notice in each source file |
+| tungstenite 0.26.2+1 | 0.26.2 | MIT or Apache-2.0, `tungstenite/LICENSE-MIT`, `tungstenite/LICENSE-APACHE` |
 
 After changing `serenity`, also run the live handshake check:
 
