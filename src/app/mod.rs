@@ -353,12 +353,17 @@ impl App {
         }
     }
 
-    /// The guild's session, if one exists.
-    /// Discord accepts the commands: startup is over.
+    /// Discord accepts the commands: startup is over, and so is the use of
+    /// the memory and code it took.
     pub fn mark_ready(&self) {
         self.services.timings.mark_ready();
+        let capacity = self.config().limits.max_active_streams;
+        if self.services.streams.available_permits() >= capacity {
+            tokio::task::spawn_blocking(crate::memory::settle);
+        }
     }
 
+    /// The guild's session, if one exists.
     pub async fn session(&self, guild: u64) -> Option<SessionHandle> {
         let sessions = self.sessions.lock().await;
         sessions.get(&guild).filter(|s| !s.is_closed()).cloned()

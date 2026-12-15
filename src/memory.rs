@@ -6,6 +6,20 @@
 //! YouTube's player and dropping it left 37.2 MiB resident where trimming
 //! brought it to 12.1 MiB (measured). `malloc_trim` hands back every free page
 //! of every arena.
+//!
+//! The rest of an idle bot's RSS is its own machine code: startup touches
+//! about 20 MiB of it, which never runs again, while an idle bot runs about
+//! 4 MiB. Those pages stay mapped until the kernel needs the memory. Once
+//! startup is over the bot unmaps its code and its read-only data, leaving
+//! the pages in the page cache, so what it runs next comes back with a minor fault and no disk read
+//! (measured on the real gateway: 20.6 -> 8-9.6 MiB of file pages, about 50
+//! minor faults, no major fault). The kernel does the same to clean code pages
+//! under memory pressure, so this adds no state the bot cannot already be in.
+//! Playback, and leaving a channel when idle, fault their paths back in.
+//! Unmapping as soon as playback stopped made the next play start 1-2 ms later
+//! (measured), so the bot waits until it has been idle for a whole check, and
+//! then unmaps again at each check while it stays idle.
+//! `SERENYA_KEEP_CODE_MAPPED=1` turns it off.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,18 +39,227 @@ pub fn release() {
     }
 }
 
+/// Unmaps the executable's machine code; it is read back from the page cache
+/// on its next use. A no-op off Linux glibc, and only a warning if it fails.
+pub fn unmap_code() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Err(e) = linux::unmap_code() {
+        tracing::warn!(error = %e, "unmapping idle code failed");
+    }
+}
+
+/// Gives back what startup used, once it is over: its heap and its code.
+pub fn settle() {
+    release();
+    if !keep_code_mapped() {
+        unmap_code();
+    }
+}
+
+fn keep_code_mapped() -> bool {
+    std::env::var_os("SERENYA_KEEP_CODE_MAPPED").is_some_and(|v| v == "1")
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod linux {
+    use std::io;
+
+    /// The executable's own mappings that hold only pages of the file: its
+    /// code and its read-only data (constants, unwind tables), from
+    /// `/proc/self/smaps`. A read-only mapping with an anonymous page is
+    /// relocation data (RELRO) the loader wrote before protecting it, and is
+    /// left alone; a read-only mapping cannot gain such a page afterwards.
+    pub(super) fn file_ranges(smaps: &str, exe: &str) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        let mut current: Option<(usize, usize)> = None;
+        let mut close = |current: &mut Option<(usize, usize)>, clean: bool| {
+            if let Some(range) = current.take()
+                && clean
+            {
+                ranges.push(range);
+            }
+        };
+        for line in smaps.lines() {
+            if let Some(anonymous) = line.strip_prefix("Anonymous:") {
+                let pages = anonymous.trim().trim_end_matches("kB").trim();
+                close(&mut current, pages == "0");
+                continue;
+            }
+            let mut fields = line.split_ascii_whitespace();
+            let (Some(range), Some(perms)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let Some((start, end)) = range.split_once('-') else {
+                continue;
+            };
+            let (Ok(start), Ok(end)) = (
+                usize::from_str_radix(start, 16),
+                usize::from_str_radix(end, 16),
+            ) else {
+                continue;
+            };
+            // A new mapping whose Anonymous line never came is not trusted.
+            close(&mut current, false);
+            let path = line
+                .splitn(6, |c: char| c.is_ascii_whitespace())
+                .nth(5)
+                .map(str::trim_start);
+            if matches!(perms, "r-xp" | "r--p") && path == Some(exe) && start < end {
+                current = Some((start, end));
+            }
+        }
+        ranges
+    }
+
+    pub(super) fn unmap_code() -> io::Result<()> {
+        let exe = std::fs::read_link("/proc/self/exe")?;
+        let exe = exe
+            .to_str()
+            .ok_or_else(|| io::Error::other("executable path is not UTF-8"))?;
+        let smaps = std::fs::read_to_string("/proc/self/smaps")?;
+        for (start, end) in file_ranges(&smaps, exe) {
+            // SAFETY: the range is a whole private, read-only mapping of the
+            // executable file, taken from this process's own smaps, with no
+            // anonymous page: every page in it is the file's, so
+            // MADV_DONTNEED discards nothing the kernel cannot refill from
+            // the file on its next access, exactly as after reclaim. Being
+            // read-only, it cannot gain a written page in between. No memory
+            // is freed and no Rust reference is invalidated.
+            let result = unsafe {
+                libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED)
+            };
+            if result != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Gives memory back every `IDLE_CHECK` while no stream is playing. Trimming
 /// walks the heap, so it never runs while audio does; idle, it costs well under
 /// a millisecond.
 pub async fn release_while_idle(streams: Arc<Semaphore>, capacity: usize) {
     let mut tick = tokio::time::interval(IDLE_CHECK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut idle = Idle::default();
     loop {
         tick.tick().await;
-        if streams.available_permits() >= capacity
-            && tokio::task::spawn_blocking(release).await.is_err()
-        {
+        let give_back = match idle.step(streams.available_permits() >= capacity) {
+            Release::Nothing => continue,
+            Release::Heap => release,
+            Release::HeapAndCode => settle,
+        };
+        if tokio::task::spawn_blocking(give_back).await.is_err() {
             tracing::warn!("returning memory to the system failed");
         }
+    }
+}
+
+/// What one idle check gives back.
+#[derive(Debug, PartialEq, Eq)]
+enum Release {
+    Nothing,
+    Heap,
+    HeapAndCode,
+}
+
+/// Counts idle checks since audio last played.
+#[derive(Debug, Default)]
+struct Idle {
+    checks: u32,
+}
+
+impl Idle {
+    fn step(&mut self, idle: bool) -> Release {
+        if !idle {
+            self.checks = 0;
+            return Release::Nothing;
+        }
+        self.checks = self.checks.saturating_add(1);
+        // The first idle check may come just after playback stopped; the
+        // second comes after a whole check without audio.
+        if self.checks >= 2 {
+            Release::HeapAndCode
+        } else {
+            Release::Heap
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod tests {
+    use super::linux::file_ranges;
+
+    #[test]
+    fn code_is_unmapped_at_each_check_after_a_whole_idle_one() {
+        use super::Release::{Heap, HeapAndCode, Nothing};
+        let mut idle = super::Idle::default();
+        let steps: Vec<_> = [
+            true, true, false, true, true, true, false, false, true, false, true, true,
+        ]
+        .into_iter()
+        .map(|quiet| idle.step(quiet))
+        .collect();
+        assert_eq!(
+            steps,
+            [
+                Heap,
+                HeapAndCode,
+                Nothing,
+                Heap,
+                HeapAndCode,
+                HeapAndCode,
+                Nothing,
+                Nothing,
+                Heap,
+                Nothing,
+                Heap,
+                HeapAndCode
+            ]
+        );
+    }
+
+    #[test]
+    fn only_clean_file_pages_of_the_executable_are_selected() {
+        let smaps = "\
+5600-5700 r--p 00000000 08:01 7 /opt/serenya
+Rss:                  12 kB
+Anonymous:             0 kB
+5700-5900 r-xp 00001000 08:01 7 /opt/serenya
+Anonymous:             0 kB
+5900-5a00 r--p 00003000 08:01 7 /opt/serenya
+Anonymous:             8 kB
+5a00-5b00 rw-p 00004000 08:01 7 /opt/serenya
+Anonymous:             0 kB
+7000-7100 r-xp 00000000 08:01 9 /usr/lib/libc.so.6
+Anonymous:             0 kB
+7200-7300 r-xp 00000000 08:01 8 /opt/serenya old
+Anonymous:             0 kB
+7400-7500 rwxp 00000000 00:00 0
+Anonymous:             4 kB
+7600-7700 r-xp 00000000 08:01 7 /opt/serenya (deleted)
+Anonymous:             0 kB
+7800-7900 r--p 00009000 08:01 7 /opt/serenya
+7a00-7b00 r-xp 0000a000 08:01 7 /opt/serenya
+";
+        assert_eq!(
+            file_ranges(smaps, "/opt/serenya"),
+            [(0x5600, 0x5700), (0x5700, 0x5900)]
+        );
+        assert_eq!(file_ranges(smaps, "/opt/serenya old"), [(0x7200, 0x7300)]);
+    }
+
+    #[test]
+    fn code_still_runs_after_it_was_unmapped() {
+        super::unmap_code();
+        // The code below and the test harness fault their pages back in.
+        let total: u64 = (1..=1000u64).map(|n| n * n).sum();
+        assert_eq!(std::hint::black_box(total), 333_833_500);
+        // So do constants.
+        static WORDS: [&str; 3] = ["read", "only", "data"];
+        assert_eq!(std::hint::black_box(&WORDS).concat(), "readonlydata");
+        super::release();
+        super::unmap_code();
     }
 }
