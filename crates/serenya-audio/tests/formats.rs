@@ -377,3 +377,72 @@ async fn processor_is_told_the_track_position_at_the_start_and_after_seeks() {
     consumer.take(0.1).await;
     assert_eq!(*begun.lock().unwrap(), [48_000, 96_000]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_webm_without_cues_seeks_back_to_the_target() {
+    // Without Cues symphonia can only read forward; a backward seek must not
+    // carry on from where playback already is.
+    const CUES: [u8; 4] = [0x1C, 0x53, 0xBB, 0x6B];
+    let mut data = fixture("tone.webm");
+    let mut renamed = 0;
+    for at in 0..data.len() - CUES.len() {
+        if data[at..at + CUES.len()] == CUES {
+            data[at + 3] = 0x6A;
+            renamed += 1;
+        }
+    }
+    assert!(renamed > 0, "the fixture has no Cues to remove");
+    let server = Server::start(move |request| Reply::ranged(&data, request)).await;
+    let pipeline = engine()
+        .open(server.source("a.webm", Container::WebM), at(0.0))
+        .await
+        .unwrap();
+    let handle = pipeline.handle.clone();
+    let mut consumer = Consumer::new(pipeline.input, handle.clone()).await;
+    consumer.take(2.2).await;
+    for (target, tone) in [(0.0, 440.0), (1.0, 880.0), (2.0, 1320.0), (1.0, 880.0)] {
+        handle.seek(Duration::from_secs_f64(target)).await.unwrap();
+        assert_near(
+            handle.position().as_secs_f64(),
+            target,
+            "position after seek",
+        );
+        let audio = consumer.take(0.7).await;
+        assert_tone(&audio, 0.1, tone);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_seek_between_frames_jumps_without_reading_from_the_start() {
+    // Without a default frame duration symphonia lands on the frame after the
+    // pre-rolled request; that is still before the target and must count as a
+    // jump, not as a demuxer that cannot go back.
+    const DEFAULT_DURATION: [u8; 3] = [0x23, 0xE3, 0x83];
+    let mut data = fixture("tone.webm");
+    let mut renamed = 0;
+    for at in 0..data.len() - DEFAULT_DURATION.len() {
+        if data[at..at + DEFAULT_DURATION.len()] == DEFAULT_DURATION {
+            data[at + 2] = 0x84;
+            renamed += 1;
+        }
+    }
+    assert!(renamed > 0, "the fixture has no DefaultDuration to remove");
+    let server = Server::start(move |request| Reply::ranged(&data, request)).await;
+    let pipeline = engine()
+        .open(server.source("a.webm", Container::WebM), at(0.0))
+        .await
+        .unwrap();
+    let handle = pipeline.handle.clone();
+    let mut consumer = Consumer::new(pipeline.input, handle.clone()).await;
+    consumer.take(0.3).await;
+    let before = server.log.lock().unwrap().len();
+    handle.seek(Duration::from_secs_f64(2.37)).await.unwrap();
+    assert_near(handle.position().as_secs_f64(), 2.37, "position after seek");
+    let audio = consumer.take(0.4).await;
+    assert_tone(&audio, 0.1, 1320.0);
+    let from_start = server.log.lock().unwrap()[before..]
+        .iter()
+        .filter(|request| matches!(request.range, None | Some((0, _))))
+        .count();
+    assert_eq!(from_start, 0, "the seek reopened the stream from the start");
+}

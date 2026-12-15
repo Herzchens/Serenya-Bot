@@ -218,8 +218,12 @@ impl Worker {
             self.reopen(from)?;
         } else if self.jumpable {
             let jumped = self.media.as_mut().is_some_and(|media| {
-                let pre_skip = to_duration(u64::from(media.details.pre_skip));
-                media.seek(from + pre_skip).is_ok()
+                let pre_skip = u64::from(media.details.pre_skip);
+                // Landing past the target itself, not past the pre-rolled
+                // request, means the demuxer could not go back.
+                media
+                    .seek(from + to_duration(pre_skip))
+                    .is_ok_and(|landed| landed <= (target48 + pre_skip) as i64)
             });
             if jumped {
                 self.reset_timeline();

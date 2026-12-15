@@ -347,8 +347,13 @@ impl Media {
         }
     }
 
-    /// Container-level seek. The caller falls back to reading forward on failure.
-    pub fn seek(&mut self, to: Duration) -> Result<(), AudioError> {
+    /// Container-level seek, returning where the demuxer landed in 48 kHz
+    /// frames. The caller falls back to reading forward on failure.
+    ///
+    /// A demuxer that can only read forward, such as Matroska without Cues,
+    /// reports success from past `to` when asked to go back, so the caller
+    /// checks the landing against its own target.
+    pub fn seek(&mut self, to: Duration) -> Result<i64, AudioError> {
         let time = Time::new(to.as_secs(), f64::from(to.subsec_nanos()) / 1e9);
         let result = self.format.seek(
             SeekMode::Accurate,
@@ -358,7 +363,10 @@ impl Media {
             },
         );
         self.fault.check()?;
-        result.map_err(decode_error)?;
+        let seeked = result.map_err(decode_error)?;
+        let landed = self.time_base.calc_time(seeked.actual_ts);
+        let landed48 =
+            ((landed.seconds as f64 + landed.frac) * f64::from(OUTPUT_RATE)).round() as i64;
         match &mut self.decoder {
             TrackDecoder::Opus { decoder, .. } => {
                 decoder
@@ -367,7 +375,7 @@ impl Media {
             }
             TrackDecoder::Native { decoder, .. } => decoder.reset(),
         }
-        Ok(())
+        Ok(landed48)
     }
 }
 
