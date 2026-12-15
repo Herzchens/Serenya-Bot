@@ -36,12 +36,15 @@ pub struct Discord {
     handles: RwLock<Option<Handles>>,
     app: OnceLock<Weak<App>>,
     fleet: Arc<Fleet>,
+    /// Which of the accounts of the fleet this is.
+    index: usize,
 }
 
 impl Discord {
-    pub fn new(songbird: Arc<Songbird>, fleet: Arc<Fleet>) -> Self {
+    pub fn new(songbird: Arc<Songbird>, fleet: Arc<Fleet>, index: usize) -> Self {
         Self {
             songbird,
+            index,
             fleet,
             handles: RwLock::default(),
             app: OnceLock::new(),
@@ -147,25 +150,11 @@ impl Platform for Discord {
             return Presence::default();
         };
         let own = handles.cache.current_user().id;
-        let Some(guild) = handles.cache.guild(GuildId::new(guild)) else {
-            return Presence::default();
-        };
-        Presence(
-            guild
-                .voice_states
-                .values()
-                .filter(|state| state.channel_id.map(ChannelId::get) == Some(channel))
-                .filter(|state| state.user_id != own)
-                .filter(|state| {
-                    let member = state
-                        .member
-                        .as_ref()
-                        .or_else(|| guild.members.get(&state.user_id));
-                    !member.is_some_and(|m| m.user.bot)
-                })
-                .map(|state| state.user_id.get())
-                .collect(),
-        )
+        let people = self.fleet.servers.read_server(self.index, guild, |server| {
+            let people = server.people_in(channel);
+            people.filter(|user| *user != own.get()).collect()
+        });
+        people.map_or_else(Presence::default, Presence)
     }
 
     fn voice(&self, guild: u64) -> Arc<dyn Voice> {

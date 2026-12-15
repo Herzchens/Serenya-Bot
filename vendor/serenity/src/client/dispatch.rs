@@ -54,6 +54,10 @@ pub(crate) fn dispatch_model(
         tokio::spawn(async move { raw_handler.raw_event(context, event).await });
     }
 
+    for handler in &event_handlers {
+        handler.observe(&event);
+    }
+
     let full_events = update_cache_with_event(
         #[cfg(feature = "cache")]
         &context.cache,

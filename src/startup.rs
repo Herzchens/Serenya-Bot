@@ -378,9 +378,9 @@ struct Account {
 }
 
 impl Account {
-    fn new(host: &Host, requests: Option<RequestLog>) -> Self {
+    fn new(host: &Host, index: usize, requests: Option<RequestLog>) -> Self {
         let songbird = Songbird::serenity_from_config(host.voice.clone());
-        let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone()));
+        let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone(), index));
         let app = Arc::new(
             host.template
                 .sibling(platform.clone())
@@ -415,11 +415,12 @@ async fn connect(
             fatal: true,
         })?;
     let intents = gateway::intents(host.config.bot.prefix_enabled);
-    // Only what is read is kept: members, voice states, channels and roles of
-    // each server. Users, emojis and stickers never are.
+    // The gateway keeps what it reads of each server itself; here only the
+    // account's own user is needed.
     let mut cache = serenity::cache::Settings::default();
+    cache.cache_guilds = false;
+    cache.cache_channels = false;
     cache.cache_users = false;
-    cache.cache_expressions = false;
     let http = account_http(token.expose()).map_err(|error| Failure {
         reason: error.to_string(),
         fatal: true,
@@ -480,6 +481,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let unused = Arc::new(Discord::new(
         Songbird::serenity_from_config(voice.clone()),
         fleet.clone(),
+        0,
     ));
     let host = Arc::new(Host {
         config: config.clone(),
@@ -508,7 +510,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
         accounts.spawn(tracing::Instrument::instrument(
             async move {
                 let name = key.clone();
-                let account = Account::new(&host, requests);
+                let account = Account::new(&host, index, requests);
                 let ended = supervise(&name, Policy::default(), stopping, |stop| {
                     connect(
                         host.clone(),

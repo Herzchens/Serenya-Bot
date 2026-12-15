@@ -2,9 +2,12 @@
 
 mod admission;
 mod commands;
+#[cfg(feature = "measurements")]
+pub use commands::registrations;
 mod fleet;
 mod platform;
 mod render;
+mod servers;
 
 use crate::tr;
 use std::collections::HashMap;
@@ -15,9 +18,9 @@ use tracing::Instrument;
 
 use serde_json::{Value, json};
 use serenity::all::{
-    ActionRowComponent, ChannelId, ChannelType, Command, CommandInteraction, CreateAttachment,
-    CreateAutocompleteResponse, Guild, InteractionId, MessageId, ModalInteraction, ResumedEvent,
-    UnavailableGuild,
+    ActionRowComponent, ChannelId, Command, CommandInteraction, CreateAttachment,
+    CreateAutocompleteResponse, Event, Guild, InteractionId, MessageId, ModalInteraction,
+    ResumedEvent, UnavailableGuild,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
@@ -59,8 +62,8 @@ const INVITE_PERMISSIONS: u64 = 3_263_488;
 
 /// Slash commands also work where only the `applications.commands` scope was
 /// granted. The bot then sees nothing of the server, voice states included.
-fn absent(cached: bool, bot: u64) -> Option<Reply> {
-    (!cached).then(|| {
+fn absent(member: bool, bot: u64) -> Option<Reply> {
+    (!member).then(|| {
         let invite = format!(
             "https://discord.com/oauth2/authorize?client_id={bot}&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}"
         );
@@ -513,23 +516,19 @@ impl Handler {
     }
 
     fn caller_of(
-        ctx: &Context,
+        &self,
         user: u64,
         guild: GuildId,
         text_channel: u64,
         (guild_admin, moderator): (bool, bool),
     ) -> Caller {
-        let voice_channel = ctx.cache.guild(guild).and_then(|g| {
-            g.voice_states
-                .get(&user.into())
-                .and_then(|s| s.channel_id)
-                .map(|c| c.get())
-        });
+        let servers = &self.fleet.servers;
+        let voice_channel = servers.read_server(self.index, guild.get(), |s| s.voice_of(user));
         Caller {
             user,
             guild: guild.get(),
             text_channel,
-            voice_channel,
+            voice_channel: voice_channel.flatten(),
             guild_admin,
             moderator,
         }
@@ -539,10 +538,9 @@ impl Handler {
         let Some(guild) = interaction.guild_id else {
             return;
         };
-        let cached = ctx.cache.guild(guild).is_some();
-        // The cache guard must not be held across an await.
+        let standing = self.fleet.servers.standing(self.index, guild.get());
         let own = ctx.cache.current_user().id.get();
-        if let Some(reply) = absent(cached, own) {
+        if let Some(reply) = absent(standing.is_some(), own) {
             let surface = Surface::Command(&interaction);
             return surface
                 .answer(&ctx.http, &self.app, None, true, async { reply })
@@ -553,8 +551,7 @@ impl Handler {
             .as_ref()
             .and_then(|m| m.permissions)
             .map_or((false, false), rights);
-        let caller = Self::caller_of(
-            &ctx,
+        let caller = self.caller_of(
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
@@ -609,13 +606,12 @@ impl Handler {
         let offered = if command == "join" && option == "channel" {
             interaction
                 .guild_id
-                .and_then(|guild| ctx.cache.guild(guild))
-                .map(|guild| {
-                    let voice = guild
-                        .channels
-                        .values()
-                        .filter(|c| matches!(c.kind, ChannelType::Voice | ChannelType::Stage));
-                    channel_matches(voice.map(|c| (c.id.get(), c.name.as_str())), typed)
+                .and_then(|guild| {
+                    self.fleet
+                        .servers
+                        .read_server(self.index, guild.get(), |server| {
+                            channel_matches(server.voice_channels(), typed)
+                        })
                 })
                 .unwrap_or_default()
         } else {
@@ -643,8 +639,7 @@ impl Handler {
             .as_ref()
             .and_then(|m| m.permissions)
             .map_or((false, false), rights);
-        let caller = Self::caller_of(
-            &ctx,
+        let caller = self.caller_of(
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
@@ -685,8 +680,7 @@ impl Handler {
             .as_ref()
             .and_then(|m| m.permissions)
             .map_or((false, false), rights);
-        let caller = Self::caller_of(
-            &ctx,
+        let caller = self.caller_of(
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
@@ -744,19 +738,17 @@ impl Handler {
         let parsed = parse_prefix(&self.words, text, attachment);
         // Channel overwrites count, as they do for a slash command.
         let held = message.member.as_ref().and_then(|member| {
-            let guild = ctx.cache.guild(guild)?;
-            let channel = guild.channels.get(&message.channel_id).or_else(|| {
-                guild
-                    .threads
-                    .iter()
-                    .find(|t| t.id == message.channel_id)
-                    .and_then(|t| guild.channels.get(&t.parent_id?))
-            })?;
-            Some(guild.partial_member_permissions_in(channel, message.author.id, member))
+            let (channel, user) = (message.channel_id.get(), message.author.id.get());
+            let has = |role: u64| member.roles.iter().any(|r| r.get() == role);
+            let servers = &self.fleet.servers;
+            servers
+                .read_server(self.index, guild.get(), |server| {
+                    server.permissions_in(guild.get(), channel, user, has)
+                })
+                .flatten()
         });
         let rights = held.map_or((false, false), rights);
-        let caller = Self::caller_of(
-            &ctx,
+        let caller = self.caller_of(
             message.author.id.get(),
             guild,
             message.channel_id.get(),
@@ -897,8 +889,15 @@ impl EventHandler for Handler {
         .await
     }
 
-    /// Every server has arrived, so voice can be joined again.
-    async fn cache_ready(&self, _: Context, _: Vec<GuildId>) {
+    fn observe(&self, event: &Event) {
+        self.fleet.servers.apply(self.index, event);
+    }
+
+    async fn guild_create(&self, _: Context, _: Guild, _: Option<bool>) {
+        // Every server has arrived, so voice can be joined again.
+        if !self.fleet.servers.take_complete(self.index) {
+            return;
+        }
         let span = crate::logging::account_span(&self.key);
         async move {
             self.app.restore_voice().await;
@@ -929,7 +928,7 @@ impl EventHandler for Handler {
         .await
     }
 
-    async fn voice_state_update(&self, ctx: Context, old: Option<VoiceState>, new: VoiceState) {
+    async fn voice_state_update(&self, ctx: Context, _: Option<VoiceState>, new: VoiceState) {
         let span = crate::logging::account_span(&self.key);
         async move {
             let Some(guild) = new.guild_id else {
@@ -937,10 +936,10 @@ impl EventHandler for Handler {
             };
             let own = ctx.cache.current_user().id;
             if new.user_id != own {
-                // Mute and deafen toggles do not change who is listening.
-                if old.and_then(|o| o.channel_id) != new.channel_id {
-                    self.app.listeners_changed(guild.get()).await;
-                }
+                // The previous state says nothing here: accounts share their
+                // servers, so another one may have stored this change already.
+                // Telling a session what it knows, as on a mute, is harmless.
+                self.app.listeners_changed(guild.get()).await;
                 return;
             }
             // On a stage a bot that is not a speaker is silent too.
@@ -953,13 +952,8 @@ impl EventHandler for Handler {
                 // Moving and rejoining also pass through "no channel".
                 tokio::time::sleep(DISCONNECT_GRACE).await;
             }
-            let channel = ctx.cache.guild(guild).and_then(|g| {
-                g.voice_states
-                    .get(&own)
-                    .and_then(|s| s.channel_id)
-                    .map(|c| c.get())
-            });
-            self.app.bot_voice(guild.get(), channel).await;
+            let standing = self.fleet.servers.standing(self.index, guild.get());
+            self.app.bot_voice(guild.get(), standing.flatten()).await;
         }
         .instrument(span)
         .await

@@ -24,6 +24,11 @@ macro_rules! event_handler {
                     drop(( $($context,)? $($arg_name,)* ))
                 }
             )*
+
+            /// Called with every event of a shard, in the order it arrived and before the cache
+            /// and the other methods see it. Those run in tasks of their own, so only this one
+            /// can keep state that depends on the order. It holds up the shard: return at once.
+            fn observe(&self, _event: &Event) {}
         }
 
         /// This enum stores every possible event that an [`EventHandler`] can receive.

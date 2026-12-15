@@ -8,7 +8,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use serenity::all::{Cache, ChannelId, GuildId};
+use serenity::all::{Cache, GuildId};
+
+use super::servers::Servers;
 
 /// Longer than it takes one message to reach every account.
 const CLAIM_KEPT: Duration = Duration::from_secs(60);
@@ -37,6 +39,7 @@ pub struct Fleet {
     claims: Mutex<Claims>,
     /// (server, account) to the channel it is about to join.
     reserved: Mutex<HashMap<(u64, usize), (Instant, u64)>>,
+    pub(super) servers: Servers,
 }
 
 /// Whether no account is with the caller or free to come.
@@ -61,6 +64,7 @@ impl Fleet {
             members: (0..size).map(|_| RwLock::default()).collect(),
             claims: Mutex::default(),
             reserved: Mutex::default(),
+            servers: Servers::new(size),
         }
     }
 
@@ -98,18 +102,8 @@ impl Fleet {
 
     fn standing(&self, guild: GuildId) -> Vec<Standing> {
         self.connected()
-            .map(|member| {
-                let cache = member?;
-                let own = cache.current_user().id;
-                let guild = cache.guild(guild)?;
-                Some(
-                    guild
-                        .voice_states
-                        .get(&own)
-                        .and_then(|s| s.channel_id)
-                        .map(ChannelId::get),
-                )
-            })
+            .enumerate()
+            .map(|(index, member)| member.and(self.servers.standing(index, guild.get())))
             .collect()
     }
 
