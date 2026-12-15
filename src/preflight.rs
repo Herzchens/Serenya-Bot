@@ -24,6 +24,20 @@ use crate::player::Services;
 const PROBE_QUERY: &str = "piano";
 /// A catalog's first hit may be restricted; a few are tried.
 const PROBE_ATTEMPTS: usize = 3;
+/// How long a provider whose check failed is left out after startup.
+pub const SUSPENSION: Duration = Duration::from_secs(300);
+
+/// YouTube refuses requests it takes for a bot from time to time. A failed
+/// check of it leaves it out for [`SUSPENSION`] instead of stopping the start;
+/// every other provider stays required.
+pub fn may_be_suspended(provider: ProviderId) -> bool {
+    matches!(provider, ProviderId::YouTube | ProviderId::YouTubeMusic)
+}
+
+/// The check name of a provider.
+pub fn provider_check(provider: ProviderId) -> String {
+    format!("provider {}", provider.key())
+}
 
 #[derive(Debug, Clone)]
 pub struct Check {
@@ -332,7 +346,8 @@ pub async fn run(config: &Config, services: &Services) -> Report {
     let checks = providers.iter().map(|status| {
         let id = status.id;
         let capabilities = status.capabilities;
-        clock.check(format!("provider {}", id.key()), true, async move {
+        let required = !may_be_suspended(id);
+        clock.check(provider_check(id), required, async move {
             // Delivery searches, resolves and decodes, which covers the health
             // check. Without search there is nothing to fetch until a user
             // links it, so the health check is all there is.

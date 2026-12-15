@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use resonare::Resonare;
 use resonare::lyrics::{LyricsConfig, LyricsService};
+use resonare::{ProviderId, Resonare};
 use serenity::client::ClientBuilder;
 use serenity::http::Http;
 use serenya_audio::{Engine, EngineConfig};
@@ -216,6 +216,25 @@ fn admit(
         return Err(StartError::Preflight(report));
     }
     tracing::info!("preflight passed\n{report}");
+    for id in ProviderId::ALL
+        .into_iter()
+        .filter(|id| preflight::may_be_suspended(*id))
+    {
+        let name = preflight::provider_check(id);
+        if let Some(Err(error)) = report
+            .checks
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| &c.result)
+        {
+            tracing::warn!(provider = id.key(), %error, "provider left out for now after a failed check");
+            services.resolver.suspend(
+                id,
+                preflight::SUSPENSION,
+                &format!("startup check failed: {error}"),
+            );
+        }
+    }
     services.timings.mark_checked();
     tokio::spawn(crate::memory::release_while_idle(
         services.streams.clone(),
@@ -584,7 +603,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use resonare::provider::{Link, SearchHit, SearchRequest};
-    use resonare::{Capabilities, Provider, ProviderId, Resonare};
+    use resonare::{Capabilities, Provider};
 
     use super::*;
 
@@ -648,12 +667,12 @@ mod tests {
     }
 
     /// Searchable and playable, finding nothing, and counting health checks.
-    struct Hollow(Arc<AtomicUsize>);
+    struct Hollow(Arc<AtomicUsize>, ProviderId);
 
     #[async_trait::async_trait]
     impl Provider for Hollow {
         fn id(&self) -> ProviderId {
-            ProviderId::Direct
+            self.1
         }
         fn capabilities(&self) -> Capabilities {
             Capabilities {
@@ -683,12 +702,35 @@ mod tests {
         let config = config(&scratch.0.join("bot.db"), "");
         let mut services = services(&config).await.unwrap();
         let checks = Arc::new(AtomicUsize::new(0));
-        services.resolver =
-            Resonare::with_providers(Default::default(), vec![Arc::new(Hollow(checks.clone()))])
-                .unwrap();
+        services.resolver = Resonare::with_providers(
+            Default::default(),
+            vec![Arc::new(Hollow(checks.clone(), ProviderId::Direct))],
+        )
+        .unwrap();
         let report = preflight::run(&config, &services).await;
         assert!(!report.passed(), "{report}");
         assert_eq!(checks.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_failing_youtube_check_suspends_it_instead_of_stopping_the_start() {
+        let scratch = Scratch::new("youtube");
+        let config = config(&scratch.0.join("bot.db"), "");
+        let mut services = services(&config).await.unwrap();
+        let providers: Vec<Arc<dyn Provider>> = vec![
+            Arc::new(Hollow(Arc::default(), ProviderId::YouTube)),
+            Arc::new(Hollow(Arc::default(), ProviderId::YouTubeMusic)),
+        ];
+        services.resolver = Resonare::with_providers(Default::default(), providers).unwrap();
+        let report = preflight::run(&config, &services).await;
+        assert!(
+            report.to_string().contains("warn  provider youtube:"),
+            "{report}"
+        );
+        let services = admit(&config, services, report).unwrap();
+        for status in services.resolver.status() {
+            assert!(!status.health.is_available(), "{:?}", status.id);
+        }
     }
 
     #[test]
