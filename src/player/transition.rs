@@ -65,7 +65,7 @@ impl Mixer for Blend {
     }
 }
 
-fn transition_of(profile: &Profile) -> Option<Effect> {
+pub(super) fn transition_of(profile: &Profile) -> Option<Effect> {
     [Effect::Smooth, Effect::Crossfade, Effect::SmartMix]
         .into_iter()
         .find(|effect| profile.is_active(*effect))

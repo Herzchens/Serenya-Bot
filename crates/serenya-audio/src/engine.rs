@@ -63,6 +63,9 @@ pub struct OpenOptions {
     pub mode: Mode,
     /// A processor forces transcoding.
     pub processor: Option<Box<dyn Processor>>,
+    /// Bits per second at which what is transcoded is also encoded:
+    /// [`Mode::Encode`] instead of [`Mode::Transcode`].
+    pub encode: Option<u32>,
 }
 
 pub struct Pipeline {
@@ -162,7 +165,7 @@ impl Prepared {
                 let reader = Reader::new(shared, mode, Vec::new());
                 RawAdapter::new(reader, OUTPUT_RATE, 2).into()
             }
-            Mode::Passthrough => {
+            Mode::Passthrough | Mode::Encode => {
                 let params = OpusFeed::codec_params();
                 match get_codec_registry().make(&params, &DecoderOptions::default()) {
                     Ok(decoder) => Input::Live(
@@ -357,6 +360,7 @@ impl Engine {
             spec,
             options.mode,
             options.processor,
+            options.encode,
             to_frames(self.config.buffer).max(floor),
             to_frames(self.config.passthrough_buffer).max(floor),
         );

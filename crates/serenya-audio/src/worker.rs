@@ -65,6 +65,44 @@ impl Dsp {
     }
 }
 
+/// Encodes 20 ms at a time with what songbird's mixer would have applied to
+/// the same audio.
+struct PacketEncoder {
+    encoder: opus2::Encoder,
+    clip: opus2::SoftClip,
+}
+
+impl PacketEncoder {
+    fn new(bitrate: u32) -> Result<Self, AudioError> {
+        let failed = |e: opus2::Error| AudioError::Internal(e.to_string());
+        let stereo = opus2::Channels::Stereo;
+        let mut encoder =
+            opus2::Encoder::new(OUTPUT_RATE, stereo, opus2::Application::Audio).map_err(failed)?;
+        let bitrate = opus2::Bitrate::Bits(i32::try_from(bitrate).unwrap_or(i32::MAX));
+        encoder.set_bitrate(bitrate).map_err(failed)?;
+        Ok(Self {
+            encoder,
+            clip: opus2::SoftClip::new(stereo),
+        })
+    }
+
+    /// Appends the packet to `out` behind its length, as in a DCA stream.
+    fn encode(&mut self, samples: &mut [f32], out: &mut Vec<u8>) -> Result<(), AudioError> {
+        self.clip.apply(samples);
+        let mut packet = [0; MAX_PACKET];
+        let length = self
+            .encoder
+            .encode_float(samples, &mut packet)
+            .map_err(|e| AudioError::Internal(e.to_string()))?;
+        out.extend_from_slice(&(length as i16).to_le_bytes());
+        out.extend_from_slice(&packet[..length]);
+        Ok(())
+    }
+}
+
+/// The largest Opus packet of one frame.
+const MAX_PACKET: usize = 1275;
+
 pub(crate) struct Worker {
     shared: Arc<Shared>,
     spec: SourceSpec,
@@ -91,6 +129,9 @@ pub(crate) struct Worker {
     drained: bool,
     /// A seek waiting for its first audio before the old queue is replaced.
     swap: Option<(u64, Reply)>,
+    /// Bitrate to encode transcoded audio at, if it is to be.
+    encode: Option<u32>,
+    encoder: Option<PacketEncoder>,
     /// Size of the last packet, and bytes of packets since read number `read`.
     last_packet: u64,
     unpacked: u64,
@@ -106,6 +147,7 @@ impl Worker {
         spec: SourceSpec,
         mode: Mode,
         processor: Option<Box<dyn Processor>>,
+        encode: Option<u32>,
         capacity: u64,
         passthrough_capacity: u64,
     ) -> Self {
@@ -137,6 +179,8 @@ impl Worker {
             pending_end: 0,
             drained: false,
             swap: None,
+            encode,
+            encoder: None,
             last_packet: 0,
             unpacked: 0,
             read: 0,
@@ -181,6 +225,10 @@ impl Worker {
         self.adopt(opened);
         if self.mode == Mode::Passthrough && !self.passthrough_compatible()? {
             self.mode = Mode::Transcode;
+        }
+        if let (Mode::Transcode, Some(bitrate)) = (self.mode, self.encode) {
+            self.encoder = Some(PacketEncoder::new(bitrate)?);
+            self.mode = Mode::Encode;
         }
         self.drop_unused();
         let media = self.media.as_ref().ok_or(AudioError::Stopped)?;
@@ -446,7 +494,7 @@ impl Worker {
         state.queue.push_back(item);
     }
 
-    fn push_pcm(&mut self) {
+    fn push_pcm(&mut self) -> Result<(), AudioError> {
         let samples = CHUNK_FRAMES * 2;
         let frames = (self.pending.len() / 2) as u64;
         let span = self.pending_end.saturating_sub(self.pending_start);
@@ -456,11 +504,20 @@ impl Worker {
             self.pending_start + span * CHUNK_FRAMES as u64 / frames
         };
         self.pending.resize(self.pending.len().max(samples), 0.0);
+        for sample in &mut self.pending[..samples] {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
+        }
         let mut data = self.buffer();
-        data.reserve(PCM_CHUNK_BYTES);
-        for &sample in &self.pending[..samples] {
-            let sample = if sample.is_finite() { sample } else { 0.0 };
-            data.extend_from_slice(&sample.to_le_bytes());
+        match &mut self.encoder {
+            Some(encoder) => encoder.encode(&mut self.pending[..samples], &mut data)?,
+            None => {
+                data.reserve(PCM_CHUNK_BYTES);
+                for &sample in &self.pending[..samples] {
+                    data.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
         }
         self.pending.drain(..samples);
         self.pending_start = end48;
@@ -469,6 +526,7 @@ impl Worker {
             end48,
             frames: CHUNK_FRAMES as u32,
         }));
+        Ok(())
     }
 
     /// Does a bounded step of work. `Ok(None)` once the source is exhausted,
@@ -476,7 +534,7 @@ impl Worker {
     fn produce_pcm(&mut self) -> Result<Option<bool>, AudioError> {
         let full = self.pending.len() >= CHUNK_FRAMES * 2;
         if full || (self.drained && !self.pending.is_empty()) {
-            self.push_pcm();
+            self.push_pcm()?;
             return Ok(Some(true));
         }
         if self.drained {
@@ -738,7 +796,7 @@ impl Run {
                 return Pause::Waiting;
             }
             let produced = match worker.mode {
-                Mode::Transcode => worker.produce_pcm(),
+                Mode::Transcode | Mode::Encode => worker.produce_pcm(),
                 Mode::Passthrough => worker.produce_opus(),
             };
             match produced {

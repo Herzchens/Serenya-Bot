@@ -161,3 +161,20 @@ async fn a_prepared_pipeline_can_be_read_ahead_and_rewound() {
         .await;
     assert!((seconds(&audio) - 2.0).abs() < 0.12, "{}", seconds(&audio));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn encoded_audio_is_never_blended() {
+    let server = Server::fixtures().await;
+    let engine = engine();
+    let source = || server.source("tone.wav", Container::Wav);
+    let encoded = || OpenOptions {
+        encode: Some(128_000),
+        ..transcode()
+    };
+    for (first, next) in [(encoded(), transcode()), (transcode(), encoded())] {
+        let first = engine.open(source(), first).await.unwrap();
+        let next = engine.prepare(source(), next).await.unwrap();
+        let mixer = Box::new(Average { left: 48_000 });
+        assert!(first.handle.splice(next, mixer).is_err());
+    }
+}

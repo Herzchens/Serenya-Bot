@@ -447,7 +447,9 @@ impl Reader {
                 }
                 self.current.clear();
                 match self.mode {
-                    Mode::Passthrough => self.current.extend_from_slice(&SILENT_OPUS),
+                    Mode::Passthrough | Mode::Encode => {
+                        self.current.extend_from_slice(&SILENT_OPUS);
+                    }
                     Mode::Transcode => self.current.resize(PCM_CHUNK_BYTES, 0),
                 }
                 self.end48 = None;
@@ -619,7 +621,8 @@ impl PipelineHandle {
 
     /// Makes the reader of this pipeline continue with `next`, blending the two
     /// with `mixer`. Returns `next` untouched when that is impossible: either
-    /// side is passthrough, or this pipeline has already ended.
+    /// side queues packets instead of decoded audio, or this pipeline has
+    /// already ended.
     pub fn splice(
         &self,
         next: Prepared,
@@ -636,7 +639,7 @@ impl PipelineHandle {
         mixer: Box<dyn Mixer>,
         at: Duration,
     ) -> Result<(PipelineHandle, mpsc::UnboundedReceiver<PipelineEvent>), Prepared> {
-        if self.mode() == Mode::Passthrough || next.mode() == Mode::Passthrough {
+        if self.mode() != Mode::Transcode || next.mode() != Mode::Transcode {
             return Err(next);
         }
         let mut state = self.shared.lock();

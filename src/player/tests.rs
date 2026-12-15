@@ -520,6 +520,41 @@ async fn a_shared_transition_blends_one_track_into_the_next() {
     assert_eq!(stats.songs_played, 2);
 }
 
+/// What plays without a transition is encoded ahead and cannot be blended, so
+/// turning one on has to open the track again, where it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transition_turned_on_mid_track_reopens_it_to_blend() {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, r#"["mono"]"#).await;
+    rig.play(&["long-one", "long-two"]).await;
+    let started = std::time::Instant::now();
+    while rig
+        .heard
+        .lock()
+        .unwrap()
+        .inputs
+        .first()
+        .is_none_or(|read| *read == 0)
+    {
+        assert!(started.elapsed() < Duration::from_secs(20), "nothing plays");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    crossfade_for(&rig, USER).await;
+    rig.session
+        .run(|state, _| state.filters_changed(USER))
+        .await
+        .unwrap();
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["long-one", "long-two"]);
+    // The first track encoded, then decoded and with the second one in it.
+    let heard = rig.heard.lock().unwrap().inputs.clone();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0] < SECOND_BYTES, "{heard:?}");
+    // More than either of them alone.
+    assert!(heard[1] > 18 * SECOND_BYTES, "{heard:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_transition_needs_both_owners_to_have_it() {
     const OTHER: u64 = 8;

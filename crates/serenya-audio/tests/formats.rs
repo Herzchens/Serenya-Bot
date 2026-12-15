@@ -39,6 +39,10 @@ fn at(start: f64) -> OpenOptions {
     }
 }
 
+/// Decoded audio, and the same encoded again before it is queued.
+const HANDED_OVER: [(Option<u32>, Mode); 2] =
+    [(None, Mode::Transcode), (Some(128_000), Mode::Encode)];
+
 /// Codec priming and padding that the container does not describe.
 fn assert_near(actual: f64, expected: f64, what: &str) {
     assert!(
@@ -51,13 +55,18 @@ fn assert_near(actual: f64, expected: f64, what: &str) {
 async fn every_format_decodes_completely() {
     let server = Server::fixtures().await;
     let engine = engine();
-    for (file, container) in FILES {
-        println!("{file}");
+    for ((file, container), (encode, mode)) in FILES
+        .into_iter()
+        .flat_map(|file| HANDED_OVER.map(|how| (file, how)))
+    {
+        println!("{file} {mode:?}");
+        let options = OpenOptions { encode, ..at(0.0) };
         let mut pipeline = engine
-            .open(server.source(file, container), at(0.0))
+            .open(server.source(file, container), options)
             .await
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         let handle = pipeline.handle.clone();
+        assert_eq!(handle.mode(), mode, "{file}");
         let mut consumer = Consumer::new(pipeline.input, handle.clone()).await;
         let audio = consumer.rest().await;
         assert_near(seconds(&audio), 3.0, file);
@@ -101,10 +110,14 @@ async fn seek_at_open_lands_on_the_target() {
 async fn live_seek_moves_both_ways() {
     let server = Server::fixtures().await;
     let engine = engine();
-    for (file, container) in FILES {
-        println!("{file}");
+    for ((file, container), (encode, mode)) in FILES
+        .into_iter()
+        .flat_map(|file| HANDED_OVER.map(|how| (file, how)))
+    {
+        println!("{file} {mode:?}");
+        let options = OpenOptions { encode, ..at(0.0) };
         let pipeline = engine
-            .open(server.source(file, container), at(0.0))
+            .open(server.source(file, container), options)
             .await
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         let handle = pipeline.handle.clone();

@@ -32,7 +32,7 @@ use crate::ui::events::Event;
 use crate::ui::reply::Reply;
 use crate::ui::views::linked_line;
 use timings::Stage;
-use transition::Overlap;
+use transition::{Overlap, transition_of};
 
 pub use filters::{FilterControl, Filters};
 
@@ -702,7 +702,11 @@ impl Worker {
             return;
         };
         let profile = self.services.profile_of(current.request.entry.owner).await;
-        if let Some(control) = &current.filters {
+        let mode = current.pipeline.mode();
+        let blends = transition_of(&profile).is_some();
+        if let Some(control) = &current.filters
+            && !(blends && mode == Mode::Encode)
+        {
             control.set(profile);
             self.arm().await;
             return;
@@ -710,7 +714,7 @@ impl Worker {
         if profile.is_empty() {
             return;
         }
-        if current.pipeline.mode() == Mode::Passthrough {
+        if mode == Mode::Passthrough || (blends && mode == Mode::Encode) {
             // Processing needs decoded audio: reopen where we are.
             let mut request = current.request.clone();
             request.position = current.pipeline.position();
@@ -837,6 +841,8 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     // Shared by both attempts below, which never run at once.
     let permit = Arc::new(permit);
     let start = request.position;
+    // A transition blends decoded audio.
+    let encode = transition_of(&profile).is_none().then_some(bitrate);
     let small = match &processor {
         Some(_) => None,
         None => lighter(&source, bitrate),
@@ -847,6 +853,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
                 start,
                 mode: Mode::Passthrough,
                 processor: None,
+                encode,
             };
             let opened = services
                 .engine
@@ -865,6 +872,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
                 start,
                 mode: plan(&source, bitrate, processor.is_some()),
                 processor,
+                encode,
             };
             services
                 .engine

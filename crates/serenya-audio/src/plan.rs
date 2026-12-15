@@ -9,6 +9,9 @@ pub enum Mode {
     /// Decode, resample to 48 kHz stereo, optionally process, hand PCM to songbird.
     #[default]
     Transcode,
+    /// Like `Transcode`, but encoded before it is queued, which takes a small
+    /// part of the memory. Such a pipeline cannot be blended into another.
+    Encode,
 }
 
 /// Target bitrate (bits per second) from which any Opus source is passed through.
