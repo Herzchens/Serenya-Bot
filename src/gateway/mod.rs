@@ -25,7 +25,7 @@ use serenity::all::{
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
     EventHandler, GatewayIntents, GuildId, Http, Interaction, Message, Permissions, Ready, RoleId,
-    VoiceState,
+    UserId, VoiceState,
 };
 use serenity::async_trait;
 
@@ -36,7 +36,7 @@ use render::Rendered;
 use crate::app::{App, Caller, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling};
+use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
 use serenity::futures::future::BoxFuture;
 
 /// Discord gives three seconds to answer an interaction.
@@ -131,6 +131,44 @@ fn usually_private(path: &str) -> bool {
     ]
     .iter()
     .any(|p| path.starts_with(p))
+}
+
+/// Whether the answer to a prefix command goes to the caller directly. A
+/// channel has no message that one person sees, and these hold what is theirs
+/// alone. Refusals stay in the channel, and so do buttons, which need a server.
+fn by_dm(path: &str, reply: &Reply) -> bool {
+    let personal = [
+        "benchmark",
+        "diagnostics",
+        "favorite list",
+        "history",
+        "playlist",
+        "settings user",
+    ];
+    reply.private
+        && reply.rows.is_empty()
+        && matches!(reply.tone, Tone::Success | Tone::Info)
+        && personal.iter().any(|p| path.starts_with(p))
+}
+
+/// Sends `reply` to `user` and returns what to say in the channel instead.
+async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
+    let rendered = Rendered::from(reply);
+    let sent = async {
+        let channel = http
+            .create_private_channel(&json!({"recipient_id": user}))
+            .await?;
+        http.send_message(channel.id, rendered.files(), &rendered.data(false))
+            .await
+    };
+    match sent.await {
+        Ok(_) => Reply::ok(tr!("gateway.sent_by_dm")),
+        // Most people who refuse direct messages do so on purpose.
+        Err(error) => {
+            tracing::debug!(%error, "cannot send a direct message");
+            Reply::warn(tr!("gateway.dm_closed"))
+        }
+    }
 }
 
 enum Surface<'a> {
@@ -813,8 +851,14 @@ impl Handler {
                 Reply::warn(tr!("playback.channel_closed"))
             }
             Ok(Some(invocation)) => {
-                tracing::info!(command = invocation.command.path, "prefix command received");
-                self.app.dispatch(caller, invocation).await
+                let path = invocation.command.path;
+                tracing::info!(command = path, "prefix command received");
+                let reply = self.app.dispatch(caller, invocation).await;
+                if by_dm(path, &reply) {
+                    whisper(&ctx.http, message.author.id, reply).await
+                } else {
+                    reply
+                }
             }
             // Not one of our words: say nothing.
             Ok(None) => return,
@@ -1010,6 +1054,113 @@ mod tests {
     }
 
     use super::*;
+    use crate::ui::reply::{Button, ButtonStyle, Row};
+
+    #[test]
+    fn only_personal_answers_go_to_direct_messages() {
+        let own = || Reply::info("mine").private();
+        for path in [
+            "history",
+            "favorite list",
+            "playlist export",
+            "settings user",
+        ] {
+            assert!(by_dm(path, &own()), "{path}");
+            // As in `playlist info`, which others may read.
+            assert!(!by_dm(path, &Reply::info("shared")), "{path}");
+            assert!(!by_dm(path, &Reply::error("refused")), "{path}");
+            assert!(!by_dm(path, &Reply::warn("refused").private()), "{path}");
+        }
+        for path in [
+            "play",
+            "filter",
+            "quality",
+            "favorite add",
+            "settings server",
+        ] {
+            assert!(!by_dm(path, &own()), "{path}");
+        }
+        let button = Button::new("delete:1", "Delete", ButtonStyle::Danger);
+        let asking = own().row(Row::Buttons(vec![button]));
+        assert!(!by_dm("playlist delete", &asking));
+    }
+
+    /// Discord as far as a direct message needs it, and what it was sent.
+    fn discord(open: bool) -> (Http, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let user = json!({"id": "7", "username": "a", "discriminator": "0", "avatar": null});
+            for socket in listener.incoming().flatten() {
+                let mut reader = BufReader::new(socket);
+                let (mut head, mut length) = (String::new(), 0);
+                while reader.read_line(&mut head).unwrap() > 2 {
+                    let line = head.lines().last().unwrap().to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let opening = head.contains("/users/@me/channels");
+                let _ = sent.send(format!(
+                    "{} {}",
+                    head.lines().next().unwrap(),
+                    String::from_utf8_lossy(&body)
+                ));
+                let (status, answer) = match (opening, open) {
+                    (true, _) => (
+                        "200 OK",
+                        json!({"id": "9", "type": 1, "recipients": [user]}),
+                    ),
+                    (false, true) => (
+                        "200 OK",
+                        json!({
+                            "id": "10", "channel_id": "9", "author": user, "content": "",
+                            "timestamp": "2026-12-15T00:00:00Z", "edited_timestamp": null,
+                            "tts": false, "mention_everyone": false, "mentions": [],
+                            "mention_roles": [], "attachments": [], "embeds": [],
+                            "pinned": false, "type": 0,
+                        }),
+                    ),
+                    (false, false) => (
+                        "403 Forbidden",
+                        json!({"code": 50007, "message": "Cannot send messages to this user"}),
+                    ),
+                };
+                let answer = answer.to_string();
+                let _ = write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+            }
+        });
+        resonare::net::ensure_crypto_provider();
+        let http = serenity::all::HttpBuilder::new("t")
+            .proxy(proxy)
+            .ratelimiter_disabled(true)
+            .build();
+        (http, seen)
+    }
+
+    #[tokio::test]
+    async fn a_personal_answer_is_never_said_in_the_channel() {
+        for open in [true, false] {
+            let (http, seen) = discord(open);
+            let own = Reply::info("my own history").private();
+            let said = whisper(&http, UserId::new(7), own).await;
+            assert!(!said.body.contains("my own history"), "{}", said.body);
+            assert_eq!(said.tone == Tone::Warning, !open);
+            let calls: Vec<String> = seen.try_iter().collect();
+            assert!(calls[0].contains("/users/@me/channels"), "{calls:?}");
+            assert!(calls[1].contains("/channels/9/messages"), "{calls:?}");
+            assert!(calls[1].contains("my own history"), "{calls:?}");
+        }
+    }
 
     #[test]
     fn controls_left_on_old_messages_are_refused() {

@@ -67,7 +67,7 @@ To use other artwork under the same names, upload it with `serenya sync-emojis <
 
 ## Commands
 
-Every command exists as a slash command; most also work with the prefix (`s.` by default) or by mentioning the bot. `/help` shows options and permissions.
+Every command exists as a slash command; most also work with the prefix (`s.` by default) or by mentioning the bot. `/help` shows options and permissions. Answers that concern only you, such as your history, favorites and playlist exports, are visible to you alone after a slash command and sent as a direct message after the others.
 
 | Group | Commands |
 | --- | --- |
