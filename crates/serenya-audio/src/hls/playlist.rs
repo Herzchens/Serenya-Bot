@@ -79,12 +79,16 @@ fn attribute<'a>(list: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
     list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-/// `length[@offset]`; without an offset the range follows the previous one.
-fn byte_range(text: &str, previous_end: u64) -> Option<ByteRange> {
-    match text.split_once('@') {
-        Some((len, offset)) => Some((offset.trim().parse().ok()?, len.trim().parse().ok()?)),
-        None => Some((previous_end, text.trim().parse().ok()?)),
-    }
+/// `length[@offset]`, as offset and length; without an offset the range starts
+/// at `follows`. There has to be such a place, and something in the range.
+fn byte_range(text: &str, follows: Option<u64>) -> Result<ByteRange, AudioError> {
+    let range = match text.split_once('@') {
+        Some((len, offset)) => offset.trim().parse().ok().zip(len.trim().parse().ok()),
+        None => follows.zip(text.trim().parse().ok()),
+    };
+    range
+        .filter(|(offset, len): &ByteRange| *len > 0 && offset.checked_add(*len).is_some())
+        .ok_or_else(|| AudioError::Unsupported("invalid byte range in playlist".into()))
 }
 
 /// `0x` followed by 32 hexadecimal digits.
@@ -165,7 +169,6 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
     let mut pending_variant = None;
     let mut duration = None;
     let mut range = None;
-    let mut previous_end = 0;
     let mut addresses = Addresses {
         base,
         left: MAX_URL_BYTES,
@@ -204,9 +207,12 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
         } else if let Some(value) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
             media.target_duration = value.parse::<u32>().map_or(0.0, f64::from);
         } else if let Some(value) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
-            sequence = value.parse().unwrap_or(0);
+            sequence = value
+                .trim()
+                .parse()
+                .map_err(|_| AudioError::Unsupported("invalid EXT-X-MEDIA-SEQUENCE".into()))?;
         } else if let Some(value) = line.strip_prefix("#EXT-X-BYTERANGE:") {
-            range = byte_range(value, previous_end);
+            range = Some(value);
         } else if let Some(value) = line.strip_prefix("#EXT-X-KEY:") {
             let attrs = attributes(value);
             let method = attribute(&attrs, "METHOD").unwrap_or("");
@@ -238,7 +244,9 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
             init = Some(Arc::new(Init {
                 resource: Resource {
                     url: addresses.join(uri)?,
-                    range: attribute(&attrs, "BYTERANGE").and_then(|v| byte_range(v, 0)),
+                    range: attribute(&attrs, "BYTERANGE")
+                        .map(|v| byte_range(v, Some(0)))
+                        .transpose()?,
                 },
                 key: key.clone(),
             }));
@@ -257,19 +265,26 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
             if media.segments.len() >= MAX_SEGMENTS {
                 return Err(AudioError::Unsupported("playlist too long".into()));
             }
-            let range = range.take();
-            previous_end = range.map_or(0, |(o, l): ByteRange| o.saturating_add(l));
+            let url = addresses.join(line)?;
+            // A range without an offset continues the last one of the same
+            // resource.
+            let last = media.segments.last().map(|s| &s.resource);
+            let follows = last
+                .filter(|last| last.url == url)
+                .and_then(|last| last.range)
+                .map(|(offset, len)| offset + len);
+            let range = range.take().map(|v| byte_range(v, follows)).transpose()?;
             media.segments.push(Segment {
-                resource: Resource {
-                    url: addresses.join(line)?,
-                    range,
-                },
+                resource: Resource { url, range },
                 duration,
                 sequence,
                 init: init.clone(),
                 key: key.clone(),
             });
-            sequence = sequence.saturating_add(1);
+            // The number of the next segment, there being one or not.
+            sequence = sequence
+                .checked_add(1)
+                .ok_or_else(|| AudioError::Unsupported("invalid EXT-X-MEDIA-SEQUENCE".into()))?;
         }
     }
     if !variants.is_empty() {
@@ -343,6 +358,35 @@ mod tests {
             Some(key)
         );
         assert!(media.segments[1].key.is_none());
+    }
+
+    fn refused(lines: &str) {
+        let text = format!("#EXTM3U\n{lines}\n#EXT-X-ENDLIST\n");
+        let parsed = parse(&text, &base());
+        assert!(
+            matches!(parsed, Err(AudioError::Unsupported(_))),
+            "{lines}: {parsed:?}"
+        );
+    }
+
+    #[test]
+    fn byte_ranges_that_mean_nothing_are_refused() {
+        for range in ["garbage", "0@5", "5@x", "2@18446744073709551615"] {
+            refused(&format!("#EXTINF:1,\n#EXT-X-BYTERANGE:{range}\na.ts"));
+            refused(&format!(
+                "#EXT-X-MAP:URI=\"i\",BYTERANGE=\"{range}\"\n#EXTINF:1,\na"
+            ));
+        }
+        // One without an offset follows a range of the same resource.
+        refused("#EXTINF:1,\n#EXT-X-BYTERANGE:4\na.ts");
+        refused("#EXTINF:1,\n#EXT-X-BYTERANGE:4@0\na.ts\n#EXTINF:1,\n#EXT-X-BYTERANGE:4\nb.ts");
+        refused("#EXTINF:1,\na.ts\n#EXTINF:1,\n#EXT-X-BYTERANGE:4\na.ts");
+    }
+
+    #[test]
+    fn sequence_numbers_do_not_run_out() {
+        refused("#EXT-X-MEDIA-SEQUENCE:x\n#EXTINF:1,\na.ts");
+        refused("#EXT-X-MEDIA-SEQUENCE:18446744073709551615\n#EXTINF:1,\na.ts\n#EXTINF:1,\nb.ts");
     }
 
     #[test]

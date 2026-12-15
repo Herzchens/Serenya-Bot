@@ -265,7 +265,7 @@ impl HlsStream {
             let Some(segment) = self.refresh()? else {
                 return Ok(false);
             };
-            self.next_sequence = segment.sequence.saturating_add(1);
+            self.next_sequence = segment.sequence + 1;
             match self.download(&segment.resource) {
                 Ok(data) => {
                     let data = match &segment.key {
