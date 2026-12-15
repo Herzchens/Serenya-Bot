@@ -1,6 +1,6 @@
 # Vendored crates
 
-These directories are copies of `crates/` in [Arsenal](https://github.com/Herzchens/Arsenal) at `a19044946fe853d6e5f22c61f1ab03c2af38735d`. Arsenal records why each one is patched, keeps the patch against the published package and runs the audits, lints and tests. Change a crate there first, then copy it here and update this commit.
+These directories are copies of `crates/` in [Arsenal](https://github.com/Herzchens/Arsenal) at `53088e00ef428b7dab5636b870d5f9da4f16442e`. Arsenal records why each one is patched, keeps the patch against the published package and runs the audits, lints and tests. Change a crate there first, then copy it here and update this commit.
 
 | Crate | Based on | License |
 |---|---|---|

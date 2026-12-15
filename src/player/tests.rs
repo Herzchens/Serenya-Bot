@@ -11,7 +11,7 @@ use resonare::{MatchMode, ProviderId, Resonare, ResonareConfig, TrackInfo};
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
-use songbird::input::{Input, LiveInput};
+use songbird::input::{Input, LiveInput, Parsed};
 
 use super::{Player, Playing, Services, Voice};
 use crate::domain::perms::{Actor, Presence};
@@ -173,19 +173,25 @@ impl Voice for FakeVoice {
             heard.inputs.push(0);
             heard.inputs.len() - 1
         };
-        let Input::Live(LiveInput::Raw(mut stream), _) = input else {
-            panic!("raw input expected");
+        let mut stream: Box<dyn Read + Send> = match input {
+            Input::Live(LiveInput::Raw(stream), _) => Box::new(stream.input),
+            Input::Live(LiveInput::Parsed(parsed), _) => Box::new(Packets {
+                parsed,
+                pending: Vec::new(),
+                cursor: 0,
+            }),
+            _ => panic!("a live input expected"),
         };
         std::thread::spawn(move || {
             let mut buffer = [0u8; 7_680];
             if heard.lock().unwrap().realtime {
-                return consume_as_a_connection_would(&mut stream.input, &heard, index);
+                return consume_as_a_connection_would(&mut stream, &heard, index);
             }
             if heard.lock().unwrap().stalled {
-                let _ = stream.input.read_exact(&mut buffer[..1_024]);
+                let _ = stream.read_exact(&mut buffer[..1_024]);
                 std::thread::sleep(Duration::from_secs(10));
             }
-            while let Ok(read @ 1..) = stream.input.read(&mut buffer) {
+            while let Ok(read @ 1..) = stream.read(&mut buffer) {
                 let pause = {
                     let mut heard = heard.lock().unwrap();
                     heard.inputs[index] += read;
@@ -206,6 +212,34 @@ impl Voice for FakeVoice {
 
     fn disconnect(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
+    }
+}
+
+/// Reads the packets of a parsed passthrough input as the DCA frames the
+/// pipeline used to write, so that both paths are counted the same way.
+struct Packets {
+    parsed: Parsed,
+    pending: Vec<u8>,
+    cursor: usize,
+}
+
+impl Read for Packets {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.cursor == self.pending.len() {
+            let Ok(packet) = self.parsed.format.next_packet() else {
+                return Ok(0);
+            };
+            self.pending.clear();
+            let length =
+                i16::try_from(packet.buf().len()).expect("an Opus packet fits a DCA frame");
+            self.pending.extend_from_slice(&length.to_le_bytes());
+            self.pending.extend_from_slice(packet.buf());
+            self.cursor = 0;
+        }
+        let n = buf.len().min(self.pending.len() - self.cursor);
+        buf[..n].copy_from_slice(&self.pending[self.cursor..self.cursor + n]);
+        self.cursor += n;
+        Ok(n)
     }
 }
 

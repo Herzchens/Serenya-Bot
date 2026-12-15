@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use resonare::MediaSource;
-use songbird::input::{AudioStream, Input, LiveInput, RawAdapter};
+use songbird::input::codecs::get_codec_registry;
+use songbird::input::{AudioStream, Input, LiveInput, Parsed, RawAdapter};
+use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::probe::ProbedMetadata;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -14,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::demux::OUTPUT_RATE;
 use crate::error::AudioError;
 use crate::http::{Counters, Fetcher, header_map, parse_url};
-use crate::pipeline::{Item, PipelineEvent, PipelineHandle, Reader, Shared, to_frames};
+use crate::pipeline::{Item, OpusFeed, PipelineEvent, PipelineHandle, Reader, Shared, to_frames};
 use crate::plan::Mode;
 use crate::processor::Processor;
 use crate::source::SourceSpec;
@@ -160,13 +163,31 @@ impl Prepared {
                 RawAdapter::new(reader, OUTPUT_RATE, 2).into()
             }
             Mode::Passthrough => {
-                let reader = Reader::new(shared, mode, dca_header());
-                Input::Live(
-                    LiveInput::Raw(AudioStream {
-                        input: Box::new(reader),
-                    }),
-                    None,
-                )
+                let params = OpusFeed::codec_params();
+                match get_codec_registry().make(&params, &DecoderOptions::default()) {
+                    Ok(decoder) => Input::Live(
+                        LiveInput::Parsed(Parsed {
+                            format: Box::new(OpusFeed::new(
+                                Reader::new(shared, mode, Vec::new()),
+                                params,
+                            )),
+                            decoder,
+                            track_id: 0,
+                            meta: ProbedMetadata::default(),
+                            supports_backseek: false,
+                        }),
+                        None,
+                    ),
+                    // Songbird's own Opus decoder could not be made here; the
+                    // same packets then go through its DCA reader, which makes
+                    // one when the track starts and reports it if that fails.
+                    Err(_) => Input::Live(
+                        LiveInput::Raw(AudioStream {
+                            input: Box::new(Reader::new(shared, mode, dca_header())),
+                        }),
+                        None,
+                    ),
+                }
             }
         };
         Pipeline {

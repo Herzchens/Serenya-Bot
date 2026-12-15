@@ -158,6 +158,7 @@ impl Hint {
 }
 
 /// Metadata that came from the `metadata` field of [`ProbeResult`].
+#[derive(Default)]
 pub struct ProbedMetadata {
     metadata: Option<MetadataLog>,
 }

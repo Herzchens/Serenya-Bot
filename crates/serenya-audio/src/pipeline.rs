@@ -8,7 +8,17 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use resonare::Codec;
-use symphonia::core::io::MediaSource as SymphoniaSource;
+use symphonia::core::codecs::{CODEC_TYPE_OPUS, CodecParameters};
+use symphonia::core::errors::SeekErrorKind;
+use symphonia::core::formats::{
+    Cue, FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo, Track,
+};
+use symphonia::core::io::{
+    MediaSource as SymphoniaSource, MediaSourceStream, MediaSourceStreamOptions,
+};
+use symphonia::core::meta::{Metadata, MetadataLog};
+use symphonia::core::sample::SampleFormat;
+use symphonia::core::units::TimeBase;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -458,6 +468,91 @@ impl SymphoniaSource for Reader {
 
     fn byte_len(&self) -> Option<u64> {
         None
+    }
+}
+
+/// The packets of a passthrough pipeline, handed to songbird as an already
+/// parsed input. Songbird would otherwise read them as a DCA byte stream through
+/// a 64 KiB ring buffer and parse them back into the same packets.
+pub(crate) struct OpusFeed {
+    reader: Reader,
+    tracks: [Track; 1],
+    timestamp: u64,
+    metadata: MetadataLog,
+}
+
+impl OpusFeed {
+    /// What songbird's own DCA reader declares, so that the mixer treats the
+    /// stream the same way.
+    pub fn codec_params() -> CodecParameters {
+        let mut params = CodecParameters::new();
+        params
+            .for_codec(CODEC_TYPE_OPUS)
+            .with_max_frames_per_packet(1)
+            .with_sample_rate(OUTPUT_RATE)
+            .with_time_base(TimeBase::new(1, OUTPUT_RATE))
+            .with_sample_format(SampleFormat::F32);
+        params
+    }
+
+    pub fn new(reader: Reader, params: CodecParameters) -> Self {
+        Self {
+            reader,
+            tracks: [Track::new(0, params)],
+            timestamp: 0,
+            metadata: MetadataLog::default(),
+        }
+    }
+}
+
+impl FormatReader for OpusFeed {
+    fn try_new(_: MediaSourceStream, _: &FormatOptions) -> symphonia::core::errors::Result<Self> {
+        symphonia::core::errors::unsupported_error("an Opus feed is built from a pipeline")
+    }
+
+    fn cues(&self) -> &[Cue] {
+        &[]
+    }
+
+    fn metadata(&mut self) -> Metadata<'_> {
+        self.metadata.metadata()
+    }
+
+    fn seek(&mut self, _: SeekMode, _: SeekTo) -> symphonia::core::errors::Result<SeekedTo> {
+        // Seeking goes through `PipelineHandle::seek`.
+        symphonia::core::errors::seek_error(SeekErrorKind::Unseekable)
+    }
+
+    fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    fn next_packet(&mut self) -> symphonia::core::errors::Result<Packet> {
+        let reader = &mut self.reader;
+        if !reader.eof {
+            reader.refill();
+        }
+        if reader.eof {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        }
+        // Each chunk is one packet behind its two-byte DCA length.
+        let data = reader.current.get(2..).unwrap_or_default();
+        let samples = opus2::packet::get_nb_samples(data, OUTPUT_RATE)
+            .map_err(|_| symphonia::core::errors::Error::DecodeError("not an Opus packet"))?;
+        let packet = Packet::new_from_slice(0, self.timestamp, samples as u64, data);
+        self.timestamp += samples as u64;
+        reader.cursor = reader.current.len();
+        if let Some(end48) = reader.end48.take() {
+            reader.shared.consumed_to(end48);
+        }
+        Ok(packet)
+    }
+
+    fn into_inner(self: Box<Self>) -> MediaSourceStream {
+        MediaSourceStream::new(
+            Box::new(io::Cursor::new(Vec::new())),
+            MediaSourceStreamOptions::default(),
+        )
     }
 }
 
