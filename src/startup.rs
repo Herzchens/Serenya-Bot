@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use resonare::Resonare;
 use resonare::lyrics::{LyricsConfig, LyricsService};
-use serenity::Client;
+use serenity::client::ClientBuilder;
 use serenity::http::Http;
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
@@ -101,10 +101,16 @@ fn targets(level: LevelFilter) -> Targets {
         .with_target("resonare", level)
 }
 
+/// The one client of every webhook, built when the first one needs it.
 fn webhook_client() -> Result<reqwest::Client, StartError> {
-    resonare::net::guarded_client_builder(false)
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = resonare::net::guarded_client_builder(false)
         .build()
-        .map_err(|e| StartError::Logging(e.without_url().to_string()))
+        .map_err(|e| StartError::Logging(e.without_url().to_string()))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
@@ -215,11 +221,31 @@ async fn interrupted() {
     }
 }
 
+/// The HTTP client of Discord's REST API, one for every account. Each client
+/// loads the system's root certificates and keeps a TLS session cache of its
+/// own, about 125 KiB; the token travels with each request, not the client.
+fn discord_client() -> Result<reqwest::Client, reqwest::Error> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder().use_rustls_tls().build()?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
+/// REST client of one account.
+fn account_http(token: &str) -> Result<Http, reqwest::Error> {
+    Ok(serenity::http::HttpBuilder::new(token)
+        .client(discord_client()?)
+        .build())
+}
+
 /// Signs every account in once.
 pub(crate) async fn check_accounts(config: &Config) -> preflight::Report {
     let accounts = config.bot.accounts().into_iter().map(|(key, token)| {
-        let http = Http::new(token.expose());
+        let http = account_http(token.expose());
         let identity = async move {
+            let http = http.map_err(|e| e.to_string())?;
             http.get_current_user()
                 .await
                 .map(|user| (user.id.get(), user.name.clone()))
@@ -267,6 +293,8 @@ struct Host {
     /// share services and configuration and nothing else.
     template: Arc<App>,
     fleet: Arc<Fleet>,
+    /// Voice settings every account shares, one disposal thread among them.
+    voice: songbird::Config,
 }
 
 /// Refusals that a restart cannot change.
@@ -307,7 +335,7 @@ struct Account {
 
 impl Account {
     fn new(host: &Host, requests: Option<RequestLog>) -> Self {
-        let songbird = Songbird::serenity();
+        let songbird = Songbird::serenity_from_config(host.voice.clone());
         let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone()));
         let app = Arc::new(
             host.template
@@ -347,7 +375,11 @@ async fn connect(
     // stay cached per server.
     let mut cache = serenity::cache::Settings::default();
     cache.cache_users = false;
-    let mut client = Client::builder(token.expose(), intents)
+    let http = account_http(token.expose()).map_err(|error| Failure {
+        reason: error.to_string(),
+        fatal: true,
+    })?;
+    let mut client = ClientBuilder::new_with_http(http, intents)
         .cache_settings(cache)
         .event_handler(handler)
         .register_songbird_with(songbird)
@@ -398,24 +430,35 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let config = Arc::new(config);
     let tokens = config.bot.accounts();
     let fleet = Arc::new(Fleet::new(tokens.len()));
-    let unused = Arc::new(Discord::new(Songbird::serenity(), fleet.clone()));
+    // Songbird starts a thread per instance unless given one to share.
+    let voice = songbird::Config::default().disposer(songbird::driver::DisposalThread::run());
+    let unused = Arc::new(Discord::new(
+        Songbird::serenity_from_config(voice.clone()),
+        fleet.clone(),
+    ));
     let host = Arc::new(Host {
         config: config.clone(),
         template: Arc::new(App::new(config.clone(), Some(path), services, unused)),
         fleet,
+        voice,
     });
     let (stop, stopping) = watch::channel(false);
     // Accounts that share a webhook share its buffer.
-    let client = webhook_client()?;
     let mut logs: HashMap<String, RequestLog> = HashMap::new();
     let mut accounts = JoinSet::new();
     for (index, (key, token)) in tokens.into_iter().enumerate() {
         let (host, token, stopping) = (host.clone(), token.clone(), stopping.clone());
-        let requests = config.logging.request_webhook(&key).map(|url| {
-            logs.entry(url.expose().to_owned())
-                .or_insert_with(|| RequestLog::new(url.expose().to_owned(), client.clone()))
-                .clone()
-        });
+        let requests = match config.logging.request_webhook(&key) {
+            Some(url) => Some(match logs.get(url.expose()) {
+                Some(log) => log.clone(),
+                None => {
+                    let log = RequestLog::new(url.expose().to_owned(), webhook_client()?);
+                    logs.insert(url.expose().to_owned(), log.clone());
+                    log
+                }
+            }),
+            None => None,
+        };
         let span = crate::logging::account_span(&key);
         accounts.spawn(tracing::Instrument::instrument(
             async move {
