@@ -32,6 +32,8 @@ audioadapter-buffers = "5"
 
 [dev-dependencies]
 serenya-testkit = { path = "../serenya-testkit" }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+http = "1.6"
 tokio = { version = "1.54", features = ["full"] }
 cpu-time = "1"
 dhat = "0.3"

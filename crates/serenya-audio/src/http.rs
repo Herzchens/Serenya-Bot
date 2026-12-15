@@ -14,7 +14,7 @@ use reqwest::header::{
 use reqwest::{StatusCode, Url, Version};
 use symphonia::core::io::MediaSource as SymphoniaSource;
 use tokio::runtime::Handle;
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -22,6 +22,25 @@ use crate::error::{AudioError, Fault};
 
 /// Response chunks buffered ahead of the demuxer.
 const READ_AHEAD_CHUNKS: usize = 32;
+/// Seconds of audio buffered ahead of the demuxer when the bitrate is known.
+/// The pipeline queues more audio after the demuxer, and a reconnect takes well
+/// under a second, so this rides out network hiccups with room to spare.
+const READ_AHEAD_SECONDS: u64 = 6;
+/// Bounds of the read-ahead, in KiB. A limit in chunks alone let a fast server
+/// park whole tracks in memory; the upper bound is also the budget of a source
+/// of unknown bitrate. A chunk larger than the budget takes all of it.
+const READ_AHEAD_MIN_KIB: u32 = 64;
+const READ_AHEAD_MAX_KIB: u32 = 256;
+
+/// Read-ahead budget in KiB for a source of `bitrate_bps`.
+pub(crate) fn read_ahead_kib(bitrate_bps: Option<u32>) -> u32 {
+    bitrate_bps.map_or(READ_AHEAD_MAX_KIB, |bps| {
+        let kib = u64::from(bps) * READ_AHEAD_SECONDS / 8 / 1024;
+        u32::try_from(kib)
+            .unwrap_or(READ_AHEAD_MAX_KIB)
+            .clamp(READ_AHEAD_MIN_KIB, READ_AHEAD_MAX_KIB)
+    })
+}
 /// Forward gaps up to this size are skipped on the open connection.
 const SKIP_LIMIT: u64 = 256 * 1024;
 /// Leading bytes retained so format detection can rewind without reconnecting.
@@ -49,6 +68,8 @@ pub(crate) struct Fetcher {
     pub expires_at: Option<SystemTime>,
     pub cancel: CancellationToken,
     pub counters: Arc<Counters>,
+    /// From `read_ahead_kib`.
+    pub read_ahead_kib: u32,
 }
 
 pub(crate) fn parse_url(url: &str, allow_private: bool) -> Result<Url, AudioError> {
@@ -242,12 +263,17 @@ impl Fetcher {
 }
 
 /// An open response being pumped into a bounded channel.
+/// A chunk and its share of the read-ahead budget, returned when dropped.
+type Chunk = (Bytes, OwnedSemaphorePermit);
+
 struct Connection {
-    rx: mpsc::Receiver<Result<Bytes, AudioError>>,
+    rx: mpsc::Receiver<Result<Chunk, AudioError>>,
     task: AbortHandle,
     /// Absolute offset of the first byte of `chunk`.
     next: u64,
     chunk: Bytes,
+    /// Budget held by `chunk`.
+    held: Option<OwnedSemaphorePermit>,
     /// Exclusive end of the range this response covers, when announced.
     end: Option<u64>,
 }
@@ -260,14 +286,25 @@ impl Drop for Connection {
 
 async fn pump(
     mut response: reqwest::Response,
-    tx: mpsc::Sender<Result<Bytes, AudioError>>,
+    tx: mpsc::Sender<Result<Chunk, AudioError>>,
     read_timeout: Duration,
+    budget_kib: u32,
 ) {
+    let budget = Arc::new(Semaphore::new(budget_kib as usize));
     loop {
         let item = match tokio::time::timeout(read_timeout, response.chunk()).await {
             Err(_) => Err(AudioError::Network("read timed out".into())),
             Ok(Err(e)) => Err(network_error(e)),
-            Ok(Ok(Some(chunk))) => Ok(chunk),
+            Ok(Ok(Some(chunk))) => {
+                let kib = u32::try_from(chunk.len().div_ceil(1024))
+                    .unwrap_or(budget_kib)
+                    .clamp(1, budget_kib);
+                // Backpressure in bytes: waits while the demuxer is behind.
+                let Ok(permit) = budget.clone().acquire_many_owned(kib).await else {
+                    return;
+                };
+                Ok((chunk, permit))
+            }
             Ok(Ok(None)) => return,
         };
         let failed = item.is_err();
@@ -378,7 +415,12 @@ impl HttpStream {
         let task = self
             .fetch
             .handle
-            .spawn(pump(response, tx, self.fetch.read_timeout))
+            .spawn(pump(
+                response,
+                tx,
+                self.fetch.read_timeout,
+                self.fetch.read_ahead_kib,
+            ))
             .abort_handle();
         Ok(Opened {
             connection: Connection {
@@ -386,6 +428,7 @@ impl HttpStream {
                 task,
                 next: start,
                 chunk: Bytes::new(),
+                held: None,
                 end,
             },
             total,
@@ -470,13 +513,17 @@ impl HttpStream {
             }
             let received = connection.next;
             let range_end = connection.end;
+            // The chunk is used up: its budget goes back before the next one
+            // is awaited, or a chunk as large as the budget would block it.
+            connection.held = None;
             match self.fetch.block_on(connection.rx.recv())? {
-                Some(Ok(chunk)) => {
+                Some(Ok((chunk, permit))) => {
                     self.fetch
                         .counters
                         .bytes
                         .fetch_add(chunk.len() as u64, Ordering::Relaxed);
                     connection.chunk = chunk;
+                    connection.held = Some(permit);
                 }
                 // A body that breaks off early is a truncation, however
                 // the transport words it.
@@ -577,6 +624,100 @@ mod tests {
         Url::parse(&format!("http://{address}/segment")).unwrap()
     }
 
+    /// Bytes the pump queues for a reader that never reads.
+    fn queued_ahead(budget_kib: u32, chunk_kib: usize) -> usize {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let chunks =
+                (0..64).map(move |_| Ok::<_, io::Error>(Bytes::from(vec![7u8; chunk_kib * 1024])));
+            let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
+            let response = reqwest::Response::from(http::Response::new(body));
+            let (tx, mut rx) = mpsc::channel(READ_AHEAD_CHUNKS);
+            let task = tokio::spawn(pump(response, tx, Duration::from_secs(5), budget_kib));
+            // Give the pump time to fill whatever it may.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            // Held until counted: a dropped chunk gives its budget back and
+            // the pump would queue another while this loop still reads.
+            let mut held = Vec::new();
+            while let Ok(item) = rx.try_recv() {
+                held.push(item.unwrap());
+            }
+            task.abort();
+            held.iter().map(|(chunk, _)| chunk.len()).sum()
+        })
+    }
+
+    #[test]
+    fn a_fast_server_cannot_park_more_than_the_read_ahead_budget() {
+        // Regression: read-ahead was bounded in chunks only, and a fast media
+        // server gives hyper reads of hundreds of KiB, so 32 queued chunks
+        // held megabytes per stream (harness: 14.2 MiB anonymous with two
+        // guilds playing, 8.4 with the byte budget).
+        let queued = queued_ahead(READ_AHEAD_MAX_KIB, 400);
+        assert!(queued > 0);
+        // A chunk larger than the budget takes all of it: one chunk at most.
+        assert!(queued <= 400 * 1024, "{queued} bytes queued ahead");
+        // Chunks the size of TLS records fill the budget and no more.
+        let queued = queued_ahead(READ_AHEAD_MIN_KIB, 16);
+        assert_eq!(queued, READ_AHEAD_MIN_KIB as usize * 1024);
+    }
+
+    #[test]
+    fn read_ahead_covers_seconds_of_audio_within_bounds() {
+        // YouTube's Opus at 128 and 160 kbit/s: six seconds.
+        assert_eq!(read_ahead_kib(Some(128_000)), 93);
+        assert_eq!(read_ahead_kib(Some(160_000)), 117);
+        assert_eq!(read_ahead_kib(Some(48_000)), READ_AHEAD_MIN_KIB);
+        assert_eq!(read_ahead_kib(Some(1_411_200)), READ_AHEAD_MAX_KIB);
+        assert_eq!(read_ahead_kib(None), READ_AHEAD_MAX_KIB);
+    }
+
+    #[test]
+    fn a_body_in_chunks_larger_than_the_budget_is_read_to_the_end() {
+        // Regression: the reader kept a chunk's budget until the next chunk
+        // arrived, so a chunk that took the whole budget blocked the next one
+        // and playback stalled, then restarted the source over and over.
+        use std::io::Write;
+        const SIZE: usize = 8 * 1024 * 1024;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0; 4096]);
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {SIZE}\r\nConnection: close\r\n\r\n");
+            let _ = socket.write_all(head.as_bytes());
+            let _ = socket.write_all(&vec![7u8; SIZE]);
+        });
+        let url = Url::parse(&format!("http://{address}/track")).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let fetch = Fetcher {
+                client: resonare::net::guarded_client_builder(true).build().unwrap(),
+                handle: runtime.handle().clone(),
+                headers: HeaderMap::new(),
+                origin: url.origin(),
+                allow_private: true,
+                connect_timeout: Duration::from_secs(5),
+                read_timeout: Duration::from_secs(5),
+                max_retries: 0,
+                retry_backoff: Duration::from_millis(1),
+                expires_at: None,
+                cancel: CancellationToken::new(),
+                counters: Arc::new(Counters::default()),
+                read_ahead_kib: READ_AHEAD_MAX_KIB,
+            };
+            let mut stream = HttpStream::open(fetch, url, None, false, Fault::default()).unwrap();
+            let mut read = Vec::new();
+            let _ = done.send(stream.read_to_end(&mut read).map(|_| read.len()));
+        });
+        let read = finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the read stalled");
+        assert_eq!(read.unwrap(), SIZE);
+    }
+
     #[test]
     fn a_range_longer_than_the_limit_is_refused() {
         // Regression: the range check ran before the limit check and returned
@@ -596,6 +737,7 @@ mod tests {
             expires_at: None,
             cancel: CancellationToken::new(),
             counters: Arc::new(Counters::default()),
+            read_ahead_kib: READ_AHEAD_MAX_KIB,
         };
         let result = fetch.get_all(&url, Some((0, 64)), 16);
         assert!(

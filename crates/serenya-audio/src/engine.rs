@@ -274,6 +274,7 @@ impl Engine {
             expires_at: source.expires_at,
             cancel,
             counters,
+            read_ahead_kib: crate::http::read_ahead_kib(source.bitrate_bps),
         };
         Ok(SourceSpec::new(source, fetch, url))
     }

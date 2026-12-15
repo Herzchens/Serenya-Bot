@@ -4162,6 +4162,8 @@ dependencies = [
  "cbc",
  "cpu-time",
  "dhat",
+ "futures-util",
+ "http",
  "opus2",
  "reqwest 0.13.5",
  "resonare",
