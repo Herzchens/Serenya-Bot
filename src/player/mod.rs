@@ -17,7 +17,7 @@ use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
-    AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, plan,
+    AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter, plan,
 };
 use serenya_dsp::{Analysis, Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
@@ -834,15 +834,44 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
             }
         }
     }
-    let options = OpenOptions {
-        start: request.position,
-        mode: plan(&source, bitrate, processor.is_some()),
-        processor,
+    // Shared by both attempts below, which never run at once.
+    let permit = Arc::new(permit);
+    let start = request.position;
+    let small = match &processor {
+        Some(_) => None,
+        None => lighter(&source, bitrate),
     };
-    let pipeline = services
-        .engine
-        .prepare_holding(source, options, permit)
-        .await;
+    let small = match small {
+        Some(small) => {
+            let options = OpenOptions {
+                start,
+                mode: Mode::Passthrough,
+                processor: None,
+            };
+            let opened = services
+                .engine
+                .prepare_holding(small, options, permit.clone())
+                .await;
+            opened
+                .inspect_err(|error| tracing::debug!(%error, "the lighter rendition does not play"))
+                .ok()
+        }
+        None => None,
+    };
+    let pipeline = match small {
+        Some(pipeline) => Ok(pipeline),
+        None => {
+            let options = OpenOptions {
+                start,
+                mode: plan(&source, bitrate, processor.is_some()),
+                processor,
+            };
+            services
+                .engine
+                .prepare_holding(source, options, permit)
+                .await
+        }
+    };
     let pipeline = match pipeline {
         Ok(pipeline) => pipeline,
         Err(error) => {

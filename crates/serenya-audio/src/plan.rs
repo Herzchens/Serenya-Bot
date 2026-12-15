@@ -14,6 +14,25 @@ pub enum Mode {
 /// Target bitrate (bits per second) from which any Opus source is passed through.
 const ALWAYS_PASSTHROUGH_BPS: u32 = 128_000;
 
+/// A source up to this many percent of the target is not worth re-encoding.
+const TOLERANCE: u64 = 115;
+
+/// The largest source bitrate that is passed through at `target_bitrate`, for
+/// targets below the one from which every bitrate is.
+fn budget(target_bitrate: u32) -> u32 {
+    u32::try_from(u64::from(target_bitrate) * TOLERANCE / 100).unwrap_or(u32::MAX)
+}
+
+/// A smaller rendition of `source` that can be passed through where `source`
+/// itself would have to be decoded and encoded again.
+pub fn lighter(source: &MediaSource, target_bitrate: u32) -> Option<MediaSource> {
+    if plan(source, target_bitrate, false) == Mode::Passthrough {
+        return None;
+    }
+    let lighter = source.within(budget(target_bitrate))?;
+    (plan(&lighter, target_bitrate, false) == Mode::Passthrough).then_some(lighter)
+}
+
 /// Decides how to play `source`. `target_bitrate` is in bits per second.
 ///
 /// Passthrough requires an Opus source, no processing and a source bitrate that
@@ -29,7 +48,7 @@ pub fn plan(source: &MediaSource, target_bitrate: u32, needs_processing: bool) -
     let within_budget = target_bitrate >= ALWAYS_PASSTHROUGH_BPS
         || source
             .bitrate_bps
-            .is_none_or(|bps| u64::from(bps) * 100 <= u64::from(target_bitrate) * 115);
+            .is_none_or(|bps| bps <= budget(target_bitrate));
     if source.codec == Codec::Opus && !needs_processing && demuxable && within_budget {
         Mode::Passthrough
     } else {
@@ -48,6 +67,27 @@ mod tests {
         s.container = Container::WebM;
         s.bitrate_bps = bitrate;
         s
+    }
+
+    #[test]
+    fn a_lighter_rendition_replaces_an_encoder() {
+        let mut source = opus(Some(130_000));
+        source.lighter = [70_000, 50_000]
+            .map(|bitrate_bps| resonare::Rendition {
+                url: "https://example.com/b".into(),
+                bitrate_bps,
+                content_length: None,
+            })
+            .into();
+        let chosen = |target| lighter(&source, target).and_then(|s| s.bitrate_bps);
+        // Passed through as it is.
+        assert_eq!(chosen(128_000), None);
+        assert_eq!(chosen(64_000), Some(70_000));
+        assert_eq!(chosen(48_000), Some(50_000));
+        // Nothing is small enough: the best source is the one to encode.
+        assert_eq!(chosen(32_000), None);
+        source.codec = Codec::Aac;
+        assert_eq!(lighter(&source, 64_000), None);
     }
 
     #[test]

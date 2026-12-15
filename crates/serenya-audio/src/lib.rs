@@ -38,5 +38,5 @@ pub use check::{DeliveryReport, SelfTestReport, self_test};
 pub use engine::{Engine, EngineConfig, OpenOptions, Pipeline, Prepared};
 pub use error::AudioError;
 pub use pipeline::{Mixer, PipelineEvent, PipelineHandle, StreamInfo};
-pub use plan::{Mode, plan};
+pub use plan::{Mode, lighter, plan};
 pub use processor::Processor;
