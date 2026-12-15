@@ -32,6 +32,13 @@ use tokio_websockets::{
 use tracing::{debug, instrument};
 use url::Url;
 
+/// Read buffer of the voice gateway. tungstenite keeps 128 KiB per socket for
+/// the life of the call and zeroes it on every read, while voice messages are a
+/// few hundred bytes; a larger frame, such as a DAVE commit, still reserves its
+/// whole length.
+#[cfg(feature = "tungstenite")]
+const VOICE_WS_READ_BUFFER: usize = 8 * 1024;
+
 pub struct WsStream(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 impl WsStream {
@@ -43,7 +50,8 @@ impl WsStream {
             Some(
                 Config::default()
                     .max_message_size(None)
-                    .max_frame_size(None),
+                    .max_frame_size(None)
+                    .read_buffer_size(VOICE_WS_READ_BUFFER),
             ),
             true,
         )
@@ -191,5 +199,39 @@ pub(crate) fn convert_ws_message(message: Option<Message>) -> Result<Option<Even
         },
         // ping/pong; will also be internally handled by tokio-websockets.
         _ => Ok(None),
+    }
+}
+
+#[cfg(all(test, feature = "tungstenite"))]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn a_message_larger_than_the_read_buffer_arrives_whole() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let large: Vec<u8> = (0..20 * VOICE_WS_READ_BUFFER).map(|i| i as u8).collect();
+            let sent = large.clone();
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                ws.send(Message::binary(sent)).await.unwrap();
+                ws.send(Message::text("{}")).await.unwrap();
+                ws
+            });
+            let url = Url::parse(&format!("ws://{address}")).unwrap();
+            let mut client = WsStream::connect(url).await.unwrap();
+            let first = client.0.next().await.unwrap().unwrap();
+            assert_eq!(first.into_data().as_ref(), large.as_slice());
+            let second = client.0.next().await.unwrap().unwrap();
+            assert_eq!(second.into_text().unwrap().as_str(), "{}");
+            drop(server.await.unwrap());
+        });
     }
 }

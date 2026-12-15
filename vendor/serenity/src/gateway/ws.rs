@@ -108,6 +108,12 @@ fn parse_event(text: &str) -> Result<GatewayEvent> {
     from_str(text)
 }
 
+/// What the gateway connection reads at a time. tungstenite's default of 128 KiB
+/// stays allocated for the life of the connection, while gateway traffic is a
+/// few small events a second after the guilds have arrived; larger frames still
+/// grow the buffer while they are read.
+const GATEWAY_READ_BUFFER: usize = 8 * 1024;
+
 pub struct WsClient(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 #[cfg(feature = "client")]
@@ -117,7 +123,10 @@ const DECOMPRESSION_MULTIPLIER: usize = 3;
 
 impl WsClient {
     pub(crate) async fn connect(url: Url) -> Result<Self> {
-        let config = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
+        let config = WebSocketConfig::default()
+            .max_message_size(None)
+            .max_frame_size(None)
+            .read_buffer_size(GATEWAY_READ_BUFFER);
         let (stream, _) = connect_async_with_config(url, Some(config), false).await?;
 
         Ok(Self(stream))
