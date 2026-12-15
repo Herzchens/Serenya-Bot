@@ -39,7 +39,9 @@ fn sources_and_documents_have_no_em_dash() {
         "Cargo.toml",
         "deny.toml",
     ] {
-        collect(&root.join(part), &mut files);
+        let path = root.join(part);
+        assert!(path.exists(), "{part} does not exist");
+        collect(&path, &mut files);
     }
     assert!(files.len() > 50, "only {} files looked at", files.len());
     let offending: Vec<_> = files
