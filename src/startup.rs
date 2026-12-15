@@ -153,9 +153,21 @@ fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
     Ok(())
 }
 
+/// Largest read buffer of one HTTP/1 connection. hyper lets it grow to about
+/// 400 KiB, and the read-ahead of a playing stream keeps slices of it alive, so
+/// a fast media server left each stream holding around 1 MiB. 64 KiB still
+/// takes four TLS records per read.
+const HTTP1_READ_BUFFER: usize = 64 * 1024;
+
+fn client_tuning() -> resonare::ClientTuning {
+    resonare::ClientTuning::new(|builder| builder.http1_max_buf_size(HTTP1_READ_BUFFER))
+}
+
 /// Builds what the configuration enables. Disabled features allocate nothing.
 pub async fn services(config: &Config) -> Result<Services, StartError> {
-    let resolver = Resonare::new(config.resonare_config())?;
+    let mut resonare_config = config.resonare_config();
+    resonare_config.client_tuning = Some(client_tuning());
+    let resolver = Resonare::new(resonare_config)?;
     let engine = Engine::with_client(EngineConfig::default(), resolver.http().client().clone())?;
     let store = Store::open(&config.storage.path, StoreLimits::from_config(config)).await?;
     let lyrics = config

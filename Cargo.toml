@@ -113,3 +113,4 @@ davey = { path = "vendor/davey" }
 hax-lib-macros = { path = "vendor/hax-lib-macros" }
 serde-aux = { path = "vendor/serde-aux" }
 songbird = { path = "vendor/songbird" }
+reqwest = { path = "vendor/reqwest" }

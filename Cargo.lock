@@ -3461,9 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
+version = "0.13.5+1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3515,7 +3513,7 @@ dependencies = [
  "md-5",
  "moka",
  "percent-encoding",
- "reqwest 0.13.5",
+ "reqwest 0.13.5+1",
  "rquickjs",
  "rustls",
  "rustls-graviola",
@@ -4090,7 +4088,7 @@ dependencies = [
  "mime_guess",
  "parking_lot",
  "percent-encoding",
- "reqwest 0.13.5",
+ "reqwest 0.13.5+1",
  "rustc-hash 2.1.3",
  "secrecy",
  "serde",
@@ -4134,7 +4132,7 @@ dependencies = [
  "proptest",
  "qrcode",
  "rand 0.10.4",
- "reqwest 0.13.5",
+ "reqwest 0.13.5+1",
  "resonare",
  "rpassword",
  "serde_json",
@@ -4165,7 +4163,7 @@ dependencies = [
  "futures-util",
  "http",
  "opus2",
- "reqwest 0.13.5",
+ "reqwest 0.13.5+1",
  "resonare",
  "rubato 5.1.0",
  "serenya-testkit",
