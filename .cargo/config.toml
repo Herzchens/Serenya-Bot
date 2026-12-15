@@ -1,0 +1,5 @@
+[env]
+# The bundled SQLite leaves out the full-text search, R*Tree, dbstat and
+# soundex modules: the store queries none of them, and they are about
+# 300 KiB of the binary.
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_SOUNDEX"

@@ -40,6 +40,8 @@ local_*/
 
 # Secrets and runtime state
 config.toml
+# Cargo settings, not a bot configuration.
+!.cargo/config.toml
 config.toml.tmp
 config.yml.tmp
 *.db
