@@ -10,7 +10,7 @@ use songbird::input::{AudioStream, Input, LiveInput, Parsed, RawAdapter};
 use symphonia::core::codecs::DecoderOptions;
 use symphonia::core::probe::ProbedMetadata;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::demux::OUTPUT_RATE;
@@ -217,6 +217,7 @@ pub struct Engine {
     runtime: Handle,
     active: Arc<AtomicUsize>,
     pool: Arc<Pool>,
+    large_bodies: Arc<Semaphore>,
 }
 
 /// Closes a pipeline whose opening was given up, whatever its worker is doing.
@@ -282,6 +283,7 @@ impl Engine {
             runtime,
             active: Arc::new(AtomicUsize::new(0)),
             pool: Arc::new(Pool::new()),
+            large_bodies: crate::http::large_bodies(),
         })
     }
 
@@ -317,6 +319,7 @@ impl Engine {
             cancel,
             counters,
             read_ahead_kib: crate::http::read_ahead_kib(source.bitrate_bps),
+            large_bodies: self.large_bodies.clone(),
         };
         Ok(SourceSpec::new(source, fetch, url))
     }

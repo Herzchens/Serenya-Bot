@@ -19,7 +19,7 @@ pub(crate) use self::playlist::Resource;
 use self::playlist::{Init, Key, MediaPlaylist, Playlist, Segment};
 use self::ts::TsDemuxer;
 use crate::error::{AudioError, Fault};
-use crate::http::Fetcher;
+use crate::http::{Body, Fetcher};
 
 const MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES: usize = 32 * 1024 * 1024;
@@ -90,7 +90,7 @@ impl HlsSource {
 
 fn fetch_playlist(fetch: &Fetcher, url: &Url) -> Result<(Playlist, Url), AudioError> {
     let (body, final_url) = fetch.get_all(url, None, MAX_PLAYLIST_BYTES)?;
-    let text = String::from_utf8_lossy(&body);
+    let text = String::from_utf8_lossy(&body.bytes);
     Ok((playlist::parse(&text, &final_url)?, final_url))
 }
 
@@ -103,14 +103,14 @@ fn decrypt(key: [u8; 16], iv: [u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, Au
     Ok(data)
 }
 
-type Prefetch = JoinHandle<Result<(Vec<u8>, Url), AudioError>>;
+type Prefetch = JoinHandle<Result<(Body, Url), AudioError>>;
 
 pub(crate) struct HlsStream {
     fetch: Fetcher,
     url: Url,
     media: Arc<MediaPlaylist>,
     next_sequence: u64,
-    buffer: Vec<u8>,
+    buffer: Body,
     cursor: usize,
     demuxer: TsDemuxer,
     init: Option<Arc<Init>>,
@@ -148,7 +148,7 @@ impl HlsStream {
             url: source.url.clone(),
             next_sequence: segments.get(index).map_or(0, |s| s.sequence),
             media: source.media.clone(),
-            buffer: Vec::new(),
+            buffer: Body::default(),
             cursor: 0,
             demuxer: TsDemuxer::default(),
             init: None,
@@ -157,7 +157,7 @@ impl HlsStream {
             last_progress: Instant::now(),
             fault,
         };
-        while stream.buffer.is_empty() {
+        while stream.buffer.bytes.is_empty() {
             if !stream.advance()? {
                 return Err(AudioError::Unsupported("HLS stream has no audio".into()));
             }
@@ -167,9 +167,10 @@ impl HlsStream {
 
     /// Container hint for the demuxer, from the buffered first segment.
     pub fn extension(&self) -> &'static str {
+        let buffer = &self.buffer.bytes;
         if self.init.is_some() {
             "mp4"
-        } else if self.buffer.len() > 1 && self.buffer[0] == 0xff && self.buffer[1] & 0xf6 == 0xf0 {
+        } else if buffer.len() > 1 && buffer[0] == 0xff && buffer[1] & 0xf6 == 0xf0 {
             "aac"
         } else {
             "mp3"
@@ -211,7 +212,7 @@ impl HlsStream {
         }
     }
 
-    fn download(&mut self, resource: &Resource) -> Result<Vec<u8>, AudioError> {
+    fn download(&mut self, resource: &Resource) -> Result<Body, AudioError> {
         if let Some((wanted, task)) = self.prefetch.take() {
             if wanted == *resource {
                 if let Ok(Ok((body, _))) = self.fetch.block_on(task)? {
@@ -233,7 +234,7 @@ impl HlsStream {
             Some((url, secret)) if *url == key.url => *secret,
             _ => {
                 let (body, _) = self.fetch.get_all(&key.url, None, KEY_BYTES)?;
-                let secret = <[u8; KEY_BYTES]>::try_from(body)
+                let secret = <[u8; KEY_BYTES]>::try_from(body.bytes)
                     .map_err(|_| AudioError::Unsupported("HLS key of the wrong size".into()))?;
                 self.key = Some((key.url.clone(), secret));
                 secret
@@ -261,26 +262,28 @@ impl HlsStream {
 
     /// Loads the next segment into the buffer. `false` at the end of a stream.
     fn advance(&mut self) -> Result<bool, AudioError> {
-        let (segment, data) = loop {
+        // All of it was read; what it held is not kept while waiting.
+        self.buffer.clear();
+        self.cursor = 0;
+        let (segment, body, data) = loop {
             let Some(segment) = self.refresh()? else {
                 return Ok(false);
             };
             self.next_sequence = segment.sequence + 1;
             match self.download(&segment.resource) {
-                Ok(data) => {
-                    let data = match &segment.key {
-                        Some(key) => self.decrypt(key, segment.sequence, data)?,
-                        None => data,
-                    };
-                    break (segment, data);
+                Ok(mut body) => {
+                    let mut data = std::mem::take(&mut body.bytes);
+                    if let Some(key) = &segment.key {
+                        data = self.decrypt(key, segment.sequence, data)?;
+                    }
+                    break (segment, body, data);
                 }
                 // A live segment can leave the window before it is fetched.
                 Err(AudioError::HttpStatus(404)) if !self.media.ended => continue,
                 Err(e) => return Err(e),
             }
         };
-        self.buffer.clear();
-        self.cursor = 0;
+        self.buffer.charge(body);
         if let Some(init) = &segment.init {
             if self.init.as_ref() != Some(init) {
                 if self.init.is_some() {
@@ -288,16 +291,18 @@ impl HlsStream {
                         "HLS initialisation segment changes mid-stream".into(),
                     ));
                 }
-                let mut head = self.download(&init.resource)?;
+                let mut body = self.download(&init.resource)?;
+                let mut head = std::mem::take(&mut body.bytes);
                 if let Some(key) = &init.key {
                     head = self.decrypt(key, segment.sequence, head)?;
                 }
-                self.buffer.append(&mut head);
+                self.buffer.charge(body);
+                self.buffer.bytes.append(&mut head);
                 self.init = Some(init.clone());
             }
-            self.buffer.extend_from_slice(&data);
+            self.buffer.bytes.extend_from_slice(&data);
         } else if ts::is_transport_stream(&data) {
-            self.demuxer.demux(&data, &mut self.buffer)?;
+            self.demuxer.demux(&data, &mut self.buffer.bytes)?;
         } else {
             let audio = ts::strip_id3(&data);
             if audio.len() >= 8 && matches!(&audio[4..8], b"ftyp" | b"styp" | b"moof") {
@@ -305,7 +310,7 @@ impl HlsStream {
                     "fragmented MP4 segments without EXT-X-MAP".into(),
                 ));
             }
-            self.buffer.extend_from_slice(audio);
+            self.buffer.bytes.extend_from_slice(audio);
         }
         self.last_progress = Instant::now();
         self.prefetch_next();
@@ -316,15 +321,16 @@ impl HlsStream {
 impl Read for HlsStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.fault.check().map_err(|e| self.fault.set(e))?;
-        while self.cursor >= self.buffer.len() {
+        while self.cursor >= self.buffer.bytes.len() {
             match self.advance() {
                 Ok(true) => {}
                 Ok(false) => return Ok(0),
                 Err(e) => return Err(self.fault.set(e)),
             }
         }
-        let n = buf.len().min(self.buffer.len() - self.cursor);
-        buf[..n].copy_from_slice(&self.buffer[self.cursor..self.cursor + n]);
+        let left = &self.buffer.bytes[self.cursor..];
+        let n = buf.len().min(left.len());
+        buf[..n].copy_from_slice(&left[..n]);
         self.cursor += n;
         Ok(n)
     }

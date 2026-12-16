@@ -47,6 +47,65 @@ const SKIP_LIMIT: u64 = 256 * 1024;
 /// Leading bytes retained so format detection can rewind without reconnecting.
 const HEAD_LIMIT: usize = 16 * 1024;
 const MAX_TOTAL_RECONNECTS: u64 = 128;
+/// What a whole resource may take without asking, and the step in which more
+/// of it is charged to [`large_bodies`]. Audio segments stay below it.
+const FREE_BODY: usize = 1024 * 1024;
+/// Memory that larger resources of all streams may hold together, in steps.
+const LARGE_BODY_STEPS: usize = 256;
+
+/// The budget of whole resources beyond their first [`FREE_BODY`] bytes.
+pub(crate) fn large_bodies() -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(LARGE_BODY_STEPS))
+}
+
+/// A whole resource, and its share of the budget while it is kept.
+#[derive(Debug, Default)]
+pub(crate) struct Body {
+    pub bytes: Vec<u8>,
+    charged: Option<OwnedSemaphorePermit>,
+}
+
+impl Body {
+    /// Makes room for `more` bytes. Fails instead of waiting when the budget
+    /// is used up: those who hold it may be paused for hours.
+    fn grow(&mut self, more: usize, budget: &Arc<Semaphore>) -> Result<(), AudioError> {
+        let steps = self.charged.as_ref().map_or(0, |c| c.num_permits());
+        let wanted = (self.bytes.len() + more).div_ceil(FREE_BODY) - 1;
+        let Some(missing) = wanted.checked_sub(steps).filter(|m| *m > 0) else {
+            return Ok(());
+        };
+        let Ok(permit) = budget.clone().try_acquire_many_owned(missing as u32) else {
+            return Err(AudioError::Network(
+                "too many large segments at once".into(),
+            ));
+        };
+        match &mut self.charged {
+            Some(charged) => charged.merge(permit),
+            None => self.charged = Some(permit),
+        }
+        self.bytes
+            .reserve_exact((wanted + 1) * FREE_BODY - self.bytes.len());
+        Ok(())
+    }
+
+    /// Empties it, keeping only room that is free of charge.
+    pub fn clear(&mut self) {
+        if self.bytes.capacity() > FREE_BODY {
+            self.bytes = Vec::new();
+        }
+        self.bytes.clear();
+        self.charged = None;
+    }
+
+    /// Takes over the charge of `other`, whose bytes were copied into this one.
+    pub fn charge(&mut self, other: Self) {
+        match (&mut self.charged, other.charged) {
+            (Some(charged), Some(more)) => charged.merge(more),
+            (charged @ None, more) => *charged = more,
+            (Some(_), None) => {}
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
@@ -72,6 +131,8 @@ pub(crate) struct Fetcher {
     pub counters: Arc<Counters>,
     /// From `read_ahead_kib`.
     pub read_ahead_kib: u32,
+    /// From [`large_bodies`], one for all streams.
+    pub large_bodies: Arc<Semaphore>,
 }
 
 pub(crate) fn parse_url(url: &str, allow_private: bool) -> Result<Url, AudioError> {
@@ -186,7 +247,7 @@ impl Fetcher {
         url: &Url,
         range: Option<(u64, u64)>,
         limit: usize,
-    ) -> Result<(Vec<u8>, Url), AudioError> {
+    ) -> Result<(Body, Url), AudioError> {
         let mut attempt = 0;
         loop {
             let result = self.block_on(self.get_once(url, range, limit))?;
@@ -205,7 +266,7 @@ impl Fetcher {
         &self,
         resource: &crate::hls::Resource,
         limit: usize,
-    ) -> Result<(Vec<u8>, Url), AudioError> {
+    ) -> Result<(Body, Url), AudioError> {
         self.get_once(&resource.url, resource.range, limit).await
     }
 
@@ -214,7 +275,7 @@ impl Fetcher {
         url: &Url,
         range: Option<(u64, u64)>,
         limit: usize,
-    ) -> Result<(Vec<u8>, Url), AudioError> {
+    ) -> Result<(Body, Url), AudioError> {
         let too_big = || AudioError::Unsupported(format!("resource larger than {limit} bytes"));
         if range.is_some_and(|(_, len)| len > limit as u64) {
             return Err(too_big());
@@ -246,7 +307,10 @@ impl Fetcher {
         if skip == 0 && expected.is_some_and(|len| len > limit as u64) {
             return Err(too_big());
         }
-        let mut body = Vec::with_capacity(expected.map_or(0, |len| len.min(limit as u64) as usize));
+        let mut body = Body {
+            bytes: Vec::with_capacity(expected.map_or(0, |len| len.min(FREE_BODY as u64) as usize)),
+            charged: None,
+        };
         loop {
             let chunk = tokio::time::timeout(self.read_timeout, response.chunk())
                 .await
@@ -261,22 +325,25 @@ impl Fetcher {
             skip -= drop as u64;
             // Decide how much belongs to us and that it fits, then append.
             let take = match range {
-                Some((_, len)) => (len - body.len() as u64).min(chunk.len() as u64) as usize,
+                Some((_, len)) => (len - body.bytes.len() as u64).min(chunk.len() as u64) as usize,
                 None => chunk.len(),
             };
-            if take > limit - body.len() {
+            if take > limit - body.bytes.len() {
                 return Err(too_big());
             }
-            body.extend_from_slice(&chunk[..take]);
-            if range.is_some_and(|(_, len)| body.len() as u64 >= len) {
+            if take > 0 {
+                body.grow(take, &self.large_bodies)?;
+            }
+            body.bytes.extend_from_slice(&chunk[..take]);
+            if range.is_some_and(|(_, len)| body.bytes.len() as u64 >= len) {
                 break;
             }
         }
         if let Some((offset, len)) = range
-            && (body.len() as u64) < len
+            && (body.bytes.len() as u64) < len
         {
             return Err(AudioError::Truncated {
-                received: offset + body.len() as u64,
+                received: offset + body.bytes.len() as u64,
                 expected: Some(offset + len),
             });
         }
@@ -790,6 +857,7 @@ mod tests {
             cancel: CancellationToken::new(),
             counters: Arc::new(Counters::default()),
             read_ahead_kib: READ_AHEAD_MAX_KIB,
+            large_bodies: large_bodies(),
         }
     }
 
@@ -896,6 +964,32 @@ mod tests {
     }
 
     #[test]
+    fn large_bodies_share_one_budget() {
+        let budget = Arc::new(Semaphore::new(3));
+        let fill = |body: &mut Body, bytes: usize| {
+            body.grow(bytes, &budget)?;
+            body.bytes.resize(body.bytes.len() + bytes, 0);
+            Ok::<_, AudioError>(())
+        };
+        // A segment of ordinary audio costs nothing.
+        let (mut small, mut first, mut second) = <(Body, Body, Body)>::default();
+        fill(&mut small, FREE_BODY).unwrap();
+        assert_eq!(budget.available_permits(), 3);
+        for _ in 0..3 {
+            fill(&mut first, FREE_BODY).unwrap();
+        }
+        assert_eq!(budget.available_permits(), 1);
+        assert!(fill(&mut second, 3 * FREE_BODY).is_err());
+        // Kept by whatever its bytes were copied into, until that is emptied.
+        small.charge(first);
+        assert_eq!(budget.available_permits(), 1);
+        small.clear();
+        fill(&mut second, 3 * FREE_BODY).unwrap();
+        drop(second);
+        assert_eq!(budget.available_permits(), 3);
+    }
+
+    #[test]
     fn a_range_longer_than_the_limit_is_refused() {
         // Regression: the range check ran before the limit check and returned
         // up to the range length.
@@ -906,7 +1000,7 @@ mod tests {
         assert!(
             matches!(result, Err(AudioError::Unsupported(_))),
             "{:?}",
-            result.map(|(body, _)| body.len())
+            result.map(|(body, _)| body.bytes.len())
         );
     }
 }
