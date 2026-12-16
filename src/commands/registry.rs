@@ -180,6 +180,7 @@ pub const PROVIDERS: &[&str] = &[
     "bandcamp",
     "archive",
     "gdrive",
+    "twitch",
     "radio",
     "direct",
 ];

@@ -87,6 +87,7 @@ resolver:
     - "bandcamp"
     - "archive"
     - "gdrive"
+    - "twitch"
     - "radio"
     - "direct"
   # Order for searches without an explicit provider.
