@@ -4563,9 +4563,7 @@ dependencies = [
 
 [[package]]
 name = "symphonia-codec-aac"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c263845aa86881416849c1729a54c7f55164f8b96111dba59de46849e73a790"
+version = "0.5.5+1"
 dependencies = [
  "lazy_static",
  "log",
