@@ -110,6 +110,7 @@ impl App {
             return super::warn(Event::NoVoice, tr!("body.no_voice"));
         };
         let session = self.open_session(caller).await?;
+        let moving = session.moving().await;
         let current = session.run(|s, _| s.channel).await?;
         if current.is_some_and(|c| c != channel)
             && self.platform.all_accounts_busy(caller.guild, channel)
@@ -130,6 +131,7 @@ impl App {
                 })
                 .await?;
         }
+        drop(moving);
         self.control(caller, |state, actor, _| Ok(state.gate(actor).play()?))
             .await?;
         Ok(session)
@@ -630,6 +632,7 @@ impl App {
             },
         };
         let session = self.open_session(caller).await?;
+        let _moving = session.moving().await;
         let (current, active) = session
             .run(|s, _| (s.channel, s.is_session_active()))
             .await?;

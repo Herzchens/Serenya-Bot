@@ -30,8 +30,12 @@ struct FakePlatform(Arc<AtomicUsize>);
 impl Platform for FakePlatform {
     fn join(&self, _: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        // Channel 98 stands for one the bot cannot enter.
-        Box::pin(async move { (channel != 98).then_some(()).ok_or("closed".to_owned()) })
+        Box::pin(async move {
+            // Discord takes its time, and other commands run meanwhile.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            // Channel 98 stands for one the bot cannot enter.
+            (channel != 98).then_some(()).ok_or("closed".to_owned())
+        })
     }
 
     fn listeners(&self, _: u64, _: u64) -> Presence {
@@ -855,6 +859,29 @@ async fn the_queue_panel_manages_the_chosen_entry() {
         .component(caller(ALICE), &button(&ask, ":confirm").action, &[])
         .await;
     assert!(cleared.body.contains("No melodies"), "{}", cleared.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_to_ask_for_the_bot_gets_it() {
+    // Regression: both saw a bot in no channel, and the second command took it
+    // out of the channel the first had brought it to.
+    let rig = Rig::new().await;
+    let text = format!("play {}/one.wav", rig.base);
+    let elsewhere = parse_prefix(&prefix_words().unwrap(), &text, None);
+    let next_door = Caller {
+        voice_channel: Some(ROOM + 1),
+        ..caller(BOB)
+    };
+    let (alice, bob) = tokio::join!(
+        rig.say(ALICE, &text),
+        rig.app.dispatch(next_door, elsewhere.unwrap().unwrap())
+    );
+    assert_eq!(rig.joins.load(Ordering::SeqCst), 1);
+    // Either may be first; the bot stays with that one.
+    let session = rig.app.session(1).await.unwrap();
+    let channel = session.run(|s, _| s.channel).await.unwrap();
+    let late = if channel == Some(ROOM) { bob } else { alice };
+    refused(&late, "voice channel");
 }
 
 /// The button of `reply` whose action ends with `verb`.

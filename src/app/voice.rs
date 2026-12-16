@@ -138,7 +138,12 @@ impl App {
         channel: u64,
     ) -> Result<(), String> {
         let closed = |_| "the session has ended".to_owned();
-        let position = session.run(|_, position| position).await.map_err(closed)?;
+        let _moving = session.moving().await;
+        // A command may have moved the bot while this one waited.
+        let (channel, position) = session
+            .run(move |state, position| (state.channel.unwrap_or(channel), position))
+            .await
+            .map_err(closed)?;
         let left = Arc::new(Notify::new());
         self.rejoining().insert(guild, left.clone());
         self.platform.voice(guild).disconnect().await;

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use super::state::{Effect, SessionSettings, SessionState, TimerKind};
@@ -43,6 +43,8 @@ pub struct SessionClosed;
 #[derive(Clone)]
 pub struct SessionHandle {
     tx: mpsc::Sender<Message>,
+    /// Held from looking where the bot is to having it somewhere else.
+    moving: Arc<Mutex<()>>,
 }
 
 impl SessionHandle {
@@ -52,13 +54,17 @@ impl SessionHandle {
         prepare: impl FnOnce(&mut SessionState),
     ) -> (Self, JoinHandle<()>) {
         let (tx, rx) = mpsc::channel(MAILBOX);
-        let handle = Self { tx };
+        let handle = Self {
+            tx,
+            moving: Arc::default(),
+        };
         let mut state = SessionState::new(settings);
         prepare(&mut state);
         // The actor holds only a weak sender so that dropping every external
         // handle ends it.
         let weak = handle.tx.downgrade();
-        let task = crate::logging::spawn(run(state, backend, rx, weak));
+        let moving = handle.moving.clone();
+        let task = crate::logging::spawn(run(state, backend, rx, weak, moving));
         (handle, task)
     }
 
@@ -101,6 +107,13 @@ impl SessionHandle {
         let _ = self.tx.send(Message::Close).await;
     }
 
+    /// Waits until no other command is bringing the bot to a channel. Connecting
+    /// happens outside the actor, so without this two commands could both find
+    /// the bot free.
+    pub async fn moving(&self) -> OwnedMutexGuard<()> {
+        self.moving.clone().lock_owned().await
+    }
+
     /// Whether this is the only handle: no command or playback is at work on
     /// the session.
     pub fn is_alone(&self) -> bool {
@@ -117,6 +130,7 @@ async fn run(
     backend: Arc<dyn Backend>,
     mut rx: mpsc::Receiver<Message>,
     weak: mpsc::WeakSender<Message>,
+    moving: Arc<Mutex<()>>,
 ) {
     let mut timers: HashMap<TimerKind, JoinHandle<()>> = HashMap::new();
     let mut watcher: Option<Watcher> = None;
@@ -157,7 +171,8 @@ async fn run(
                 }
                 other => {
                     if let Some(tx) = weak.upgrade() {
-                        backend.execute(&SessionHandle { tx }, other);
+                        let moving = moving.clone();
+                        backend.execute(&SessionHandle { tx, moving }, other);
                     }
                 }
             }
