@@ -292,6 +292,8 @@ struct Loading {
 }
 
 struct Loaded {
+    /// What the requested track is called, when the entry knew only its link.
+    named: Option<TrackInfo>,
     /// The recording whose stream was opened, which a failure invalidates.
     recording: TrackInfo,
     pipeline: Prepared,
@@ -521,13 +523,26 @@ impl Worker {
         }
     }
 
+    /// Passes on what an entry turned out to be.
+    async fn name(session: &SessionHandle, request: &mut StartRequest, loaded: &mut Loaded) {
+        if let Some(track) = loaded.named.take() {
+            request.entry.track = track.clone();
+            // A closed session shows nothing any more.
+            let _ = session
+                .post(move |state, _| state.queue.describe(&track))
+                .await;
+        }
+    }
+
     async fn opened(&mut self, id: u64, result: Result<Loaded, Failure>) {
         // A superseded load drops its pipeline here, which stops it.
         let Some(loading) = self.loading.take_if(|l| l.id == id) else {
             return;
         };
         let Loading {
-            session, request, ..
+            session,
+            mut request,
+            ..
         } = loading;
         let generation = request.generation;
         let mut loaded = match result {
@@ -570,6 +585,7 @@ impl Worker {
                 return;
             }
         };
+        Self::name(&session, &mut request, &mut loaded).await;
         // A later position means a resume or a reopen, not a new track.
         if request.position.is_zero() {
             self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
@@ -808,15 +824,25 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
             "the host's stream limit is reached".into(),
         ));
     };
-    if request.refresh {
-        services.resolver.invalidate_audio(&entry.track).await;
-    }
     let asked = Instant::now();
+    let source_failed =
+        |e: resonare::Error| failed(FailureKind::Source, entry.track.provider, e.to_string());
+    let named = if entry.track.title.is_empty() {
+        let known = &entry.track;
+        let found = services.resolver.track(known.provider, &known.id).await;
+        Some(found.map_err(source_failed)?)
+    } else {
+        None
+    };
+    let track = named.as_ref().unwrap_or(&entry.track);
+    if request.refresh {
+        services.resolver.invalidate_audio(track).await;
+    }
     let resolution = services
         .resolver
-        .resolve_audio(&entry.track, entry.mode, &request.exclude)
+        .resolve_audio(track, entry.mode, &request.exclude)
         .await
-        .map_err(|e| failed(FailureKind::Source, entry.track.provider, e.to_string()))?;
+        .map_err(source_failed)?;
     let source = resolution.source;
     let recording = resolution.track;
     let provider = source.provider;
@@ -825,12 +851,12 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     let mut notices = Vec::new();
     // A reopen at a later position has said this already.
     if source.preview && request.position.is_zero() {
-        notices.push(Event::Fallback.card(crate::tr!("notice.preview", title = entry.track.title)));
+        notices.push(Event::Fallback.card(crate::tr!("notice.preview", title = track.title)));
     }
 
     let bitrate = services.bitrate(guild, entry.owner).await;
     let profile = services.profile_of(entry.owner).await;
-    let duration = entry.track.duration.map(to_frames);
+    let duration = track.duration.map(to_frames);
     let (mut processor, mut control) = (None, None);
     if !profile.is_empty() {
         match Filters::new(&profile, &services.budget, duration) {
@@ -910,6 +936,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     services.timings.record(Stage::Resolve, millis(resolve_ms));
     services.timings.record(Stage::Open, millis(open_ms));
     Ok(Loaded {
+        named,
         recording,
         pipeline,
         filters: control,

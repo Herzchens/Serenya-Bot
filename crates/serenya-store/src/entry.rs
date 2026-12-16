@@ -54,6 +54,11 @@ const SIGNED_PARAMETERS: &[&str] = &[
 ///   entry no longer plays. Signed links are left out of exports.
 /// - `search:<query>` marks an entry with no page URL, brought over from 1.x; resolve
 ///   it by searching, see [`Entry::search_query`].
+///
+/// A [`ProviderId::Spotify`] entry is stored as its link alone: Spotify's terms
+/// rule out keeping titles and the like. What comes back from the database
+/// [needs a name](Entry::is_unnamed), which the host looks up when it is shown
+/// or played.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Entry {
@@ -158,6 +163,11 @@ impl Entry {
         track
     }
 
+    /// True when only the link of the track is known.
+    pub fn is_unnamed(&self) -> bool {
+        self.title.is_empty()
+    }
+
     /// The query of a `search:` entry.
     pub fn search_query(&self) -> Option<&str> {
         self.url.strip_prefix(SEARCH_PREFIX)
@@ -168,6 +178,10 @@ impl Entry {
     pub fn same_recording(&self, other: &Self) -> bool {
         if self.provider == other.provider && self.provider_item_id == other.provider_item_id {
             return true;
+        }
+        // Nothing to compare.
+        if self.is_unnamed() || other.is_unnamed() {
+            return false;
         }
         let same_isrc = matches!(
             (&self.isrc, &other.isrc),
@@ -195,7 +209,8 @@ impl Entry {
         if self.provider_item_id.trim().is_empty() || self.provider_item_id.len() > MAX_URL {
             return Err(Error::invalid("entry item id is empty or too long"));
         }
-        if self.title.trim().is_empty() || self.title.chars().count() > MAX_TITLE {
+        let unnamed = self.is_unnamed() && self.provider == ProviderId::Spotify;
+        if (self.title.trim().is_empty() && !unnamed) || self.title.chars().count() > MAX_TITLE {
             return Err(Error::invalid("entry title is empty or too long"));
         }
         if self.artists.len() > MAX_ARTISTS
@@ -241,6 +256,19 @@ impl Entry {
     pub(crate) fn column_values(&self) -> Result<[Value; 9]> {
         let text = |s: &str| Value::Text(s.to_owned());
         let optional = |s: &Option<String>| s.as_ref().map_or(Value::Null, |s| text(s));
+        if self.provider == ProviderId::Spotify {
+            return Ok([
+                text(self.provider.key()),
+                text(&self.provider_item_id),
+                text(&self.url),
+                text(""),
+                text("[]"),
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                text(match_mode_key(self.match_mode)),
+            ]);
+        }
         let artists = serde_json::to_string(&self.artists)
             .map_err(|_| Error::invalid("entry artists cannot be encoded"))?;
         let duration = match self.duration_ms {

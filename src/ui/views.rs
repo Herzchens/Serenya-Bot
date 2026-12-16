@@ -12,9 +12,18 @@ use crate::domain::input::format_time;
 
 pub const PAGE_SIZE: usize = 10;
 
+/// The title, or who has the track while only its link is known.
+pub fn name(track: &TrackInfo) -> &str {
+    if track.title.is_empty() {
+        track.provider.display_name()
+    } else {
+        &track.title
+    }
+}
+
 pub fn track_line(track: &TrackInfo) -> String {
     let artists = track.artist_line();
-    let title = escape(&truncate(&track.title, 80));
+    let title = escape(&truncate(name(track), 80));
     let by = if artists.is_empty() {
         String::new()
     } else {

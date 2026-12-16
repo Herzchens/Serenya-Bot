@@ -16,40 +16,11 @@ use crate::domain::queue::NewEntry;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, FileOut, Reply, Row, counted, escape, truncate,
 };
+use crate::ui::views::name;
 
 const PER_PAGE: usize = 10;
 /// Discord allows this many options in one menu.
 const MENU_LIMIT: usize = 25;
-
-fn line(position: usize, entry: &Entry) -> String {
-    let length = entry.duration_ms.map_or_else(String::new, |ms| {
-        format!(" `{}`", format_time(std::time::Duration::from_millis(ms)))
-    });
-    let artists = entry.artists.join(", ");
-    let by = if artists.is_empty() {
-        String::new()
-    } else {
-        format!(" · {}", escape(&truncate(&artists, 60)))
-    };
-    format!(
-        "`{position}.` {}{by}{length}",
-        escape(&truncate(&entry.title, 80))
-    )
-}
-
-fn listing(entries: &[Entry], page: usize, per_page: usize) -> String {
-    let first = (page - 1) * per_page + 1;
-    let lines: Vec<String> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| line(first + i, e))
-        .collect();
-    if lines.is_empty() {
-        tr!("library.empty")
-    } else {
-        lines.join("\n")
-    }
-}
 
 fn same(a: &Entry, b: &Entry) -> bool {
     a.same_recording(b)
@@ -60,6 +31,61 @@ fn shown(playlist: &Playlist) -> String {
 }
 
 impl App {
+    fn line(&self, position: usize, entry: &Entry) -> String {
+        let track = entry.to_track_info();
+        let length = track
+            .duration
+            .map_or_else(String::new, |d| format!(" `{}`", format_time(d)));
+        let artists = entry.artists.join(", ");
+        let by = if artists.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", escape(&truncate(&artists, 60)))
+        };
+        let title = escape(&truncate(name(&track), 80));
+        // Spotify asks for its mark and a link wherever it is the source.
+        let title = if entry.provider == ProviderId::Spotify {
+            format!(
+                "{}[{title}](<{}>)",
+                self.source_icon(entry.provider),
+                entry.url
+            )
+        } else {
+            title
+        };
+        format!("`{position}.` {title}{by}{length}")
+    }
+
+    fn listing(&self, entries: &[Entry], page: usize, per_page: usize) -> String {
+        let first = (page - 1) * per_page + 1;
+        let lines: Vec<String> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| self.line(first + i, e))
+            .collect();
+        if lines.is_empty() {
+            tr!("library.empty")
+        } else {
+            lines.join("\n")
+        }
+    }
+
+    /// Names the entries about to be shown that were stored as a link.
+    async fn name_entries<'a>(&self, entries: impl IntoIterator<Item = &'a mut Entry>) {
+        let mut unnamed: Vec<&mut Entry> = entries.into_iter().filter(|e| e.is_unnamed()).collect();
+        let wanted: Vec<_> = unnamed
+            .iter()
+            .map(|e| (e.provider, e.provider_item_id.clone()))
+            .collect();
+        for track in self.describe(wanted).await {
+            for entry in &mut unnamed {
+                if entry.provider == track.provider && entry.provider_item_id == track.id {
+                    **entry = Entry::from_track(&track, entry.match_mode);
+                }
+            }
+        }
+    }
+
     fn playlists_enabled(&self) -> Result<(), Failed> {
         if self.config().features.playlists {
             Ok(())
@@ -324,11 +350,12 @@ impl App {
             }
             "info" => {
                 let playlist = self.named(caller, invocation).await?;
-                let (playlist, items) = store
+                let (playlist, mut items) = store
                     .playlist_page(user, playlist.id.into(), page, PER_PAGE)
                     .await?;
+                self.name_entries(&mut items.items).await;
                 Ok(
-                    Reply::info(listing(&items.items, items.page, items.per_page))
+                    Reply::info(self.listing(&items.items, items.page, items.per_page))
                         .title(truncate(&playlist.name, 100))
                         .footer(tr!(
                             "library.info_footer",
@@ -578,11 +605,12 @@ impl App {
             }
             "list" => {
                 let page = invocation.integer("page").unwrap_or(1).max(1);
-                let (_, items) = store
+                let (_, mut items) = store
                     .playlist_page(caller.user, favorites.id.into(), page, PER_PAGE)
                     .await?;
+                self.name_entries(&mut items.items).await;
                 Ok(
-                    Reply::info(listing(&items.items, items.page, items.per_page))
+                    Reply::info(self.listing(&items.items, items.page, items.per_page))
                         .title(tr!("library.favorites"))
                         .footer(tr!("page", page = items.page, pages = items.total_pages))
                         .private(),
@@ -607,11 +635,19 @@ impl App {
         match invocation.command.sub().unwrap_or_default() {
             "show" => {
                 let page = invocation.integer("page").unwrap_or(1).max(1);
-                let items = store.history_page(caller.user, page, PER_PAGE).await?;
+                let mut items = store.history_page(caller.user, page, PER_PAGE).await?;
+                self.name_entries(items.items.iter_mut().map(|i| &mut i.entry))
+                    .await;
                 let lines: Vec<String> = items
                     .items
                     .iter()
-                    .map(|i| format!("{} · <t:{}:R>", line(i.position, &i.entry), i.played_at))
+                    .map(|i| {
+                        format!(
+                            "{} · <t:{}:R>",
+                            self.line(i.position, &i.entry),
+                            i.played_at
+                        )
+                    })
                     .collect();
                 let body = if lines.is_empty() {
                     tr!("library.nothing_yet")

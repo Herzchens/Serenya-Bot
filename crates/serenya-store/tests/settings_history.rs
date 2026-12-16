@@ -1,5 +1,5 @@
 use serenya_store::{
-    Config, Error, GuildSettings, GuildStats, LyricsFormat, MatchMode, ProviderId, Quality,
+    Config, Entry, Error, GuildSettings, GuildStats, LyricsFormat, MatchMode, ProviderId, Quality,
     StoreLimits, UserSettings,
 };
 use serenya_testkit::store::{entry, limited, store};
@@ -213,4 +213,40 @@ async fn disabled_history_records_nothing() {
     assert!(!store.add_history(1, entry("b")).await.unwrap());
     // What was recorded before stays until the user clears it.
     assert_eq!(store.history_page(1, 1, 5).await.unwrap().total_items, 1);
+}
+
+#[tokio::test]
+async fn spotify_tracks_are_kept_as_links_only() {
+    let store = store().await;
+    let mut track = resonare::TrackInfo::new(
+        resonare::ProviderId::Spotify,
+        "4cOdK2wGLETKBW3PvgPWqT",
+        "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+        "Title",
+    );
+    track.artists = vec!["Artist".into()];
+    track.album = Some("Album".into());
+    track.isrc = Some("GBARL9300135".into());
+    track.duration = Some(std::time::Duration::from_secs(213));
+    let given = Entry::from_track(&track, MatchMode::Best);
+    assert!(store.add_history(1, given.clone()).await.unwrap());
+
+    let kept = store.history_get(1, 1).await.unwrap().entry;
+    assert_eq!(
+        (&kept.url, &kept.provider_item_id),
+        (&given.url, &given.provider_item_id)
+    );
+    assert_eq!(kept.match_mode, MatchMode::Best);
+    assert!(kept.title.is_empty() && kept.artists.is_empty(), "{kept:?}");
+    assert_eq!(
+        (kept.album.clone(), kept.duration_ms, kept.isrc.clone()),
+        (None, None, None)
+    );
+    // What was read can be stored again, as a copy of a playlist is.
+    assert!(store.add_history(2, kept.clone()).await.unwrap());
+    // An unnamed track is the same as itself and nothing else.
+    assert!(kept.same_recording(&given));
+    let mut other = kept.clone();
+    other.provider_item_id = "other".into();
+    assert!(!kept.same_recording(&other));
 }

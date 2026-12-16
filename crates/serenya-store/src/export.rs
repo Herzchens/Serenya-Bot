@@ -100,7 +100,11 @@ fn text_export(name: &str, entries: &[Entry]) -> Export {
         if !entry.artists.is_empty() {
             let _ = write!(content, "{} - ", one_line(&entry.artists.join(", ")));
         }
-        content.push_str(&one_line(&entry.title));
+        if entry.is_unnamed() {
+            content.push_str(entry.provider.display_name());
+        } else {
+            content.push_str(&one_line(&entry.title));
+        }
         if let Some(ms) = entry.duration_ms {
             let total = ms / 1000;
             let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);

@@ -19,7 +19,7 @@ use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, Modal, Reply, Row, Tone, counted, escape, truncate,
 };
-use crate::ui::views::{ascii_bar, spoken};
+use crate::ui::views::{ascii_bar, name, spoken};
 
 /// Everything the panel shows about the session, read at one instant.
 struct Snapshot {
@@ -330,7 +330,7 @@ impl App {
             duration => self.progress(now.position, duration.filter(|_| !track.live)),
         };
         let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
-            .title(truncate(&track.title, 200))
+            .title(truncate(name(track), 200))
             .thumbnail(track.artwork.clone())
             .embed();
         card.panel = true;
@@ -421,9 +421,9 @@ impl App {
             ));
         }
         if let Some(next) = &now.next {
-            let title = escape(&truncate(&next.title, 100));
+            let title = escape(&truncate(name(next), 100));
             let title = if linkable(&next.url) {
-                format!("[{title}]({})", next.url)
+                format!("{}[{title}]({})", self.source_icon(next.provider), next.url)
             } else {
                 title
             };

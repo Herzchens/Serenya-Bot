@@ -176,7 +176,12 @@ impl App {
                 let mut tracks = collection.tracks;
                 tracks.truncate(limit);
                 let reply = self
-                    .enqueue(caller, tracks, mode, Some(collection.title))
+                    .enqueue(
+                        caller,
+                        tracks,
+                        mode,
+                        Some((collection.title, collection.url.clone())),
+                    )
                     .await?;
                 self.requested(caller.user, collection.provider, &collection.url);
                 Ok(reply)
@@ -190,7 +195,7 @@ impl App {
         caller: Caller,
         tracks: Vec<TrackInfo>,
         mode: MatchMode,
-        collection: Option<String>,
+        collection: Option<(String, String)>,
     ) -> Outcome {
         let Some(first) = tracks.first().cloned() else {
             return refuse(tr!("playback.nothing_playable_was_found"));
@@ -232,7 +237,7 @@ impl App {
                 format!(
                     "`{}.` {} · {}",
                     i + 1,
-                    track_line(t),
+                    linked_line(t),
                     self.source_label(t.provider)
                 )
             })

@@ -90,8 +90,16 @@ const V1: &str = concat!(
 const V2: &str = "DROP TABLE legacy_imports;
      ALTER TABLE user_settings DROP COLUMN ui_language;";
 
+/// Spotify's terms rule out keeping what describes a track; the link stays.
+const V3: &str = "UPDATE playlist_entries
+         SET title = '', artists = '[]', album = NULL, duration_ms = NULL, isrc = NULL
+         WHERE provider = 'spotify';
+     UPDATE history
+         SET title = '', artists = '[]', album = NULL, duration_ms = NULL, isrc = NULL
+         WHERE provider = 'spotify';";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -167,13 +175,20 @@ mod tests {
             "INSERT INTO legacy_imports (item) VALUES ('guild:1');
              INSERT INTO user_settings
                  (user_id, ui_language, vocal_language, match_mode, history_enabled, lyrics_format)
-                 VALUES (7, 'vi', 'ja', 'exact', 1, 'plain');",
+                 VALUES (7, 'vi', 'ja', 'exact', 1, 'plain');
+             INSERT INTO history
+                 (user_id, played_at, provider, provider_item_id, url, title, artists, isrc,
+                  match_mode)
+                 VALUES (7, 1, 'spotify', 'a', 'https://open.spotify.com/track/a', 'T', '[\"A\"]',
+                         'I', 'exact'),
+                        (7, 2, 'deezer', 'b', 'https://www.deezer.com/track/b', 'T', '[\"A\"]',
+                         'I', 'exact');",
         )
         .unwrap();
 
         migrate(&mut conn, MIGRATIONS).unwrap();
 
-        assert_eq!(version(&conn), 2);
+        assert_eq!(version(&conn), MIGRATIONS.len() as i64);
         assert!(!has_table(&conn, "legacy_imports"));
         let kept: (i64, String) = conn
             .query_row(
@@ -183,6 +198,19 @@ mod tests {
             )
             .unwrap();
         assert_eq!(kept, (7, "ja".into()));
+        let described = |provider: &str| -> (String, String, Option<String>) {
+            conn.query_row(
+                "SELECT title, artists, isrc FROM history WHERE provider = ?1",
+                [provider],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(described("spotify"), ("".into(), "[]".into(), None));
+        assert_eq!(
+            described("deezer"),
+            ("T".into(), r#"["A"]"#.into(), Some("I".into()))
+        );
         assert!(
             conn.prepare("SELECT ui_language FROM user_settings")
                 .is_err()

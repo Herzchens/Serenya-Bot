@@ -17,7 +17,7 @@ use crate::ui::reply::{
     Button, ButtonStyle, CONTROL_LIFETIME, Choice, Reply, Row, Settling, Tone, counted, escape,
     truncate,
 };
-use crate::ui::views::{linked_line, spoken};
+use crate::ui::views::{linked_line, name, spoken};
 
 /// Added collections whose buttons still work.
 const BATCHES: usize = 64;
@@ -121,7 +121,7 @@ impl App {
         first: TrackInfo,
         ids: Vec<u64>,
         started: bool,
-        collection: Option<String>,
+        collection: Option<(String, String)>,
     ) -> Outcome {
         let Some(session) = self.session(caller.guild).await else {
             return super::warn(Event::NothingPlaying, tr!("body.nothing_playing"));
@@ -172,7 +172,7 @@ impl App {
                         // Shown later, so it misses the pass every answer gets.
                         let done = self.illustrate(done);
                         let failed = Event::PlaybackFailed.card(tr!("body.playback_failed"));
-                        let title = escape(&truncate(&first.title, 80));
+                        let title = escape(&truncate(name(&first), 80));
                         let overtaken = Event::Skipped.card(tr!("body.skipped", track = title));
                         Event::Preparing
                             .card(tr!("body.preparing"))
@@ -181,12 +181,12 @@ impl App {
                     None => Event::Added.card(body),
                 });
             }
-            Some(name) => {
+            Some((name, url)) => {
                 let count = ids.len();
                 let mut body = format!(
                     "**{}**\n{} · {}",
                     escape(&truncate(&name, 100)),
-                    self.source_label(first.provider),
+                    self.source_at(first.provider, &url),
                     counted(count as u64, "track")
                 );
                 let batch = ids.clone();
@@ -240,9 +240,13 @@ impl App {
 
     /// The provider, linking to the recording's page.
     fn source_link(&self, track: &TrackInfo) -> String {
-        let url = track.url.as_str();
-        let label = self.source_label(track.provider);
-        let name = track.provider.display_name();
+        self.source_at(track.provider, &track.url)
+    }
+
+    /// The provider's emoji and name, linking to a page of it.
+    fn source_at(&self, provider: resonare::ProviderId, url: &str) -> String {
+        let label = self.source_label(provider);
+        let name = provider.display_name();
         if url.starts_with("https://") && !url.contains(['>', ' ', '\n']) {
             label.replacen(name, &format!("[{name}](<{url}>)"), 1)
         } else {
@@ -309,7 +313,7 @@ impl App {
                     .waiting()
                     .enumerate()
                     .filter(|(_, e)| wanted.contains(&e.id.0))
-                    .map(|(at, e)| (at + 1, e.id.0, e.track.title.clone()))
+                    .map(|(at, e)| (at + 1, e.id.0, name(&e.track).to_owned()))
                     .collect()
             })
             .await?;

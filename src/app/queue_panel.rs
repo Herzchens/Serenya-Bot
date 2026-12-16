@@ -10,7 +10,7 @@ use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, Modal, Reply, Row, SEPARATOR, Tone, counted, escape, truncate,
 };
-use crate::ui::views::spoken;
+use crate::ui::views::{name, spoken};
 use std::time::Duration;
 
 const PAGE: usize = 10;
@@ -82,7 +82,7 @@ impl App {
             return Ok(empty());
         };
         let user = caller.user;
-        let listing = session
+        let mut listing = session
             .run(move |state, _| {
                 let queue = &state.queue;
                 let admitted = || {
@@ -110,6 +110,28 @@ impl App {
             .await?;
         if listing.current.is_none() && listing.total == 0 {
             return Ok(empty());
+        }
+        let listed = || {
+            listing
+                .current
+                .iter()
+                .chain(listing.shown.iter().map(|(_, e)| e))
+        };
+        let unnamed: Vec<_> = listed()
+            .filter(|e| e.track.title.is_empty())
+            .map(|e| (e.track.provider, e.track.id.clone()))
+            .collect();
+        for track in self.describe(unnamed).await {
+            let entries = listing.current.iter_mut();
+            for entry in entries.chain(listing.shown.iter_mut().map(|(_, e)| e)) {
+                if entry.track.provider == track.provider && entry.track.id == track.id {
+                    entry.track = track.clone();
+                }
+            }
+            // A closed session shows nothing any more.
+            let _ = session
+                .run(move |state, _| state.queue.describe(&track))
+                .await;
         }
         Ok(self.draw_queue(view, listing))
     }
@@ -143,10 +165,7 @@ impl App {
             body.push_str(&tr!("queue.up_next"));
         }
         for (at, entry) in shown {
-            let label = self.source_label(entry.track.provider);
-            let icon = label
-                .strip_suffix(entry.track.provider.display_name())
-                .unwrap_or_default();
+            let icon = self.source_icon(entry.track.provider);
             body.push_str(&format!("\n`{at:02}.` {icon}{}", linked(entry)));
             if let Some(duration) = entry.track.duration {
                 body.push_str(&format!(" · {}", format_time(duration)));
@@ -202,7 +221,7 @@ impl App {
                     .iter()
                     .map(|(at, entry)| Choice {
                         value: entry.id.0.to_string(),
-                        label: truncate(&format!("{at}. {}", entry.track.title), 100),
+                        label: truncate(&format!("{at}. {}", name(&entry.track)), 100),
                         selected: entry.id.0 == view.chosen,
                         emoji: None,
                     })
@@ -431,7 +450,7 @@ fn button_label(verb: &str) -> String {
 }
 
 fn linked(entry: &Entry) -> String {
-    let title = escape(&truncate(&entry.track.title, 70));
+    let title = escape(&truncate(name(&entry.track), 70));
     let url = entry.track.url.as_str();
     if url.starts_with("https://") && !url.contains(['>', ' ', '\n']) {
         format!("[{title}](<{url}>)")

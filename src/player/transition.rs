@@ -354,7 +354,7 @@ impl Worker {
         }
     }
 
-    async fn cross(&mut self, generation: u64, next: EntryId, loaded: Loaded, mix: Mix) {
+    async fn cross(&mut self, generation: u64, next: EntryId, mut loaded: Loaded, mix: Mix) {
         let Some(entry) = self.upcoming(generation).await else {
             return;
         };
@@ -385,13 +385,14 @@ impl Worker {
         let moved = session
             .run(move |state, _| state.cross_over(generation, next))
             .await;
-        let Ok(Some(request)) = moved else {
+        let Ok(Some(mut request)) = moved else {
             return;
         };
         // The encoder keeps its bitrate: the voice track is not replaced.
         let Some(old) = self.current.take() else {
             return;
         };
+        Self::name(&session, &mut request, &mut loaded).await;
         if request.position.is_zero() {
             self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
                 .await;
@@ -400,6 +401,7 @@ impl Worker {
             (self.announce)(notice.clone());
         }
         let Loaded {
+            named: _,
             recording,
             pipeline,
             filters,
@@ -438,6 +440,7 @@ impl Worker {
                 old.watcher.abort();
                 old.pipeline.stop();
                 let loaded = Loaded {
+                    named: None,
                     recording,
                     pipeline,
                     filters,

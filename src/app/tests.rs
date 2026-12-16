@@ -94,6 +94,10 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        Self::with(services().await).await
+    }
+
+    async fn with(services: Arc<crate::player::Services>) -> Self {
         let config = Config::from_yaml(
             &format!("bot:\n  bot-token: t\n  owner-id: {OWNER}\n"),
             None,
@@ -104,7 +108,7 @@ impl Rig {
             app: Arc::new(App::new(
                 Arc::new(config),
                 None,
-                services().await,
+                services,
                 Arc::new(FakePlatform(joins.clone())),
             )),
             base: serve(),
@@ -322,6 +326,7 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
 }
 
 mod library;
+mod spotify;
 
 #[tokio::test]
 async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {

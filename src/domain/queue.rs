@@ -172,6 +172,17 @@ impl Queue {
         self.touch();
     }
 
+    /// Fills in the entries that knew only the link of `track`.
+    pub fn describe(&mut self, track: &TrackInfo) {
+        let entries = self.current.iter_mut().chain(&mut self.waiting);
+        for entry in entries.chain(&mut self.history) {
+            let known = &mut entry.track;
+            if known.title.is_empty() && known.provider == track.provider && known.id == track.id {
+                *known = track.clone();
+            }
+        }
+    }
+
     /// Entry at a 1-based waiting position.
     pub fn at(&self, position: usize) -> Result<&Entry, QueueError> {
         position

@@ -27,8 +27,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
-use resonare::ProviderId;
+use resonare::{ProviderId, TrackInfo};
 use serenya_store::{Config, GuildSettings};
 use tokio::sync::{Mutex, Notify};
 
@@ -39,6 +40,10 @@ use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionError, SessionSettings, SessionState};
 use crate::ui::reply::Reply;
 pub(crate) use playback::channel_id;
+
+/// Names looked up at once, and how long a listing waits for them.
+const NAME_LOOKUPS: usize = 5;
+const NAME_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// What the handlers need from the chat platform.
 pub trait Platform: Send + Sync + 'static {
@@ -248,6 +253,30 @@ impl App {
             .clone()
     }
 
+    /// Looks up what tracks known only by their link are called. Those that do
+    /// not answer in time are left out.
+    async fn describe(
+        &self,
+        unnamed: impl IntoIterator<Item = (ProviderId, String)>,
+    ) -> Vec<TrackInfo> {
+        let mut wanted: Vec<_> = unnamed.into_iter().collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let resolver = &self.services.resolver;
+        let mut lookups = futures_util::stream::iter(wanted)
+            .map(|(provider, id)| async move { resolver.track(provider, &id).await })
+            .buffer_unordered(NAME_LOOKUPS);
+        let mut found = Vec::new();
+        // Failures leave the link, which still works.
+        let _ = tokio::time::timeout(NAME_TIMEOUT, async {
+            while let Some(track) = lookups.next().await {
+                found.extend(track.ok());
+            }
+        })
+        .await;
+        found
+    }
+
     /// A provider's name, with the host's emoji for it if one is configured.
     fn source_tag(&self, provider: ProviderId) -> String {
         self.services
@@ -257,6 +286,13 @@ impl App {
     fn source_label(&self, provider: ProviderId) -> String {
         self.services
             .source_label(self.platform.application_id(), provider)
+    }
+
+    /// The provider's emoji and a space, or nothing.
+    fn source_icon(&self, provider: ProviderId) -> String {
+        let label = self.source_label(provider);
+        let icon = label.strip_suffix(provider.display_name());
+        icon.unwrap_or_default().to_owned()
     }
 
     /// Uploads this account's missing emojis and notes which it owns.
