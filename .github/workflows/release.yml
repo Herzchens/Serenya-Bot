@@ -2,7 +2,7 @@ name: Release
 
 # Runs only for version tags and leaves a DRAFT; publishing stays manual.
 # Exactly three assets: Serenya-Windows.exe, Serenya-macOS.dmg (universal), Serenya-Linux.tar.gz.
-# These are standard portable builds: no target-cpu, no PGO, no BOLT.
+# These are standard portable builds: no target-cpu.
 on:
   push:
     tags: ["v*"]
@@ -200,7 +200,7 @@ jobs:
           cd dist
           [[ "$(printf '%s\n' Serenya-* | wc -l)" == 3 ]] || { echo "expected exactly three assets" >&2; exit 1; }
           {
-            echo "Standard portable builds. They are **not** the PGO + BOLT build that was benchmarked for the README; those are built locally (see the README)."
+            echo "Standard portable builds."
             echo
             echo "| Asset | Platform | Minimum OS | SHA-256 |"
             echo "| --- | --- | --- | --- |"
@@ -210,7 +210,7 @@ jobs:
             echo
             echo "**Signing:** none of these files is code-signed or notarized. Windows SmartScreen and macOS Gatekeeper will warn. The macOS binary carries an ad-hoc signature only (needed to run on Apple Silicon). Build provenance is attested by GitHub Actions."
             echo
-            echo "**Build configuration:** \`cargo build --release --locked\` with Rust 1.100.1, opt-level 3, fat LTO, 1 codegen unit, \`panic = \"unwind\"\`, stripped, libopus built from source and linked statically, portable CPU baseline (no \`target-cpu\`), no PGO, no BOLT. Each binary was started with \`status --config config.example.yml\` before upload."
+            echo "**Build configuration:** \`cargo build --release --locked\` with Rust 1.100.1, opt-level 3, fat LTO, 1 codegen unit, \`panic = \"unwind\"\`, stripped, libopus built from source and linked statically, portable CPU baseline (no \`target-cpu\`). Each binary was started with \`status --config config.example.yml\` before upload."
             echo
             echo "<details><summary>Toolchain and linker per platform</summary>"
             echo

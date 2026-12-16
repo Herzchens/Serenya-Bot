@@ -38,8 +38,6 @@ fn sources_and_documents_have_no_em_dash() {
         "config.example.yml",
         "Cargo.toml",
         "deny.toml",
-        "build-pgo.sh",
-        "build-pgo.ps1",
     ] {
         collect(&root.join(part), &mut files);
     }
