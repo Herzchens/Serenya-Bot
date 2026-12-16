@@ -42,6 +42,8 @@ pub(crate) struct Segment {
     pub sequence: u64,
     pub init: Option<Arc<Init>>,
     pub key: Option<Arc<Key>>,
+    /// An advertisement the host put in place of the programme.
+    pub advert: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,6 +170,8 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
     let mut renditions = Vec::new();
     let mut pending_variant = None;
     let mut duration = None;
+    let mut programme = false;
+    let mut adverts = false;
     let mut range = None;
     let mut addresses = Addresses {
         base,
@@ -196,7 +200,9 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
                 renditions.push((group.to_owned(), default, addresses.join(uri)?));
             }
         } else if let Some(value) = line.strip_prefix("#EXTINF:") {
-            let seconds = value.split(',').next().unwrap_or("").trim();
+            let (seconds, title) = value.split_once(',').unwrap_or((value, ""));
+            let seconds = seconds.trim();
+            programme = title.trim() == "live";
             duration = Some(
                 seconds
                     .parse::<f64>()
@@ -250,6 +256,9 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
                 },
                 key: key.clone(),
             }));
+        } else if let Some(value) = line.strip_prefix("#EXT-X-DATERANGE:") {
+            let attrs = attributes(value);
+            adverts |= attribute(&attrs, "CLASS") == Some("twitch-stitched-ad");
         } else if line == "#EXT-X-ENDLIST" {
             media.ended = true;
         } else if line.starts_with('#') {
@@ -280,6 +289,7 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
                 sequence,
                 init: init.clone(),
                 key: key.clone(),
+                advert: !programme,
             });
             // The number of the next segment, there being one or not.
             sequence = sequence
@@ -291,6 +301,13 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
         return choose(&variants, &renditions)
             .map(Playlist::Master)
             .ok_or_else(|| AudioError::Unsupported("empty master playlist".into()));
+    }
+    // Twitch titles its programme `live`, which says nothing about a playlist
+    // that does not name advertisements.
+    if !adverts {
+        for segment in &mut media.segments {
+            segment.advert = false;
+        }
     }
     Ok(Playlist::Media(media))
 }

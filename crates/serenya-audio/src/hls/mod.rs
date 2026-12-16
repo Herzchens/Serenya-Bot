@@ -199,8 +199,12 @@ impl HlsStream {
     /// Reloads a live playlist until it has something new.
     fn refresh(&mut self) -> Result<Option<Segment>, AudioError> {
         loop {
-            if let Some(segment) = self.pending_segment() {
-                return Ok(Some(segment));
+            while let Some(segment) = self.pending_segment() {
+                if !segment.advert {
+                    return Ok(Some(segment));
+                }
+                self.next_sequence = segment.sequence + 1;
+                self.last_progress = Instant::now();
             }
             if self.media.ended {
                 return Ok(None);
@@ -258,7 +262,7 @@ impl HlsStream {
     }
 
     fn prefetch_next(&mut self) {
-        let Some(segment) = self.pending_segment() else {
+        let Some(segment) = self.pending_segment().filter(|s| !s.advert) else {
             return;
         };
         let resource = segment.resource;

@@ -454,6 +454,51 @@ async fn live_hls_is_refreshed_until_it_ends() {
     ));
 }
 
+/// Before the programme and in the middle of it. The advertisements are
+/// segments that do not exist, so fetching one would fail.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn advertisements_put_into_live_hls_are_left_out() {
+    let server = Server::start(|request| {
+        if request.path != "/live.m3u8" {
+            return Reply::ranged(&fixture(&request.path[1..]), request);
+        }
+        let mut playlist = String::from(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n\
+             #EXT-X-DATERANGE:ID=\"stitched-ad-1\",CLASS=\"twitch-stitched-ad\",DURATION=2.0\n",
+        );
+        let programme = ["ad", "ad", "0", "1", "ad", "2"];
+        for name in &programme[..(2 + request.hit).min(programme.len())] {
+            playlist.push_str(&match *name {
+                "ad" => "#EXTINF:1,Amazon|12\nnowhere.ts\n".to_owned(),
+                index => format!("#EXTINF:1,live\nhls_ts/seg{index}.ts\n"),
+            });
+        }
+        if request.hit >= programme.len() {
+            playlist.push_str("#EXT-X-ENDLIST\n");
+        }
+        Reply::ok(playlist.into_bytes())
+    })
+    .await;
+    let engine = engine();
+    let mut pipeline = engine
+        .open(server.source("live.m3u8", Container::Unknown), plain())
+        .await
+        .unwrap();
+    let audio = Consumer::new(pipeline.input, pipeline.handle.clone())
+        .await
+        .rest()
+        .await;
+    let events = drain_events(&mut pipeline.events);
+    assert!(
+        matches!(events.last(), Some(PipelineEvent::Finished { .. })),
+        "{events:?}"
+    );
+    let played = seconds(&audio);
+    assert!((2.8..3.3).contains(&played), "{played}");
+    let fetched = server.log.lock().unwrap();
+    assert!(fetched.iter().all(|r| !r.path.contains("nowhere")));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hls_segment_refusal_is_typed() {
     let server = Server::start(|request| {
