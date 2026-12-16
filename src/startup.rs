@@ -150,9 +150,10 @@ fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
 
 /// Largest read buffer of one HTTP/1 connection. hyper lets it grow to about
 /// 400 KiB, and the read-ahead of a playing stream keeps slices of it alive, so
-/// a fast media server left each stream holding around 1 MiB. 64 KiB still
-/// takes four TLS records per read.
-const HTTP1_READ_BUFFER: usize = 64 * 1024;
+/// a fast media server left each stream holding around 1 MiB. With 64 KiB it
+/// still held 90 KiB more than with 32, at the same CPU time. It also limits the
+/// headers of a response, for which 32 KiB is plenty: Node.js allows 16.
+const HTTP1_READ_BUFFER: usize = 32 * 1024;
 
 fn client_tuning() -> resonare::ClientTuning {
     resonare::ClientTuning::new(|builder| builder.http1_max_buf_size(HTTP1_READ_BUFFER))
