@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,34 +32,10 @@ jobs:
         with:
           fetch-depth: 0
           path: serenya
+          persist-credentials: false
       - uses: ./serenya/.github/actions/setup
         with:
           components: rustfmt, clippy
-
-      - name: Apply candidate
-        id: candidate
-        shell: bash
-        run: |
-          if [[ -f .ci/candidate.py ]]; then
-            python3 .ci/candidate.py
-            if [[ -f .ci/post_candidate.py ]]; then
-              python3 .ci/post_candidate.py
-            fi
-            cargo fmt --all
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Reject candidate workflow mutations
-        if: steps.candidate.outputs.present == 'true'
-        shell: bash
-        run: |
-          if ! git diff --quiet -- .github/workflows; then
-            echo "validated candidates must not mutate workflow files" >&2
-            git diff --name-only -- .github/workflows >&2
-            exit 1
-          fi
 
       - name: Check diff integrity
         shell: bash
@@ -97,26 +73,3 @@ jobs:
 
       - name: Inspect dependency tree duplicates
         run: cargo tree -d --locked
-
-      - name: Materialize validated candidate
-        if: steps.candidate.outputs.present == 'true'
-        shell: bash
-        run: |
-          message="$(cat .ci/commit-message 2>/dev/null || echo 'fix: materialize validated candidate')"
-          rm -f .ci/candidate.py .ci/post_candidate.py .ci/commit-message
-          git restore --source=HEAD --worktree .github/workflows
-          git config user.name "Serenya Validation"
-          git config user.email "166841132+Herzchens@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet -- .github/workflows; then
-            echo "validated candidates must not auto-materialize workflow changes" >&2
-            git diff --cached --name-only -- .github/workflows >&2
-            exit 1
-          fi
-          git diff --cached --check
-          if git diff --cached --quiet; then
-            echo "validated candidate produced no material changes" >&2
-            exit 1
-          fi
-          git commit -m "$message [skip ci]"
-          git push origin HEAD:${GITHUB_REF_NAME}
