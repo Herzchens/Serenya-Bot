@@ -45,7 +45,7 @@ rpassword = "7"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 serde_json.workspace = true
 tracing.workspace = true
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
 rand = "0.10.4"
 resonare = { workspace = true, features = ["all-providers", "lyrics"] }
 serenya-audio = { path = "crates/serenya-audio" }
@@ -58,7 +58,7 @@ serenity = { version = "0.13.0", default-features = false, features = [
     "builder", "cache", "client", "gateway", "http", "model", "rustls_backend", "voice",
 ] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
