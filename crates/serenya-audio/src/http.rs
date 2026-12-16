@@ -4,7 +4,7 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use bytes::{Buf, Bytes};
 use reqwest::header::{
@@ -47,6 +47,10 @@ const SKIP_LIMIT: u64 = 256 * 1024;
 /// Leading bytes retained so format detection can rewind without reconnecting.
 const HEAD_LIMIT: usize = 16 * 1024;
 const MAX_TOTAL_RECONNECTS: u64 = 128;
+/// Bytes per second below which a whole resource is given up: 16 kbit/s, less
+/// than any audio worth playing. The read timeout alone starts again with every
+/// byte, so a server could keep a stream waiting for as long as it liked.
+const MIN_BODY_RATE: u64 = 2 * 1024;
 /// What a whole resource may take without asking, and the step in which more
 /// of it is charged to [`large_bodies`]. Audio segments stay below it.
 const FREE_BODY: usize = 1024 * 1024;
@@ -311,12 +315,16 @@ impl Fetcher {
             bytes: Vec::with_capacity(expected.map_or(0, |len| len.min(FREE_BODY as u64) as usize)),
             charged: None,
         };
+        let (started, mut received) = (Instant::now(), 0);
         loop {
-            let chunk = tokio::time::timeout(self.read_timeout, response.chunk())
+            let allowed = self.read_timeout + Duration::from_secs(received / MIN_BODY_RATE);
+            let left = allowed.saturating_sub(started.elapsed());
+            let chunk = tokio::time::timeout(left.min(self.read_timeout), response.chunk())
                 .await
                 .map_err(|_| AudioError::Network("read timed out".into()))?
                 .map_err(network_error)?;
             let Some(mut chunk) = chunk else { break };
+            received += chunk.len() as u64;
             self.counters
                 .bytes
                 .fetch_add(chunk.len() as u64, Ordering::Relaxed);
@@ -987,6 +995,34 @@ mod tests {
         fill(&mut second, 3 * FREE_BODY).unwrap();
         drop(second);
         assert_eq!(budget.available_permits(), 3);
+    }
+
+    #[test]
+    fn a_body_that_only_drips_is_given_up() {
+        // Regression: every byte restarted the timeout, so a server could
+        // hold a decode thread and a stream slot for as long as it liked.
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0; 4096]);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\n");
+            for _ in 0..400 {
+                if socket.write_all(b"x").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let url = Url::parse(&format!("http://{address}/segment")).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let fetch = Fetcher {
+            read_timeout: Duration::from_millis(300),
+            ..fetcher(runtime.handle().clone(), &url)
+        };
+        let result = fetch.get_all(&url, None, 1024);
+        assert!(matches!(result, Err(AudioError::Network(_))));
     }
 
     #[test]

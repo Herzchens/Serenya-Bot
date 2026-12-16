@@ -484,3 +484,31 @@ async fn hls_segment_refusal_is_typed() {
         })
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hls_without_audio_is_given_up_early() {
+    // Regression: segments that held no audio were fetched one after the
+    // other to the end of the playlist, or for ever when live.
+    let server = Server::start(|request| {
+        if request.path.ends_with(".m3u8") {
+            let mut playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n".to_owned();
+            for index in 0..200 {
+                playlist.push_str(&format!("#EXTINF:1,\nnull{index}.ts\n"));
+            }
+            playlist.push_str("#EXT-X-ENDLIST\n");
+            return Reply::ok(playlist.into_bytes());
+        }
+        // Transport stream packets that carry nothing.
+        let mut packet = [0xff; 188];
+        packet[..4].copy_from_slice(&[0x47, 0x1f, 0xff, 0x10]);
+        Reply::ok(packet.repeat(10))
+    })
+    .await;
+    let opened = engine()
+        .open(server.source("a.m3u8", Container::Unknown), plain())
+        .await;
+    let error = opened.err().expect("there is nothing to play");
+    assert!(matches!(error, AudioError::Unsupported(_)), "{error:?}");
+    let requests = server.log.lock().unwrap().len();
+    assert!(requests < 20, "{requests} requests for nothing");
+}

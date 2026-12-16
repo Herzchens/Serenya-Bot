@@ -27,6 +27,16 @@ const MAX_SEGMENT_BYTES: usize = 32 * 1024 * 1024;
 const LIVE_EDGE_SEGMENTS: usize = 3;
 const KEY_BYTES: usize = 16;
 const MIN_STALL: Duration = Duration::from_secs(15);
+/// The playlist names its segment length, and so how long a live stream may
+/// have nothing new. This is the most that is believed.
+const MAX_STALL: Duration = Duration::from_secs(120);
+/// Segments without any audio, one after the other, before giving up.
+const MAX_SILENT_SEGMENTS: u32 = 10;
+
+/// How long a live playlist may stay as it is.
+fn stall_after(target: Duration) -> Duration {
+    target.saturating_mul(3).clamp(MIN_STALL, MAX_STALL)
+}
 
 /// A resolved media playlist, reusable across seeks.
 #[derive(Debug, Clone)]
@@ -112,6 +122,8 @@ pub(crate) struct HlsStream {
     next_sequence: u64,
     buffer: Body,
     cursor: usize,
+    /// Segments in a row that held no audio.
+    silent: u32,
     demuxer: TsDemuxer,
     init: Option<Arc<Init>>,
     /// The last key fetched, by address.
@@ -150,6 +162,7 @@ impl HlsStream {
             media: source.media.clone(),
             buffer: Body::default(),
             cursor: 0,
+            silent: 0,
             demuxer: TsDemuxer::default(),
             init: None,
             key: None,
@@ -194,7 +207,7 @@ impl HlsStream {
             }
             let target =
                 Duration::try_from_secs_f64(self.media.target_duration).unwrap_or_default();
-            if self.last_progress.elapsed() > (target * 3).max(MIN_STALL) {
+            if self.last_progress.elapsed() > stall_after(target) {
                 return Err(AudioError::Network("live playlist stalled".into()));
             }
             let pause = (target / 2).clamp(Duration::from_millis(250), Duration::from_secs(10));
@@ -312,6 +325,14 @@ impl HlsStream {
             }
             self.buffer.bytes.extend_from_slice(audio);
         }
+        if self.buffer.bytes.is_empty() {
+            self.silent += 1;
+            if self.silent >= MAX_SILENT_SEGMENTS {
+                return Err(AudioError::Unsupported("HLS stream has no audio".into()));
+            }
+        } else {
+            self.silent = 0;
+        }
         self.last_progress = Instant::now();
         self.prefetch_next();
         Ok(true)
@@ -356,6 +377,16 @@ impl SymphoniaSource for HlsStream {
 mod tests {
     use super::*;
     use cbc::cipher::BlockModeEncrypt;
+
+    #[test]
+    fn a_playlist_cannot_ask_for_endless_patience() {
+        assert_eq!(stall_after(Duration::from_secs(2)), MIN_STALL);
+        assert_eq!(
+            stall_after(Duration::from_secs(10)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(stall_after(Duration::from_secs(u32::MAX.into())), MAX_STALL);
+    }
 
     #[test]
     fn a_segment_decrypts_to_what_was_encrypted() {
