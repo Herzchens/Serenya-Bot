@@ -17,8 +17,8 @@ fn registry_has_every_group_and_command_count() {
         assert!(COMMANDS.iter().any(|c| c.group == group), "{group:?}");
     }
     let count = |g| COMMANDS.iter().filter(|c| c.group == g).count();
-    // Counts approved in COMMAND_SPEC.
-    assert_eq!(count(Group::Playback), 11);
+    // Counts of COMMAND_SPEC. Playback also has `radio`.
+    assert_eq!(count(Group::Playback), 12);
     assert_eq!(count(Group::Voice), 4);
     assert_eq!(count(Group::Queue), 9);
     assert_eq!(count(Group::Discovery), 1);

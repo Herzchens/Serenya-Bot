@@ -267,6 +267,7 @@ async fn another_account_has_its_own_session_and_the_same_switches() {
         &say(ALICE, &format!("play {}/two.wav", rig.base)).await,
         "maintenance",
     );
+    refused(&say(ALICE, "radio jazz").await, "maintenance");
 }
 
 async fn rig_settings(rig: &Rig, user: u64) -> Option<String> {

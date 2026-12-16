@@ -69,7 +69,9 @@ async fn a_station_is_found_played_and_names_its_song() {
     )
     .unwrap();
     let rig = Rig::with(services).await;
-    let line = "play night genre:drum_and_bass country:DE --provider radio";
+    refused(&rig.say(ALICE, "radio").await, "Give a station name");
+
+    let line = "radio night --genre \"drum and bass\" --country DE";
     let offer = rig.say(ALICE, line).await;
     let Some(Row::Select { action, .. }) = offer.rows.first() else {
         panic!("a menu, not {offer:?}");

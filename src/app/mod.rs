@@ -529,13 +529,20 @@ impl App {
         let command = invocation.command.path;
         let queues = matches!(
             command,
-            "play" | "steer" | "join" | "playlist play" | "favorite play" | "history replay"
+            "play"
+                | "radio"
+                | "steer"
+                | "join"
+                | "playlist play"
+                | "favorite play"
+                | "history replay"
         );
         if queues {
             self.accepting(caller)?;
         }
         match command {
             "play" => self.play(caller, invocation).await,
+            "radio" => self.radio(caller, invocation).await,
             "steer" => self.steer(caller, invocation).await,
             "search" => self.search(caller, invocation).await,
             "pause" | "resume" | "stop" | "skip" | "previous" | "replay" => {

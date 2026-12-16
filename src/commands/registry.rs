@@ -375,6 +375,12 @@ const ATTACHMENT: Opt = opt("attachment", "Audio file", Kind::Attachment);
 const SHUFFLE: Opt = opt("shuffle", "Shuffle the new order", Kind::Boolean);
 
 const PLAY: &[Opt] = &[QUERY, ATTACHMENT, PROVIDER, LANGUAGE, VERSION, MODE, SELECT];
+const RADIO: &[Opt] = &[
+    opt("name", "Station name", Kind::Text),
+    opt("genre", "Genre, such as jazz", Kind::Text),
+    opt("country", "Country name or two-letter code", Kind::Text),
+    opt("language", "Spoken language, in English", Kind::Text),
+];
 const SEEK: &[Opt] = &[
     opt("amount", "Amount", Kind::Integer),
     opt("unit", "Unit", Kind::Text).choices(UNITS),
@@ -415,6 +421,7 @@ macro_rules! commands {
 
 commands! {
     "play", Playback, "Play or queue a song or collection", PLAY, greedy(&["query"]), "Voice member";
+    "radio", Playback, "Play an internet radio station", RADIO, greedy(&["name"]), "Voice member";
     "pause", Playback, "Pause playback", &[], named(&[]), "Track owner, session owner, admin";
     "resume", Playback, "Resume playback", &[], named(&[]), "Track owner, session owner, admin";
     "stop", Playback, "Stop and clear the queue", &[], named(&[]), "Session owner, admin";

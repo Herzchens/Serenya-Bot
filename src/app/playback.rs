@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use resonare::provider::SearchHit;
-use resonare::{EntityKind, Resolution, ResolveOptions, TrackInfo};
+use resonare::{EntityKind, ProviderId, Resolution, ResolveOptions, TrackInfo};
 use serenya_store::{Entry, MatchMode, PlaylistId};
 
 use super::{App, Caller, Outcome, refuse};
@@ -160,6 +160,37 @@ impl App {
 
     pub(super) async fn play(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let request = self.request(caller, invocation).await?;
+        self.play_request(caller, request).await
+    }
+
+    /// `play` with the filters of a station directory.
+    pub(super) async fn radio(&self, caller: Caller, invocation: &Invocation) -> Outcome {
+        let mut words: Vec<String> = invocation
+            .text("name")
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        for key in ["genre", "country", "language"] {
+            if let Some(value) = invocation.text(key) {
+                let value: Vec<&str> = value.split_whitespace().collect();
+                words.push(format!("{key}:{}", value.join("_")));
+            }
+        }
+        if words.is_empty() {
+            return refuse(tr!("radio.give_a_station"));
+        }
+        let user = self.services.store.user_settings(caller.user).await?;
+        let options = ResolveOptions {
+            provider: Some(ProviderId::Radio),
+            mode: user.match_mode,
+            auto_select: false,
+            ..ResolveOptions::default()
+        };
+        let query = words.join(" ");
+        self.play_request(caller, Request { query, options }).await
+    }
+
+    async fn play_request(&self, caller: Caller, request: Request) -> Outcome {
         self.enter(caller).await?;
         let mode = request.options.mode;
         let asked = Instant::now();
