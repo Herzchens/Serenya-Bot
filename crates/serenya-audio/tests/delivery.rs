@@ -416,6 +416,26 @@ async fn aes_128_hls_plays() {
     assert_tone(&audio, 2.3, 1320.0);
 }
 
+/// Sound and picture alternate in the file, and only the sound is wanted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sound_of_a_video_is_read_over_one_connection() {
+    let data = fixture("tone_video.mp4");
+    let server = Server::start(move |request| Reply::ranged(&data, request)).await;
+    let pipeline = engine()
+        .open(server.source("a.mp4", Container::Mp4), plain())
+        .await
+        .unwrap();
+    let audio = Consumer::new(pipeline.input, pipeline.handle.clone())
+        .await
+        .rest()
+        .await;
+    assert!((seconds(&audio) - 3.0).abs() < 0.12, "{}", seconds(&audio));
+    assert_tone(&audio, 2.3, 1320.0);
+    // One for the head, one that is there to stay, and not one per chunk.
+    let requests = server.log.lock().unwrap().len();
+    assert!(requests <= 3, "{requests} requests");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_hls_is_refreshed_until_it_ends() {
     let server = Server::start(|request| {

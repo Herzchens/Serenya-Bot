@@ -7,7 +7,7 @@
 
 use symphonia_core::{errors::end_of_stream_error, support_format};
 
-use symphonia_core::codecs::CodecParameters;
+use symphonia_core::codecs::{CodecParameters, CODEC_TYPE_NULL};
 use symphonia_core::errors::{
     decode_error, seek_error, unsupported_error, Error, Result, SeekErrorKind,
 };
@@ -108,6 +108,12 @@ impl IsoMp4Reader {
         // timestamp. This may be important if video tracks are ever decoded (i.e., DTS vs. PTS).
 
         for (state, track) in self.track_states.iter().zip(&self.tracks) {
+            // Nothing can decode the samples of a track without a known codec, such as the picture
+            // of a video. Reading them would move the stream back and forth between the tracks.
+            if track.codec_params.codec == CODEC_TYPE_NULL {
+                continue;
+            }
+
             // Get the timebase of the track used to calculate the presentation time.
             let tb = track.codec_params.time_base.unwrap();
 
