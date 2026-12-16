@@ -5,7 +5,7 @@ use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
 use resonare::Container;
-use serenya_audio::{Engine, EngineConfig, Mode, OpenOptions};
+use serenya_audio::{Engine, EngineConfig, Mode, OpenOptions, Processor};
 use serenya_testkit::audio::*;
 
 async fn server() -> Server {
@@ -175,4 +175,49 @@ async fn a_seek_on_a_slow_network_does_not_wait_for_the_old_audio() {
             .unwrap_or_else(|_| panic!("the seek to {to} ms never ended"))
             .unwrap();
     }
+}
+
+/// Takes its time, as many effects together do.
+struct Slow(Duration);
+
+impl Processor for Slow {
+    fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        std::thread::sleep(self.0);
+        output.extend_from_slice(input);
+    }
+
+    fn flush(&mut self, _: &mut Vec<f32>) {}
+
+    fn latency_frames(&self) -> u64 {
+        0
+    }
+
+    fn source_frame(&self, output_frame: u64) -> u64 {
+        output_frame
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tracks_start_before_others_fill_their_buffers() {
+    let streams = 4 * std::thread::available_parallelism().unwrap().get();
+    // Room for the whole file, which takes far longer than a start.
+    let engine = Engine::new(EngineConfig {
+        buffer: Duration::from_secs(5),
+        ..config()
+    })
+    .unwrap();
+    let server = server().await;
+    let opening = (0..streams).map(|_| {
+        let options = OpenOptions {
+            processor: Some(Box::new(Slow(Duration::from_millis(3)))),
+            ..OpenOptions::default()
+        };
+        engine.open(server.source("a.webm", Container::WebM), options)
+    });
+    let pipelines = futures_util::future::join_all(opening).await;
+    let filled = pipelines
+        .iter()
+        .filter(|pipeline| pipeline.as_ref().unwrap().handle.is_decode_complete())
+        .count();
+    assert!(filled < streams / 4, "{filled} of {streams} went first");
 }

@@ -184,12 +184,14 @@ fn network_error(error: reqwest::Error) -> AudioError {
 impl Fetcher {
     /// Runs a future from the decode thread, abandoning it on cancellation.
     pub fn block_on<T>(&self, future: impl Future<Output = T>) -> Result<T, AudioError> {
-        self.handle.block_on(async {
-            tokio::select! {
-                biased;
-                () = self.cancel.cancelled() => Err(AudioError::Stopped),
-                value = future => Ok(value),
-            }
+        crate::pool::waiting(|| {
+            self.handle.block_on(async {
+                tokio::select! {
+                    biased;
+                    () = self.cancel.cancelled() => Err(AudioError::Stopped),
+                    value = future => Ok(value),
+                }
+            })
         })
     }
 

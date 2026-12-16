@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use resonare::Codec;
 use symphonia::core::formats::Packet;
@@ -18,7 +18,7 @@ use crate::pipeline::{
     to_frames,
 };
 use crate::plan::Mode;
-use crate::pool::Pool;
+use crate::pool::{Job, Pool};
 use crate::processor::Processor;
 use crate::resample::To48k;
 use crate::source::{OpenedMedia, SourceSpec};
@@ -645,8 +645,14 @@ enum Pause {
     /// Enough is queued, or the network has nothing: wait for the reader, the
     /// transfer or a command.
     Waiting,
+    /// Others have waited long enough for a thread.
+    Turn,
     Over,
 }
+
+/// How long a worker decodes while others wait for a thread. One that fills its
+/// buffer of seconds would otherwise hold up tracks that are to start.
+const TURN: Duration = Duration::from_millis(5);
 
 /// A worker with its progress. It moves between the threads of the pool, one
 /// piece of work at a time, and waits in its `Shared` without any.
@@ -662,6 +668,26 @@ pub(crate) struct Run {
     pool: Arc<Pool>,
     /// Last, so that the transport is gone when the end is reported.
     _guard: Guard,
+}
+
+impl Job for Run {
+    fn resume(mut self: Box<Self>) {
+        loop {
+            match catch_unwind(AssertUnwindSafe(|| self.advance())) {
+                Ok(Pause::Waiting) => match self.park() {
+                    Some(run) => self = run,
+                    None => return,
+                },
+                Ok(Pause::Turn) => return self.submit(),
+                Ok(Pause::Over) => return,
+                Err(_) => return self.fail("decoder panicked".into()),
+            }
+        }
+    }
+
+    fn refuse(self: Box<Self>, error: &std::io::Error) {
+        self.fail(format!("cannot start decode thread: {error}"));
+    }
 }
 
 impl Run {
@@ -688,9 +714,7 @@ impl Run {
     /// Hands the worker to a thread.
     pub fn submit(self: Box<Self>) {
         let pool = self.pool.clone();
-        if let Err((run, error)) = pool.submit(self) {
-            run.fail(format!("cannot start decode thread: {error}"));
-        }
+        pool.submit(self);
     }
 
     /// Ends the pipeline: buffered audio plays out, then the error is reported.
@@ -706,20 +730,6 @@ impl Run {
             .shared
             .decode_done
             .store(true, Ordering::Relaxed);
-    }
-
-    /// Works until there is nothing to do, on a thread of the pool.
-    pub fn resume(mut self: Box<Self>) {
-        loop {
-            match catch_unwind(AssertUnwindSafe(|| self.advance())) {
-                Ok(Pause::Waiting) => match self.park() {
-                    Some(run) => self = run,
-                    None => return,
-                },
-                Ok(Pause::Over) => return,
-                Err(_) => return self.fail("decoder panicked".into()),
-            }
-        }
     }
 
     /// Waits in `Shared`, unless something changed since `advance` looked.
@@ -774,7 +784,14 @@ impl Run {
                 worker.capacity = worker.passthrough_capacity;
             }
         }
+        let mut since = Instant::now();
         loop {
+            if since.elapsed() >= TURN {
+                if self.pool.is_crowded() {
+                    return Pause::Turn;
+                }
+                since = Instant::now();
+            }
             let command = {
                 let mut state = worker.shared.lock();
                 if state.closed || state.consumed_end || worker.shared.cancel.is_cancelled() {
