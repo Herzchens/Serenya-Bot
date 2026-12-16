@@ -1,9 +1,19 @@
 //! Export, import and the Serenya 1.x importer.
 
 use serenya_store::{
-    Error, ExportFormat, ImportGuard, MAX_IMPORT_BYTES, PlaylistRef, ProviderId, Quality,
+    Error, ExportFormat, ImportGuard, MAX_IMPORT_BYTES, Playlist, PlaylistRef, ProviderId, Quality,
+    Result, Store, parse_playlist_json,
 };
 use serenya_testkit::store::{entries, entry, ids, limited, store};
+
+/// What the bot does with an uploaded file.
+async fn import(store: &Store, user: u64, json: &[u8], name: Option<&str>) -> Result<Playlist> {
+    let guard = store.begin_import(user)?;
+    let document = parse_playlist_json(json, &store.limits())?;
+    guard
+        .commit(name.unwrap_or(&document.name), document.entries)
+        .await
+}
 
 const ATTACHMENT: &str = "https://cdn.discordapp.com/attachments/1/2/a.mp3?ex=1&is=2&hm=SECRET";
 
@@ -44,22 +54,18 @@ async fn json_export_round_trips_and_withholds_signed_links() {
         assert!(export.content.contains(key), "{key}");
     }
 
-    let imported = store
-        .import_playlist_json(2, export.content.as_bytes(), None)
+    let imported = import(&store, 2, export.content.as_bytes(), None)
         .await
         .unwrap();
     assert_eq!((imported.name.as_str(), imported.owner_id), ("Mix", 2));
     let (_, copied) = store.load_playlist(2, imported.id.into()).await.unwrap();
     assert_eq!(copied, [rich, entry("b")]);
 
-    let renamed = store
-        .import_playlist_json(2, export.content.as_bytes(), Some("Again"))
+    let renamed = import(&store, 2, export.content.as_bytes(), Some("Again"))
         .await
         .unwrap();
     assert_eq!(renamed.name, "Again");
-    let clash = store
-        .import_playlist_json(2, export.content.as_bytes(), None)
-        .await;
+    let clash = import(&store, 2, export.content.as_bytes(), None).await;
     assert!(matches!(clash, Err(Error::NameTaken)));
 
     let hidden = store
@@ -113,17 +119,13 @@ async fn hostile_import_files_are_rejected_without_side_effects() {
         " ".repeat(MAX_IMPORT_BYTES + 1),
     ];
     for case in &cases {
-        let error = store
-            .import_playlist_json(1, case.as_bytes(), None)
-            .await
-            .unwrap_err();
+        let error = import(&store, 1, case.as_bytes(), None).await.unwrap_err();
         assert!(!error.to_string().contains("SECRET"), "{error}");
     }
     assert!(store.list_playlists(1, 1).await.unwrap().is_empty());
 
     // The slot is free again after failures.
-    store
-        .import_playlist_json(1, document(1, item).as_bytes(), None)
+    import(&store, 1, document(1, item).as_bytes(), None)
         .await
         .unwrap();
 }

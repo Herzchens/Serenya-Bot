@@ -91,5 +91,3 @@ pub use transition::TransitionMixer;
 
 /// Sample rate of all audio, in Hz.
 pub const SAMPLE_RATE: u32 = 48_000;
-/// Interleaved channels per frame.
-pub const CHANNELS: usize = 2;

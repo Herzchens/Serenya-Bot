@@ -516,8 +516,6 @@ pub mod engine {
     pub const SWAP_FADE: usize = 1920;
     /// Source history replayed into a new graph before the switch point.
     pub const SWAP_WARMUP: usize = 24000;
-    /// Pause/resume ramp length.
-    pub const PLAY_RAMP: usize = 960;
     /// Longest rendered tail after the end of a track, in frames.
     pub const MAX_TAIL: usize = 48000 * 8;
     /// Tail rendering stops after `QUIET_FRAMES` below this peak.

@@ -161,27 +161,6 @@ fn flush_during_a_swap_terminates_and_keeps_the_programme() {
 }
 
 #[test]
-fn pause_ramps_to_silence_and_resumes() {
-    let input = stereo(960, |_| 0.5);
-    let mut p = processor(&[]);
-    let mut out = Vec::new();
-    p.process(&input, &mut out);
-    p.set_playing(false);
-    assert!(!p.is_silent());
-    out.clear();
-    p.process(&input, &mut out);
-    p.process(&input, &mut out);
-    assert!(p.is_silent());
-    assert!(out.windows(3).all(|w| (w[2] - w[0]).abs() < 0.001));
-    assert_eq!(*out.last().unwrap(), 0.0);
-    p.set_playing(true);
-    out.clear();
-    p.process(&input, &mut out);
-    p.process(&input, &mut out);
-    assert_eq!(*out.last().unwrap(), 0.5);
-}
-
-#[test]
 fn compatible_effects_stack() {
     let all = [
         ThreeD, BassBoost, Widener, Chamber, Nightcore, FadeIn, FadeOut,

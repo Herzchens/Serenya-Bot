@@ -104,7 +104,6 @@ async fn forbidden_and_gone_are_typed() {
         let server = Server::start(move |_| Reply::status(status)).await;
         let error = open_error(&engine, &server).await;
         assert_eq!(error, expected);
-        assert_eq!(error.needs_reresolve(), status != 404);
         // Not retried.
         assert_eq!(server.log.lock().unwrap().len(), 1);
     }

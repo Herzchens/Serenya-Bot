@@ -124,7 +124,7 @@ fn raised_cosine(x: f64) -> f64 {
     (1.0 - (std::f64::consts::PI * x.clamp(0.0, 1.0)).cos()) / 2.0
 }
 
-/// Output gain applied after the graph: fades and the pause ramp.
+/// Output gain applied after the graph: the fades.
 struct Output {
     emitted: u64,
     /// Emission stops here (used while flushing).
@@ -133,8 +133,6 @@ struct Output {
     duration: Option<u64>,
     fade_in: bool,
     fade_out: bool,
-    play: f32,
-    playing: bool,
     peak: f32,
 }
 
@@ -157,19 +155,13 @@ impl Output {
         timeline: &Timeline,
         out: &mut Vec<f32>,
     ) {
-        let step = 1.0 / cal::PLAY_RAMP as f32;
         for mut f in frames {
             if self.emitted >= self.limit {
                 // Keep draining so the iterator's source is consumed.
                 continue;
             }
-            let target = if self.playing { 1.0 } else { 0.0 };
-            self.play += (target - self.play).clamp(-step, step);
-            let mut gain = self.play;
             if self.fade_in || self.fade_out {
-                gain *= self.fade_gain(timeline.source_at(self.emitted));
-            }
-            if gain != 1.0 {
+                let gain = self.fade_gain(timeline.source_at(self.emitted));
                 f = f.map(|v| v * gain);
             }
             for v in f {
@@ -230,8 +222,6 @@ impl Processor {
                 duration: None,
                 fade_in: profile.is_active(Effect::FadeIn),
                 fade_out: profile.is_active(Effect::FadeOut),
-                play: 1.0,
-                playing: true,
                 peak: 0.0,
             },
             input: Vec::with_capacity(MAX_PUSH),
@@ -289,17 +279,6 @@ impl Processor {
     /// Track length in source frames; needed by fade-out.
     pub fn set_track_duration(&mut self, frames: Option<u64>) {
         self.output.duration = frames;
-    }
-
-    /// Ramps the output down (`false`) or up. Keep calling
-    /// [`process`](Self::process) until [`is_silent`](Self::is_silent), then
-    /// stop; the DSP state stays frozen until processing resumes.
-    pub fn set_playing(&mut self, playing: bool) {
-        self.output.playing = playing;
-    }
-
-    pub fn is_silent(&self) -> bool {
-        !self.output.playing && self.output.play == 0.0
     }
 
     /// Processes interleaved stereo frames and appends the result to `out`.
@@ -521,6 +500,5 @@ impl Processor {
         self.output.emitted = 0;
         self.output.limit = u64::MAX;
         self.output.origin = origin;
-        self.output.play = if self.output.playing { 1.0 } else { 0.0 };
     }
 }

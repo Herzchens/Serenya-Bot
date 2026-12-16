@@ -72,7 +72,6 @@ pub struct StreamInfo {
     /// Mode in effect, which may be `Transcode` although passthrough was asked.
     pub mode: Mode,
     pub codec: Codec,
-    pub source_sample_rate: u32,
     pub channels: u8,
     pub duration: Option<Duration>,
     pub live: bool,

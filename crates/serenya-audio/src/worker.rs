@@ -235,7 +235,6 @@ impl Worker {
         let info = StreamInfo {
             mode: self.mode,
             codec: media.details.codec,
-            source_sample_rate: media.details.sample_rate,
             channels: media.details.channels,
             duration,
             live: self.live,

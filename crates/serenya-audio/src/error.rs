@@ -40,11 +40,6 @@ pub enum AudioError {
 }
 
 impl AudioError {
-    /// True when the host should resolve the track again and reopen it.
-    pub fn needs_reresolve(&self) -> bool {
-        matches!(self, Self::Forbidden | Self::Gone | Self::Expired)
-    }
-
     /// True for failures of media delivery, as opposed to demuxing or decoding.
     pub fn is_delivery(&self) -> bool {
         matches!(

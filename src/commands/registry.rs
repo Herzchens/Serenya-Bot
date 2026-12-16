@@ -509,13 +509,6 @@ pub fn find(path: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.path == path)
 }
 
-pub fn filter_category(effect: &str) -> Option<&'static str> {
-    FILTERS
-        .iter()
-        .find(|(_, effects)| effects.contains(&effect))
-        .map(|(category, _)| *category)
-}
-
 /// What a prefix word refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Word {

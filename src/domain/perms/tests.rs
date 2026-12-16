@@ -16,7 +16,6 @@ fn entry(owner: UserId) -> Entry {
         owner,
         requester: owner,
         order: 1,
-        order_owner: owner,
         mode: MatchMode::Exact,
         autoplay: false,
     }

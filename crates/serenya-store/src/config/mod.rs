@@ -422,12 +422,6 @@ pub struct ResolverConfig {
     pub cache: CacheConfig,
 }
 
-impl ResolverConfig {
-    pub fn is_enabled(&self, provider: ProviderId) -> bool {
-        self.providers.contains(&provider)
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct VoiceConfig {

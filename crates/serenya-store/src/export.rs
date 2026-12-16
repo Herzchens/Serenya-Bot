@@ -168,20 +168,6 @@ impl Store {
         })
     }
 
-    /// Imports a JSON export; `name` overrides the name in the file.
-    pub async fn import_playlist_json(
-        &self,
-        user_id: u64,
-        bytes: &[u8],
-        name: Option<&str>,
-    ) -> Result<Playlist> {
-        let guard = self.begin_import(user_id)?;
-        let document = parse_playlist_json(bytes, &self.limits)?;
-        guard
-            .commit(name.unwrap_or(&document.name), document.entries)
-            .await
-    }
-
     /// Exports one playlist the viewer may access.
     pub async fn export_playlist(
         &self,

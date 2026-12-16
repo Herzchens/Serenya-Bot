@@ -32,8 +32,8 @@ fn minimal_file_gets_the_documented_defaults() {
     assert_eq!(config.limits.history_per_user, 100);
     assert!(config.features.import);
     // Spotify reads links without credentials; only its search needs them.
-    assert!(config.resolver.is_enabled(ProviderId::Spotify));
-    assert!(!config.resolver.is_enabled(ProviderId::Jamendo));
+    assert!(config.resolver.providers.contains(&ProviderId::Spotify));
+    assert!(!config.resolver.providers.contains(&ProviderId::Jamendo));
     assert!(!config.resolver.search_order.contains(&ProviderId::Spotify));
 
     let resonare = config.resonare_config();
@@ -250,7 +250,7 @@ fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     assert!(message.contains("at least one provider"), "{message}");
 
     let config = with("providers:\n  credentials:\n    spotify-sp-dc: x\n").unwrap();
-    assert!(config.resolver.is_enabled(ProviderId::Spotify));
+    assert!(config.resolver.providers.contains(&ProviderId::Spotify));
     assert!(config.resolver.search_order.contains(&ProviderId::Spotify));
 
     // An explicit list wins over the presence of credentials.

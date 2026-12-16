@@ -36,7 +36,6 @@ pub struct Entry {
     pub requester: UserId,
     /// The command invocation that created it.
     pub order: u64,
-    pub order_owner: UserId,
     pub mode: MatchMode,
     pub autoplay: bool,
 }
@@ -185,7 +184,6 @@ impl Queue {
         Entry {
             id: EntryId::next(),
             order,
-            order_owner: new.requester,
             track: new.track,
             owner: new.owner,
             requester: new.requester,

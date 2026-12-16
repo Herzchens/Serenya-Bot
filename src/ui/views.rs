@@ -75,21 +75,6 @@ pub fn ascii_bar(at: usize, width: usize) -> String {
     format!("`[{bar}]`")
 }
 
-pub fn progress_bar(position: Duration, duration: Option<Duration>) -> String {
-    const WIDTH: usize = 12;
-    let Some(duration) = duration.filter(|d| !d.is_zero()) else {
-        return crate::tr!("queue.live_position", time = format_time(position));
-    };
-    let ratio = (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
-    let at = ((ratio * WIDTH as f64) as usize).min(WIDTH - 1);
-    let bar = ascii_bar(at, WIDTH);
-    format!(
-        "{} {bar} {}",
-        format_time(position.min(duration)),
-        format_time(duration)
-    )
-}
-
 /// Help generated from the registry.
 pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
     let Some(name) = filter.map(|f| f.trim().trim_start_matches('/').to_ascii_lowercase()) else {
@@ -148,13 +133,6 @@ mod tests {
         let playlist = help(Some("playlist"), "s.");
         assert!(playlist.body.contains("playlist visibility"));
         assert!(!playlist.body.ends_with('…'), "fits the description");
-    }
-
-    #[test]
-    fn progress() {
-        let bar = progress_bar(Duration::from_secs(30), Some(Duration::from_secs(60)));
-        assert!(bar.starts_with("0:30") && bar.ends_with("1:00"));
-        assert!(progress_bar(Duration::from_secs(1), None).contains("live"));
     }
 
     #[test]
