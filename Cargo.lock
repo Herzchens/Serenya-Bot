@@ -4129,6 +4129,7 @@ dependencies = [
  "serenya-audio",
  "serenya-dsp",
  "serenya-store",
+ "serenya-testkit",
  "songbird",
  "sysinfo",
  "thiserror 2.0.21",

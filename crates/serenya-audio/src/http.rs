@@ -19,6 +19,7 @@ use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{AudioError, Fault};
+use crate::icy::Icy;
 use crate::supply::Supply;
 
 /// Response chunks buffered ahead of the demuxer.
@@ -47,6 +48,12 @@ const SKIP_LIMIT: u64 = 256 * 1024;
 /// Leading bytes retained so format detection can rewind without reconnecting.
 const HEAD_LIMIT: usize = 16 * 1024;
 const MAX_TOTAL_RECONNECTS: u64 = 128;
+/// Attempts in a row to get a broadcast back, about a minute with the pauses
+/// between them, and how long it must last to count as back.
+const BROADCAST_RETRIES: u32 = 12;
+const BROADCAST_STEADY: Duration = Duration::from_secs(10);
+/// Audio between two titles; servers use 8 to 32 KiB.
+const MAX_ICY_INTERVAL: usize = 1 << 20;
 /// Bytes per second below which a whole resource is given up: 16 kbit/s, less
 /// than any audio worth playing. The read timeout alone starts again with every
 /// byte, so a server could keep a stream waiting for as long as it liked.
@@ -401,6 +408,9 @@ struct Transfer {
     ranged: Arc<AtomicBool>,
     reconnects: Arc<AtomicU64>,
     failures: u32,
+    /// The resource has no end and no offsets: it goes on at the present.
+    broadcast: bool,
+    title: String,
     number: u64,
     tx: mpsc::Sender<Result<Chunk, AudioError>>,
 }
@@ -413,6 +423,9 @@ impl Transfer {
             let error = match self.read(&mut reply, &budget, budget_kib).await {
                 // Nobody reads any more.
                 Ok(false) => return,
+                Ok(true) if self.broadcast => {
+                    Some(AudioError::Network("the broadcast ended".into()))
+                }
                 Ok(true) => match self.total {
                     // The server delivered the whole of a partial range.
                     Some(total) if self.at < total && reply.end == Some(self.at) => None,
@@ -457,6 +470,7 @@ impl Transfer {
         budget_kib: u32,
     ) -> Result<bool, AudioError> {
         let supply = self.fetch.counters.supply.clone();
+        let since = Instant::now();
         loop {
             let chunk = tokio::time::timeout(self.fetch.read_timeout, reply.response.chunk());
             let mut chunk = match chunk.await {
@@ -469,10 +483,20 @@ impl Transfer {
             let skip = self.at.saturating_sub(reply.at).min(chunk.len() as u64);
             reply.at += chunk.len() as u64;
             chunk.advance(skip as usize);
+            if let Some(icy) = &mut reply.icy {
+                chunk = icy.strip(chunk, |title| {
+                    if title != self.title {
+                        self.title.clone_from(&title);
+                        supply.titled(self.number, title);
+                    }
+                });
+            }
             if chunk.is_empty() {
                 continue;
             }
-            self.failures = 0;
+            if !self.broadcast || since.elapsed() >= BROADCAST_STEADY {
+                self.failures = 0;
+            }
             let kib = u32::try_from(chunk.len().div_ceil(1024))
                 .unwrap_or(budget_kib)
                 .clamp(1, budget_kib);
@@ -501,14 +525,27 @@ impl Transfer {
             if let Some(error) = error.take() {
                 self.failures += 1;
                 let reconnects = self.reconnects.fetch_add(1, Ordering::Relaxed) + 1;
-                if !error.is_transient()
-                    || self.failures > self.fetch.max_retries
-                    || reconnects > MAX_TOTAL_RECONNECTS
-                {
+                let given_up = if self.broadcast {
+                    // A mount point is missing while its source restarts.
+                    let back_soon = error.is_transient() || error == AudioError::HttpStatus(404);
+                    !back_soon || self.failures > BROADCAST_RETRIES
+                } else {
+                    !error.is_transient()
+                        || self.failures > self.fetch.max_retries
+                        || reconnects > MAX_TOTAL_RECONNECTS
+                };
+                if given_up {
                     return Err(error);
                 }
                 tracing::debug!(offset = self.at, %error, "resuming media transfer");
                 self.fetch.pause(self.failures).await;
+            }
+            if self.broadcast {
+                match tune_in(&self.fetch, &self.url, self.at).await {
+                    Ok(reply) => return Ok(reply),
+                    Err(e) => error = Some(e),
+                }
+                continue;
             }
             match request(&self.fetch, &self.url, self.at, None).await {
                 Ok(reply)
@@ -541,6 +578,28 @@ struct Reply {
     end: Option<u64>,
     total: Option<u64>,
     ranged: bool,
+    /// Titles are mixed into the body.
+    icy: Option<Icy>,
+}
+
+/// Asks for a broadcast, which then continues at `offset`.
+async fn tune_in(fetch: &Fetcher, url: &Url, offset: u64) -> Result<Reply, AudioError> {
+    let response = fetch.send(url, None).await?;
+    let interval = response
+        .headers()
+        .get("icy-metaint")
+        .and_then(|v| v.to_str().ok()?.trim().parse().ok());
+    if interval.is_some_and(|interval| interval > MAX_ICY_INTERVAL) {
+        return Err(AudioError::Unsupported("titles too far apart".into()));
+    }
+    Ok(Reply {
+        response,
+        at: offset,
+        end: None,
+        total: None,
+        ranged: false,
+        icy: interval.filter(|interval| *interval > 0).map(Icy::new),
+    })
 }
 
 async fn request(
@@ -580,6 +639,7 @@ async fn request(
         end,
         total,
         ranged,
+        icy: None,
     })
 }
 
@@ -616,15 +676,35 @@ pub(crate) struct HttpStream {
     reconnects: Arc<AtomicU64>,
     opening: Arc<Opening>,
     seek_allowed: bool,
+    broadcast: bool,
     fault: Fault,
 }
 
 impl HttpStream {
+    /// Opens a resource without an end. It is never an error of the reader to
+    /// come late: what was missed is not asked for again.
+    pub fn tune_in(mut fetch: Fetcher, url: Url, fault: Fault) -> Result<Self, AudioError> {
+        let wanted = HeaderValue::from_static("1");
+        fetch.headers.insert("icy-metadata", wanted);
+        Self::start(fetch, url, None, false, true, fault)
+    }
+
     pub fn open(
         fetch: Fetcher,
         url: Url,
         length_hint: Option<u64>,
         seek_allowed: bool,
+        fault: Fault,
+    ) -> Result<Self, AudioError> {
+        Self::start(fetch, url, length_hint, seek_allowed, false, fault)
+    }
+
+    fn start(
+        fetch: Fetcher,
+        url: Url,
+        length_hint: Option<u64>,
+        seek_allowed: bool,
+        broadcast: bool,
         fault: Fault,
     ) -> Result<Self, AudioError> {
         let mut stream = Self {
@@ -640,6 +720,7 @@ impl HttpStream {
             reconnects: Arc::default(),
             opening: Arc::default(),
             seek_allowed,
+            broadcast,
             fault,
         };
         stream.connect_with_retry(0)?;
@@ -657,8 +738,13 @@ impl HttpStream {
 
     fn connect_once(&mut self, offset: u64) -> Result<(), AudioError> {
         self.connection = None;
-        let request = request(&self.fetch, &self.url, offset, self.hint);
-        let reply = self.fetch.block_on(request)??;
+        let reply = if self.broadcast {
+            let request = tune_in(&self.fetch, &self.url, offset);
+            self.fetch.block_on(request)??
+        } else {
+            let request = request(&self.fetch, &self.url, offset, self.hint);
+            self.fetch.block_on(request)??
+        };
         if let (Some(known), Some(now)) = (self.total, reply.total)
             && known != now
         {
@@ -682,6 +768,8 @@ impl HttpStream {
             ranged: self.ranged.clone(),
             reconnects: self.reconnects.clone(),
             failures: 0,
+            broadcast: self.broadcast,
+            title: String::new(),
             number,
             tx,
         };
@@ -885,6 +973,7 @@ mod tests {
                 end: None,
                 total: None,
                 ranged: false,
+                icy: None,
             };
             let transfer = Transfer {
                 fetch: Fetcher {
@@ -899,6 +988,8 @@ mod tests {
                 failures: 0,
                 number: 0,
                 tx,
+                broadcast: false,
+                title: String::new(),
             };
             let task = tokio::spawn(transfer.run(reply));
             // Give the pump time to fill whatever it may.

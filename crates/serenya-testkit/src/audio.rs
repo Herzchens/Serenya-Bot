@@ -74,6 +74,28 @@ impl Reply {
     }
 }
 
+/// Audio between two titles of [`with_title`].
+pub const ICY_INTERVAL: usize = 1000;
+
+/// Mixes `title` into `audio` as Icecast does: in full once, then empty.
+pub fn with_title(audio: &[u8], title: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (at, part) in audio.chunks(ICY_INTERVAL).enumerate() {
+        out.extend_from_slice(part);
+        if part.len() == ICY_INTERVAL {
+            let text = match at {
+                0 => format!("StreamTitle='{title}';"),
+                _ => String::new(),
+            };
+            let units = text.len().div_ceil(16);
+            out.push(units as u8);
+            out.extend_from_slice(text.as_bytes());
+            out.resize(out.len() + units * 16 - text.len(), 0);
+        }
+    }
+    out
+}
+
 pub struct Server {
     pub base: String,
     pub log: Arc<Mutex<Vec<Request>>>,

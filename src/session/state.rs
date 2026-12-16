@@ -162,6 +162,8 @@ pub struct SessionState {
     held: bool,
     server_muted: bool,
     seekable: bool,
+    /// What a broadcaster says it plays now.
+    on_air: Option<String>,
     checkpoint: Duration,
     attempts: u8,
     excluded: Vec<ProviderId>,
@@ -196,6 +198,7 @@ impl SessionState {
             held: false,
             server_muted: false,
             seekable: true,
+            on_air: None,
             checkpoint: Duration::ZERO,
             attempts: 0,
             excluded: Vec::new(),
@@ -293,6 +296,7 @@ impl SessionState {
                 self.held,
                 self.checkpoint,
                 self.seeking,
+                self.on_air.clone(),
             ),
             (
                 self.channel,
@@ -366,6 +370,7 @@ impl SessionState {
         }
         self.active = true;
         self.loading = true;
+        self.on_air = None;
         self.seeking = None;
         if self.server_muted && !self.paused {
             self.paused = true;
@@ -438,6 +443,17 @@ impl SessionState {
         }
     }
 
+    /// The broadcaster of `generation` plays something else now.
+    pub fn on_title(&mut self, generation: u64, title: String) {
+        if generation == self.generation {
+            self.on_air = Some(title).filter(|title| !title.is_empty());
+        }
+    }
+
+    pub fn on_air(&self) -> Option<&str> {
+        self.on_air.as_deref()
+    }
+
     /// What may overlap the end of the playing entry, if anything.
     pub fn upcoming(&self, generation: u64) -> Option<&Entry> {
         let audible = generation == self.generation
@@ -458,6 +474,7 @@ impl SessionState {
         self.attempts = 0;
         self.excluded.clear();
         self.seekable = true;
+        self.on_air = None;
         self.loading = true;
         self.checkpoint = Duration::ZERO;
         if self.vote_entry != Some(entry.id.0) {

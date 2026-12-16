@@ -31,6 +31,7 @@ struct Snapshot {
     stay: bool,
     sleeping: bool,
     seekable: bool,
+    on_air: Option<String>,
     has_previous: bool,
     channel: Option<u64>,
     listeners: usize,
@@ -294,6 +295,7 @@ impl App {
                     has_previous: state.queue.history().next().is_some(),
                     vote: state.skip_vote(),
                     seekable: state.is_seekable() && !entry.track.live,
+                    on_air: state.on_air().map(str::to_owned),
                     channel: state.channel,
                     listeners: state.presence.0.len(),
                     owner: state.session_owner,
@@ -323,6 +325,10 @@ impl App {
         if let Some(album) = &track.album {
             body.push('\n');
             body.push_str(&escape(&truncate(album, 200)));
+        }
+        if let Some(title) = &now.on_air {
+            let title = escape(&truncate(title, 200));
+            body.push_str(&tr!("radio.on_air", title = title));
         }
         // An unknown length is not the same as a live stream.
         let progress = match track.duration {

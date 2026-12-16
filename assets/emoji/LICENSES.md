@@ -39,6 +39,10 @@ Licence text: https://www.apache.org/licenses/LICENSE-2.0
 
 `bar_*.svg`: supplied by the maintainer for this project.
 
+## Radio
+
+`radio.svg`: drawn for this project.
+
 ## Provider marks
 
 `youtube`, `youtubemusic`, `spotify`, `soundcloud`, `applemusic`, `deezer`, `netease`,

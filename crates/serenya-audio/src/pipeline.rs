@@ -55,6 +55,9 @@ pub(crate) fn to_frames(time: Duration) -> u64 {
 pub enum PipelineEvent {
     /// songbird consumed the first audio.
     Started,
+    /// The broadcaster says what it plays now; empty when it does not know.
+    /// Comes with the audio, so ahead of hearing it by what is buffered.
+    Title(String),
     /// Consumption passed the position set with [`PipelineHandle::set_cue`].
     Reached,
     /// All audio was consumed.
@@ -181,6 +184,10 @@ impl Shared {
             exited: watch::Sender::new(false),
         };
         (Arc::new(shared), receiver)
+    }
+
+    pub fn titled(&self, title: String) {
+        let _ = self.events.send(PipelineEvent::Title(title));
     }
 
     pub fn lock(&self) -> MutexGuard<'_, State> {

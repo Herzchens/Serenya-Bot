@@ -326,6 +326,7 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
 }
 
 mod library;
+mod radio;
 mod spotify;
 mod stay;
 

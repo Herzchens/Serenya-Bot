@@ -774,7 +774,12 @@ impl Worker {
     ) {
         let resolver = self.services.resolver.clone();
         crate::logging::spawn(async move {
-            let found = match resolver.related(&seed, AUTOPLAY_CANDIDATES).await {
+            // Nothing follows from the name of a station.
+            let related = match seed.live {
+                true => Ok(Vec::new()),
+                false => resolver.related(&seed, AUTOPLAY_CANDIDATES).await,
+            };
+            let found = match related {
                 Ok(tracks) => tracks.into_iter().find(|track| {
                     !exclude
                         .iter()
@@ -961,10 +966,31 @@ struct Watch {
     from: Duration,
 }
 
+/// Each title of a station edits the panel, so of those that come faster than
+/// this only the last is shown.
+const TITLE_PAUSE: Duration = Duration::from_secs(10);
+
 /// Reports what the pipeline does back to the session.
 async fn watch(mut watch: Watch) {
     let generation = watch.generation;
-    while let Some(event) = watch.events.recv().await {
+    let mut title = None;
+    let mut quiet_until = tokio::time::Instant::now();
+    loop {
+        let event = tokio::select! {
+            biased;
+            event = watch.events.recv() => match event {
+                Some(PipelineEvent::Title(newer)) => {
+                    title = Some(newer);
+                    continue;
+                }
+                Some(event) => event,
+                None => break,
+            },
+            () = tokio::time::sleep_until(quiet_until), if title.is_some() => {
+                quiet_until = tokio::time::Instant::now() + TITLE_PAUSE;
+                PipelineEvent::Title(title.take().unwrap_or_default())
+            }
+        };
         // A closed session needs no further reports.
         let _ = match event {
             PipelineEvent::Reached => {
@@ -983,6 +1009,12 @@ async fn watch(mut watch: Watch) {
                 watch
                     .session
                     .post(move |state, _| state.on_started(generation, seekable))
+                    .await
+            }
+            PipelineEvent::Title(title) => {
+                watch
+                    .session
+                    .post(move |state, _| state.on_title(generation, title))
                     .await
             }
             PipelineEvent::Finished { position } => {

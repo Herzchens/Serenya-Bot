@@ -130,13 +130,14 @@ impl SourceSpec {
             });
         }
         let mut hint = extension(self.container)?;
-        let mut stream = HttpStream::open(
-            self.fetch.clone(),
-            self.url.clone(),
-            self.content_length,
-            self.seekable,
-            fault.clone(),
-        )?;
+        let live = self.delivery == Delivery::Broadcast;
+        let (fetch, url) = (self.fetch.clone(), self.url.clone());
+        let mut stream = if live {
+            HttpStream::tune_in(fetch, url, fault.clone())?
+        } else {
+            let (length, seekable) = (self.content_length, self.seekable);
+            HttpStream::open(fetch, url, length, seekable, fault.clone())?
+        };
         let head = sniff(&mut stream, &fault)?;
         let adts = head.len() > 1 && head[0] == 0xff && head[1] & 0xf6 == 0xf0;
         if hint.is_none() && head.starts_with(b"ID3") {
@@ -149,16 +150,16 @@ impl SourceSpec {
         opening
             .hide_seek
             .store(moov_first(&head) || adts, Ordering::Relaxed);
-        let media = Media::open(Box::new(stream), hint, fault, true, ring_for(&head))?;
+        let media = Media::open(Box::new(stream), hint, fault, !live, ring_for(&head))?;
         opening.hide_seek.store(false, Ordering::Relaxed);
         opening.done.store(true, Ordering::Relaxed);
-        let duration = media.details.duration;
+        let duration = media.details.duration.filter(|_| !live);
         let jumpable = jumpable && media.details.exact_seek;
         Ok(OpenedMedia {
             media,
             base: Duration::ZERO,
             jumpable,
-            live: false,
+            live,
             duration,
         })
     }

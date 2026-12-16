@@ -87,6 +87,7 @@ resolver:
     - "bandcamp"
     - "archive"
     - "gdrive"
+    - "radio"
     - "direct"
   # Order for searches without an explicit provider.
   search-order: ["youtubemusic", "deezer", "applemusic", "spotify", "soundcloud", "youtube"]

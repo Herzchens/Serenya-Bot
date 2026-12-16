@@ -25,6 +25,7 @@ mod engine;
 mod error;
 mod hls;
 mod http;
+mod icy;
 mod pipeline;
 mod plan;
 mod pool;

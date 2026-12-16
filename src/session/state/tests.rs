@@ -567,3 +567,11 @@ fn going_back_never_exceeds_the_queue_limit() {
     s.previous(actor(1), 1).unwrap();
     assert_eq!((current(&s), s.queue.len()), ("a", 2));
 }
+
+#[test]
+fn a_new_title_on_air_is_shown() {
+    let mut s = playing(&[ALICE], &[("station", ALICE)]);
+    let shown = s.fingerprint();
+    s.on_title(s.generation, "Some Song".into());
+    assert!(s.fingerprint() != shown);
+}

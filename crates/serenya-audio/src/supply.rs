@@ -73,6 +73,15 @@ impl Supply {
         });
     }
 
+    /// The broadcaster names what it plays.
+    pub fn titled(&self, transfer: u64, title: String) {
+        if self.lock().transfer == transfer
+            && let Some(shared) = self.reader.get().and_then(Weak::upgrade)
+        {
+            shared.titled(title);
+        }
+    }
+
     /// Nothing more arrives: what a reader finds next, it finds at once.
     pub fn end(&self, transfer: u64) {
         self.update(transfer, |state| state.open = false);
