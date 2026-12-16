@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use bytes::{Buf, Bytes};
@@ -140,8 +140,8 @@ pub(crate) struct Fetcher {
     pub expires_at: Option<SystemTime>,
     pub cancel: CancellationToken,
     pub counters: Arc<Counters>,
-    /// From `read_ahead_kib`.
-    pub read_ahead_kib: u32,
+    /// From `read_ahead_kib`, less once [`Fetcher::measured`] knows better.
+    pub read_ahead_kib: Arc<AtomicU32>,
     /// From [`large_bodies`], one for all streams.
     pub large_bodies: Arc<Semaphore>,
 }
@@ -182,6 +182,14 @@ fn network_error(error: reqwest::Error) -> AudioError {
 }
 
 impl Fetcher {
+    /// Told the size of the whole resource and how long it plays, which give
+    /// the bitrate of a source that did not announce one.
+    pub fn measured(&self, bytes: u64, duration: Duration) {
+        let bps = (bytes.saturating_mul(8000)).checked_div(duration.as_millis() as u64);
+        let kib = read_ahead_kib(bps.and_then(|bps| u32::try_from(bps).ok()));
+        self.read_ahead_kib.fetch_min(kib, Ordering::Relaxed);
+    }
+
     /// Runs a future from the decode thread, abandoning it on cancellation.
     pub fn block_on<T>(&self, future: impl Future<Output = T>) -> Result<T, AudioError> {
         crate::pool::waiting(|| {
@@ -419,10 +427,10 @@ struct Transfer {
 
 impl Transfer {
     async fn run(mut self, mut reply: Reply) {
-        let budget_kib = self.fetch.read_ahead_kib;
+        let mut budget_kib = self.fetch.read_ahead_kib.load(Ordering::Relaxed);
         let budget = Arc::new(Semaphore::new(budget_kib as usize));
         let failure = loop {
-            let error = match self.read(&mut reply, &budget, budget_kib).await {
+            let error = match self.read(&mut reply, &budget, &mut budget_kib).await {
                 // Nobody reads any more.
                 Ok(false) => return,
                 Ok(true) if self.broadcast => {
@@ -469,11 +477,15 @@ impl Transfer {
         &mut self,
         reply: &mut Reply,
         budget: &Arc<Semaphore>,
-        budget_kib: u32,
+        budget_kib: &mut u32,
     ) -> Result<bool, AudioError> {
         let supply = self.fetch.counters.supply.clone();
         let since = Instant::now();
         loop {
+            // As much of a smaller budget as is free now, the rest later.
+            let wanted = self.fetch.read_ahead_kib.load(Ordering::Relaxed);
+            let excess = budget_kib.saturating_sub(wanted);
+            *budget_kib -= budget.forget_permits(excess as usize) as u32;
             let chunk = tokio::time::timeout(self.fetch.read_timeout, reply.response.chunk());
             let mut chunk = match chunk.await {
                 Err(_) => return Err(AudioError::Network("read timed out".into())),
@@ -500,8 +512,8 @@ impl Transfer {
                 self.failures = 0;
             }
             let kib = u32::try_from(chunk.len().div_ceil(1024))
-                .unwrap_or(budget_kib)
-                .clamp(1, budget_kib);
+                .unwrap_or(*budget_kib)
+                .clamp(1, *budget_kib);
             // Backpressure in bytes and in chunks: waits while the demuxer is
             // behind. It is told first, or both would wait.
             let held_back = budget.available_permits() < kib as usize || self.tx.capacity() == 0;
@@ -733,6 +745,11 @@ impl HttpStream {
         self.opening.clone()
     }
 
+    /// Bytes of the whole resource.
+    pub fn length(&self) -> Option<u64> {
+        self.total
+    }
+
     /// Whether range requests work, independent of the temporary hiding.
     pub fn supports_ranges(&self) -> bool {
         self.seek_allowed && self.ranged.load(Ordering::Relaxed) && self.total.is_some()
@@ -954,13 +971,14 @@ mod tests {
             expires_at: None,
             cancel: CancellationToken::new(),
             counters: Arc::new(Counters::default()),
-            read_ahead_kib: READ_AHEAD_MAX_KIB,
+            read_ahead_kib: Arc::new(READ_AHEAD_MAX_KIB.into()),
             large_bodies: large_bodies(),
         }
     }
 
-    /// Bytes the pump queues for a reader that never reads.
-    fn queued_ahead(budget_kib: u32, chunk_kib: usize) -> usize {
+    /// Bytes the pump queues for a reader that never reads, or that reads what
+    /// was queued once and lowers the budget to `then`.
+    fn queued_ahead(budget_kib: u32, chunk_kib: usize, then: Option<u32>) -> usize {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let chunks =
@@ -977,9 +995,10 @@ mod tests {
                 ranged: false,
                 icy: None,
             };
+            let limit = Arc::new(AtomicU32::new(budget_kib));
             let transfer = Transfer {
                 fetch: Fetcher {
-                    read_ahead_kib: budget_kib,
+                    read_ahead_kib: limit.clone(),
                     ..fetcher(Handle::current(), &url)
                 },
                 url,
@@ -996,6 +1015,13 @@ mod tests {
             let task = tokio::spawn(transfer.run(reply));
             // Give the pump time to fill whatever it may.
             tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Some(then) = then {
+                limit.store(then, Ordering::Relaxed);
+                for _ in 0..rx.len() {
+                    drop(rx.recv().await.unwrap().unwrap());
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
             // Held until counted: a dropped chunk gives its budget back and
             // the pump would queue another while this loop still reads.
             let mut held = Vec::new();
@@ -1013,13 +1039,32 @@ mod tests {
         // server gives hyper reads of hundreds of KiB, so 32 queued chunks
         // held megabytes per stream (harness: 14.2 MiB anonymous with two
         // guilds playing, 8.4 with the byte budget).
-        let queued = queued_ahead(READ_AHEAD_MAX_KIB, 400);
+        let queued = queued_ahead(READ_AHEAD_MAX_KIB, 400, None);
         assert!(queued > 0);
         // A chunk larger than the budget takes all of it: one chunk at most.
         assert!(queued <= 400 * 1024, "{queued} bytes queued ahead");
         // Chunks the size of TLS records fill the budget and no more.
-        let queued = queued_ahead(READ_AHEAD_MIN_KIB, 16);
+        let queued = queued_ahead(READ_AHEAD_MIN_KIB, 16, None);
         assert_eq!(queued, READ_AHEAD_MIN_KIB as usize * 1024);
+    }
+
+    #[test]
+    fn a_stream_reads_less_ahead_once_its_bitrate_is_known() {
+        let queued = queued_ahead(READ_AHEAD_MAX_KIB, 16, Some(READ_AHEAD_MIN_KIB));
+        assert_eq!(queued, READ_AHEAD_MIN_KIB as usize * 1024);
+
+        let url = Url::parse("http://127.0.0.1/track").unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let fetch = fetcher(runtime.handle().clone(), &url);
+        let kib = || fetch.read_ahead_kib.load(Ordering::Relaxed);
+        fetch.measured(u64::MAX, Duration::from_secs(60));
+        fetch.measured(1 << 20, Duration::ZERO);
+        assert_eq!(kib(), READ_AHEAD_MAX_KIB);
+        // 128 kbit/s for a minute, then a claim that would raise it again.
+        fetch.measured(960_000, Duration::from_secs(60));
+        assert_eq!(kib(), 93);
+        fetch.measured(9_600_000, Duration::from_secs(60));
+        assert_eq!(kib(), 93);
     }
 
     #[test]

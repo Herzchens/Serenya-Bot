@@ -145,6 +145,7 @@ impl SourceSpec {
         }
         let jumpable = stream.supports_ranges();
         let opening = stream.opening();
+        let length = stream.length();
         // Seekable probing would walk the whole file for fragmented MP4 and
         // ADTS; both can be parsed front to back instead.
         opening
@@ -154,6 +155,9 @@ impl SourceSpec {
         opening.hide_seek.store(false, Ordering::Relaxed);
         opening.done.store(true, Ordering::Relaxed);
         let duration = media.details.duration.filter(|_| !live);
+        if let (Some(length), Some(duration)) = (length, duration) {
+            self.fetch.measured(length, duration);
+        }
         let jumpable = jumpable && media.details.exact_seek;
         Ok(OpenedMedia {
             media,

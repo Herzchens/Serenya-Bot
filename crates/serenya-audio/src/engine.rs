@@ -318,7 +318,7 @@ impl Engine {
             expires_at: source.expires_at,
             cancel,
             counters,
-            read_ahead_kib: crate::http::read_ahead_kib(source.bitrate_bps),
+            read_ahead_kib: Arc::new(crate::http::read_ahead_kib(source.bitrate_bps).into()),
             large_bodies: self.large_bodies.clone(),
         };
         Ok(SourceSpec::new(source, fetch, url))
