@@ -177,9 +177,10 @@ mod linux {
     }
 }
 
-/// Gives memory back every `IDLE_CHECK` while no stream is playing. Trimming
-/// walks the heap, so it never runs while audio does; idle, it costs well under
-/// a millisecond.
+/// Gives memory back every `IDLE_CHECK` while no stream is playing: trimming
+/// walks the heap, and audio needs the time more. A stream that starts just
+/// after the check overlaps it, which is harmless and takes well under a
+/// millisecond.
 pub async fn release_while_idle(streams: Arc<Semaphore>, capacity: usize) {
     let mut tick = tokio::time::interval(IDLE_CHECK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
