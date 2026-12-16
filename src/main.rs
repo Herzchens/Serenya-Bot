@@ -91,17 +91,6 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
                 .await
                 .map_err(runtime)?;
         }
-        Command::Migrate { from, to } => {
-            let notes = serenya::startup::migrate_config(&from, &to).map_err(runtime)?;
-            say(format!(
-                "Wrote {}. {} is unchanged; remove it once the bot runs.",
-                to.display(),
-                from.display()
-            ));
-            for note in notes {
-                println!("note: {note}");
-            }
-        }
     }
     Ok(())
 }

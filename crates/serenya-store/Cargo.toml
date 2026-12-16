@@ -14,7 +14,6 @@ serde-saphyr = { version = "2.2", default-features = false, features = ["deseria
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
-toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 tracing.workspace = true
 unicode-normalization = "0.1.26"
 url = "2.5.9"

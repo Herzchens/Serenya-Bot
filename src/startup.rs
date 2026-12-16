@@ -11,9 +11,8 @@ use serenity::client::ClientBuilder;
 use serenity::http::Http;
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
-use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits, migrate_toml};
+use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits};
 use songbird::{SerenityInit, Songbird};
-use std::io::Write;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -306,25 +305,6 @@ async fn verify_accounts(config: &Config) -> Result<(), StartError> {
     }
     tracing::info!("accounts verified\n{report}");
     Ok(())
-}
-
-/// Writes `to` from the TOML configuration at `from`. Neither file is ever
-/// overwritten, and nothing is written unless the result loads.
-pub fn migrate_config(from: &Path, to: &Path) -> Result<Vec<String>, StartError> {
-    let failed =
-        |path: &Path, e: std::io::Error| StartError::Internal(format!("{}: {e}", path.display()));
-    let text = std::fs::read_to_string(from).map_err(|e| failed(from, e))?;
-    let migrated = migrate_toml(&text)?;
-    Config::from_yaml_with(&migrated.yaml, |name| std::env::var(name).ok())?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(to).map_err(|e| failed(to, e))?;
-    file.write_all(migrated.yaml.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| failed(to, e))?;
-    Ok(migrated.notes)
 }
 
 /// What every account is built from.
@@ -710,29 +690,5 @@ mod tests {
         for status in services.resolver.status() {
             assert!(!status.health.is_available(), "{:?}", status.id);
         }
-    }
-
-    #[test]
-    fn migration_writes_a_new_file_and_never_replaces_one() {
-        let scratch = Scratch::new("migrate");
-        let (from, to) = (scratch.0.join("config.toml"), scratch.0.join("config.yml"));
-        let old = "[bot]\ntoken = \"SECRET\"\n";
-        std::fs::write(&from, old).unwrap();
-        std::fs::write(&to, "mine").unwrap();
-        let error = migrate_config(&from, &to).unwrap_err().to_string();
-        assert!(!error.contains("SECRET"), "{error}");
-        assert_eq!(std::fs::read_to_string(&to).unwrap(), "mine");
-
-        std::fs::remove_file(&to).unwrap();
-        migrate_config(&from, &to).unwrap();
-        let config = Config::load(&to).unwrap();
-        assert_eq!(config.bot.token.expose(), "SECRET");
-        assert_eq!(std::fs::read_to_string(&from).unwrap(), old);
-
-        // A source that would not load writes nothing.
-        let bad = scratch.0.join("bad.toml");
-        std::fs::write(&bad, "[voice]\nhold = 1\n").unwrap();
-        assert!(migrate_config(&bad, &scratch.0.join("bad.yml")).is_err());
-        assert!(!scratch.0.join("bad.yml").exists());
     }
 }

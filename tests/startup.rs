@@ -28,24 +28,6 @@ fn unknown_arguments_print_usage() {
 }
 
 #[test]
-fn an_earlier_toml_configuration_is_converted_by_command() {
-    let directory = std::env::temp_dir().join(format!("serenya-migrate-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let (old, new) = (directory.join("config.toml"), directory.join("config.yml"));
-    std::fs::write(&old, "[bot]\ntoken = \"SECRET\"\n").unwrap();
-    let (old_path, new_path) = (old.to_str().unwrap(), new.to_str().unwrap());
-    let (ok, error) = serenya(&["run", "--config", old_path]);
-    assert!(!ok && error.contains("migrate-config"), "{error}");
-    let (ok, error) = serenya(&["migrate-config", old_path, "--config", new_path]);
-    assert!(ok, "{error}");
-    assert!(std::fs::read_to_string(&new).unwrap().contains("bot-token"));
-    // Running it again must not replace the file.
-    let (ok, error) = serenya(&["migrate-config", old_path, "--config", new_path]);
-    assert!(!ok && !error.contains("SECRET"), "{error}");
-    std::fs::remove_dir_all(&directory).unwrap();
-}
-
-#[test]
 fn the_exit_status_tells_a_bad_command_line_from_a_failed_run() {
     let status = |arguments: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_serenya"))

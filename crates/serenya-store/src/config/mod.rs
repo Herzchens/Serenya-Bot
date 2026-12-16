@@ -5,7 +5,6 @@
 
 mod edit;
 mod effective;
-mod migrate;
 mod overrides;
 mod secret;
 mod validate;
@@ -20,7 +19,6 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub use edit::{credential_names, set_application_emojis, set_credentials};
-pub use migrate::{Migrated, from_toml_text as migrate_toml};
 pub use overrides::{
     CREDENTIAL_KEYS, Overrides, active as active_overrides, credential_env, set_overrides,
 };
@@ -604,23 +602,7 @@ impl Config {
             path: path.to_path_buf(),
             source,
         };
-        let migrate = |from: &Path| {
-            ConfigError::Invalid(vec![format!(
-                "TOML configuration is no longer read; run `serenya migrate-config {}`",
-                from.display()
-            )])
-        };
-        if path.extension().is_some_and(|e| e == "toml") {
-            return Err(migrate(path));
-        }
-        let file = std::fs::File::open(path).map_err(|source| {
-            let old = path.with_extension("toml");
-            if source.kind() == std::io::ErrorKind::NotFound && old.is_file() {
-                migrate(&old)
-            } else {
-                io(source)
-            }
-        })?;
+        let file = std::fs::File::open(path).map_err(io)?;
         let mut text = String::new();
         file.take(MAX_CONFIG_BYTES + 1)
             .read_to_string(&mut text)
@@ -730,15 +712,6 @@ fn drop_nulls(value: &mut Value) {
 /// Types are taken as written, so `"5"` is not a number.
 fn typed(text: &str) -> Result<RawConfig, ConfigError> {
     let mut document = parse(text)?;
-    let version_1 = ["playback", "spotify"]
-        .iter()
-        .any(|key| document.get(key).is_some());
-    if version_1 {
-        return Err(ConfigError::Invalid(vec![
-            "this looks like a Serenya 1.x config.yml; keep it as a backup and follow MIGRATION.md"
-                .into(),
-        ]));
-    }
     if document.is_null() {
         document = Value::Object(Map::new());
     }

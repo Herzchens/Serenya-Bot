@@ -21,7 +21,6 @@ commands:
   config validate
   config show                            configuration with secrets hidden
   sync-emojis <folder>
-  migrate-config [<config.toml>] [--output <config.yml>]
 
 flags:
   --config <file>            default config.yml
@@ -67,10 +66,6 @@ pub enum Command {
     ConfigShow,
     SyncEmojis {
         folder: PathBuf,
-    },
-    Migrate {
-        from: PathBuf,
-        to: PathBuf,
     },
 }
 
@@ -377,21 +372,6 @@ fn command(
                 folder: folder.into(),
             }
         }
-        ["migrate-config", from @ ..] if from.len() <= 1 => {
-            takes(&["--output"])?;
-            // `--config` named the output before `--output` existed.
-            if flags.output.is_some() && flags.config.is_some() {
-                return usage("give --output or --config, not both");
-            }
-            Command::Migrate {
-                from: from.first().copied().unwrap_or("config.toml").into(),
-                to: flags
-                    .output
-                    .take()
-                    .or_else(|| flags.config.clone())
-                    .unwrap_or_else(|| "config.yml".into()),
-            }
-        }
         _ => return usage("unknown or incomplete command; see --help"),
     })
 }
@@ -446,20 +426,6 @@ mod tests {
                     .to_vec()
             )
         );
-        assert_eq!(
-            command_of("migrate-config old.toml --config new.yml"),
-            Command::Migrate {
-                from: "old.toml".into(),
-                to: "new.yml".into()
-            }
-        );
-        assert_eq!(
-            command_of("migrate-config --output new.yml"),
-            Command::Migrate {
-                from: "config.toml".into(),
-                to: "new.yml".into()
-            }
-        );
     }
 
     #[test]
@@ -477,7 +443,7 @@ mod tests {
             "login --non-interactive",
             "login youtube --instance bot-token",
             "logout youtube --headless",
-            "migrate-config --output a.yml --config b.yml",
+            "config init --output a.yml --config b.yml",
             "run --log-level loud",
             "check --provider nowhere",
             "run --config",

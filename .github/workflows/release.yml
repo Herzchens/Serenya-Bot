@@ -49,9 +49,9 @@ jobs:
       - name: Package and smoke test
         run: |
           mkdir -p out stage/Serenya-Linux
-          cp target/release/serenya LICENSE README.md MIGRATION.md config.example.yml stage/Serenya-Linux/
+          cp target/release/serenya LICENSE README.md config.example.yml stage/Serenya-Linux/
           tar -C stage -czf out/Serenya-Linux.tar.gz Serenya-Linux
-          expected="$(printf '%s\n' Serenya-Linux/ Serenya-Linux/LICENSE Serenya-Linux/MIGRATION.md Serenya-Linux/README.md Serenya-Linux/config.example.yml Serenya-Linux/serenya)"
+          expected="$(printf '%s\n' Serenya-Linux/ Serenya-Linux/LICENSE Serenya-Linux/README.md Serenya-Linux/config.example.yml Serenya-Linux/serenya)"
           [[ "$(tar -tzf out/Serenya-Linux.tar.gz | LC_ALL=C sort)" == "$expected" ]] || { echo "unexpected archive contents" >&2; exit 1; }
           mkdir smoke && tar -C smoke -xzf out/Serenya-Linux.tar.gz
           smoke/Serenya-Linux/serenya status --config smoke/Serenya-Linux/config.example.yml
@@ -163,8 +163,8 @@ jobs:
           [[ "$archs" == *x86_64* && "$archs" == *arm64* ]] || { echo "not universal: $archs" >&2; exit 1; }
           otool -arch all -l stage/Serenya/serenya | grep -A1 minos | sort -u
           [[ "$(otool -arch all -l stage/Serenya/serenya | grep -c 'minos 11.0')" == 2 ]] || { echo "minos is not 11.0 for both slices" >&2; exit 1; }
-          cp LICENSE README.md MIGRATION.md config.example.yml stage/Serenya/
-          expected="$(printf '%s\n' LICENSE MIGRATION.md README.md config.example.yml serenya)"
+          cp LICENSE README.md config.example.yml stage/Serenya/
+          expected="$(printf '%s\n' LICENSE README.md config.example.yml serenya)"
           [[ "$(cd stage/Serenya && printf '%s\n' * | LC_ALL=C sort)" == "$expected" ]] || { echo "unexpected image contents" >&2; exit 1; }
           hdiutil create -volname Serenya -srcfolder stage/Serenya -ov -format UDZO out/Serenya-macOS.dmg
           # This runner is arm64: run the arm64 slice from the mounted image. The x86_64 slice was run natively in its own job.

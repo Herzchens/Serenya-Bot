@@ -1,9 +1,6 @@
 use super::*;
 
 const EXAMPLE: &str = include_str!("../../../../config.example.yml");
-/// The last TOML example, as a host may still have it.
-const OLD_EXAMPLE: &str = include_str!("pre_yaml_example.toml");
-
 const MINIMAL: &str = "bot:\n  bot-token: TOKEN-SECRET\n  owner-id: 42\n";
 
 fn with(extra: &str) -> Result<Config, ConfigError> {
@@ -315,21 +312,9 @@ fn recorded_emojis_that_were_retired_are_passed_over() {
 }
 
 #[test]
-fn load_reports_a_missing_file_and_points_old_toml_to_the_converter() {
+fn load_reports_a_missing_file() {
     let error = Config::load("does/not/exist.yml").unwrap_err();
     assert!(matches!(error, ConfigError::Io { .. }));
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("config.toml"), "").unwrap();
-    for name in ["config.yml", "config.toml"] {
-        let message = problems(Config::load(directory.path().join(name)));
-        assert!(message.contains("migrate-config"), "{message}");
-    }
-}
-
-#[test]
-fn a_1x_config_is_named_as_such() {
-    let old = "bot:\n  token: x\nplayback:\n  max_queue_size: 5\n";
-    assert!(problems(Config::from_yaml(old, None)).contains("1.x"));
 }
 
 #[test]
@@ -348,57 +333,6 @@ fn instance_slots_may_have_gaps_and_need_their_own_tokens() {
         assert!(error.contains("bot.instance-"), "{error}");
         assert!(!error.contains("SECRET"), "{error}");
     }
-}
-
-#[test]
-fn the_toml_example_converts_to_the_same_settings() {
-    let old = OLD_EXAMPLE
-        .replace("token = \"\"", "token = \"t\"")
-        .replace("extra_tokens = []", "extra_tokens = [\"u\", \"v\"]")
-        .replace("youtube_cookie = \"\"", "youtube_cookie = 'a\"b # c'");
-    let migrated = migrate_toml(&old).unwrap();
-    assert_eq!(migrated.notes.len(), 4, "{:?}", migrated.notes);
-    let converted = Config::from_yaml(&migrated.yaml, None).unwrap();
-    let example = Config::from_yaml_with(EXAMPLE, |name| match name {
-        "SERENYA_TOKEN" => Some("t".into()),
-        "SERENYA_TOKEN_1" => Some("u".into()),
-        "SERENYA_TOKEN_2" => Some("v".into()),
-        _ => None,
-    })
-    .unwrap();
-    assert_eq!(
-        converted
-            .resonare_config()
-            .credentials
-            .youtube_cookie
-            .as_deref(),
-        Some("a\"b # c")
-    );
-    // The old file states "no byte budget", which stays the owner's choice;
-    // only the new example's budgets differ.
-    assert_eq!(converted.resolver.cache.search.memory_budget_bytes, 0);
-    assert!(example.resolver.cache.search.memory_budget_bytes > 0);
-    let shape = |mut c: Config| {
-        c.resolver.credentials = Credentials::default();
-        let cache = &mut c.resolver.cache;
-        for settings in [
-            &mut cache.search,
-            &mut cache.metadata,
-            &mut cache.stream,
-            &mut cache.negative,
-        ] {
-            settings.memory_budget_bytes = 0;
-        }
-        format!("{c:?}")
-    };
-    assert_eq!(shape(converted), shape(example));
-
-    assert!(migrate_toml("[bot]\ntoken = \"SECRET").is_err());
-    let many = format!("[bot]\nextra_tokens = {:?}", ["x"; 10]);
-    assert!(migrate_toml(&many).is_err());
-    // Nothing the new loader would not know is silently kept.
-    let odd = migrate_toml("[voice]\nhold = 1").unwrap();
-    assert!(Config::from_yaml(&odd.yaml, Some("t")).is_err());
 }
 
 #[test]
