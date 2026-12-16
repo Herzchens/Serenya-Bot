@@ -231,16 +231,9 @@ impl Live {
 
         let end_of_work = pre_pkt_time;
 
-        if let Some(start_of_work) = self.start_of_work {
-            let ns_cost = self.stats.store_compute_cost(end_of_work - start_of_work);
-
-            if self.config.move_expensive_tasks
-                && ns_cost >= RESCHEDULE_THRESHOLD
-                && self.ids.len() > 1
-            {
-                self.offload_mixer(worst_task.0, worst_task.1);
-            }
-        }
+        let overloaded = self.start_of_work.is_some_and(|start_of_work| {
+            self.stats.store_compute_cost(end_of_work - start_of_work) >= RESCHEDULE_THRESHOLD
+        });
 
         self.timed_remove_excess_blocks(end_of_work);
 
@@ -274,6 +267,12 @@ impl Live {
                 .audio_commands_events()
                 .and_then(|()| mixer.check_and_send_keepalive(self.start_of_work));
             rebuild_if_err(mixer, res, &mut self.to_cull, i);
+        }
+
+        // Only now: a mixer takes the last one's place and its packet header,
+        // but not its packet, so both must have been sent.
+        if overloaded && self.config.move_expensive_tasks && self.ids.len() > 1 {
+            self.offload_mixer(worst_task.0, worst_task.1);
         }
 
         true
@@ -746,6 +745,48 @@ mod test {
             PACKETS_PER_BLOCK * VOICE_PACKET_MAX
         );
         assert_eq!(sched.core.packets[2].len(), VOICE_PACKET_MAX);
+    }
+
+    #[tokio::test]
+    async fn overloaded_worker_sends_every_packet_before_moving_a_mixer() {
+        const MIXERS: usize = 3;
+        let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        listener
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let (mut sched, _listeners) = MockScheduler::from_mixers(
+            None,
+            (0..MIXERS)
+                .map(|_| {
+                    let mixer = Mixer::test_with_float(1, Handle::current(), false);
+                    let conn = mixer.0.conn_active.as_ref().unwrap();
+                    conn.udp_tx.connect(listener.local_addr().unwrap()).unwrap();
+                    // A call without DAVE: its mock session never becomes ready.
+                    conn.dave_protocol_version
+                        .store(0, std::sync::atomic::Ordering::Relaxed);
+                    mixer
+                })
+                .collect(),
+        );
+
+        // As if the last tick had begun long before it should have.
+        sched.core.start_of_work = Instant::now().checked_sub(2 * TIMESTEP_LENGTH);
+        assert!(sched.core.start_of_work.is_some());
+        assert!(sched.core.run_once());
+        assert_eq!(sched.core.ids.len(), MIXERS - 1, "no mixer was moved");
+
+        let mut heard = std::collections::BTreeSet::new();
+        let mut buf = [0u8; VOICE_PACKET_MAX];
+        while heard.len() < MIXERS {
+            let len = listener.recv(&mut buf).expect("a mixer's packet is missing");
+            // Anything shorter is a keepalive.
+            if let Some(rtp) = RtpPacket::new(&buf[..len]) {
+                // Each of these mixers uses one number for its stream and position.
+                let (ssrc, sequence) = (rtp.get_ssrc(), u16::from(rtp.get_sequence()));
+                assert_eq!(ssrc, u32::from(sequence));
+                assert!(heard.insert(ssrc), "two packets of one stream");
+            }
+        }
     }
 
     #[tokio::test]

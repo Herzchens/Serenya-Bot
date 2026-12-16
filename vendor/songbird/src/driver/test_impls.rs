@@ -44,7 +44,7 @@ impl Mixer {
     pub fn mock(handle: Handle, softclip: bool) -> DummyMixer {
         let (mix_tx, mix_rx) = flume::unbounded();
         let (core_tx, core_rx) = flume::unbounded();
-        let (event_tx, event_rx) = flume::unbounded();
+        let (event_tx, event_rx, _) = EventSender::channel();
 
         #[cfg(feature = "receive")]
         let (udp_receiver_tx, udp_receiver_rx) = flume::unbounded();

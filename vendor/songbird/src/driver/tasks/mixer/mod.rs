@@ -385,6 +385,16 @@ impl Mixer {
         Ok(())
     }
 
+    /// Steps the clock of the event task.
+    #[inline]
+    pub(crate) fn tick_events(&self) -> Result<()> {
+        if !self.prevent_events {
+            self.interconnect.events.tick()?;
+        }
+
+        Ok(())
+    }
+
     #[inline]
     pub fn add_track(&mut self, track: TrackContext) -> Result<()> {
         let (track, evts, state, handle) = InternalTrack::decompose_track(track);
@@ -490,7 +500,7 @@ impl Mixer {
 
         // Tick -- receive side also handles removals in same manner after it increments
         // times etc.
-        self.fire_event(EventMessage::Tick)?;
+        self.tick_events()?;
 
         Ok(())
     }
@@ -527,13 +537,7 @@ impl Mixer {
 
         // Walk over all the audio files, combining into one audio frame according
         // to volume, play state, etc.
-        let mut mix_len = {
-            let out = self.mix_tracks(packet);
-
-            self.sample_buffer.copy_interleaved_typed(&self.symph_mix);
-
-            out
-        };
+        let mut mix_len = self.mix_tracks(packet);
 
         if self.muted {
             mix_len = MixType::MixedPcm(0);
@@ -563,7 +567,10 @@ impl Mixer {
         } else {
             self.silence_frames = 5;
 
+            // Not for an Opus frame that passes through: it has no samples.
             if let MixType::MixedPcm(n) = mix_len {
+                self.sample_buffer.copy_interleaved_typed(&self.symph_mix);
+
                 if self.config.use_softclip {
                     self.soft_clip.apply(
                         &mut self.sample_buffer.samples_mut()

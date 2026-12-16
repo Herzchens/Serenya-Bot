@@ -31,9 +31,9 @@ pub struct TrackState {
 }
 
 impl TrackState {
-    pub(crate) fn step_frame(&mut self) {
-        self.position += TIMESTEP_LENGTH;
-        self.play_time += TIMESTEP_LENGTH;
+    pub(crate) fn step_frames(&mut self, steps: u32) {
+        self.position += TIMESTEP_LENGTH * steps;
+        self.play_time += TIMESTEP_LENGTH * steps;
     }
 }
 

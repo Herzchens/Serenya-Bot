@@ -96,6 +96,11 @@ impl EventStore {
         }
     }
 
+    /// Whether any event waits for a point in time.
+    pub(crate) fn has_timed(&self) -> bool {
+        !self.timed.is_empty()
+    }
+
     /// Processes all events due up to and including `now`.
     pub(crate) fn timed_event_ready(&self, now: Duration) -> bool {
         self.timed.peek().is_some_and(|evt| {
@@ -173,12 +178,13 @@ impl GlobalEvents {
 
     pub(crate) async fn tick(
         &mut self,
+        steps: u32,
         events: &mut [EventStore],
         states: &mut [TrackState],
         handles: &mut [TrackHandle],
     ) {
         // Global timed events
-        self.time += TIMESTEP_LENGTH;
+        self.time += TIMESTEP_LENGTH * steps;
         if self.store.timed_event_ready(self.time) {
             let global_ctx: Vec<(&TrackState, &TrackHandle)> =
                 states.iter().zip(handles.iter()).collect();
@@ -190,7 +196,7 @@ impl GlobalEvents {
         // Local timed events
         for (i, state) in states.iter_mut().enumerate() {
             if state.playing.is_playing() && state.ready == ReadyState::Playable {
-                state.step_frame();
+                state.step_frames(steps);
 
                 let event_store = events
                     .get_mut(i)

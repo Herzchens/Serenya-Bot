@@ -34,12 +34,12 @@ pub(crate) fn start(config: Config, rx: Receiver<CoreMessage>, tx: Sender<CoreMe
 }
 
 fn start_internals(core: Sender<CoreMessage>, config: &Config) -> Interconnect {
-    let (evt_tx, evt_rx) = flume::unbounded();
+    let (evt_tx, evt_rx, clock) = EventSender::channel();
     let (mix_tx, mix_rx) = flume::unbounded();
 
     spawn(async move {
         trace!("Event processor started.");
-        events::runner(evt_rx).await;
+        events::runner(evt_rx, clock).await;
         trace!("Event processor finished.");
     });
 

@@ -19,7 +19,7 @@ use tracing::trace;
 #[derive(Clone, Debug)]
 pub struct Interconnect {
     pub core: Sender<CoreMessage>,
-    pub events: Sender<EventMessage>,
+    pub events: EventSender,
     pub mixer: Sender<MixerMessage>,
 }
 
@@ -36,13 +36,13 @@ impl Interconnect {
     pub fn restart_volatile_internals(&mut self) {
         self.poison();
 
-        let (evt_tx, evt_rx) = flume::unbounded();
+        let (evt_tx, evt_rx, clock) = EventSender::channel();
 
         self.events = evt_tx;
 
         spawn(async move {
             trace!("Event processor restarted.");
-            super::events::runner(evt_rx).await;
+            super::events::runner(evt_rx, clock).await;
             trace!("Event processor finished.");
         });
 

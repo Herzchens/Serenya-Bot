@@ -15,8 +15,11 @@ use symphonia_core::{
 };
 
 /// Opus decoder for symphonia, based on libopus v1.5 (via [`opus2`]).
+///
+/// It takes its memory (about 40 KiB) when it decodes its first packet: a track
+/// that only passes through never does.
 pub struct OpusDecoder {
-    inner: Opus2Decoder,
+    inner: Option<Opus2Decoder>,
     params: CodecParameters,
     buf: AudioBuffer<f32>,
     rawbuf: Vec<f32>,
@@ -33,15 +36,30 @@ unsafe impl Sync for OpusDecoder {}
 
 impl OpusDecoder {
     fn decode_inner(&mut self, packet: &Packet) -> SymphResult<()> {
+        let inner = if let Some(inner) = &mut self.inner {
+            inner
+        } else {
+            let decoder = match Opus2Decoder::new(SAMPLE_RATE, Channels::Stereo) {
+                Ok(decoder) => decoder,
+                Err(e) => {
+                    tracing::error!("Opus decoder could not be made: {:?}", e);
+                    return decode_error("Opus decoder error: see 'tracing' logs.");
+                },
+            };
+            self.rawbuf = vec![0.0f32; STEREO_FRAME_SIZE];
+            self.buf = AudioBuffer::new(
+                MONO_FRAME_SIZE as u64,
+                SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, Layout::Stereo),
+            );
+            self.inner.insert(decoder)
+        };
+
         let s_ct = loop {
             if packet.buf().len() > i32::MAX as usize {
                 return decode_error("Opus packet was too large (greater than i32::MAX bytes).");
             }
 
-            match self
-                .inner
-                .decode_float(packet.buf(), &mut self.rawbuf, false)
-            {
+            match inner.decode_float(packet.buf(), &mut self.rawbuf, false) {
                 Ok(v) => break v,
                 Err(e) if e.code() == ErrorCode::BufferTooSmall => {
                     // double the buffer size
@@ -81,19 +99,14 @@ impl OpusDecoder {
 
 impl Decoder for OpusDecoder {
     fn try_new(params: &CodecParameters, _options: &DecoderOptions) -> SymphResult<Self> {
-        let inner = Opus2Decoder::new(SAMPLE_RATE, Channels::Stereo).unwrap();
-
         let mut params = params.clone();
         params.with_sample_rate(SAMPLE_RATE_RAW as u32);
 
         Ok(Self {
-            inner,
+            inner: None,
             params,
-            buf: AudioBuffer::new(
-                MONO_FRAME_SIZE as u64,
-                SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, Layout::Stereo),
-            ),
-            rawbuf: vec![0.0f32; STEREO_FRAME_SIZE],
+            buf: AudioBuffer::unused(),
+            rawbuf: Vec::new(),
         })
     }
 
@@ -119,7 +132,9 @@ impl Decoder for OpusDecoder {
     }
 
     fn reset(&mut self) {
-        _ = self.inner.reset_state();
+        if let Some(inner) = &mut self.inner {
+            _ = inner.reset_state();
+        }
     }
 
     fn finalize(&mut self) -> FinalizeResult {
@@ -133,10 +148,26 @@ impl Decoder for OpusDecoder {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{
         constants::test_data::FILE_WEBM_TARGET,
         input::{input_tests::*, File},
     };
+
+    #[test]
+    fn memory_is_taken_for_the_first_packet() {
+        let mut params = CodecParameters::new();
+        params.for_codec(CODEC_TYPE_OPUS);
+        let mut decoder = OpusDecoder::try_new(&params, &DecoderOptions::default()).unwrap();
+        decoder.reset();
+        assert!(decoder.inner.is_none() && decoder.rawbuf.is_empty());
+        assert_eq!(decoder.last_decoded().frames(), 0);
+
+        let packet = Packet::new_from_slice(0, 0, 0, &SILENT_FRAME);
+        let audio = decoder.decode(&packet).unwrap();
+        assert_eq!(audio.frames(), MONO_FRAME_SIZE);
+        assert_eq!(audio.spec().rate, SAMPLE_RATE_RAW as u32);
+    }
 
     // NOTE: this covers youtube audio in a non-copyright-violating way, since
     // those depend on an HttpRequest internally anyhow.
