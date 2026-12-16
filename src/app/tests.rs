@@ -16,7 +16,7 @@ use crate::domain::perms::Presence;
 use crate::domain::queue::SteerPosition;
 use crate::player::tests::{FakeVoice, serve, services};
 use crate::player::{Announce, Voice};
-use crate::ui::reply::{Reply, Row, Tone};
+use crate::ui::reply::{Button, Reply, Row, Tone};
 
 const OWNER: u64 = 42;
 const ALICE: u64 = 7;
@@ -855,6 +855,41 @@ async fn the_queue_panel_manages_the_chosen_entry() {
         .component(caller(ALICE), "q:all:1:0:confirm", &[])
         .await;
     assert!(cleared.body.contains("No melodies"), "{}", cleared.body);
+}
+
+/// The button of `reply` whose action ends with `verb`.
+fn button(reply: &Reply, verb: &str) -> Button {
+    let mut buttons = reply.rows.iter().flat_map(|row| match row {
+        Row::Buttons(buttons) => buttons.clone(),
+        _ => Vec::new(),
+    });
+    buttons.find(|b| b.action.ends_with(verb)).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_choice_does_not_outlive_the_page_that_shows_it() {
+    let rig = Rig::new().await;
+    // More than two pages, as the fake voice plays on however little it has.
+    let names: Vec<String> = (0..25).map(|n| format!("long-{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    rig.queue_paused(ALICE, &names).await;
+    let queue = rig.say(ALICE, "queue").await;
+    let first = queue.rows.iter().find_map(|row| match row {
+        Row::Select {
+            action, choices, ..
+        } if action.ends_with(":pick") => Some((action.clone(), choices[0].value.clone())),
+        _ => None,
+    });
+    let (pick, first) = first.unwrap();
+    let chosen = rig.app.component(caller(ALICE), &pick, &[first]).await;
+    assert!(!button(&chosen, ":remove").disabled);
+    let next = button(&chosen, ":next").action;
+    let second = rig.app.component(caller(ALICE), &next, &[]).await;
+    let shown = button(&second, ":refresh").action;
+    assert!(shown.contains(":2:"), "not the second page: {shown}");
+    for verb in [":jump", ":steer", ":move", ":remove"] {
+        assert!(button(&second, verb).disabled, "{verb} acts on page 1");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

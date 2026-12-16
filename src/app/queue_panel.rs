@@ -60,8 +60,10 @@ impl View {
 
 struct Listing {
     current: Option<Entry>,
-    /// Waiting entries with their real queue positions.
-    waiting: Vec<(usize, Entry)>,
+    /// The entries of the page shown, with their real queue positions.
+    shown: Vec<(usize, Entry)>,
+    page: usize,
+    pages: usize,
     total: usize,
     length: Duration,
     repeat: LoopMode,
@@ -82,14 +84,22 @@ impl App {
         let listing = session
             .run(move |state, _| {
                 let queue = &state.queue;
+                let admitted = || {
+                    (1..)
+                        .zip(queue.waiting())
+                        .filter(|(_, e)| view.admits(e, user))
+                };
+                let pages = admitted().count().div_ceil(PAGE).max(1);
+                let page = view.page.clamp(1, pages);
                 Listing {
                     current: queue.current().cloned(),
-                    waiting: queue
-                        .waiting()
-                        .enumerate()
-                        .filter(|(_, e)| view.admits(e, user))
-                        .map(|(at, e)| (at + 1, e.clone()))
+                    shown: admitted()
+                        .skip((page - 1) * PAGE)
+                        .take(PAGE)
+                        .map(|(at, e)| (at, e.clone()))
                         .collect(),
+                    page,
+                    pages,
                     total: queue.len(),
                     length: queue.waiting().filter_map(|e| e.track.duration).sum(),
                     repeat: queue.loop_mode,
@@ -104,15 +114,10 @@ impl App {
     }
 
     fn draw_queue(&self, mut view: View, listing: Listing) -> Reply {
-        let pages = listing.waiting.len().div_ceil(PAGE).max(1);
-        view.page = view.page.clamp(1, pages);
-        let shown: Vec<&(usize, Entry)> = listing
-            .waiting
-            .iter()
-            .skip((view.page - 1) * PAGE)
-            .take(PAGE)
-            .collect();
-        if !listing.waiting.iter().any(|(_, e)| e.id.0 == view.chosen) {
+        let (shown, pages) = (&listing.shown, listing.pages);
+        view.page = listing.page;
+        // The buttons act on the choice, so it has to be in sight.
+        if !shown.iter().any(|(_, e)| e.id.0 == view.chosen) {
             view.chosen = 0;
         }
 
@@ -136,7 +141,7 @@ impl App {
         } else {
             body.push_str(&tr!("queue.up_next"));
         }
-        for (at, entry) in &shown {
+        for (at, entry) in shown {
             let label = self.source_label(entry.track.provider);
             let icon = label
                 .strip_suffix(entry.track.provider.display_name())
