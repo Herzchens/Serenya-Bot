@@ -30,7 +30,8 @@ bot:
   invite-url: ""
   support-url: ""
   # Language of the bot's messages: the name of a file in language-dir without
-  # ".toml". "en" is built in; copy language/en.toml to add or reword a language.
+  # ".toml". "en" is built in and language/vi.toml is Vietnamese; copy
+  # language/en.toml to add or reword a language.
   language: "en"
   language-dir: "language"
 

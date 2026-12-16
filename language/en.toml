@@ -1,8 +1,8 @@
 # Serenya message catalog: English (built in).
 #
 # To translate or reword the bot, copy this file to language/<code>.toml (for
-# example vi.toml), edit the right-hand sides and set `language = "<code>"` in
-# the [bot] section of config.toml. Messages you leave out fall back to English.
+# example de.toml), edit the right-hand sides and set `language: "<code>"` under
+# `bot:` in the config file. Messages you leave out fall back to English.
 #
 # Rules:
 # - Keys are flat or grouped in [tables]; only the text on the right changes.
