@@ -84,11 +84,11 @@ fn previous_does_not_oscillate() {
     q.advance(Ending::Natural);
     q.advance(Ending::Natural);
     assert_eq!(current(&q), "c");
-    q.previous(1).unwrap();
+    q.previous(1, 100).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("b", vec!["c"]));
-    q.previous(1).unwrap();
+    q.previous(1, 100).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("a", vec!["b", "c"]));
-    assert!(q.previous(1).is_err());
+    assert!(q.previous(1, 100).is_err());
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn previous_multiple_restores_order() {
     for _ in 0..3 {
         q.advance(Ending::Natural);
     }
-    q.previous(3).unwrap();
+    q.previous(3, 100).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("a", vec!["b", "c", "d"]));
 }
 
@@ -108,15 +108,15 @@ fn previous_returns_only_what_actually_played() {
     q.skip(2).unwrap();
     assert_eq!(current(&q), "c");
     assert_eq!(q.history().count(), 1);
-    q.previous(1).unwrap();
+    q.previous(1, 100).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("a", vec!["c"]));
-    assert!(q.previous(1).is_err());
+    assert!(q.previous(1, 100).is_err());
 
     let mut q = queue(&["a", "b", "c", "d"]);
     q.jump(2).unwrap();
     assert_eq!(current(&q), "c");
     assert_eq!(q.history().count(), 1);
-    assert!(q.previous(2).is_err());
+    assert!(q.previous(2, 100).is_err());
 }
 
 #[test]
@@ -124,8 +124,29 @@ fn previous_under_queue_loop_does_not_duplicate() {
     let mut q = queue(&["a", "b"]);
     q.loop_mode = LoopMode::Queue;
     q.advance(Ending::Natural);
-    q.previous(1).unwrap();
+    q.previous(1, 100).unwrap();
     assert_eq!((current(&q), waiting(&q)), ("a", vec!["b"]));
+}
+
+#[test]
+fn going_back_through_repeats_restores_each_entry_once() {
+    let mut q = queue(&["a", "b"]);
+    q.loop_mode = LoopMode::Queue;
+    for _ in 0..4 {
+        q.advance(Ending::Natural);
+    }
+    // Played so far: a, b, a, b; "a" plays again.
+    assert_eq!((current(&q), waiting(&q)), ("a", vec!["b"]));
+    q.previous(3, 100).unwrap();
+    assert_eq!((current(&q), waiting(&q)), ("b", vec!["a"]));
+
+    let mut q = queue(&["a"]);
+    q.loop_mode = LoopMode::Queue;
+    for _ in 0..3 {
+        q.advance(Ending::Natural);
+    }
+    q.previous(2, 100).unwrap();
+    assert_eq!((current(&q), waiting(&q)), ("a", vec![]));
 }
 
 #[test]

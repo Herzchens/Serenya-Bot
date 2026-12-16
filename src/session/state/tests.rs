@@ -549,3 +549,21 @@ fn nobody_waits_for_audio_after_the_session_was_left() {
         Err(tokio::sync::oneshot::error::TryRecvError::Closed)
     );
 }
+
+#[test]
+fn going_back_never_exceeds_the_queue_limit() {
+    let mut s = playing(&[1], &[("a", 1), ("b", 1), ("c", 1)]);
+    s.skip(actor(1), 1, true).unwrap();
+    s.settings.queue_limit = 1;
+    let before = s.queue.revision();
+    assert_eq!(
+        s.previous(actor(1), 1),
+        Err(SessionError::Queue(QueueError::Full(1)))
+    );
+    // Refused as a whole: nothing moved and the track plays on.
+    assert_eq!((current(&s), s.queue.len()), ("b", 1));
+    assert_eq!(s.queue.revision(), before);
+    s.settings.queue_limit = 2;
+    s.previous(actor(1), 1).unwrap();
+    assert_eq!((current(&s), s.queue.len()), ("a", 2));
+}

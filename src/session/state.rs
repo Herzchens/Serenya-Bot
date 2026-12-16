@@ -744,7 +744,7 @@ impl SessionState {
             Some(current) => self.gate(actor).force_skip(current)?,
             None => self.gate(actor).play()?,
         }
-        self.queue.previous(amount)?;
+        self.queue.previous(amount, self.settings.queue_limit)?;
         self.claim(actor.user);
         self.play_fresh();
         Ok(())

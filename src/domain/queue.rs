@@ -1,7 +1,7 @@
 //! Pure playback queue: current entry, waiting entries, session history and
 //! loop behaviour. No I/O, no clocks.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rand::RngExt;
@@ -317,28 +317,36 @@ impl Queue {
     }
 
     /// Goes back `amount` entries in session history. The interrupted entry
-    /// returns to the front of the queue.
-    pub fn previous(&mut self, amount: usize) -> Result<&Entry, QueueError> {
+    /// returns to the front of the queue. Refused as a whole when the queue
+    /// would grow past `limit`.
+    pub fn previous(&mut self, amount: usize, limit: usize) -> Result<&Entry, QueueError> {
         let available = self.history.len();
         if amount == 0 || amount > available {
             return Err(QueueError::NotEnough { available });
         }
-        // Newest first; restored entries leave history, so repeating the
-        // command moves further back instead of oscillating.
-        let mut restored: Vec<Entry> = (0..amount)
-            .filter_map(|_| self.history.pop_back())
-            .collect();
-        let interrupted = self.current.take();
-        // Under queue looping the same entry may already be waiting again.
-        self.waiting
-            .retain(|w| !restored.iter().any(|r| r.id == w.id));
-        if let Some(entry) = interrupted
-            && !restored.iter().any(|r| r.id == entry.id)
-        {
-            self.waiting.push_front(entry);
+        // Under queue looping an entry can have played more than once, be
+        // waiting again and be current: it comes back once, where it is due
+        // first.
+        let back = self.history.len() - amount;
+        let mut due: HashSet<EntryId> = self.history.range(back..).map(|e| e.id).collect();
+        let interrupted = self.current.as_ref().is_some_and(|e| !due.contains(&e.id));
+        let staying = self.waiting.iter().filter(|w| !due.contains(&w.id)).count();
+        // One of them becomes current.
+        let waiting = staying + usize::from(interrupted) + due.len() - 1;
+        if waiting > limit.max(self.waiting.len()) {
+            return Err(QueueError::Full(limit));
         }
-        let target = restored.pop().ok_or(QueueError::NotEnough { available })?;
-        for entry in restored {
+
+        self.waiting.retain(|w| !due.contains(&w.id));
+        let interrupted = self.current.take().filter(|_| interrupted);
+        // Restored entries leave history, so repeating the command moves
+        // further back instead of oscillating.
+        let mut restored: VecDeque<Entry> = self.history.split_off(back);
+        restored.retain(|e| due.remove(&e.id));
+        let target = restored
+            .pop_front()
+            .ok_or(QueueError::NotEnough { available })?;
+        for entry in restored.into_iter().chain(interrupted).rev() {
             self.waiting.push_front(entry);
         }
         self.touch();
