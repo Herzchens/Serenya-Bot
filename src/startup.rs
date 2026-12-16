@@ -625,6 +625,48 @@ mod tests {
         ));
     }
 
+    /// Not searchable, and out of reach for the first `.0` health checks.
+    struct Stumbling(AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl Provider for Stumbling {
+        fn id(&self) -> ProviderId {
+            ProviderId::Deezer
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
+            None
+        }
+        async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+            Err(resonare::Error::NotFound(id.into()))
+        }
+        async fn health(&self) -> resonare::Result<()> {
+            let left = self.0.load(Ordering::SeqCst);
+            self.0.store(left.saturating_sub(1), Ordering::SeqCst);
+            match left {
+                0 => Ok(()),
+                _ => Err(resonare::Error::Timeout),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_provider_gets_a_second_chance_but_not_a_third() {
+        for (failures, passes) in [(1, true), (2, false)] {
+            let scratch = Scratch::new(&format!("stumble-{failures}"));
+            let config = config(&scratch.0.join("bot.db"), "");
+            let mut services = services(&config).await.unwrap();
+            let provider = Arc::new(Stumbling(AtomicUsize::new(failures)));
+            services.resolver =
+                Resonare::with_providers(Default::default(), vec![provider]).unwrap();
+            let report = preflight::run(&config, &services).await;
+            assert_eq!(report.passed(), passes, "{report}");
+            assert_eq!(report.to_string().matches("provider deezer").count(), 1);
+        }
+    }
+
     /// Searchable and playable, finding nothing, and counting health checks.
     struct Hollow(Arc<AtomicUsize>, ProviderId);
 

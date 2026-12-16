@@ -345,7 +345,7 @@ pub async fn run(config: &Config, services: &Services) -> Report {
             required: true,
         });
     }
-    let checks = providers.iter().map(|status| {
+    let check = |status: &resonare::resolver::ProviderStatus| {
         let id = status.id;
         let capabilities = status.capabilities;
         let required = !may_be_suspended(id);
@@ -364,8 +364,14 @@ pub async fn run(config: &Config, services: &Services) -> Report {
                     .map_err(|e| e.to_string())
             }
         })
-    });
-    report.checks.extend(join_all(checks).await);
+    };
+    let mut checks = join_all(providers.iter().map(check)).await;
+    // With this many services one is often out of reach for a moment, which
+    // is no reason to stay down. One that is really broken fails again.
+    let failed = checks.iter_mut().zip(&providers);
+    let failed = failed.filter(|(first, _)| first.required && first.result.is_err());
+    join_all(failed.map(|(first, status)| async { *first = check(status).await })).await;
+    report.checks.extend(checks);
 
     if config.features.lyrics {
         // Lyrics fall back between catalogs, so one working catalog is enough.
