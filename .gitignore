@@ -26,14 +26,6 @@ database.yml.tmp
 database.yml.bak
 config.yml
 
-# Internal documents
-document/
-
-# Local binaries and rules
-bin/
-rule.md
-serenya.exe
-
 # Local planning documents
 local_*/
 .idea/
