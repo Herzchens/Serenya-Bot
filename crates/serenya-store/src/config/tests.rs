@@ -307,6 +307,14 @@ fn webhook_is_validated() {
 }
 
 #[test]
+fn recorded_emojis_that_were_retired_are_passed_over() {
+    let load = |name: &str| with(&format!("application-emojis:\n  \"5\":\n    {name}: x\n"));
+    assert!(load("bar_end_full").unwrap().application_emojis[&5].is_empty());
+    assert!(load("bar_cursor").unwrap().application_emojis[&5].contains_key("bar_cursor"));
+    assert!(load("nonsense").is_err());
+}
+
+#[test]
 fn load_reports_a_missing_file_and_points_old_toml_to_the_converter() {
     let error = Config::load("does/not/exist.yml").unwrap_err();
     assert!(matches!(error, ConfigError::Io { .. }));

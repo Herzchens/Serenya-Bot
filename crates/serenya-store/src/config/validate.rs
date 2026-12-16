@@ -504,6 +504,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
             id.is_some(),
             "application-emojis: keys must be application IDs",
         );
+        set.retain(|name, _| !super::RETIRED_EMOJIS.contains(&name.as_str()));
         for (name, emoji) in &set {
             p.check(
                 emoji_name(name) && emoji.chars().count() <= 100,

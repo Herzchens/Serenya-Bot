@@ -29,9 +29,8 @@ pub use validate::validate_prefix;
 
 /// Environment variable that overrides `bot.bot-token`.
 pub const TOKEN_ENV: &str = "SERENYA_TOKEN";
-/// Auxiliary accounts a host can add to the primary one.
 /// Emojis the bot can show besides one per provider.
-pub const UI_EMOJIS: [&str; 42] = [
+pub const UI_EMOJIS: [&str; 40] = [
     "q_first",
     "q_prev",
     "q_next",
@@ -43,10 +42,8 @@ pub const UI_EMOJIS: [&str; 42] = [
     "stay",
     "autoplay",
     "bar_start_full",
-    "bar_start_empty",
     "bar_mid_full",
     "bar_mid_empty",
-    "bar_end_full",
     "bar_end_empty",
     "bar_cursor",
     "btn_previous",
@@ -76,9 +73,13 @@ pub const UI_EMOJIS: [&str; 42] = [
     "adv_leave",
 ];
 
+/// Emojis of earlier versions: a config file may still name them.
+const RETIRED_EMOJIS: [&str; 2] = ["bar_start_empty", "bar_end_full"];
+
 /// Most listening history kept per user; a host may keep less.
 pub const HISTORY_CAP: usize = 100;
 
+/// Auxiliary accounts a host can add to the primary one.
 pub const INSTANCE_SLOTS: u8 = 9;
 
 /// Environment variable that overrides `bot.instance-<slot>`.

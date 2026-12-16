@@ -68,20 +68,12 @@ const BUNDLED: &[(&str, &[u8])] = &[
         include_bytes!("../assets/emoji/bar_end_empty.png"),
     ),
     (
-        "bar_end_full",
-        include_bytes!("../assets/emoji/bar_end_full.png"),
-    ),
-    (
         "bar_mid_empty",
         include_bytes!("../assets/emoji/bar_mid_empty.png"),
     ),
     (
         "bar_mid_full",
         include_bytes!("../assets/emoji/bar_mid_full.png"),
-    ),
-    (
-        "bar_start_empty",
-        include_bytes!("../assets/emoji/bar_start_empty.png"),
     ),
     (
         "bar_start_full",
