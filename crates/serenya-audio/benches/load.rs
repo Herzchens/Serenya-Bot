@@ -1,21 +1,19 @@
-//! Opt-in load comparison with the FFmpeg path of Serenya 1.x.
+//! Opt-in load measurements of playback.
 //!
-//! Needs `ffmpeg` on `PATH` and a directory holding `opus.webm` and `aac.m4a`
-//! of at least `SECONDS` plus a few seconds:
+//! Needs a directory holding `opus.webm` and `aac.m4a` of at least `SECONDS`
+//! plus a few seconds:
 //!
 //! ```text
 //! SERENYA_LOAD_DIR=<dir> cargo bench -p serenya-audio --features measurements --bench load
 //! ```
 //!
-//! Both sides read from the same local server. Memory and late frames come from
-//! consuming at real time, one 20 ms frame per stream per tick. CPU comes from
-//! decoding whole files as fast as possible: process times are sampled by the
-//! clock tick, which misses most of the short bursts of paced playback.
-//! Opus encoding in songbird is not included; passthrough avoids it altogether.
+//! Memory and late frames come from consuming at real time, one 20 ms frame
+//! per stream per tick. CPU comes from decoding whole files as fast as
+//! possible: process times are sampled by the clock tick, which misses most of
+//! the short bursts of paced playback. Opus encoding in songbird is not
+//! included; passthrough avoids it altogether.
 
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use resonare::Container;
@@ -123,74 +121,6 @@ async fn native(
     outcome
 }
 
-struct Legacy {
-    child: Child,
-    frames: mpsc::Receiver<()>,
-}
-
-/// The arguments `src/audio/source.rs` of 1.x passed, without remote headers.
-fn legacy(url: &str) -> Legacy {
-    let mut child = Command::new("ffmpeg")
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
-        .args(["-reconnect", "1", "-reconnect_streamed", "1"])
-        .args(["-reconnect_on_network_error", "1"])
-        .args(["-reconnect_delay_max", "5", "-multiple_requests", "1"])
-        .args(["-rw_timeout", "15000000", "-i", url, "-vn"])
-        .args(["-ar", "48000", "-ac", "2", "-f", "wav"])
-        .args(["-acodec", "pcm_s16le", "pipe:1"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("ffmpeg on PATH");
-    let mut output = child.stdout.take().unwrap();
-    // A bounded queue like the one songbird keeps, about a second.
-    let (queued, frames) = mpsc::sync_channel(50);
-    std::thread::spawn(move || {
-        let mut frame = [0u8; 3_840];
-        while output.read_exact(&mut frame).is_ok() && queued.send(()).is_ok() {}
-    });
-    Legacy { child, frames }
-}
-
-fn ffmpeg(server: &Server, file: &str, streams: usize) -> Outcome {
-    let mut system = System::new().unwrap();
-    let me = sysinfo::get_current_pid().unwrap();
-    let idle = memory(&mut system, &[me]);
-    let url = format!("{}/{file}", server.base);
-    let processes: Vec<Legacy> = (0..streams).map(|_| legacy(&url)).collect();
-    // Start counting once every process delivers.
-    for process in &processes {
-        process
-            .frames
-            .recv_timeout(Duration::from_secs(30))
-            .expect("ffmpeg output");
-    }
-    // Scoop and similar installs start ffmpeg through a shim process.
-    system.refresh_processes(ProcessesToUpdate::All, true);
-    let mut pids = vec![me];
-    for process in &processes {
-        let parent = Pid::from_u32(process.child.id());
-        pids.push(parent);
-        pids.extend(
-            system
-                .processes()
-                .values()
-                .filter(|p| p.parent() == Some(parent))
-                .map(|p| p.pid()),
-        );
-    }
-    let outcome = drive(&mut system, &pids, idle, streams, |i| {
-        processes[i].frames.try_recv().is_ok()
-    });
-    for mut process in processes {
-        drop(process.frames);
-        // Already gone processes are fine.
-        let _ = process.child.kill();
-        let _ = process.child.wait();
-    }
-    outcome
-}
-
 const REPEATS: u32 = 20;
 
 /// CPU seconds this process needs per minute of audio.
@@ -233,32 +163,7 @@ async fn native_cpu(server: &Server, file: &str, container: Container, mode: Mod
     before.elapsed().as_secs_f64() / audio.as_secs_f64() * 60.0
 }
 
-/// The same for FFmpeg, from its own `-benchmark` report.
-fn ffmpeg_cpu(url: &str, seconds: f64) -> f64 {
-    let mut total = 0.0;
-    for _ in 0..REPEATS {
-        let output = Command::new("ffmpeg")
-            .args(["-nostdin", "-hide_banner", "-benchmark", "-i", url, "-vn"])
-            .args(["-ar", "48000", "-ac", "2", "-f", "wav"])
-            .args(["-acodec", "pcm_s16le", "-y", "pipe:1"])
-            .stdout(Stdio::null())
-            .output()
-            .expect("ffmpeg on PATH");
-        let report = String::from_utf8_lossy(&output.stderr);
-        for field in ["utime=", "stime="] {
-            let value = report
-                .split(field)
-                .nth(1)
-                .and_then(|rest| rest.split('s').next())
-                .and_then(|v| v.parse::<f64>().ok())
-                .expect("ffmpeg benchmark line");
-            total += value;
-        }
-    }
-    total / (seconds * f64::from(REPEATS)) * 60.0
-}
-
-async fn load_against_ffmpeg() {
+async fn load() {
     let dir =
         std::path::PathBuf::from(std::env::var("SERENYA_LOAD_DIR").expect("SERENYA_LOAD_DIR"));
     let opus = std::fs::read(dir.join("opus.webm")).unwrap();
@@ -286,10 +191,6 @@ async fn load_against_ffmpeg() {
             let cpu = native_cpu(&server, file, container, Mode::Passthrough).await;
             println!("| {label} | native passthrough | {cpu:.3} |");
         }
-        let url = format!("{}/{file}", server.base);
-        // The generated files are forty seconds long.
-        let cpu = tokio::task::block_in_place(|| ffmpeg_cpu(&url, 40.0));
-        println!("| {label} | 1.x ffmpeg | {cpu:.3} |");
     }
     println!("| source | path | streams | memory MB | late frames |");
     println!("| --- | --- | --- | --- | --- |");
@@ -305,10 +206,6 @@ async fn load_against_ffmpeg() {
                     native(&server, file, container, Mode::Passthrough, streams).await,
                 ));
             }
-            runs.push((
-                "1.x ffmpeg",
-                tokio::task::block_in_place(|| ffmpeg(&server, file, streams)),
-            ));
             for (path, o) in runs {
                 println!(
                     "| {label} | {path} | {streams} | {:.1} | {} |",
@@ -371,26 +268,6 @@ async fn native_start(server: &Server, file: &str, container: Container, mode: M
     percentiles(times)
 }
 
-fn ffmpeg_start(url: &str) -> String {
-    let times = (0..STARTS)
-        .map(|_| {
-            let start = Instant::now();
-            let mut process = legacy(url);
-            process
-                .frames
-                .recv_timeout(Duration::from_secs(30))
-                .expect("ffmpeg output");
-            let elapsed = start.elapsed();
-            drop(process.frames);
-            // Already gone processes are fine.
-            let _ = process.child.kill();
-            let _ = process.child.wait();
-            elapsed
-        })
-        .collect();
-    percentiles(times)
-}
-
 /// What taking one frame costs the thread that feeds Discord, with `BUSY` streams.
 async fn read_times(server: &Server, file: &str, container: Container, mode: Mode) -> String {
     let engine = Engine::new(EngineConfig {
@@ -423,7 +300,7 @@ async fn read_times(server: &Server, file: &str, container: Container, mode: Mod
     percentiles(times)
 }
 
-async fn latency_against_ffmpeg() {
+async fn latency() {
     let dir =
         std::path::PathBuf::from(std::env::var("SERENYA_LOAD_DIR").expect("SERENYA_LOAD_DIR"));
     let opus = std::fs::read(dir.join("opus.webm")).unwrap();
@@ -466,11 +343,6 @@ async fn latency_against_ffmpeg() {
         let start = native_start(&server, file, container, mode).await;
         println!("| {label} | {path} | {start} |");
     }
-    for (label, file) in [("Opus", "opus.webm"), ("AAC", "aac.m4a")] {
-        let url = format!("{}/{file}", server.base);
-        let start = tokio::task::block_in_place(|| ffmpeg_start(&url));
-        println!("| {label} | 1.x ffmpeg | {start} |");
-    }
     println!("| source | path | frame read p50 ms | p95 | p99 |");
     for (label, path, file, container, mode) in paths {
         let read = read_times(&server, file, container, mode).await;
@@ -480,6 +352,6 @@ async fn latency_against_ffmpeg() {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
-    load_against_ffmpeg().await;
-    latency_against_ffmpeg().await;
+    load().await;
+    latency().await;
 }
