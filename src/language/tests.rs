@@ -57,10 +57,12 @@ fn nested_tables_become_dotted_keys() {
 }
 
 #[test]
-fn the_folder_is_optional_for_english_and_required_for_another_language() {
+fn the_folder_is_optional_for_what_is_built_in_and_required_for_another_language() {
     let dir = std::env::temp_dir().join("serenya-language-test-missing");
     assert!(Catalog::load(&dir, "en").is_ok());
-    assert!(Catalog::load(&dir, "vi").is_err());
+    let (vietnamese, _) = Catalog::load(&dir, "vi").unwrap();
+    assert_eq!(vietnamese.render("no", &[]), "không");
+    assert!(Catalog::load(&dir, "de").is_err());
 }
 
 fn sources(dir: &std::path::Path, out: &mut Vec<String>) {

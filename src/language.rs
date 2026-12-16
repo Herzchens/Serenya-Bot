@@ -1,8 +1,8 @@
 //! Message catalogs: the text the bot says, kept in `language/<code>.toml`.
 //!
-//! English is built in. A catalog found in `bot.language_dir` replaces the
-//! messages it defines; the rest fall back to English, so a partial
-//! translation works.
+//! English and Vietnamese are built in. A catalog found in `bot.language_dir`
+//! replaces the messages it defines; the rest stay as built in, or English, so
+//! a partial translation works.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use toml_edit::{DocumentMut, Item};
 
 const ENGLISH: &str = include_str!("../language/en.toml");
+const VIETNAMESE: &str = include_str!("../language/vi.toml");
 
 /// Looks a message up and fills in its `{placeholders}`.
 #[macro_export]
@@ -137,7 +138,8 @@ impl Catalog {
         Ok(loaded)
     }
 
-    /// English, then `<dir>/en.toml` (reworded English), then `<dir>/<code>.toml`.
+    /// English, then `<dir>/en.toml` (reworded English), then what is built in
+    /// for `code`, then `<dir>/<code>.toml`.
     pub fn load(dir: &Path, code: &str) -> Result<(Self, Vec<Loaded>), LanguageError> {
         let mut catalog = Self::english();
         let mut loaded = Vec::new();
@@ -146,11 +148,14 @@ impl Catalog {
             files.push(code);
         }
         for stem in files {
+            let built_in = matches!(stem, "en" | "vi");
+            if stem == "vi" {
+                catalog.apply("vi.toml", VIETNAMESE)?;
+            }
             let path = dir.join(format!("{stem}.toml"));
             match std::fs::read_to_string(&path) {
                 Ok(source) => loaded.push(catalog.apply(&format!("{stem}.toml"), &source)?),
-                // The shipped English file is optional: it is built in.
-                Err(e) if stem == "en" && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if built_in && e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     return Err(LanguageError(format!(
                         "cannot read {}: {e}",
