@@ -59,6 +59,7 @@ const BUNDLED: &[(&str, &[u8])] = &[
     ("archive", include_bytes!("../assets/emoji/archive.png")),
     ("audius", include_bytes!("../assets/emoji/audius.png")),
     ("autoplay", include_bytes!("../assets/emoji/autoplay.png")),
+    ("bandcamp", include_bytes!("../assets/emoji/bandcamp.png")),
     (
         "bar_cursor",
         include_bytes!("../assets/emoji/bar_cursor.png"),

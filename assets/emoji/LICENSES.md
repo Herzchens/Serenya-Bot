@@ -42,6 +42,6 @@ Licence text: https://www.apache.org/licenses/LICENSE-2.0
 ## Provider marks
 
 `youtube`, `youtubemusic`, `spotify`, `soundcloud`, `applemusic`, `deezer`, `netease`,
-`qqmusic`, `bilibili`, `niconico`, `audius`, `jamendo`, `archive`, `gdrive`, `direct`:
+`qqmusic`, `bilibili`, `niconico`, `audius`, `jamendo`, `bandcamp`, `archive`, `gdrive`, `direct`:
 the official marks, taken by the maintainer from each provider. Names and logos belong to their owners and are used only
 to say where a recording comes from. They are not covered by this project's licence.
