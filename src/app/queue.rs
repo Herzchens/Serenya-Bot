@@ -36,7 +36,7 @@ impl App {
                     let positions = parse_positions(&text, length)?;
                     let removed = self
                         .control(caller, move |state, actor, _| {
-                            state.remove(actor, &positions, None)
+                            state.remove(actor, &positions)
                         })
                         .await?;
                     tr!("queue.removed", what = removed)
@@ -64,7 +64,7 @@ impl App {
             }
             "clear" => {
                 let removed = self
-                    .control(caller, |state, actor, _| state.clear(actor))
+                    .control(caller, |state, actor, _| state.clear(actor, None))
                     .await?;
                 tr!(
                     "queue.cleared",

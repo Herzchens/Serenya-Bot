@@ -20,7 +20,8 @@ const FILTERS: [&str; 4] = ["all", "mine", "others", "autoplay"];
 pub(super) struct View {
     filter: &'static str,
     page: usize,
-    /// The chosen entry, 0 when none is.
+    /// The chosen entry, 0 when none is. Where the question about clearing the
+    /// queue is answered, the queue's [`grown`](crate::domain::queue::Queue::grown).
     chosen: u64,
 }
 
@@ -283,7 +284,7 @@ impl App {
                 self.on_entry(caller, id, move |state, actor, at| match verb.as_str() {
                     "jump" => state.jump(actor, at),
                     "steer" => state.move_entry(actor, at, 1),
-                    _ => state.remove(actor, &[at], None).map(|_| ()),
+                    _ => state.remove(actor, &[at]).map(|_| ()),
                 })
                 .await?;
                 view.chosen = 0;
@@ -325,7 +326,9 @@ impl App {
                 let Some(session) = self.session(caller.guild).await else {
                     return refuse(tr!("queue.empty"));
                 };
-                let count = session.run(|s, _| s.queue.len()).await?;
+                let (count, grown) = session.run(|s, _| (s.queue.len(), s.queue.grown())).await?;
+                // The answer names the queue this question was about.
+                view.chosen = grown;
                 let mut ask = Event::Queue
                     .card(tr!("queue.clear_ask", count = count))
                     .title(tr!("queue.clear_title"))
@@ -342,7 +345,8 @@ impl App {
                 return Ok(ask);
             }
             "confirm" => {
-                self.control(caller, |state, actor, _| state.clear(actor))
+                let seen = Some(view.chosen);
+                self.control(caller, move |state, actor, _| state.clear(actor, seen))
                     .await?;
                 view = View::page(1);
             }

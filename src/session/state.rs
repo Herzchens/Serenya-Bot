@@ -840,16 +840,7 @@ impl SessionState {
         Ok(())
     }
 
-    /// Positional mutations verify the revision the caller looked at.
-    pub fn remove(
-        &mut self,
-        actor: Actor,
-        positions: &[usize],
-        revision: Option<u64>,
-    ) -> Result<usize, SessionError> {
-        if let Some(revision) = revision {
-            self.queue.check_revision(revision)?;
-        }
+    pub fn remove(&mut self, actor: Actor, positions: &[usize]) -> Result<usize, SessionError> {
         let affected = self
             .queue
             .positions(positions)?
@@ -866,7 +857,7 @@ impl SessionState {
             self.gate(actor).play()?;
             return Ok(0);
         }
-        self.remove(actor, &positions, None)
+        self.remove(actor, &positions)
     }
 
     pub fn move_entry(&mut self, actor: Actor, from: usize, to: usize) -> Result<(), SessionError> {
@@ -882,8 +873,13 @@ impl SessionState {
         Ok(self.queue.swap(a, b)?)
     }
 
-    pub fn clear(&mut self, actor: Actor) -> Result<usize, SessionError> {
+    /// Drops the waiting entries. `seen` is the [`Queue::grown`] a question was
+    /// asked at: the answer does not cover entries added since.
+    pub fn clear(&mut self, actor: Actor, seen: Option<u64>) -> Result<usize, SessionError> {
         self.gate(actor).manage_session()?;
+        if seen.is_some_and(|seen| seen != self.queue.grown()) {
+            return Err(QueueError::Stale.into());
+        }
         Ok(self.queue.clear())
     }
 

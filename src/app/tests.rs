@@ -852,7 +852,7 @@ async fn the_queue_panel_manages_the_chosen_entry() {
     assert!(ask.body.contains("Remove all 1"), "{}", ask.body);
     let cleared = rig
         .app
-        .component(caller(ALICE), "q:all:1:0:confirm", &[])
+        .component(caller(ALICE), &button(&ask, ":confirm").action, &[])
         .await;
     assert!(cleared.body.contains("No melodies"), "{}", cleared.body);
 }
@@ -890,6 +890,28 @@ async fn a_choice_does_not_outlive_the_page_that_shows_it() {
     for verb in [":jump", ":steer", ":move", ":remove"] {
         assert!(button(&second, verb).disabled, "{verb} acts on page 1");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_spares_tracks_added_after_the_question() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["long-one", "long-two"]).await;
+    let queue = rig.say(ALICE, "queue").await;
+    let clear = button(&queue, ":clear").action;
+    let ask = rig.app.component(caller(ALICE), &clear, &[]).await;
+    assert!(ask.body.contains("Remove all 1"), "{}", ask.body);
+    rig.say(ALICE, &format!("play {}/late.wav", rig.base)).await;
+    let confirm = button(&ask, ":confirm").action;
+    let stale = rig.app.component(caller(ALICE), &confirm, &[]).await;
+    refused(&stale, "queue changed");
+    let queue = rig.say(ALICE, "queue").await;
+    assert!(queue.body.contains("late") && queue.body.contains("two"));
+
+    // Asked again, with the tracks in view, it clears them.
+    let ask = rig.app.component(caller(ALICE), &clear, &[]).await;
+    let confirm = button(&ask, ":confirm").action;
+    let cleared = rig.app.component(caller(ALICE), &confirm, &[]).await;
+    assert!(cleared.body.contains("No melodies"), "{}", cleared.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

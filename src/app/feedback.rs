@@ -326,7 +326,7 @@ impl App {
                             .filter(|(e, _)| entries.contains(&e.id.0))
                             .map(|(_, at)| at)
                             .collect();
-                        state.remove(actor, &positions, None)
+                        state.remove(actor, &positions)
                     })
                     .await?;
                 Ok(Event::Queue

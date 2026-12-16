@@ -128,6 +128,8 @@ pub struct Queue {
     pub loop_mode: LoopMode,
     next_order: u64,
     revision: u64,
+    /// The newest entry when waiting entries were last added or put back.
+    grown: u64,
 }
 
 impl Queue {
@@ -160,10 +162,15 @@ impl Queue {
         self.revision += 1;
     }
 
-    pub fn check_revision(&self, seen: u64) -> Result<(), QueueError> {
-        (seen == self.revision)
-            .then_some(())
-            .ok_or(QueueError::Stale)
+    /// Changes whenever the queue gains entries, and is never the same in two
+    /// sessions. Playing on or removing entries leaves it as it is.
+    pub fn grown(&self) -> u64 {
+        self.grown
+    }
+
+    fn grow(&mut self) {
+        self.grown = EntryId::next().0;
+        self.touch();
     }
 
     /// Entry at a 1-based waiting position.
@@ -216,7 +223,7 @@ impl Queue {
             ids.push(entry.id);
             self.waiting.push_back(entry);
         }
-        self.touch();
+        self.grow();
         Ok(ids)
     }
 
@@ -349,7 +356,7 @@ impl Queue {
         for entry in restored.into_iter().chain(interrupted).rev() {
             self.waiting.push_front(entry);
         }
-        self.touch();
+        self.grow();
         Ok(self.current.insert(target))
     }
 
@@ -383,7 +390,7 @@ impl Queue {
         self.room(1, limit)?;
         self.next_order += 1;
         let entry = self.make(new, self.next_order);
-        self.touch();
+        self.grow();
         if position == SteerPosition::Now {
             if let Some(interrupted) = self.current.replace(entry) {
                 self.waiting.push_front(interrupted);

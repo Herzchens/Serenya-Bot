@@ -185,7 +185,7 @@ fn removal_is_atomic_and_stable() {
     let removed = q.remove(&[3, 1, 3]).unwrap();
     assert_eq!(removed.len(), 2);
     assert_eq!(waiting(&q), ["b"]);
-    assert_eq!(q.check_revision(revision), Err(QueueError::Stale));
+    assert_ne!(q.revision(), revision);
 }
 
 #[test]
