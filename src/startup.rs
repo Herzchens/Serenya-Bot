@@ -12,6 +12,7 @@ use serenity::http::Http;
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
 use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits};
+use songbird::driver::{DisposalThread, Scheduler, SchedulerConfig};
 use songbird::{SerenityInit, Songbird};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -446,6 +447,19 @@ async fn connect(
     }
 }
 
+/// What the voice connections of all accounts share.
+fn voice_config() -> songbird::Config {
+    let mut scheduling = SchedulerConfig::default();
+    // Songbird moves a call to another thread when a round takes too long. The
+    // calls here only copy or encode, so a round is late when the processors
+    // are busy elsewhere, and hundreds of threads more would not help then.
+    scheduling.move_expensive_tasks = false;
+    songbird::Config::default()
+        .scheduler(Scheduler::new(scheduling))
+        // Songbird starts a thread per instance unless given one to share.
+        .disposer(DisposalThread::run())
+}
+
 /// Runs every configured account until interrupted. An account that fails is
 /// restarted or given up on by itself; the process ends only without any left.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
@@ -454,8 +468,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let config = Arc::new(config);
     let tokens = config.bot.accounts();
     let fleet = Arc::new(Fleet::new(tokens.len()));
-    // Songbird starts a thread per instance unless given one to share.
-    let voice = songbird::Config::default().disposer(songbird::driver::DisposalThread::run());
+    let voice = voice_config();
     let unused = Arc::new(Discord::new(
         Songbird::serenity_from_config(voice.clone()),
         fleet.clone(),
