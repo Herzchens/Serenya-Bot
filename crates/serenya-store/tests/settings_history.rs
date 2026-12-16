@@ -1,6 +1,6 @@
 use serenya_store::{
     Config, Entry, Error, GuildSettings, GuildStats, LyricsFormat, MatchMode, ProviderId, Quality,
-    StoreLimits, UserSettings,
+    Stay, StoreLimits, UserSettings,
 };
 use serenya_testkit::store::{entry, limited, store};
 
@@ -39,7 +39,20 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
         .unwrap();
     assert_eq!(saved.allowed_text_channels, [20, 30]);
     assert_eq!(store.guild_settings(1).await.unwrap(), saved);
-    assert_eq!(store.guilds_with_247().await.unwrap(), [1]);
+    store.set_stay(7, 1, 100, Some(2)).await.unwrap();
+    store.set_stay(7, 1, 101, None).await.unwrap();
+    // Guild 5 does not have 24/7 mode.
+    store.set_stay(7, 5, 100, Some(2)).await.unwrap();
+    let stays = store.stays(7).await.unwrap();
+    assert_eq!(
+        stays,
+        [Stay {
+            guild: 1,
+            channel: 101,
+            text_channel: 2
+        }]
+    );
+    assert!(store.stays(8).await.unwrap().is_empty());
 
     store
         .add_guild_stats(

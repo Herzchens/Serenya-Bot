@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt;
+use serenya_store::Stay;
 use tokio::sync::Notify;
 
 use super::App;
@@ -11,6 +13,9 @@ use crate::session::state::Departure;
 
 /// How long a rejoin waits for Discord to report that the bot left.
 const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 24/7 channels joined at once after a start.
+const STAY_JOINS: usize = 4;
 
 impl App {
     /// The session of `guild` and the channel it believes it is in.
@@ -45,6 +50,7 @@ impl App {
         // Taken out, not only closed: the server is not coming back to it.
         let removed = self.sessions.lock().await.remove(&guild);
         self.panels().remove(&guild);
+        self.forget_stay(guild).await;
         if let Some(session) = removed.filter(|s| !s.is_closed()) {
             tracing::info!(
                 guild_id = guild,
@@ -78,6 +84,7 @@ impl App {
             Some(channel) => {
                 let _ = session.run(move |state, _| state.on_moved(channel)).await;
                 self.listeners_changed(guild).await;
+                self.note_stay(guild, None).await;
             }
             // `reconnect` leaves on purpose.
             None if self.rejoining().contains_key(&guild) => {}
@@ -86,6 +93,7 @@ impl App {
                     .run(|state, _| state.on_disconnected(Departure::Removed))
                     .await;
                 self.platform.voice(guild).disconnect().await;
+                self.note_stay(guild, None).await;
                 drop(session);
                 self.discard_unused(guild).await;
             }
@@ -128,6 +136,92 @@ impl App {
                 let _ = session.run(|state, _| state.on_voice_lost()).await;
             }
         }
+    }
+
+    /// Writes down where the bot is for the next start, if it is to stay there.
+    /// `text_channel` is where a command asked for it.
+    pub(super) async fn note_stay(&self, guild: u64, text_channel: Option<u64>) {
+        let place = match self.session(guild).await {
+            Some(session) => session
+                .run(|state, _| state.channel.filter(|_| state.stay_247))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        let Some(channel) = place else {
+            return self.forget_stay(guild).await;
+        };
+        let application = self.platform.application_id();
+        let store = &self.services.store;
+        if let Err(error) = store
+            .set_stay(application, guild, channel, text_channel)
+            .await
+        {
+            tracing::warn!(guild_id = guild, %error, "cannot remember the 24/7 channel");
+        }
+    }
+
+    async fn forget_stay(&self, guild: u64) {
+        let application = self.platform.application_id();
+        if let Err(error) = self.services.store.clear_stay(application, guild).await {
+            tracing::warn!(guild_id = guild, %error, "cannot forget the 24/7 channel");
+        }
+    }
+
+    /// Goes back to the 24/7 channels the last run was in.
+    pub async fn return_to_stays(&self) {
+        let stays = match self
+            .services
+            .store
+            .stays(self.platform.application_id())
+            .await
+        {
+            Ok(stays) => stays,
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the 24/7 channels");
+                return;
+            }
+        };
+        futures_util::stream::iter(stays)
+            .for_each_concurrent(STAY_JOINS, |stay| async move {
+                if let Err(error) = self.return_to(stay).await {
+                    tracing::warn!(guild_id = stay.guild, %error, "cannot return to the 24/7 channel");
+                    self.discard_unused(stay.guild).await;
+                }
+            })
+            .await;
+    }
+
+    async fn return_to(&self, stay: Stay) -> Result<(), String> {
+        let Stay { guild, channel, .. } = stay;
+        if self.session(guild).await.is_some() {
+            return Ok(());
+        }
+        let session = self
+            .open_session_for(guild, stay.text_channel, None)
+            .await
+            .map_err(|failed| failed.reply().body)?;
+        let _moving = session.moving().await;
+        let closed = |_| "the session has ended".to_owned();
+        // A command may have been faster.
+        if session
+            .run(|s, _| s.channel)
+            .await
+            .map_err(closed)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        self.platform.join(guild, channel).await?;
+        let presence = self.platform.listeners(guild, channel);
+        session
+            .run(move |state, position| {
+                state.on_connected(channel);
+                state.on_presence(presence, position);
+            })
+            .await
+            .map_err(closed)
     }
 
     /// Leaves and joins `channel` again, resuming where playback was.

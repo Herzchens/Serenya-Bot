@@ -31,7 +31,7 @@ pub use export::{
     EXPORT_FORMAT, EXPORT_VERSION, Export, ExportFormat, ImportGuard, MAX_IMPORT_BYTES,
     PlaylistDocument, parse_playlist_json,
 };
-pub use guild::{GuildSettings, GuildStats};
+pub use guild::{GuildSettings, GuildStats, Stay};
 pub use history::HistoryItem;
 pub use playlist::{Playlist, PlaylistId, PlaylistKind, PlaylistRef, Visibility};
 pub use types::{LyricsFormat, Page, Quality};

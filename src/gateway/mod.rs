@@ -985,6 +985,7 @@ impl EventHandler for Handler {
         let span = crate::logging::account_span(&self.key);
         async move {
             self.app.restore_voice().await;
+            self.app.return_to_stays().await;
         }
         .instrument(span)
         .await

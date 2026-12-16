@@ -407,32 +407,41 @@ impl App {
     }
 
     pub(crate) async fn open_session(&self, caller: Caller) -> Result<SessionHandle, Failed> {
-        if let Some(session) = self.session(caller.guild).await {
+        self.open_session_for(caller.guild, caller.text_channel, Some(caller.user))
+            .await
+    }
+
+    /// The session of a server, posting to `text_channel` if it is new.
+    async fn open_session_for(
+        &self,
+        id: u64,
+        text_channel: u64,
+        user: Option<u64>,
+    ) -> Result<SessionHandle, Failed> {
+        if let Some(session) = self.session(id).await {
             return Ok(session);
         }
         // Read before the lock, which every server shares.
-        let guild = self.services.store.guild_settings(caller.guild).await?;
+        let guild = self.services.store.guild_settings(id).await?;
         let settings = self.session_settings(&guild);
         // The one who starts the session decides, if they have a preference.
-        let preference = self
-            .services
-            .store
-            .user_settings(caller.user)
-            .await?
-            .autoplay;
+        let preference = match user {
+            Some(user) => self.services.store.user_settings(user).await?.autoplay,
+            None => None,
+        };
         let mut sessions = self.sessions.lock().await;
         // Another command may have opened it meanwhile.
-        if let Some(session) = sessions.get(&caller.guild)
+        if let Some(session) = sessions.get(&id)
             && !session.is_closed()
         {
             return Ok(session.clone());
         }
         let player = Player::spawn(
             self.services.clone(),
-            self.platform.voice(caller.guild),
-            caller.guild,
+            self.platform.voice(id),
+            id,
             self.platform.application_id(),
-            self.platform.announce(caller.guild, caller.text_channel),
+            self.platform.announce(id, text_channel),
         );
         let autoplay =
             self.config().features.autoplay && preference.unwrap_or(guild.default_autoplay);
@@ -441,7 +450,7 @@ impl App {
             state.autoplay = autoplay;
             state.stay_247 = stay;
         });
-        sessions.insert(caller.guild, session.clone());
+        sessions.insert(id, session.clone());
         Ok(session)
     }
 

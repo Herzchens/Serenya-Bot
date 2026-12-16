@@ -327,6 +327,7 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
 
 mod library;
 mod spotify;
+mod stay;
 
 #[tokio::test]
 async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {

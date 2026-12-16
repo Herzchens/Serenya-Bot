@@ -198,6 +198,14 @@ pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Re
     Ok(())
 }
 
+/// A voice channel the bot does not leave, and where it posts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stay {
+    pub guild: u64,
+    pub channel: u64,
+    pub text_channel: u64,
+}
+
 impl Store {
     /// Defaults when the guild has never been configured.
     pub async fn guild_settings(&self, guild_id: u64) -> Result<GuildSettings> {
@@ -230,16 +238,65 @@ impl Store {
             .await
     }
 
-    /// Guilds with 24/7 mode enabled.
-    pub async fn guilds_with_247(&self) -> Result<Vec<u64>> {
-        self.read(|tx| {
-            let mut statement =
-                tx.prepare("SELECT guild_id FROM guild_settings WHERE stay_247 = 1")?;
-            let ids = statement
-                .query_map([], |row| row.get::<_, i64>(0))?
-                .map(|id| id.map(i64::cast_unsigned))
+    /// Remembers where the account `application` stays. Without a text channel
+    /// only a place it already has changes.
+    pub async fn set_stay(
+        &self,
+        application: u64,
+        guild: u64,
+        channel: u64,
+        text_channel: Option<u64>,
+    ) -> Result<()> {
+        self.write(move |tx| {
+            let key = (db_id(application), db_id(guild), db_id(channel));
+            match text_channel {
+                Some(text) => tx.execute(
+                    "INSERT INTO stays (application_id, guild_id, channel_id, text_channel_id)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT DO UPDATE SET channel_id = ?3, text_channel_id = ?4",
+                    (key.0, key.1, key.2, db_id(text)),
+                )?,
+                None => tx.execute(
+                    "UPDATE stays SET channel_id = ?3
+                     WHERE application_id = ?1 AND guild_id = ?2",
+                    key,
+                )?,
+            };
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn clear_stay(&self, application: u64, guild: u64) -> Result<()> {
+        self.write(move |tx| {
+            tx.execute(
+                "DELETE FROM stays WHERE application_id = ?1 AND guild_id = ?2",
+                (db_id(application), db_id(guild)),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Where `application` stays, in the guilds with 24/7 mode enabled.
+    pub async fn stays(&self, application: u64) -> Result<Vec<Stay>> {
+        self.read(move |tx| {
+            let mut statement = tx.prepare(
+                "SELECT guild_id, channel_id, text_channel_id
+                 FROM stays JOIN guild_settings USING (guild_id)
+                 WHERE application_id = ?1 AND stay_247 = 1",
+            )?;
+            let id = |row: &rusqlite::Row<'_>, at| row.get::<_, i64>(at).map(i64::cast_unsigned);
+            let stays = statement
+                .query_map([db_id(application)], |row| {
+                    Ok(Stay {
+                        guild: id(row, 0)?,
+                        channel: id(row, 1)?,
+                        text_channel: id(row, 2)?,
+                    })
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(ids)
+            Ok(stays)
         })
         .await
     }

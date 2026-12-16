@@ -130,6 +130,8 @@ impl App {
                     state.on_presence(presence, position);
                 })
                 .await?;
+            self.note_stay(caller.guild, Some(caller.text_channel))
+                .await;
         }
         drop(moving);
         self.control(caller, |state, actor, _| Ok(state.gate(actor).play()?))
@@ -680,6 +682,8 @@ impl App {
                 state.on_presence(presence, position);
             })
             .await?;
+        self.note_stay(caller.guild, Some(caller.text_channel))
+            .await;
         Ok(match current {
             Some(old) => Event::Moved.card(tr!("body.moved", old = old, new = channel)),
             None => Event::Joined.card(tr!("body.joined", channel = channel)),
@@ -693,6 +697,7 @@ impl App {
                 state.leave(actor).map(|()| channel)
             })
             .await?;
+        self.note_stay(caller.guild, None).await;
         self.discard_unused(caller.guild).await;
         Ok(Event::Left.card(match channel {
             Some(channel) => tr!("body.left", channel = channel),
@@ -727,6 +732,8 @@ impl App {
         if let Some(session) = self.session(caller.guild).await {
             session.run(move |state, _| state.set_247(on)).await?;
         }
+        self.note_stay(caller.guild, Some(caller.text_channel))
+            .await;
         let state = if on { tr!("on") } else { tr!("off") };
         Ok(Event::Stay.card(tr!("body.stay", state = state)))
     }
