@@ -251,10 +251,12 @@ fn filters(config: &Config, budget: u32) -> Result<String, String> {
     Ok(format!("{count} effects"))
 }
 
-/// NetEase offers only paid recordings for the usual word.
+/// NetEase offers only paid recordings for the usual word, and NicoNico nothing
+/// that goes by it.
 fn probe_query(provider: ProviderId) -> &'static str {
     match provider {
         ProviderId::NetEase => "钢琴",
+        ProviderId::NicoNico => "千本桜",
         _ => PROBE_QUERY,
     }
 }
