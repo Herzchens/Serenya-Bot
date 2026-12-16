@@ -86,8 +86,12 @@ const V1: &str = concat!(
      CREATE TABLE legacy_imports (item TEXT PRIMARY KEY) STRICT;"
 );
 
+/// What only the import of 1.x data used, and a preference nothing ever read.
+const V2: &str = "DROP TABLE legacy_imports;
+     ALTER TABLE user_settings DROP COLUMN ui_language;";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -150,7 +154,6 @@ mod tests {
             "playlists",
             "playlist_entries",
             "history",
-            "legacy_imports",
         ] {
             assert!(has_table(&conn, table), "{table}");
         }
@@ -159,24 +162,37 @@ mod tests {
     #[test]
     fn upgrade_keeps_existing_rows() {
         let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn, MIGRATIONS).unwrap();
-        conn.execute("INSERT INTO legacy_imports (item) VALUES ('kept')", [])
-            .unwrap();
+        migrate(&mut conn, &[V1]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO legacy_imports (item) VALUES ('guild:1');
+             INSERT INTO user_settings
+                 (user_id, ui_language, vocal_language, match_mode, history_enabled, lyrics_format)
+                 VALUES (7, 'vi', 'ja', 'exact', 1, 'plain');",
+        )
+        .unwrap();
 
-        let upgraded = [V1, "ALTER TABLE legacy_imports ADD COLUMN extra TEXT;"];
-        migrate(&mut conn, &upgraded).unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
 
         assert_eq!(version(&conn), 2);
-        let item: String = conn
-            .query_row("SELECT item FROM legacy_imports", [], |row| row.get(0))
+        assert!(!has_table(&conn, "legacy_imports"));
+        let kept: (i64, String) = conn
+            .query_row(
+                "SELECT user_id, vocal_language FROM user_settings",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .unwrap();
-        assert_eq!(item, "kept");
+        assert_eq!(kept, (7, "ja".into()));
+        assert!(
+            conn.prepare("SELECT ui_language FROM user_settings")
+                .is_err()
+        );
     }
 
     #[test]
     fn failed_migration_leaves_the_previous_version_intact() {
         let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn, MIGRATIONS).unwrap();
+        migrate(&mut conn, &[V1]).unwrap();
 
         let broken = [V1, "CREATE TABLE half (x); THIS IS NOT SQL;"];
         assert!(migrate(&mut conn, &broken).is_err());

@@ -21,7 +21,6 @@ commands:
   config validate
   config show                            configuration with secrets hidden
   sync-emojis <folder>
-  import-legacy <database.yml>
   migrate-config [<config.toml>] [--output <config.yml>]
 
 flags:
@@ -68,9 +67,6 @@ pub enum Command {
     ConfigShow,
     SyncEmojis {
         folder: PathBuf,
-    },
-    Import {
-        database: PathBuf,
     },
     Migrate {
         from: PathBuf,
@@ -379,12 +375,6 @@ fn command(
             takes(&["--json", "--instance"])?;
             Command::SyncEmojis {
                 folder: folder.into(),
-            }
-        }
-        ["import-legacy", database] => {
-            takes(&[])?;
-            Command::Import {
-                database: database.into(),
             }
         }
         ["migrate-config", from @ ..] if from.len() <= 1 => {

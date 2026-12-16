@@ -231,11 +231,11 @@ fn connect(path: Option<&Path>) -> Result<Connection> {
 mod tests {
     use super::*;
 
-    const INSERT: &str = "INSERT INTO legacy_imports (item) VALUES ('x')";
+    const INSERT: &str = "INSERT INTO guild_settings (guild_id) VALUES (1)";
 
     async fn rows(store: &Store) -> i64 {
         store
-            .read(|tx| Ok(tx.query_row("SELECT count(*) FROM legacy_imports", [], |r| r.get(0))?))
+            .read(|tx| Ok(tx.query_row("SELECT count(*) FROM guild_settings", [], |r| r.get(0))?))
             .await
             .unwrap()
     }

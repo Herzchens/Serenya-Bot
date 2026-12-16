@@ -14,7 +14,6 @@ mod error;
 mod export;
 mod guild;
 mod history;
-mod legacy;
 mod playlist;
 mod schema;
 mod types;
@@ -34,7 +33,6 @@ pub use export::{
 };
 pub use guild::{GuildSettings, GuildStats};
 pub use history::HistoryItem;
-pub use legacy::{LegacyReport, MAX_LEGACY_BYTES};
 pub use playlist::{Playlist, PlaylistId, PlaylistKind, PlaylistRef, Visibility};
 pub use types::{LyricsFormat, Page, Quality};
 pub use user::UserSettings;

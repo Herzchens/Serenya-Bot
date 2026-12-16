@@ -52,7 +52,7 @@ const SIGNED_PARAMETERS: &[&str] = &[
 /// - [`ProviderId::Direct`] entries keep the link exactly as given. Discord
 ///   attachment links are signed and expire (about 24 hours), after which the
 ///   entry no longer plays. Signed links are left out of exports.
-/// - `search:<query>` marks an entry with no page URL (legacy imports); resolve
+/// - `search:<query>` marks an entry with no page URL, brought over from 1.x; resolve
 ///   it by searching, see [`Entry::search_query`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

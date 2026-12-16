@@ -142,7 +142,6 @@ async fn user_settings_round_trip_validate_and_reset() {
 
     let saved = store
         .update_user_settings(7, |s| {
-            s.ui_language = Some("vi".into());
             s.vocal_language = Some("zh-Hant".into());
             s.provider = Some(ProviderId::GoogleDrive);
             s.match_mode = MatchMode::Best;

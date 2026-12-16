@@ -91,26 +91,6 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
                 .await
                 .map_err(runtime)?;
         }
-        Command::Import { database } => {
-            let report = serenya::startup::import_legacy(&database, &config)
-                .await
-                .map_err(runtime)?;
-            say(format!(
-                "Imported {} servers, {} users, {} playlists and {} tracks; \
-                 {} were already present.",
-                report.guilds,
-                report.users,
-                report.playlists,
-                report.tracks,
-                report.skipped_existing
-            ));
-            for warning in &report.warnings {
-                println!("warning: {warning}");
-            }
-            if report.suppressed_warnings > 0 {
-                println!("and {} more warnings", report.suppressed_warnings);
-            }
-        }
         Command::Migrate { from, to } => {
             let notes = serenya::startup::migrate_config(&from, &to).map_err(runtime)?;
             say(format!(

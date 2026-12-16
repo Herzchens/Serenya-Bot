@@ -13,7 +13,6 @@ const MAX_PROFILE_BYTES: usize = 16 * 1024;
 /// `None` means "no preference".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserSettings {
-    pub ui_language: Option<String>,
     /// Preferred original vocal language, e.g. `ja` or `yue`.
     pub vocal_language: Option<String>,
     pub provider: Option<ProviderId>,
@@ -29,7 +28,6 @@ pub struct UserSettings {
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
-            ui_language: None,
             vocal_language: None,
             provider: None,
             match_mode: MatchMode::default(),
@@ -44,17 +42,13 @@ impl Default for UserSettings {
 
 impl UserSettings {
     fn validate(&self) -> Result<()> {
-        for language in [&self.ui_language, &self.vocal_language]
-            .into_iter()
-            .flatten()
-        {
-            if !(2..=35).contains(&language.len())
+        if let Some(language) = &self.vocal_language
+            && (!(2..=35).contains(&language.len())
                 || !language
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            {
-                return Err(Error::invalid("language must be a language code"));
-            }
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        {
+            return Err(Error::invalid("language must be a language code"));
         }
         if let Some(profile) = &self.filter_profile {
             if profile.len() > MAX_PROFILE_BYTES {
@@ -67,27 +61,26 @@ impl UserSettings {
     }
 }
 
-const COLUMNS: &str = "ui_language, vocal_language, provider, match_mode, filter_profile, \
+const COLUMNS: &str = "vocal_language, provider, match_mode, filter_profile, \
     history_enabled, lyrics_format, quality, autoplay";
 
 fn from_row(row: &Row<'_>) -> Result<UserSettings> {
-    let provider: Option<String> = row.get(2)?;
-    let quality: Option<String> = row.get(7)?;
+    let provider: Option<String> = row.get(1)?;
+    let quality: Option<String> = row.get(6)?;
     Ok(UserSettings {
-        ui_language: row.get(0)?,
-        vocal_language: row.get(1)?,
+        vocal_language: row.get(0)?,
         provider: provider.map(|p| provider_from_key(&p)).transpose()?,
-        match_mode: match_mode_from_key(&row.get::<_, String>(3)?)?,
-        filter_profile: row.get(4)?,
-        history_enabled: row.get(5)?,
-        lyrics_format: LyricsFormat::from_key(&row.get::<_, String>(6)?)?,
+        match_mode: match_mode_from_key(&row.get::<_, String>(2)?)?,
+        filter_profile: row.get(3)?,
+        history_enabled: row.get(4)?,
+        lyrics_format: LyricsFormat::from_key(&row.get::<_, String>(5)?)?,
         quality: quality
             .map(|q| {
                 q.parse()
                     .map_err(|_| Error::Corrupt("quality preset".into()))
             })
             .transpose()?,
-        autoplay: row.get(8)?,
+        autoplay: row.get(7)?,
     })
 }
 
@@ -102,11 +95,10 @@ pub(crate) fn save(tx: &Transaction<'_>, user_id: u64, s: &UserSettings) -> Resu
     tx.execute(
         &format!(
             "INSERT OR REPLACE INTO user_settings (user_id, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
         ),
         params![
             db_id(user_id),
-            s.ui_language,
             s.vocal_language,
             s.provider.map(ProviderId::key),
             match_mode_key(s.match_mode),
