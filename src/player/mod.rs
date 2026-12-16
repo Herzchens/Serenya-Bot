@@ -69,6 +69,10 @@ pub trait Playing: Send + Sync {
 /// Posts a message where the session was started from.
 pub type Announce = Arc<dyn Fn(Reply) + Send + Sync>;
 
+/// Playlist imports at the same time, over all users. Each may hold a file of
+/// 16 MiB and what is read from it.
+pub const MAX_IMPORTS: usize = 2;
+
 /// Shared by every guild.
 pub struct Services {
     pub resolver: Resonare,
@@ -80,6 +84,8 @@ pub struct Services {
     pub default_quality: Quality,
     /// One permit per decode thread the host may run.
     pub streams: Arc<Semaphore>,
+    /// Playlist imports at work at the same time.
+    pub imports: Semaphore,
     /// Application ID to the emojis that application owns, by name.
     pub emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     /// What each application turned out to own when it connected.

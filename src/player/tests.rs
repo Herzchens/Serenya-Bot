@@ -286,6 +286,7 @@ pub(crate) async fn services() -> Arc<Services> {
         lyrics: None,
         default_quality: Quality::Quality,
         streams: Arc::new(tokio::sync::Semaphore::new(4)),
+        imports: tokio::sync::Semaphore::new(crate::player::MAX_IMPORTS),
         emojis: Default::default(),
         owned_emojis: Default::default(),
         dsp: true,

@@ -502,13 +502,17 @@ impl App {
         }
         // One import per user at a time, held while fetching.
         let guard = self.services.store.begin_import(caller.user)?;
+        let _turn = self.services.imports.acquire().await?;
         let name = invocation.text("name");
         let (name, entries) = if let Some(file) = invocation.attachment("attachment") {
             if file.size > MAX_IMPORT_BYTES as u64 {
                 return refuse(tr!("library.that_file_is_too_large"));
             }
             let bytes = self.download(&file.url, MAX_IMPORT_BYTES).await?;
-            let document = parse_playlist_json(&bytes, &self.services.store.limits())?;
+            let limits = self.services.store.limits();
+            // Megabytes of JSON would hold up the commands of everybody else.
+            let document =
+                tokio::task::spawn_blocking(move || parse_playlist_json(&bytes, &limits)).await??;
             (name.map_or(document.name, str::to_owned), document.entries)
         } else {
             let link = invocation.text("link").unwrap_or_default();

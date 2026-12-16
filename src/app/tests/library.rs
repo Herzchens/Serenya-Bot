@@ -101,7 +101,7 @@ fn json_server(body: String) -> String {
     format!("http://{address}/list.json")
 }
 
-async fn import(rig: &Rig, url: String, size: u64) -> Reply {
+async fn import(rig: &Rig, user: u64, url: String, size: u64) -> Reply {
     let mut invocation = Invocation::new(find("playlist import").unwrap());
     let file = Attachment {
         url,
@@ -112,7 +112,34 @@ async fn import(rig: &Rig, url: String, size: u64) -> Reply {
     invocation
         .set("attachment", Value::Attachment(file))
         .unwrap();
-    rig.app.dispatch(caller(BOB), invocation).await
+    rig.app.dispatch(caller(user), invocation).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_few_files_are_imported_at_once() {
+    // Regression: the limit was one per user, so that enough users together
+    // could have the bot hold any number of files of 16 MiB.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/list.json", listener.local_addr().unwrap());
+    let (now, most) = <(Arc<AtomicUsize>, Arc<AtomicUsize>)>::default();
+    let peak = most.clone();
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let (now, most) = (now.clone(), most.clone());
+            std::thread::spawn(move || {
+                let _ = socket.read(&mut [0; 4096]);
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(100));
+                now.fetch_sub(1, Ordering::SeqCst);
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+            });
+        }
+    });
+    let rig = Rig::new().await;
+    let one = |user| import(&rig, user, url.clone(), 2);
+    let replies = tokio::join!(one(11), one(12), one(13), one(14), one(15));
+    refused(&replies.4, "playlist file");
+    assert_eq!(peak.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -125,15 +152,15 @@ async fn an_exported_file_imports_and_oversized_files_do_not() {
     let export = rig.say(ALICE, "playlist export mix").await;
     let json = String::from_utf8(export.file.unwrap().bytes).unwrap();
 
-    let imported = import(&rig, json_server(json), 100).await;
+    let imported = import(&rig, BOB, json_server(json), 100).await;
     ok(&imported);
     assert!(imported.body.contains("1 track."), "{}", imported.body);
 
     // The declared size is refused before downloading, and a lying one after.
     let huge = serenya_store::MAX_IMPORT_BYTES + 1;
-    let declared = import(&rig, json_server("{}".into()), huge as u64).await;
+    let declared = import(&rig, BOB, json_server("{}".into()), huge as u64).await;
     refused(&declared, "too large");
-    let lying = import(&rig, json_server(" ".repeat(huge)), 10).await;
+    let lying = import(&rig, BOB, json_server(" ".repeat(huge)), 10).await;
     assert_eq!(lying.tone, Tone::Warning, "{}", lying.body);
 }
 
