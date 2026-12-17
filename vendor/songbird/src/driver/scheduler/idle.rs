@@ -131,10 +131,14 @@ impl Idle {
                     }
                 }
 
+                // An empty worker waits for a call's next track. With no call
+                // left there is none to wait for.
+                let no_calls = self.tasks.is_empty() && self.stats.live_mixers() == 0;
+
                 let mut i = 0;
                 while i < self.workers.len() {
                     if let Some(then) = self.workers[i].try_mark_empty(now) {
-                        if now.duration_since(then) >= self.cull_timer {
+                        if no_calls || now.duration_since(then) >= self.cull_timer {
                             self.workers.swap_remove(i);
                             continue;
                         }
@@ -249,7 +253,7 @@ mod test {
         assert_eq!(sched.worker_threads(), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_scheduler_without_mixers_does_not_tick() {
         let (mut core, tx) = Idle::new(Config::default());
         let mut timer = tokio::time::interval(TIMESTEP_LENGTH);
@@ -294,6 +298,44 @@ mod test {
             sched.worker_threads(),
             n_tasks / (DEFAULT_MIXERS_PER_THREAD.get() as u64)
         );
+    }
+
+    #[tokio::test]
+    async fn threads_end_with_the_last_call() {
+        let config = Config::default();
+        let (mut core, tx) = Idle::new(config.clone());
+        let worker = || {
+            Worker::new(
+                WorkerId::new(),
+                config.clone(),
+                tx.clone(),
+                core.stats.clone(),
+            )
+        };
+        let workers = [worker(), worker()];
+        core.workers.extend(workers);
+        let mut timer = tokio::time::interval(TIMESTEP_LENGTH);
+
+        // A call without a track may still want its worker.
+        let ((mixer, _listeners), _track) =
+            Mixer::test_with_float_unending(Handle::current(), false);
+        let call = ParkedMixer {
+            mixer: Box::new(mixer),
+            ssrc: 0,
+            rtp_sequence: 0,
+            rtp_timestamp: 0,
+            park_time: TokInstant::now().into(),
+            last_cost: None,
+            cull_handle: None,
+        };
+        let id = TaskId::new();
+        core.tasks.insert(id, call);
+        assert!(core.run_once(&mut timer).await);
+        assert_eq!(core.workers.len(), 2);
+
+        core.tasks.remove(&id);
+        assert!(core.run_once(&mut timer).await);
+        assert!(core.workers.is_empty());
     }
 
     #[tokio::test]
