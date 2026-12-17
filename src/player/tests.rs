@@ -62,7 +62,9 @@ pub(crate) fn serve() -> String {
                 if request.contains("/beats-two.wav") {
                     std::thread::sleep(Duration::from_secs(1));
                 }
-                let body: &[u8] = if opus {
+                let body: &[u8] = if request.contains("/empty") {
+                    &silence(0)
+                } else if opus {
                     OPUS
                 } else if beats_wanted {
                     &beats
@@ -947,4 +949,17 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
     })
     .await
     .expect("the decoder leaves");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_looped_track_without_audio_is_given_up() {
+    let rig = Rig::new().await;
+    rig.session
+        .run(|state, _| state.queue.loop_mode = crate::domain::queue::LoopMode::Track)
+        .await
+        .unwrap();
+    rig.play(&["empty"]).await;
+    tokio::time::timeout(Duration::from_secs(10), rig.history_once_idle())
+        .await
+        .expect("it is not tried for ever");
 }

@@ -476,6 +476,47 @@ fn wav(bytes: u32) -> Vec<u8> {
     wav
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_source_without_any_audio_does_not_open() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/empty.wav" => Reply::ranged(&wav(0), request),
+        // The two header pages, and no packet after them.
+        _ => Reply::ranged(&headers_of(&fixture("tone.opus")), request),
+    })
+    .await;
+    let engine = engine();
+    for (path, container) in [
+        ("empty.wav", Container::Wav),
+        ("empty.opus", Container::Ogg),
+    ] {
+        let opened = engine
+            .open(server.source(path, container), OpenOptions::default())
+            .await;
+        let error = opened.err().unwrap_or_else(|| panic!("{path} opened"));
+        assert!(
+            matches!(error, serenya_audio::AudioError::Decode(_)),
+            "{path}: {error}"
+        );
+    }
+    // Nothing left to hear after a late start is an ordinary end.
+    let server = Server::fixtures().await;
+    let late = engine
+        .open(server.source("tone.wav", Container::Wav), at(30.0))
+        .await;
+    assert!(late.is_ok(), "{:?}", late.err());
+}
+
+/// The first two Ogg pages of `file`.
+fn headers_of(file: &[u8]) -> Vec<u8> {
+    let pages: Vec<usize> = file
+        .windows(4)
+        .enumerate()
+        .filter(|(_, bytes)| bytes == b"OggS")
+        .map(|(at, _)| at)
+        .collect();
+    file[..pages[2]].to_vec()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_last_of_several_seeks_succeeds() {
     // Every jump needs a request that takes a while.

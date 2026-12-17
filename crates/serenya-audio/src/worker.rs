@@ -665,6 +665,8 @@ pub(crate) struct Run {
     failure: Option<AudioError>,
     done: bool,
     queued_any: bool,
+    /// Opened at its beginning, where there must be something to hear.
+    from_start: bool,
     pool: Arc<Pool>,
     /// Last, so that the transport is gone when the end is reported.
     _guard: Guard,
@@ -706,6 +708,7 @@ impl Run {
             failure: None,
             done: false,
             queued_any: false,
+            from_start: start.is_zero(),
             pool,
             _guard: guard,
         })
@@ -818,6 +821,13 @@ impl Run {
             match produced {
                 Ok(Some(true)) => self.queued_any = true,
                 Ok(Some(false)) => continue,
+                Ok(None) if self.from_start && !self.queued_any && self.ready.is_some() => {
+                    if let Some(ready) = self.ready.take() {
+                        let reason = "the source has no audio".into();
+                        let _ = ready.send(Err(AudioError::Decode(reason)));
+                    }
+                    return Pause::Over;
+                }
                 Ok(None) => {
                     worker.push(Item::End);
                     self.done = true;
