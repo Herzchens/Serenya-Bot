@@ -31,6 +31,7 @@ use discortp::{
 use flume::{Receiver, SendError, Sender, TryRecvError};
 use opus2::{Application as CodingMode, Bitrate, Encoder as OpusEncoder, SoftClip};
 use rand::random;
+#[cfg(feature = "resample")]
 use rubato::{FftFixedOut, Resampler};
 use std::{
     io::Write,

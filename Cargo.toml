@@ -36,7 +36,7 @@ name = "gateway_tls"
 required-features = ["live-tests"]
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 tokio-tungstenite = { version = "0.26.2", default-features = false, features = ["handshake"] }
 toml_edit = "0.25"
@@ -58,7 +58,7 @@ serenity = { version = "0.13.0", default-features = false, features = [
     "builder", "cache", "client", "gateway", "http", "model", "rustls_backend", "voice",
 ] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "process"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
@@ -103,7 +103,6 @@ opt-level = 2
 serenity = { path = "vendor/serenity" }
 davey = { path = "vendor/davey" }
 hax-lib-macros = { path = "vendor/hax-lib-macros" }
-serde-aux = { path = "vendor/serde-aux" }
 songbird = { path = "vendor/songbird" }
 reqwest = { path = "vendor/reqwest" }
 symphonia-codec-aac = { path = "vendor/symphonia-codec-aac" }

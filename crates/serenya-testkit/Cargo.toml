@@ -15,7 +15,7 @@ songbird = { version = "0.7.0", default-features = false, features = [
     "driver", "rustls", "tungstenite",
 ] }
 symphonia = { version = "0.5.5", default-features = false }
-tokio = { version = "1.54", features = ["full"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"

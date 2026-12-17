@@ -47,23 +47,28 @@ rustdoc-args = [
 
 [features]
 builtin-queue = []
+cached-inputs = [
+    "resample",
+    "dep:streamcatcher",
+]
 default = [
+    "cached-inputs",
     "driver",
+    "ffprobe",
     "gateway",
     "http-inputs",
+    "resample",
     "rustls",
     "serenity",
     "tungstenite",
 ]
 driver = [
-    "dep:aead",
     "dep:aes-gcm",
     "dep:async-trait",
     "dep:opus2",
     "dep:byteorder",
     "dep:bytes",
     "dep:chacha20poly1305",
-    "dep:crypto-common",
     "dep:davey",
     "dep:discortp",
     "dep:flume",
@@ -71,17 +76,13 @@ driver = [
     "dep:parking_lot",
     "dep:rand",
     "dep:ringbuf",
-    "dep:rubato",
     "dep:rusty_pool",
-    "dep:serde-aux",
     "dep:serenity-voice-model",
     "dep:socket2",
-    "dep:streamcatcher",
     "dep:symphonia",
     "dep:symphonia-core",
     "dep:tokio",
     "dep:tokio-util",
-    "dep:typenum",
     "dep:url",
     "dep:uuid",
     "tokio?/fs",
@@ -92,6 +93,10 @@ driver = [
     "tokio?/rt",
     "tokio?/sync",
     "tokio?/time",
+]
+ffprobe = [
+    "driver",
+    "dep:serde-aux",
 ]
 full-doc = [
     "default",
@@ -109,7 +114,10 @@ gateway = [
     "tokio?/sync",
     "tokio?/time",
 ]
-internals = ["dep:byteorder"]
+internals = [
+    "cached-inputs",
+    "dep:byteorder",
+]
 http-inputs = [
     "driver",
     "dep:reqwest",
@@ -119,6 +127,10 @@ receive = [
     "dep:bytes",
     "discortp?/demux",
     "discortp?/rtcp",
+]
+resample = [
+    "driver",
+    "dep:rubato",
 ]
 rustls = [
     "reqwest?/rustls-tls",
@@ -141,13 +153,11 @@ name = "songbird"
 path = "src/lib.rs"
 bench = false
 
-[dependencies.aead]
-version = "0.5.2"
-optional = true
-
 [dependencies.aes-gcm]
-version = "0.10.3"
+version = "0.11.1"
+features = ["aes"]
 optional = true
+default-features = false
 
 [dependencies.async-trait]
 version = "0.1"
@@ -162,13 +172,9 @@ version = "1"
 optional = true
 
 [dependencies.chacha20poly1305]
-version = "0.10.1"
+version = "0.11.0"
 optional = true
-
-[dependencies.crypto-common]
-version = "0.1"
-features = ["std"]
-optional = true
+default-features = false
 
 [dependencies.dashmap]
 version = "6.1.0"
@@ -188,15 +194,14 @@ features = [
 optional = true
 default-features = false
 
-[dependencies.either]
-version = "1.9.0"
-
 [dependencies.enum-map]
 version = "2.7.3"
 
 [dependencies.flume]
 version = "0.11"
+features = ["async"]
 optional = true
+default-features = false
 
 [dependencies.futures]
 version = "0.3"
@@ -220,7 +225,7 @@ optional = true
 version = "1"
 
 [dependencies.rand]
-version = "0.9"
+version = "0.10"
 optional = true
 
 [dependencies.reqwest]
@@ -266,7 +271,7 @@ version = "0.3"
 optional = true
 
 [dependencies.socket2]
-version = "0.5"
+version = "0.6"
 optional = true
 
 [dependencies.stream_lib]
@@ -325,10 +330,6 @@ default-features = false
 version = ">= 0.16.0, <= 0.17"
 optional = true
 default-features = false
-
-[dependencies.typenum]
-version = "1.17.0"
-optional = true
 
 [dependencies.url]
 version = "2"

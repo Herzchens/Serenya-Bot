@@ -20,15 +20,15 @@
 //!
 //! ## Adapters
 //! Songbird includes several adapters to make developing your own inputs easier:
-//! * [`cached::*`], which allow seeking and shared caching of an input stream (storing
-//!   it in memory in a variety of formats),
+//! * `cached::*`, which allow seeking and shared caching of an input stream (storing
+//!   it in memory in a variety of formats), with the `cached-inputs` feature,
 //! * [`ChildContainer`] for managing audio given by a process chain,
 //! * [`RawAdapter`], for feeding in a synchronous `f32`-PCM stream, and
 //! * [`AsyncAdapterStream`], for passing bytes from an `AsyncRead` (`+ AsyncSeek`) stream
 //!   into the mixer.
 //!
 //! ## Opus frame passthrough.
-//! Some sources, such as [`Compressed`] or any WebM/Opus/DCA file, support
+//! Some sources, such as `cached::Compressed` or any WebM/Opus/DCA file, support
 //! direct frame passthrough to the driver. This lets you directly send the
 //! audio data you have *without decoding, re-encoding, or mixing*. In many
 //! cases, this can greatly reduce the CPU cost required by the driver.
@@ -44,9 +44,7 @@
 //!
 //! [symphonia]: https://docs.rs/symphonia
 //! [`Read`]: https://doc.rust-lang.org/std/io/trait.Read.html
-//! [`Compressed`]: cached::Compressed
 //! [DCA1]: https://github.com/bwmarrin/dca
-//! [`cached::*`]: cached
 //! [`OpusDecoder`]: codecs::OpusDecoder
 //! [`DcaReader`]: codecs::DcaReader
 //! [`RawReader`]: codecs::RawReader

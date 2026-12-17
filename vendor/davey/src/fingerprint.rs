@@ -57,7 +57,7 @@ pub fn pairwise_fingerprints_internal(
     a.len().cmp(&b.len())
   });
 
-  let params = Params::new(14, 8, 2, 64).expect("Failed to create scrypt params");
+  let params = Params::new(14, 8, 2).expect("Failed to create scrypt params");
 
   let mut output = vec![0u8; 64];
 
@@ -70,4 +70,25 @@ pub fn pairwise_fingerprints_internal(
   .map_err(GeneratePairwiseFingerprintError::HashingFailed)?;
 
   Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn pairwise_fingerprint_matches_another_implementation() {
+    // Made with OpenSSL's scrypt.
+    let expected = [
+      0x35, 0xb1, 0xbe, 0x1e, 0x60, 0x86, 0x6b, 0xbd, 0x7d, 0x83, 0x93, 0xa7, 0x56, 0x66, 0xcd,
+      0xb9, 0x2c, 0xf2, 0x5c, 0x88, 0xda, 0x05, 0x82, 0xa3, 0x95, 0x84, 0x7e, 0xa6, 0x50, 0x36,
+      0x4b, 0xc4, 0x50, 0x0d, 0x5f, 0xee, 0xb4, 0xbd, 0xd9, 0x1b, 0xed, 0x1b, 0x2b, 0xa8, 0x6c,
+      0x62, 0xfb, 0x26, 0xb2, 0x04, 0x89, 0x8f, 0x2f, 0x19, 0xc6, 0x89, 0xd3, 0x78, 0x36, 0x5b,
+      0xf9, 0xfc, 0x1f, 0xd2,
+    ];
+    let made = generate_pairwise_fingerprint(0, &[1, 2, 3], 10, &[4, 5, 6], 20).unwrap();
+    assert_eq!(made, expected);
+    let swapped = generate_pairwise_fingerprint(0, &[4, 5, 6], 20, &[1, 2, 3], 10).unwrap();
+    assert_eq!(swapped, expected);
+  }
 }

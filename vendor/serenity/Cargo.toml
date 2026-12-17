@@ -135,7 +135,7 @@ features = ["serde"]
 version = "0.1.74"
 
 [dependencies.base64]
-version = "0.22.0"
+version = "0.23"
 
 [dependencies.bitflags]
 version = "2.4.2"

@@ -28,6 +28,7 @@ pub const TIMESTEP_LENGTH: Duration = Duration::from_millis(1000 / AUDIO_FRAME_R
 pub const DEFAULT_BITRATE: Bitrate = Bitrate::Bits(128_000);
 
 /// Number of output samples at 48kHZ to produced when resampling subframes.
+#[cfg(feature = "resample")]
 pub(crate) const RESAMPLE_OUTPUT_FRAME_SIZE: usize = MONO_FRAME_SIZE / 2;
 
 /// The maximum number of bad frames to allow in an Opus source before blocking passthrough.

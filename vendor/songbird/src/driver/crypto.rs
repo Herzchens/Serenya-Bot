@@ -1,11 +1,17 @@
 //! Encryption schemes supported by Discord's secure RTP negotiation.
 #[cfg(any(feature = "receive", test))]
 use super::tasks::error::Error as InternalError;
-use aead::AeadCore;
-use aes_gcm::{AeadInPlace, Aes256Gcm, Error as CryptoError};
+use aes_gcm::{
+    aead::array::typenum::Unsigned,
+    aes::cipher::InvalidLength,
+    AeadCore,
+    AeadInOut,
+    Aes256Gcm,
+    Error as CryptoError,
+    KeyInit,
+};
 use byteorder::{NetworkEndian, WriteBytesExt};
 use chacha20poly1305::XChaCha20Poly1305;
-use crypto_common::{InvalidLength, KeyInit};
 #[cfg(feature = "receive")]
 use discortp::rtcp::MutableRtcpPacket;
 use discortp::MutablePacket;
@@ -15,7 +21,6 @@ use discortp::{
     Packet,
 };
 use std::{num::Wrapping, str::FromStr};
-use typenum::Unsigned;
 
 use crate::error::ConnectionError;
 
@@ -160,7 +165,6 @@ impl CryptoMode {
     /// Returns the nonce length in bytes required by algorithm.
     #[must_use]
     pub const fn algorithm_nonce_size(self) -> usize {
-        use typenum::Unsigned as _;
         match self {
             Self::XChaCha20Poly1305 => <XChaCha20Poly1305 as AeadCore>::NonceSize::USIZE, // => 24
             Self::Aes256Gcm => <Aes256Gcm as AeadCore>::NonceSize::USIZE,                 // => 12
@@ -375,14 +379,14 @@ impl Cipher {
                 let mut nonce = aes_gcm::Nonce::default();
                 nonce[..mode.nonce_size()].copy_from_slice(slice_to_use);
 
-                let tag = aes_gcm.encrypt_in_place_detached(&nonce, header, body)?;
+                let tag = aes_gcm.encrypt_inout_detached(&nonce, header, body.into())?;
                 post_payload[..tag_size].copy_from_slice(&tag[..]);
             },
             Self::XChaCha20Poly1305(cha_cha_poly1305) => {
                 let mut nonce = chacha20poly1305::XNonce::default();
                 nonce[..mode.nonce_size()].copy_from_slice(slice_to_use);
 
-                let tag = cha_cha_poly1305.encrypt_in_place_detached(&nonce, header, body)?;
+                let tag = cha_cha_poly1305.encrypt_inout_detached(&nonce, header, body.into())?;
                 post_payload[..tag_size].copy_from_slice(&tag[..]);
             },
         }
@@ -479,15 +483,19 @@ impl Cipher {
                 let mut nonce = aes_gcm::Nonce::default();
                 nonce[..mode.nonce_size()].copy_from_slice(slice_to_use);
 
-                let tag = aes_gcm::Tag::from_slice(&post_payload[..tag_size]);
-                aes_gcm.decrypt_in_place_detached(&nonce, plaintext, body, tag)?;
+                let tag = post_payload[..tag_size]
+                    .try_into()
+                    .map_err(|_| CryptoError)?;
+                aes_gcm.decrypt_inout_detached(&nonce, plaintext, body.into(), tag)?;
             },
             Self::XChaCha20Poly1305(cha_cha_poly1305) => {
                 let mut nonce = chacha20poly1305::XNonce::default();
                 nonce[..mode.nonce_size()].copy_from_slice(slice_to_use);
 
-                let tag = chacha20poly1305::Tag::from_slice(&post_payload[..tag_size]);
-                cha_cha_poly1305.decrypt_in_place_detached(&nonce, plaintext, body, tag)?;
+                let tag = post_payload[..tag_size]
+                    .try_into()
+                    .map_err(|_| CryptoError)?;
+                cha_cha_poly1305.decrypt_inout_detached(&nonce, plaintext, body.into(), tag)?;
             },
         }
 
@@ -547,6 +555,47 @@ mod test {
             let mut pkt = MutableRtpPacket::new(&mut buf[..final_pkt_len]).unwrap();
 
             assert!(cipher.decrypt_rtp_in_place(&mut pkt).is_ok());
+        }
+    }
+
+    #[test]
+    fn packets_match_another_implementation() {
+        const HEADER: usize = MutableRtpPacket::minimum_packet_size();
+
+        // Made with OpenSSL: an empty header, the payload 1 to 8 and the nonce 01020304.
+        let sealed = [
+            (
+                CryptoMode::Aes256Gcm,
+                [
+                    0xa9, 0xf5, 0x99, 0xd4, 0xd6, 0x01, 0xb2, 0x86, 0xd8, 0x90, 0x8e, 0x7a,
+                    0x96, 0x78, 0xb3, 0x2d, 0x92, 0xff, 0xca, 0x9d, 0x6d, 0xb6, 0x49, 0xac,
+                ],
+            ),
+            (
+                CryptoMode::XChaCha20Poly1305,
+                [
+                    0x39, 0x7d, 0x53, 0xe6, 0x86, 0x02, 0xe6, 0x2a, 0xb0, 0xea, 0x7c, 0x58,
+                    0x08, 0xa6, 0x90, 0x4a, 0x41, 0x2d, 0x0f, 0x5e, 0xab, 0xb8, 0xed, 0x9c,
+                ],
+            ),
+        ];
+        for (mode, expected) in sealed {
+            let cipher = mode.cipher_from_key(&[7u8; 32]).unwrap();
+            let mut buf = [0u8; HEADER + 28];
+            buf[HEADER..HEADER + 8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+            buf[HEADER + 24..].copy_from_slice(&[1, 2, 3, 4]);
+
+            let mut pkt = MutableRtpPacket::new(&mut buf[..]).unwrap();
+            cipher.encrypt_pkt_in_place(&mut pkt, 28).unwrap();
+            assert_eq!(buf[HEADER..HEADER + 24], expected);
+
+            let mut pkt = MutableRtpPacket::new(&mut buf[..]).unwrap();
+            cipher.decrypt_pkt_in_place(&mut pkt, 0).unwrap();
+            assert_eq!(buf[HEADER..HEADER + 8], [1, 2, 3, 4, 5, 6, 7, 8]);
+
+            buf[HEADER + 8] ^= 1;
+            let mut pkt = MutableRtpPacket::new(&mut buf[..]).unwrap();
+            assert!(cipher.decrypt_pkt_in_place(&mut pkt, 0).is_err());
         }
     }
 

@@ -23,7 +23,8 @@ impl Default for LoopState {
     }
 }
 
-#[cfg(test)]
+// The file these tests play is at 44.1 kHz.
+#[cfg(all(test, feature = "resample"))]
 mod tests {
     use super::*;
     use crate::{

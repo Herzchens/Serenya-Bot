@@ -8,13 +8,14 @@ use super::{
 use crate::{
     constants::*,
     input::{
-        cached::Compressed,
         codecs::{get_codec_registry, get_probe},
         RawAdapter,
     },
     test_utils,
     tracks::LoopState,
 };
+#[cfg(feature = "cached-inputs")]
+use crate::input::cached::Compressed;
 use flume::Receiver;
 use std::{
     io::Cursor,
@@ -166,6 +167,7 @@ impl Mixer {
         out
     }
 
+    #[cfg(feature = "cached-inputs")]
     #[must_use]
     pub fn test_with_opus(handle: &Handle) -> DummyMixer {
         // should add a single opus-based track.

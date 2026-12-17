@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(not(feature = "resample"))]
+use symphonia_core::errors::Error as SymphoniaError;
 
 /// Mix a track's audio stream into either the shared mixing buffer, or directly into the output
 /// packet ("passthrough") when possible.
@@ -29,6 +31,8 @@ use super::*;
 /// To avoid needing to hold onto resampled data longer than one mix cycle, we take enough input samples
 /// to fill a chunk of the mixer (e.g., 10ms == 20ms / 2) so that they will all be used.
 ///
+/// Without the `resample` feature, a track which is not already at 48 kHz ends with an error.
+///
 /// This is a fairly annoying piece of code to reason about, mainly because you need to hold so many
 /// internal positions into: the mix buffer, resample buffers, and previous/current packets
 /// for a stream.
@@ -49,6 +53,7 @@ pub fn mix_symph_indiv(
     mut opus_slot: Option<&mut [u8]>,
 ) -> (MixType, MixStatus) {
     let mut samples_written = 0;
+    #[cfg(feature = "resample")]
     let mut resample_in_progress = false;
     let mut track_status = MixStatus::Live;
     let codec_type = input.decoder.codec_params().codec;
@@ -107,6 +112,7 @@ pub fn mix_symph_indiv(
 
         // Cleanup: failed to get the next packet, but still have to convert and mix scratch.
         if source_packet.is_none() {
+            #[cfg(feature = "resample")]
             if resample_in_progress {
                 // fill up remainder of buf with zeroes, resample, mix
                 let (chan_c, resampler, rs_out_buf) = local_state.resampler.as_mut().unwrap();
@@ -166,7 +172,19 @@ pub fn mix_symph_indiv(
 
             local_state.inner_pos += samples_marched;
             local_state.inner_pos %= pkt_frames;
-        } else {
+            continue;
+        }
+
+        #[cfg(not(feature = "resample"))]
+        {
+            track_status = MixStatus::Errored(SymphoniaError::Unsupported(
+                "only 48 kHz audio plays without the `resample` feature",
+            ));
+            break;
+        }
+
+        #[cfg(feature = "resample")]
+        {
             // NOTE: this should NEVER change in one stream.
             let chan_c = source_packet.spec().channels.count();
             let (_, resampler, rs_out_buf) = local_state.resampler.get_or_insert_with(|| {
@@ -349,6 +367,7 @@ where
     mix_ct
 }
 
+#[cfg(feature = "resample")]
 #[inline]
 fn mix_resampled(
     source: &[Vec<f32>],
@@ -397,6 +416,7 @@ fn mix_resampled(
     mix_ct
 }
 
+#[cfg(feature = "resample")]
 #[inline]
 pub(crate) fn copy_into_resampler(
     source: &AudioBufferRef<'_>,
@@ -419,6 +439,7 @@ pub(crate) fn copy_into_resampler(
     }
 }
 
+#[cfg(feature = "resample")]
 #[inline]
 fn copy_symph_buffer<S>(
     source: &AudioBuffer<S>,
@@ -443,4 +464,54 @@ where
     }
 
     len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        input::{
+            codecs::{get_codec_registry, get_probe},
+            LiveInput,
+            RawAdapter,
+        },
+        test_utils::make_sine,
+    };
+
+    /// Mixes one frame of a stereo sine at the given rate.
+    fn mixed(rate: u32) -> (MixType, MixStatus) {
+        let sine = std::io::Cursor::new(make_sine(STEREO_FRAME_SIZE * 8, true));
+        let Input::Live(input, _) = RawAdapter::new(sine, rate, 2).into() else {
+            unreachable!("a raw adapter is live");
+        };
+        let Ok(LiveInput::Parsed(mut parsed)) = input.promote(get_codec_registry(), get_probe())
+        else {
+            panic!("a raw adapter always parses");
+        };
+        let spec = SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, Layout::Stereo);
+        let mut mix = AudioBuffer::<f32>::new(MONO_FRAME_SIZE as u64, spec);
+        mix.render_reserved(Some(MONO_FRAME_SIZE));
+        let mut scratch = AudioBuffer::<f32>::new(MONO_FRAME_SIZE as u64, spec);
+        let mut state = DecodeState::default();
+        mix_symph_indiv(&mut mix, &mut scratch, &mut parsed, &mut state, 1.0, None)
+    }
+
+    #[test]
+    fn audio_at_the_output_rate_is_mixed() {
+        let (mixed, status) = mixed(SAMPLE_RATE_RAW as u32);
+        assert_eq!(mixed, MixType::MixedPcm(MONO_FRAME_SIZE));
+        assert!(matches!(status, MixStatus::Live));
+    }
+
+    #[test]
+    fn other_rates_are_resampled_or_refused() {
+        let (mixed, status) = mixed(44_100);
+        if cfg!(feature = "resample") {
+            assert_eq!(mixed, MixType::MixedPcm(MONO_FRAME_SIZE));
+            assert!(matches!(status, MixStatus::Live));
+        } else {
+            assert_eq!(mixed, MixType::MixedPcm(0));
+            assert!(matches!(status, MixStatus::Errored(_)));
+        }
+    }
 }

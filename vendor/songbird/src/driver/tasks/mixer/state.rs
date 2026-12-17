@@ -5,6 +5,7 @@ use crate::{
     tracks::{ReadyState, SeekRequest},
 };
 use flume::Receiver;
+#[cfg(feature = "resample")]
 use rubato::FftFixedOut;
 use std::time::Instant;
 
@@ -57,6 +58,7 @@ pub struct PreparingInfo {
 
 pub struct DecodeState {
     pub inner_pos: usize,
+    #[cfg(feature = "resample")]
     pub resampler: Option<(usize, FftFixedOut<f32>, Vec<Vec<f32>>)>,
     pub passthrough: Passthrough,
     pub passthrough_violations: u8,
@@ -65,7 +67,10 @@ pub struct DecodeState {
 impl DecodeState {
     pub fn reset(&mut self) {
         self.inner_pos = 0;
-        self.resampler = None;
+        #[cfg(feature = "resample")]
+        {
+            self.resampler = None;
+        }
     }
 
     pub fn record_and_check_passthrough_strike_final(&mut self, fatal: bool) -> bool {
@@ -82,6 +87,7 @@ impl Default for DecodeState {
     fn default() -> Self {
         Self {
             inner_pos: 0,
+            #[cfg(feature = "resample")]
             resampler: None,
             passthrough: Passthrough::Inactive,
             passthrough_violations: 0,
