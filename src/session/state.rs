@@ -97,8 +97,11 @@ pub enum Departure {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
-    /// Expired or refused stream address; resolving again may help.
+    /// Refused stream address or lost connection; resolving again may help.
     Delivery,
+    /// The address reached the end of its life. Some live for seconds, so that
+    /// a song needs several of them, and none is a failed attempt.
+    Expired,
     /// The media cannot be played from this source.
     Source,
     /// This host cannot play now (stream limit, no voice connection). The
@@ -564,6 +567,8 @@ impl SessionState {
             return;
         }
         self.active = false;
+        // Playback goes on where a seek under way was to take it.
+        let position = self.seeking.take().unwrap_or(position);
         if kind == FailureKind::Host {
             // Keep the entry and the queue: `resume` tries again.
             self.loading = false;
@@ -582,10 +587,12 @@ impl SessionState {
             );
             return;
         }
-        self.attempts += 1;
-        if self.attempts < ATTEMPTS_PER_ENTRY {
+        // One that was never good is a failure like any other.
+        let outlived = kind == FailureKind::Expired && !self.loading;
+        self.attempts += u8::from(!outlived);
+        if outlived || self.attempts < ATTEMPTS_PER_ENTRY {
             // First retry refreshes the address; afterwards another source.
-            let switch_source = kind == FailureKind::Source || self.attempts > 1;
+            let switch_source = !outlived && (kind == FailureKind::Source || self.attempts > 1);
             if switch_source
                 && let Some(provider) = provider
                 && !self.excluded.contains(&provider)

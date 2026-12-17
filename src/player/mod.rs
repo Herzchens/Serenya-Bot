@@ -319,6 +319,14 @@ fn now_playing(tag: &str, track: &TrackInfo, matched_for: Option<&str>) -> Strin
     post
 }
 
+fn failure_kind(error: &AudioError) -> FailureKind {
+    match error {
+        AudioError::Expired => FailureKind::Expired,
+        error if error.is_delivery() => FailureKind::Delivery,
+        _ => FailureKind::Source,
+    }
+}
+
 struct Failure {
     kind: FailureKind,
     provider: ProviderId,
@@ -336,6 +344,9 @@ struct Current {
     overlap: Overlap,
     /// Held by its decoder for as long as that runs.
     admission: Weak<Admission>,
+    provider: ProviderId,
+    /// What plays, which may be a substitute for the entry.
+    recording: Arc<TrackInfo>,
 }
 
 struct Worker {
@@ -638,13 +649,14 @@ impl Worker {
                 .await;
             return;
         };
+        let recording = Arc::new(loaded.recording);
         let watcher = self.watcher(
             &session,
             &request,
             &pipeline.handle,
             pipeline.events,
             loaded.provider,
-            loaded.recording,
+            recording.clone(),
         );
         self.current = Some(Current {
             session,
@@ -656,6 +668,8 @@ impl Worker {
             watcher,
             overlap: Overlap::Off,
             admission: loaded.admission,
+            provider: loaded.provider,
+            recording,
         });
         self.arm().await;
     }
@@ -667,7 +681,7 @@ impl Worker {
         pipeline: &PipelineHandle,
         events: mpsc::UnboundedReceiver<PipelineEvent>,
         provider: ProviderId,
-        recording: TrackInfo,
+        recording: Arc<TrackInfo>,
     ) -> JoinHandle<()> {
         crate::logging::spawn(watch(Watch {
             events,
@@ -699,16 +713,38 @@ impl Worker {
             current.pipeline.set_cue(None);
             current.overlap = Overlap::Off;
             let pipeline = current.pipeline.clone();
+            let (provider, recording) = (current.provider, current.recording.clone());
             self.replan();
             let announce = self.announce.clone();
             let inbox = self.inbox.clone();
             let session = session.clone();
+            let services = self.services.clone();
             crate::logging::spawn(async move {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
                     // The later seek reports where playback is.
                     Err(AudioError::Superseded) => return,
+                    // Only the address is bad: open the song where the seek
+                    // wanted to go, not where it was.
+                    Err(error) if error.is_delivery() => {
+                        tracing::debug!(provider = provider.key(), %error, "opening again to seek");
+                        services.resolver.invalidate_audio(&recording).await;
+                        let kind = failure_kind(&error);
+                        let _ = session
+                            .post(move |state, _| {
+                                let reason = error.to_string();
+                                state.on_failed(
+                                    generation,
+                                    kind,
+                                    Some(provider),
+                                    position,
+                                    &reason,
+                                );
+                            })
+                            .await;
+                        return;
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "cannot seek");
                         announce(Event::PlaybackFailed.card(crate::tr!("notice.seek_failed")));
@@ -947,12 +983,7 @@ async fn open(
         Err(error) => {
             // The address may be a substitute's, which a retry would not name.
             services.resolver.invalidate_audio(&recording).await;
-            let kind = if error.is_delivery() {
-                FailureKind::Delivery
-            } else {
-                FailureKind::Source
-            };
-            return Err(failed(kind, provider, error.to_string()));
+            return Err(failed(failure_kind(&error), provider, error.to_string()));
         }
     };
     let open_ms = asked.elapsed().as_millis() - resolve_ms;
@@ -985,7 +1016,7 @@ struct Watch {
     generation: u64,
     seekable: bool,
     provider: ProviderId,
-    recording: TrackInfo,
+    recording: Arc<TrackInfo>,
     started: Arc<AtomicU64>,
     services: Arc<Services>,
     guild: u64,
@@ -1063,11 +1094,7 @@ async fn watch(mut watch: Watch) {
             }
             PipelineEvent::Failed { error, position } => {
                 tracing::warn!(provider = watch.provider.key(), %error, "playback failed");
-                let kind = if error.is_delivery() {
-                    FailureKind::Delivery
-                } else {
-                    FailureKind::Source
-                };
+                let kind = failure_kind(&error);
                 let provider = watch.provider;
                 watch
                     .services

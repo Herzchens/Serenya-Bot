@@ -773,9 +773,14 @@ async fn leaving_forgets_where_the_audio_came_from() {
     assert!(until(false).await, "the source is still remembered");
 }
 
-/// SoundCloud finds the recording and hands out a dead address for it;
-/// Spotify only describes it.
-struct Stale(ProviderId, Arc<std::sync::atomic::AtomicUsize>, String);
+/// SoundCloud finds the recording and hands out an address for it, which may
+/// live for a while only; Spotify only describes it.
+struct Stale(
+    ProviderId,
+    Arc<std::sync::atomic::AtomicUsize>,
+    String,
+    Option<Duration>,
+);
 
 #[async_trait::async_trait]
 impl resonare::Provider for Stale {
@@ -806,7 +811,9 @@ impl resonare::Provider for Stale {
     }
     async fn resolve_audio(&self, _: &TrackInfo) -> resonare::Result<resonare::MediaSource> {
         self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(resonare::MediaSource::progressive(self.0, self.2.clone()))
+        let mut source = resonare::MediaSource::progressive(self.0, self.2.clone());
+        source.expires_at = self.3.map(|left| std::time::SystemTime::now() + left);
+        Ok(source)
     }
     async fn health(&self) -> resonare::Result<()> {
         Ok(())
@@ -825,7 +832,9 @@ async fn a_dead_substitute_stream_is_not_served_again() {
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let dead = format!("{}/missing.wav", serve());
     let providers = [ProviderId::SoundCloud, ProviderId::Spotify]
-        .map(|id| Arc::new(Stale(id, asked.clone(), dead.clone())) as Arc<dyn resonare::Provider>)
+        .map(|id| {
+            Arc::new(Stale(id, asked.clone(), dead.clone(), None)) as Arc<dyn resonare::Provider>
+        })
         .to_vec();
     let mut services = services().await;
     Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
@@ -842,6 +851,69 @@ async fn a_dead_substitute_stream_is_not_served_again() {
         assert!(super::open(&services, 1, &request, None).await.is_err());
     }
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_seek_past_the_life_of_the_address_gets_a_new_one_and_lands() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let life = Duration::from_secs(1);
+    let mut rig = Rig::new().await;
+    // Longer than what is read ahead, so that a seek has to ask again.
+    let url = format!("{}/beats.wav", rig.base);
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
+        ResonareConfig {
+            allow_private_networks: true,
+            ..ResonareConfig::default()
+        },
+        vec![Arc::new(Stale(
+            ProviderId::SoundCloud,
+            asked.clone(),
+            url,
+            Some(life),
+        ))],
+    )
+    .unwrap();
+    rig.replace(services).await;
+    // The song must still be playing when its address has expired.
+    rig.heard.lock().unwrap().stalled = true;
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    let song = recording(ProviderId::SoundCloud, "asked");
+    let song = NewEntry::by(USER, song, MatchMode::Exact);
+    rig.session
+        .run(move |state, _| state.play(actor, vec![song]))
+        .await
+        .unwrap()
+        .unwrap();
+    // More often than an entry may fail before it is given up.
+    let mut wanted = Duration::ZERO;
+    for (seeks, next) in [60, 2, 50, 1, 40].into_iter().enumerate() {
+        let settled = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let now = rig.session.run(|s, _| {
+                    let playing = s.status() == Status::Playing && s.seeking().is_none();
+                    playing.then(|| s.checkpoint())
+                });
+                let opened = asked.load(Ordering::SeqCst);
+                if now.await.unwrap() == Some(wanted) && opened == seeks + 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        assert!(settled.await.is_ok(), "seek {seeks} to {wanted:?}");
+        tokio::time::sleep(life + Duration::from_millis(200)).await;
+        wanted = Duration::from_secs(next);
+        rig.session
+            .run(move |state, _| state.seek(actor, wanted))
+            .await
+            .unwrap()
+            .unwrap();
+    }
 }
 
 /// What a session asks the player to open for `track`.

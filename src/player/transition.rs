@@ -2,6 +2,7 @@
 //! playing one. Both owners must have the same transition on. Smart Mix falls
 //! back to the smooth transition when the tracks cannot be beat matched.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serenya_audio::{Mixer, Mode};
@@ -420,8 +421,15 @@ impl Worker {
                     &request.entry.track.url,
                     provider,
                 );
-                let watcher =
-                    self.watcher(&session, &request, &handle, events, provider, recording);
+                let recording = Arc::new(recording);
+                let watcher = self.watcher(
+                    &session,
+                    &request,
+                    &handle,
+                    events,
+                    provider,
+                    recording.clone(),
+                );
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);
                 self.current = Some(Current {
@@ -434,6 +442,8 @@ impl Worker {
                     watcher,
                     overlap: Overlap::Off,
                     admission,
+                    provider,
+                    recording,
                 });
                 self.arm().await;
             }

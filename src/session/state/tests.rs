@@ -227,6 +227,55 @@ fn delivery_failures_retry_then_switch_source_then_give_up() {
 }
 
 #[test]
+fn an_address_may_outlive_its_time_as_often_as_it_likes() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    let youtube = Some(ProviderId::YouTube);
+    for second in 1..10 {
+        let at = Duration::from_secs(second);
+        s.on_failed(s.generation(), FailureKind::Expired, youtube, at, "x");
+        let effects = s.take_effects();
+        let Some(Effect::Start(again)) = effects.iter().find(|e| matches!(e, Effect::Start(_)))
+        else {
+            panic!("{effects:?}");
+        };
+        assert!(again.refresh && again.exclude.is_empty());
+        assert_eq!(again.position, at);
+        s.on_started(s.generation(), true);
+    }
+    // A seek that met the end of one keeps its target.
+    let target = Duration::from_secs(90);
+    s.seek(actor(ALICE), target).unwrap();
+    s.on_failed(
+        s.generation(),
+        FailureKind::Expired,
+        youtube,
+        Duration::ZERO,
+        "x",
+    );
+    assert_eq!(starts(&s.take_effects()).last(), Some(&("a", target)));
+    s.on_started(s.generation(), true);
+    // Addresses that are never good do not go round for ever.
+    s.on_failed(
+        s.generation(),
+        FailureKind::Expired,
+        youtube,
+        Duration::ZERO,
+        "x",
+    );
+    for _ in 0..3 {
+        assert_eq!(current(&s), "a");
+        s.on_failed(
+            s.generation(),
+            FailureKind::Expired,
+            youtube,
+            Duration::ZERO,
+            "x",
+        );
+    }
+    assert_eq!(current(&s), "b");
+}
+
+#[test]
 fn only_the_failing_song_is_skipped_however_many_fail_in_a_row() {
     let songs = ["a", "b", "c", "d", "e", "f", "g", "h"].map(|id| (id, ALICE));
     let mut s = playing(&[ALICE], &songs);
