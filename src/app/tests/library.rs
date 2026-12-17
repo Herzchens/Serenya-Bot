@@ -131,7 +131,8 @@ async fn only_a_few_files_are_imported_at_once() {
                 most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(100));
                 now.fetch_sub(1, Ordering::SeqCst);
-                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+                let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                let _ = socket.write_all(reply);
             });
         }
     });
