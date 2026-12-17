@@ -73,14 +73,18 @@ impl WsStream {
         let ws_message = match timeout(TIMEOUT, self.0.next()).await {
             Ok(Some(Ok(v))) => Some(v),
             Ok(Some(Err(e))) => return Err(e.into()),
-            Ok(None) | Err(_) => None,
+            Ok(None) => return Err(Error::WsClosed(None)),
+            Err(_) => None,
         };
 
         convert_ws_message(ws_message)
     }
 
     pub(crate) async fn recv_event_no_timeout(&mut self) -> Result<Option<Event>> {
-        convert_ws_message(self.0.try_next().await?)
+        // A stream that has ended answers at once, so that a caller who took it
+        // for "nothing yet" would never sleep again.
+        let message = self.0.try_next().await?.ok_or(Error::WsClosed(None))?;
+        convert_ws_message(Some(message))
     }
 
     pub(crate) async fn send_json(&mut self, value: &Event) -> Result<()> {
@@ -165,9 +169,7 @@ pub(crate) fn convert_ws_message(message: Option<Message>) -> Result<Option<Even
                 })
                 .ok());
         },
-        Some(Message::Close(Some(frame))) => {
-            return Err(Error::WsClosed(Some(frame)));
-        },
+        Some(Message::Close(frame)) => return Err(Error::WsClosed(frame)),
         // Ping/Pong message behaviour is internally handled by tungstenite.
         _ => return Ok(None),
     };
@@ -233,5 +235,54 @@ mod tests {
             assert_eq!(second.into_text().unwrap().as_str(), "{}");
             drop(server.await.unwrap());
         });
+    }
+
+    /// Closes a connection from the server's side and returns what each of the
+    /// client's two ways to read makes of it.
+    async fn after_close(frame: Option<CloseFrame>) -> [Result<Option<Event>>; 2] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let frame = frame.clone();
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                    ws.close(frame).await.unwrap();
+                    while let Some(Ok(_)) = ws.next().await {}
+                });
+            }
+        });
+        let mut first = WsStream::connect(url.clone()).await.unwrap();
+        let mut second = WsStream::connect(url).await.unwrap();
+        [
+            first.recv_event_no_timeout().await,
+            second.recv_event().await,
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_close_without_a_code_is_an_error() {
+        // Anything else is read again at once, and a closed stream never waits.
+        for read in after_close(None).await {
+            assert!(matches!(read, Err(Error::WsClosed(None))), "{read:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_has_ended_is_an_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            ws.close(None).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        let mut client = WsStream::connect(url).await.unwrap();
+        while client.0.next().await.is_some() {}
+        for _ in 0..2 {
+            assert!(client.recv_event_no_timeout().await.is_err());
+            assert!(client.recv_event().await.is_err());
+        }
     }
 }

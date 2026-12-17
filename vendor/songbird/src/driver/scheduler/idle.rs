@@ -64,7 +64,11 @@ impl Idle {
     /// Idle mixers spawn an async task each to forward their `MixerMessage`s
     /// on to this task to be handled by 1). These tasks self-terminate if a
     /// message would make a mixer `now_live`.
+    ///
+    /// Without a mixer or worker there is nothing to tick, and this only waits
+    /// for messages.
     async fn run_once(&mut self, interval: &mut Interval) -> bool {
+        let ticking = !(self.tasks.is_empty() && self.workers.is_empty());
         tokio::select! {
             biased;
             msg = self.rx.recv_async() => match msg {
@@ -113,7 +117,7 @@ impl Idle {
                     return false;
                 },
             },
-            _ = interval.tick() => {
+            _ = interval.tick(), if ticking => {
                 // TODO: store keepalive sends in another data structure so
                 // we don't check every task every 20ms.
                 //
@@ -145,6 +149,11 @@ impl Idle {
             if let Some(tx) = self.tasks.remove(&id).and_then(|t| t.cull_handle) {
                 _ = tx.send_async(()).await;
             }
+        }
+
+        // The ticks slept through are not owed to the first mixer.
+        if !ticking {
+            interval.reset();
         }
 
         true
@@ -238,6 +247,20 @@ mod test {
         assert_eq!(sched.total_tasks(), 1024);
         assert_eq!(sched.live_tasks(), 0);
         assert_eq!(sched.worker_threads(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_scheduler_without_mixers_does_not_tick() {
+        let (mut core, tx) = Idle::new(Config::default());
+        let mut timer = tokio::time::interval(TIMESTEP_LENGTH);
+        let turn = tokio::time::timeout(5 * TIMESTEP_LENGTH, core.run_once(&mut timer));
+        assert!(turn.await.is_err(), "nothing to do, and yet it woke up");
+
+        let (stats, _answer) = flume::bounded(1);
+        tx.send(SchedulerMessage::GetStats(stats)).unwrap();
+        assert!(core.run_once(&mut timer).await);
+        let next = tokio::time::timeout(TIMESTEP_LENGTH / 2, timer.tick());
+        assert!(next.await.is_err(), "the missed ticks came at once");
     }
 
     #[tokio::test]
