@@ -374,6 +374,9 @@ impl Reader {
                 }
             } else {
                 samples(&[], &mut blend.head);
+                if state.queue.is_empty() {
+                    shared.underruns.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
         {
@@ -391,6 +394,8 @@ impl Reader {
                     if let Some(marker) = marker {
                         outgoing.report_end(&mut state, marker);
                         blend.ended = true;
+                    } else if !blend.ended {
+                        outgoing.underruns.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
@@ -752,5 +757,64 @@ impl PipelineHandle {
         let mut exited = self.shared.exited.subscribe();
         // The sender lives in `shared`, so this cannot fail while `self` exists.
         let _ = exited.wait_for(|done| *done).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Sum;
+
+    impl Mixer for Sum {
+        fn mix(&mut self, outgoing: &[f32], incoming: &[f32], out: &mut Vec<f32>) {
+            out.extend(outgoing.iter().zip(incoming).map(|(a, b)| a + b));
+        }
+
+        fn is_done(&self) -> bool {
+            false
+        }
+    }
+
+    fn side() -> Arc<Shared> {
+        let (shared, _) = Shared::new(CancellationToken::new(), Arc::default(), 0);
+        give(&shared);
+        shared
+    }
+
+    fn give(side: &Shared) {
+        let mut state = side.lock();
+        state.queued_frames += CHUNK_FRAMES as u64;
+        state.queue.push_back(Item::Audio(Chunk {
+            data: vec![0; PCM_CHUNK_BYTES],
+            end48: 0,
+            frames: CHUNK_FRAMES as u32,
+        }));
+    }
+
+    #[test]
+    fn silence_in_a_transition_counts_for_the_side_that_was_behind() {
+        let (old, new) = (side(), side());
+        old.lock().splice = Some(Splice {
+            next: new.clone(),
+            mixer: Box::new(Sum),
+            at48: 0,
+        });
+        let mut reader = Reader::new(old.clone(), Mode::Transcode, Vec::new());
+        let mut chunk = vec![0; PCM_CHUNK_BYTES];
+        let mut behind = || {
+            assert_eq!(reader.read(&mut chunk).unwrap(), PCM_CHUNK_BYTES);
+            [&old, &new].map(|side| side.underruns.load(Ordering::Relaxed))
+        };
+        assert_eq!(behind(), [0, 0]);
+        give(&new);
+        assert_eq!(behind(), [1, 0]);
+        give(&old);
+        assert_eq!(behind(), [1, 1]);
+        // Tracks that are over are not behind.
+        old.lock().queue.push_back(Item::End);
+        new.lock().queue.push_back(Item::End);
+        assert_eq!(behind(), [1, 1]);
+        assert_eq!(behind(), [1, 1]);
     }
 }
