@@ -183,6 +183,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         streams: Arc::new(tokio::sync::Semaphore::new(
             config.limits.max_active_streams,
         )),
+        left: Default::default(),
         imports: tokio::sync::Semaphore::new(crate::player::MAX_IMPORTS),
         emojis: std::sync::RwLock::new(config.application_emojis.clone()),
         owned_emojis: Default::default(),
@@ -239,6 +240,7 @@ fn admit(
     tokio::spawn(crate::memory::release_while_idle(
         services.streams.clone(),
         config.limits.max_active_streams,
+        services.left.clone(),
     ));
     Ok(services)
 }

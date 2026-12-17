@@ -59,6 +59,7 @@ impl App {
             session.close().await;
             self.forget_controls(guild);
             self.platform.voice(guild).disconnect().await;
+            self.services.left.notify_one();
         }
     }
 

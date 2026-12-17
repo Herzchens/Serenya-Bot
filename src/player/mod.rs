@@ -84,6 +84,8 @@ pub struct Services {
     pub default_quality: Quality,
     /// One permit per decode thread the host may run.
     pub streams: Arc<Semaphore>,
+    /// Told when the bot is done in a voice channel.
+    pub left: Arc<tokio::sync::Notify>,
     /// Playlist imports at work at the same time.
     pub imports: Semaphore,
     /// Application ID to the emojis that application owns, by name.

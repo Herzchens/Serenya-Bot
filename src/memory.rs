@@ -17,17 +17,24 @@
 //! under memory pressure, so this adds no state the bot cannot already be in.
 //! Playback, and leaving a channel when idle, fault their paths back in.
 //! Unmapping as soon as playback stopped made the next play start 1-2 ms later
-//! (measured), so the bot waits until it has been idle for a whole check, and
+//! (measured), so the bot waits until it has been idle for a whole check, which
+//! is a short one after it left a channel, and
 //! then unmaps again at each check while it stays idle.
 //! `SERENYA_KEEP_CODE_MAPPED=1` turns it off.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
+use tokio::time::Instant;
 
 /// How often an idle bot gives memory back.
 const IDLE_CHECK: Duration = Duration::from_secs(30);
+
+/// The same just after the bot left a channel: what it needed there goes, and
+/// is made again when somebody calls it back. Long enough for the call to have
+/// been taken down, and for channels left together to be one release.
+const LEFT_CHECK: Duration = Duration::from_secs(2);
 
 /// Returns free heap pages to the system. A no-op off glibc.
 pub fn release() {
@@ -180,13 +187,20 @@ mod linux {
 /// Gives memory back every `IDLE_CHECK` while no stream is playing: trimming
 /// walks the heap, and audio needs the time more. A stream that starts just
 /// after the check overlaps it, which is harmless and takes well under a
-/// millisecond.
-pub async fn release_while_idle(streams: Arc<Semaphore>, capacity: usize) {
-    let mut tick = tokio::time::interval(IDLE_CHECK);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+/// millisecond. `left` tells that the bot left a channel, and brings the next
+/// checks forward.
+pub async fn release_while_idle(streams: Arc<Semaphore>, capacity: usize, left: Arc<Notify>) {
     let mut idle = Idle::default();
+    let mut checks = Checks::new(Instant::now());
     loop {
-        tick.tick().await;
+        tokio::select! {
+            () = tokio::time::sleep_until(checks.next) => {}
+            () = left.notified() => {
+                checks.left(Instant::now());
+                continue;
+            }
+        }
+        checks.done(Instant::now());
         let give_back = match idle.step(streams.available_permits() >= capacity) {
             Release::Nothing => continue,
             Release::Heap => release,
@@ -204,6 +218,32 @@ enum Release {
     Nothing,
     Heap,
     HeapAndCode,
+}
+
+/// When to look whether the bot is idle.
+struct Checks {
+    next: Instant,
+    /// Checks still to come at the shorter interval.
+    soon: u8,
+}
+
+impl Checks {
+    fn new(now: Instant) -> Self {
+        Self { next: now, soon: 0 }
+    }
+
+    /// The heap goes at the first check after a departure, and the code at the
+    /// second.
+    fn left(&mut self, now: Instant) {
+        self.soon = 2;
+        self.next = self.next.min(now + LEFT_CHECK);
+    }
+
+    fn done(&mut self, now: Instant) {
+        self.soon = self.soon.saturating_sub(1);
+        let soon = self.soon > 0;
+        self.next = now + if soon { LEFT_CHECK } else { IDLE_CHECK };
+    }
 }
 
 /// Counts idle checks since audio last played.
@@ -260,6 +300,26 @@ mod tests {
                 HeapAndCode
             ]
         );
+    }
+
+    #[test]
+    fn a_departure_brings_two_checks_forward() {
+        use super::{IDLE_CHECK, LEFT_CHECK};
+        let start = tokio::time::Instant::now();
+        let mut checks = super::Checks::new(start);
+        checks.done(start);
+        assert_eq!(checks.next, start + IDLE_CHECK);
+        checks.left(start);
+        assert_eq!(checks.next, start + LEFT_CHECK);
+        // Further departures do not put it off.
+        checks.left(start + LEFT_CHECK / 2);
+        assert_eq!(checks.next, start + LEFT_CHECK);
+        let first = checks.next;
+        checks.done(first);
+        assert_eq!(checks.next, first + LEFT_CHECK);
+        let second = checks.next;
+        checks.done(second);
+        assert_eq!(checks.next, second + IDLE_CHECK);
     }
 
     #[test]
