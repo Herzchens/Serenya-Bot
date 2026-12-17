@@ -5,7 +5,8 @@
 //! their turn. With a thread for each, a machine that falls behind for a moment
 //! gets hundreds of them, which then compete with the threads that send. A
 //! worker that waits for the network does not count ([`waiting`]), so slow
-//! servers hold nobody up.
+//! servers hold nobody up. It keeps its thread, though, and goes first when it
+//! comes back: there can be more threads than that, but not more at work.
 //!
 //! Not tokio's blocking pool: that one is bounded and also resolves host names,
 //! which workers wait for, so enough of them together would never finish.
@@ -35,11 +36,15 @@ struct State {
     threads: usize,
     /// Threads at work, without those that wait for the network.
     busy: usize,
+    /// Threads back from the network that wait for their turn.
+    back: usize,
 }
 
 pub(crate) struct Pool {
     state: Mutex<State>,
     wake: Condvar,
+    /// Wakes the threads in `back`.
+    turn: Condvar,
     /// Threads at work at most, and kept waiting for more.
     limit: usize,
 }
@@ -52,12 +57,22 @@ thread_local! {
 /// Runs `wait`, which takes no processor time, and lets another worker of the
 /// pool decode meanwhile.
 pub(crate) fn waiting<T>(wait: impl FnOnce() -> T) -> T {
-    /// Counts the thread again, also after a panic. It does not wait for its
-    /// turn: it holds what it has decoded so far.
+    /// Counts the thread again, also after a panic. Servers may answer many
+    /// at once, so it waits for its turn, before the jobs that have not begun.
     struct Back(Arc<Pool>);
     impl Drop for Back {
         fn drop(&mut self) {
-            self.0.lock().busy += 1;
+            let pool = &self.0;
+            let mut state = pool.lock();
+            state.back += 1;
+            state = pool
+                .turn
+                .wait_while(state, |state| state.busy >= pool.limit)
+                .unwrap_or_else(PoisonError::into_inner);
+            state.back -= 1;
+            state.busy += 1;
+            // There may be room for another.
+            pool.staff(state);
         }
     }
     let pool = POOL.with_borrow(Clone::clone);
@@ -79,6 +94,7 @@ impl Pool {
         Self {
             state: Mutex::default(),
             wake: Condvar::new(),
+            turn: Condvar::new(),
             limit,
         }
     }
@@ -91,9 +107,10 @@ impl Pool {
         self.lock().threads
     }
 
-    /// Whether jobs wait for a thread.
+    /// Whether others wait for their turn.
     pub fn is_crowded(&self) -> bool {
-        !self.lock().jobs.is_empty()
+        let state = self.lock();
+        state.back > 0 || !state.jobs.is_empty()
     }
 
     /// Runs `job` as soon as it has its turn.
@@ -103,9 +120,17 @@ impl Pool {
         self.staff(state);
     }
 
-    /// Finds a thread for the jobs, if there are any and it is their turn.
+    /// Gives a free place to a thread that came back, or else to a job.
     fn staff(self: &Arc<Self>, mut state: MutexGuard<'_, State>) {
-        if state.jobs.is_empty() || state.busy >= self.limit {
+        if state.busy >= self.limit {
+            return;
+        }
+        if state.back > 0 {
+            drop(state);
+            self.turn.notify_one();
+            return;
+        }
+        if state.jobs.is_empty() {
             return;
         }
         if state.idle >= state.jobs.len() || state.busy + state.idle >= self.limit {
@@ -144,7 +169,7 @@ impl Pool {
         POOL.set(Some(self.clone()));
         let mut state = self.lock();
         loop {
-            if state.busy <= self.limit
+            if state.back == 0
                 && let Some(job) = state.jobs.pop_front()
             {
                 drop(state);
@@ -153,10 +178,14 @@ impl Pool {
                 continue;
             }
             state.busy -= 1;
+            if state.back > 0 {
+                self.turn.notify_one();
+            }
             if state.idle >= self.limit {
                 break;
             }
-            let no_turn = |state: &State| state.jobs.is_empty() || state.busy >= self.limit;
+            let no_turn =
+                |state: &State| state.jobs.is_empty() || state.busy >= self.limit || state.back > 0;
             state.idle += 1;
             state = self
                 .wake
@@ -248,5 +277,46 @@ mod tests {
             assert!(Instant::now() < end, "{} still busy", pool.lock().busy);
             std::thread::yield_now();
         }
+    }
+    #[test]
+    fn workers_that_come_back_together_take_turns() {
+        // Regression: they went on at once, as many as there were, when a
+        // server that had kept them all waiting answered.
+        let pool = Arc::new(Pool::with_limit(2));
+        let (now, most) = (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+        let (done, finished) = mpsc::channel();
+        let mut replies = Vec::new();
+        for _ in 0..50 {
+            let (now, most, done) = (now.clone(), most.clone(), done.clone());
+            let (reply, network) = mpsc::channel::<()>();
+            replies.push(reply);
+            pool.submit(Box::new(Task(move || {
+                waiting(|| network.recv_timeout(SOON)).expect("no answer");
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(2));
+                now.fetch_sub(1, Ordering::SeqCst);
+                done.send(()).unwrap();
+            })));
+        }
+        let end = Instant::now() + SOON;
+        while pool.threads() < 50 || pool.lock().busy > 0 {
+            assert!(Instant::now() < end, "not all of them wait");
+            std::thread::yield_now();
+        }
+        // New work, which has to have its turn as well.
+        for _ in 0..50 {
+            let done = done.clone();
+            pool.submit(Box::new(Task(move || done.send(()).unwrap())));
+        }
+        drop(
+            replies
+                .drain(..)
+                .map(|reply| reply.send(()))
+                .collect::<Vec<_>>(),
+        );
+        for _ in 0..100 {
+            finished.recv_timeout(SOON).expect("a job was left behind");
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 2);
     }
 }
