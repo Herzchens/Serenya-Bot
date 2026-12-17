@@ -31,7 +31,11 @@ const READ_AHEAD_SECONDS: u64 = 6;
 /// Bounds of the read-ahead, in KiB. A limit in chunks alone let a fast server
 /// park whole tracks in memory; the upper bound is also the budget of a source
 /// of unknown bitrate. A chunk larger than the budget takes all of it.
-const READ_AHEAD_MIN_KIB: u32 = 64;
+///
+/// The lower bound is for the socket, which is full most of the time. The
+/// kernel then drops what arrives, and the server tries again after 0.2 s and
+/// twice as long each time. At 128 kbit/s that reaches 12.8 s.
+const READ_AHEAD_MIN_KIB: u32 = 192;
 const READ_AHEAD_MAX_KIB: u32 = 256;
 
 /// Read-ahead budget in KiB for a source of `bitrate_bps`.
@@ -1062,17 +1066,24 @@ mod tests {
         assert_eq!(kib(), READ_AHEAD_MAX_KIB);
         // 128 kbit/s for a minute, then a claim that would raise it again.
         fetch.measured(960_000, Duration::from_secs(60));
-        assert_eq!(kib(), 93);
+        assert_eq!(kib(), READ_AHEAD_MIN_KIB);
         fetch.measured(9_600_000, Duration::from_secs(60));
-        assert_eq!(kib(), 93);
+        assert_eq!(kib(), READ_AHEAD_MIN_KIB);
+    }
+
+    #[test]
+    fn a_usual_stream_outlasts_a_late_retransmission() {
+        // Regression: with 6 s read ahead, one of 1000 streams fell silent for
+        // seconds while the server waited 12.8 s to send a segment again.
+        let seconds = u64::from(read_ahead_kib(Some(128_000))) * 1024 * 8 / 128_000;
+        assert!(seconds >= 12, "{seconds} s");
     }
 
     #[test]
     fn read_ahead_covers_seconds_of_audio_within_bounds() {
-        // YouTube's Opus at 128 and 160 kbit/s: six seconds.
-        assert_eq!(read_ahead_kib(Some(128_000)), 93);
-        assert_eq!(read_ahead_kib(Some(160_000)), 117);
-        assert_eq!(read_ahead_kib(Some(48_000)), READ_AHEAD_MIN_KIB);
+        // Six seconds at 320 kbit/s; YouTube's Opus gets more.
+        assert_eq!(read_ahead_kib(Some(320_000)), 234);
+        assert_eq!(read_ahead_kib(Some(160_000)), READ_AHEAD_MIN_KIB);
         assert_eq!(read_ahead_kib(Some(1_411_200)), READ_AHEAD_MAX_KIB);
         assert_eq!(read_ahead_kib(None), READ_AHEAD_MAX_KIB);
     }
