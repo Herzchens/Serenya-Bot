@@ -140,11 +140,19 @@ impl Output {
     fn fade_gain(&self, source: f64) -> f32 {
         let position = self.origin as f64 + source.max(0.0);
         let mut gain = 1.0;
+        // Most of a track lies between the fades, where a cosine per frame
+        // would only ever give one.
         if self.fade_in {
-            gain *= raised_cosine(position / (tcal::FADE_IN_S * FS));
+            let done = position / (tcal::FADE_IN_S * FS);
+            if done < 1.0 {
+                gain *= raised_cosine(done);
+            }
         }
         if let (true, Some(duration)) = (self.fade_out, self.duration) {
-            gain *= raised_cosine((duration as f64 - position) / (tcal::FADE_OUT_S * FS));
+            let left = (duration as f64 - position) / (tcal::FADE_OUT_S * FS);
+            if left < 1.0 {
+                gain *= raised_cosine(left);
+            }
         }
         gain as f32
     }
@@ -500,5 +508,34 @@ impl Processor {
         self.output.emitted = 0;
         self.output.limit = u64::MAX;
         self.output.origin = origin;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fades_are_what_they_were_with_a_cosine_for_every_frame() {
+        let duration = 20 * FS as u64;
+        let output = Output {
+            emitted: 0,
+            limit: u64::MAX,
+            origin: 0,
+            duration: Some(duration),
+            fade_in: true,
+            fade_out: true,
+            peak: 0.0,
+        };
+        for frame in (0..duration + 100).step_by(7) {
+            let at = frame as f64;
+            let before = raised_cosine(at / (tcal::FADE_IN_S * FS))
+                * raised_cosine((duration as f64 - at) / (tcal::FADE_OUT_S * FS));
+            assert_eq!(
+                output.fade_gain(at).to_bits(),
+                (before as f32).to_bits(),
+                "{frame}"
+            );
+        }
     }
 }
