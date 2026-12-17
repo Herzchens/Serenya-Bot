@@ -133,10 +133,7 @@ async fn visibility_controls_what_others_can_see_and_do() {
             .await
             .map(drop),
         store.shuffle_playlist(OTHER, p.id).await.map(drop),
-        store
-            .deduplicate_playlist(OTHER, p.id, |_, _| true)
-            .await
-            .map(drop),
+        store.deduplicate_playlist(OTHER, p.id).await.map(drop),
     ] {
         assert!(matches!(denied, Err(Error::Forbidden)), "{denied:?}");
     }
@@ -236,18 +233,12 @@ async fn shuffle_permutes_and_deduplicate_keeps_the_first() {
     let mut list = entries(&["a", "b", "a"]);
     list.extend([live, same]);
     let p = store.create_playlist(OWNER, "D", list).await.unwrap();
-    let (updated, removed) = store
-        .deduplicate_playlist(OWNER, p.id, serenya_store::Entry::same_recording)
-        .await
-        .unwrap();
+    let (updated, removed) = store.deduplicate_playlist(OWNER, p.id).await.unwrap();
     assert_eq!(removed, 2);
     assert_eq!(updated.revision, 2);
     assert_eq!(order(&store, p.id).await, ["a", "b", "live"]);
 
-    let (unchanged, removed) = store
-        .deduplicate_playlist(OWNER, p.id, serenya_store::Entry::same_recording)
-        .await
-        .unwrap();
+    let (unchanged, removed) = store.deduplicate_playlist(OWNER, p.id).await.unwrap();
     assert_eq!((removed, unchanged.revision), (0, 2));
 }
 
@@ -401,4 +392,31 @@ async fn newer_database_is_refused_and_left_untouched() {
     let result = Store::open(&path, Default::default()).await;
     assert!(matches!(result, Err(Error::SchemaTooNew { found: 99, .. })));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+/// Songs of one performer and length differ only in their names, which makes
+/// for the most work.
+#[tokio::test]
+async fn a_long_playlist_is_deduplicated_in_reasonable_time() {
+    const SONGS: usize = 1_000;
+    let store = store().await;
+    let mut list: Vec<serenya_store::Entry> = (0..SONGS)
+        .map(|n| {
+            let mut song = entry(&format!("song-{n}"));
+            song.title = format!("Song number {n} (Official Video)");
+            song.artists = vec!["One Performer".into()];
+            song.duration_ms = Some(210_000);
+            song
+        })
+        .collect();
+    let mut again = list[7].clone();
+    again.provider_item_id = "another-upload".into();
+    list.push(again);
+    let p = store.create_playlist(OWNER, "Long", list).await.unwrap();
+    let asked = std::time::Instant::now();
+    let (_, removed) = store.deduplicate_playlist(OWNER, p.id).await.unwrap();
+    assert_eq!(removed, 1);
+    let took = asked.elapsed();
+    println!("{took:?}");
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
 }

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use resonare::matching::{Verdict, verify};
+use resonare::matching::Identity;
 use resonare::{MatchMode, ProviderId, TrackInfo};
 use rusqlite::Row;
 use rusqlite::types::Value;
@@ -130,6 +130,29 @@ fn url_is_signed(url: &Url) -> bool {
     })
 }
 
+/// An [`Entry`] prepared for being compared with many others.
+pub(crate) struct Recording {
+    identity: Identity,
+    item: (ProviderId, String),
+    /// Only its link is known, so there is nothing else to compare.
+    unnamed: bool,
+}
+
+impl Recording {
+    pub fn new(entry: &Entry) -> Self {
+        Self {
+            identity: Identity::new(&entry.to_track_info()),
+            item: (entry.provider, entry.provider_item_id.clone()),
+            unnamed: entry.is_unnamed(),
+        }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        let named = !self.unnamed && !other.unnamed;
+        self.item == other.item || (named && self.identity.is_same(&other.identity))
+    }
+}
+
 impl Entry {
     /// Builds an entry from resolver metadata. Limits are checked when stored.
     pub fn from_track(track: &TrackInfo, match_mode: MatchMode) -> Self {
@@ -173,29 +196,9 @@ impl Entry {
         self.url.strip_prefix(SEARCH_PREFIX)
     }
 
-    /// True only for a verified identical recording; the predicate for
-    /// playlist and queue deduplication.
+    /// True only for a verified identical recording.
     pub fn same_recording(&self, other: &Self) -> bool {
-        if self.provider == other.provider && self.provider_item_id == other.provider_item_id {
-            return true;
-        }
-        // Nothing to compare.
-        if self.is_unnamed() || other.is_unnamed() {
-            return false;
-        }
-        let same_isrc = matches!(
-            (&self.isrc, &other.isrc),
-            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b)
-        );
-        // Cheap rejection with resonare's own duration bound, so large lists
-        // skip title parsing for obviously unrelated pairs.
-        if !same_isrc && let (Some(a), Some(b)) = (self.duration_ms, other.duration_ms) {
-            let expected = a as f64 / 1000.0;
-            if a.abs_diff(b) as f64 / 1000.0 > (expected * 0.08).max(15.0) {
-                return false;
-            }
-        }
-        verify(&self.to_track_info(), &other.to_track_info()).verdict == Verdict::Same
+        Recording::new(self).is_same(&Recording::new(other))
     }
 
     /// True when the link must not appear in an export.

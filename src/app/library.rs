@@ -22,10 +22,6 @@ const PER_PAGE: usize = 10;
 /// Discord allows this many options in one menu.
 const MENU_LIMIT: usize = 25;
 
-fn same(a: &Entry, b: &Entry) -> bool {
-    a.same_recording(b)
-}
-
 fn shown(playlist: &Playlist) -> String {
     escape(&truncate(&playlist.name, 100))
 }
@@ -433,7 +429,7 @@ impl App {
             }
             "deduplicate" => {
                 let playlist = self.named(caller, invocation).await?;
-                let (_, removed) = store.deduplicate_playlist(user, playlist.id, same).await?;
+                let (_, removed) = store.deduplicate_playlist(user, playlist.id).await?;
                 Ok(Reply::ok(tr!(
                     "queue.removed",
                     what = counted(removed as u64, "duplicate")

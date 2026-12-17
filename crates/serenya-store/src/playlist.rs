@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::db::{Store, StoreLimits};
-use crate::entry::{COLUMNS, Entry};
+use crate::entry::{COLUMNS, Entry, Recording};
 use crate::error::{Error, LimitKind, Result};
 use crate::types::{Page, db_i64, db_id, db_u64, now_unix, page_bounds};
 
@@ -610,19 +610,14 @@ impl Store {
         .await
     }
 
-    /// Removes each later entry for which `same(kept, later)` holds, keeping
-    /// the first; pass [`Entry::same_recording`] for verified identity. The
-    /// comparison runs off the database thread; a concurrent change yields
+    /// Removes each entry that is the [same recording](Entry::same_recording) as
+    /// an earlier one. The comparison runs off the database thread; a concurrent change yields
     /// [`Error::Conflict`].
-    pub async fn deduplicate_playlist<F>(
+    pub async fn deduplicate_playlist(
         &self,
         actor: u64,
         id: PlaylistId,
-        same: F,
-    ) -> Result<(Playlist, usize)>
-    where
-        F: Fn(&Entry, &Entry) -> bool + Send + 'static,
-    {
+    ) -> Result<(Playlist, usize)> {
         let (playlist, all) = self
             .read(move |tx| {
                 let playlist = owned(tx, actor, id)?;
@@ -632,12 +627,16 @@ impl Store {
             .await?;
         let total = all.len();
         let kept = tokio::task::spawn_blocking(move || {
-            let mut kept: Vec<Entry> = Vec::with_capacity(all.len());
-            for entry in all {
-                if !kept.iter().any(|first| same(first, &entry)) {
-                    kept.push(entry);
+            let mut recordings: Vec<Recording> = Vec::with_capacity(all.len());
+            let mut kept = all;
+            kept.retain(|entry| {
+                let recording = Recording::new(entry);
+                let new = !recordings.iter().any(|first| first.is_same(&recording));
+                if new {
+                    recordings.push(recording);
                 }
-            }
+                new
+            });
             kept
         })
         .await
