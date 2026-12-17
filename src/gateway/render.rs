@@ -212,9 +212,11 @@ impl Rendered {
         self.build(private, false)
     }
 
-    /// The same message with its controls switched off.
-    pub fn expired(&self) -> Value {
-        self.build(false, true)
+    /// The same message with its controls switched off, as JSON text. It waits
+    /// for minutes after the reply: as a [`Value`] it would be dozens of small
+    /// blocks, each keeping a page of the heap from going back to the system.
+    pub fn expired(&self) -> Box<str> {
+        self.build(false, true).to_string().into_boxed_str()
     }
 
     fn build(&self, private: bool, expired: bool) -> Value {
@@ -303,7 +305,8 @@ mod tests {
     #[test]
     fn expiry_switches_controls_off_and_keeps_the_content() {
         let rendered = Rendered::from(full());
-        let (live, dead) = (rendered.data(false), rendered.expired());
+        let live = rendered.data(false);
+        let dead: Value = serde_json::from_str(&rendered.expired()).unwrap();
         let mut before = Vec::new();
         let mut after = Vec::new();
         texts(&live["components"][0], &mut before);

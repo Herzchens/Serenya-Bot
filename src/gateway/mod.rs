@@ -218,7 +218,7 @@ impl Surface<'_> {
             let data = render::modal(modal);
             self.create(http, MODAL, data, Vec::new()).await?;
             let token = self.id_and_token().1.to_owned();
-            return Ok(Posted::Original(token, Value::Null));
+            return Ok(Posted::Original(token, Box::default()));
         }
         let private = reply.private;
         let rendered = Rendered::from(reply);
@@ -318,12 +318,14 @@ impl Surface<'_> {
             }
             Ok(posted) => match settling {
                 Some(settling) => {
+                    let guild = caller.map(|c| c.guild);
                     let summon = caller.filter(|_| summon);
-                    settle(http.clone(), app.clone(), posted, settling, summon);
+                    settle(http.clone(), app.clone(), posted, settling, guild, summon);
                 }
                 None => {
                     if let Some(after) = expiry {
-                        retire(http.clone(), app.clone(), posted, after);
+                        let guild = caller.map(|c| c.guild);
+                        retire(http.clone(), app.clone(), posted, guild, after);
                     }
                     if let Some(caller) = caller.filter(|_| summon) {
                         summon_panel(http, app, caller).await;
@@ -336,11 +338,11 @@ impl Surface<'_> {
 }
 
 /// A sent reply whose menus and buttons will be switched off, with the message
-/// that does it.
+/// that does it, as [`Rendered::expired`] wrote it.
 enum Posted {
-    Original(String, Value),
-    Followup(String, MessageId, Value),
-    Message(ChannelId, MessageId, Value),
+    Original(String, Box<str>),
+    Followup(String, MessageId, Box<str>),
+    Message(ChannelId, MessageId, Box<str>),
 }
 
 impl Posted {
@@ -361,15 +363,15 @@ impl Posted {
         }
     }
 
-    fn expired(&self) -> &Value {
-        match self {
-            Self::Original(_, data) | Self::Followup(_, _, data) | Self::Message(_, _, data) => {
-                data
-            }
-        }
+    /// Edits the message into its form without working controls.
+    async fn switch_off(&self, http: &Http) -> serenity::Result<()> {
+        let (Self::Original(_, data) | Self::Followup(_, _, data) | Self::Message(_, _, data)) =
+            self;
+        let data: Value = serde_json::from_str(data)?;
+        self.edit(http, &data).await
     }
 
-    fn expiring(mut self, expired: Value) -> Self {
+    fn expiring(mut self, expired: Box<str>) -> Self {
         match &mut self {
             Self::Original(_, data) | Self::Followup(_, _, data) | Self::Message(_, _, data) => {
                 *data = expired;
@@ -479,6 +481,7 @@ fn settle(
     app: Arc<App>,
     posted: Posted,
     settling: Settling,
+    guild: Option<u64>,
     summon: Option<Caller>,
 ) {
     crate::logging::spawn(async move {
@@ -494,7 +497,7 @@ fn settle(
                     summon_panel(&http, &app, caller).await;
                 }
                 if let Some(after) = expiry {
-                    retire(http, app, posted.expiring(expired), after);
+                    retire(http, app, posted.expiring(expired), guild, after);
                 }
             }
             Err(error) => tracing::debug!(%error, "cannot finish a loading card"),
@@ -502,18 +505,38 @@ fn settle(
     });
 }
 
-/// Once `after` has passed, releases what the controls referred to and
-/// disables them. The content stays.
-fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, after: Duration) {
-    crate::logging::spawn(async move {
-        tokio::time::sleep(after).await;
-        app.forget_expired(std::time::Instant::now());
-        let edited = posted.edit(&http, posted.expired()).await;
-        // The message may have been deleted or dismissed meanwhile.
-        if let Err(error) = edited {
-            tracing::debug!(%error, "cannot disable expired controls");
-        }
-    });
+/// Once `after` has passed, or the session in `guild` has ended, releases what
+/// the controls referred to and disables them. The content stays.
+fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, guild: Option<u64>, after: Duration) {
+    crate::logging::spawn(retirement(http, app, posted, guild, after));
+}
+
+/// Every answer with controls waits here for minutes, so what it holds
+/// meanwhile is kept small: the request is only made room for once due.
+async fn retirement(
+    http: Arc<Http>,
+    app: Arc<App>,
+    posted: Posted,
+    guild: Option<u64>,
+    after: Duration,
+) {
+    let session = match guild {
+        Some(guild) => app.session(guild).await,
+        None => None,
+    };
+    match session.map(|s| s.ended()) {
+        // Without a session the controls are for starting one.
+        None => tokio::time::sleep(after).await,
+        Some(ended) => tokio::select! {
+            () = ended => {}
+            () = tokio::time::sleep(after) => {}
+        },
+    }
+    app.forget_expired(std::time::Instant::now());
+    // The message may have been deleted or dismissed meanwhile.
+    if let Err(error) = Box::pin(posted.switch_off(&http)).await {
+        tracing::debug!(%error, "cannot disable expired controls");
+    }
 }
 
 /// True for a control on a message too old to still be offering it, which
@@ -530,6 +553,9 @@ pub struct Handler {
     index: usize,
     /// The configuration key that holds its token.
     key: String,
+    /// Names the account in its log lines. One for all events: what an event
+    /// leaves waiting holds its span.
+    span: tracing::Span,
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
     admission: Arc<admission::Admission>,
@@ -546,6 +572,7 @@ impl Handler {
             app,
             fleet,
             index,
+            span: crate::logging::account_span(&key),
             key,
             words: prefix_words()?,
             registered: AtomicBool::new(false),
@@ -896,10 +923,19 @@ impl Handler {
                 } else if let Some(settling) = settling {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     let summon = summon.then_some(caller);
-                    settle(ctx.http.clone(), self.app.clone(), posted, settling, summon);
+                    let guild = Some(caller.guild);
+                    settle(
+                        ctx.http.clone(),
+                        self.app.clone(),
+                        posted,
+                        settling,
+                        guild,
+                        summon,
+                    );
                 } else if let Some(after) = expiry {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
-                    retire(ctx.http.clone(), self.app.clone(), posted, after);
+                    let guild = Some(caller.guild);
+                    retire(ctx.http.clone(), self.app.clone(), posted, guild, after);
                 }
                 if summon && !settles {
                     summon_panel(&ctx.http, &self.app, caller).await;
@@ -919,7 +955,7 @@ fn rights(permissions: Permissions) -> (bool, bool) {
 #[async_trait]
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             tracing::info!(
                 account = %self.key,
@@ -950,7 +986,7 @@ impl EventHandler for Handler {
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             match interaction {
                 Interaction::Command(command) => self.command(ctx, command).await,
@@ -965,7 +1001,7 @@ impl EventHandler for Handler {
     }
 
     async fn message(&self, ctx: Context, message: Message) {
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             self.text(ctx, message).await;
         }
@@ -982,7 +1018,7 @@ impl EventHandler for Handler {
         if !self.fleet.servers.take_complete(self.index) {
             return;
         }
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             self.app.restore_voice().await;
             self.app.return_to_stays().await;
@@ -992,7 +1028,7 @@ impl EventHandler for Handler {
     }
 
     async fn resume(&self, _: Context, _: ResumedEvent) {
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             tracing::info!(account = %self.key, "gateway connection resumed");
         }
@@ -1001,7 +1037,7 @@ impl EventHandler for Handler {
     }
 
     async fn guild_delete(&self, _: Context, guild: UnavailableGuild, _: Option<Guild>) {
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             if guild.unavailable {
                 tracing::warn!(guild_id = %guild.id, "a server is unavailable");
@@ -1014,7 +1050,7 @@ impl EventHandler for Handler {
     }
 
     async fn voice_state_update(&self, ctx: Context, _: Option<VoiceState>, new: VoiceState) {
-        let span = crate::logging::account_span(&self.key);
+        let span = self.span.clone();
         async move {
             let Some(guild) = new.guild_id else {
                 return;
@@ -1056,6 +1092,17 @@ mod tests {
 
     use super::*;
     use crate::ui::reply::{Button, ButtonStyle, Row};
+
+    /// What `future` takes up for as long as it waits.
+    fn waiting_size<A, B, C, D, E, F>(_: fn(A, B, C, D, E) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+
+    #[test]
+    fn an_answer_waits_for_its_expiry_in_little_memory() {
+        let size = waiting_size(retirement);
+        assert!(size <= 512, "{size} bytes for every answer with controls");
+    }
 
     #[test]
     fn only_personal_answers_go_to_direct_messages() {

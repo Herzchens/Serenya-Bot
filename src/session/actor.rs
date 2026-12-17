@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot};
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use super::state::{Effect, SessionSettings, SessionState, TimerKind};
@@ -45,6 +45,8 @@ pub struct SessionHandle {
     tx: mpsc::Sender<Message>,
     /// Held from looking where the bot is to having it somewhere else.
     moving: Arc<Mutex<()>>,
+    /// Closed, never written, when the actor ends.
+    ended: watch::Receiver<()>,
 }
 
 impl SessionHandle {
@@ -54,17 +56,22 @@ impl SessionHandle {
         prepare: impl FnOnce(&mut SessionState),
     ) -> (Self, JoinHandle<()>) {
         let (tx, rx) = mpsc::channel(MAILBOX);
+        let (alive, ended) = watch::channel(());
         let handle = Self {
             tx,
             moving: Arc::default(),
+            ended,
         };
         let mut state = SessionState::new(settings);
         prepare(&mut state);
         // The actor holds only a weak sender so that dropping every external
         // handle ends it.
         let weak = handle.tx.downgrade();
-        let moving = handle.moving.clone();
-        let task = crate::logging::spawn(run(state, backend, rx, weak, moving));
+        let (moving, ended) = (handle.moving.clone(), handle.ended.clone());
+        let task = crate::logging::spawn(async move {
+            run(state, backend, rx, weak, moving, ended).await;
+            drop(alive);
+        });
         (handle, task)
     }
 
@@ -123,6 +130,15 @@ impl SessionHandle {
     pub fn is_closed(&self) -> bool {
         self.tx.is_closed()
     }
+
+    /// Completes when the session ends, without being a handle to it.
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut ended = self.ended.clone();
+        async move {
+            // Nothing is ever sent: only the end wakes this.
+            while ended.changed().await.is_ok() {}
+        }
+    }
 }
 
 async fn run(
@@ -131,6 +147,7 @@ async fn run(
     mut rx: mpsc::Receiver<Message>,
     weak: mpsc::WeakSender<Message>,
     moving: Arc<Mutex<()>>,
+    ended: watch::Receiver<()>,
 ) {
     let mut timers: HashMap<TimerKind, JoinHandle<()>> = HashMap::new();
     let mut watcher: Option<Watcher> = None;
@@ -171,8 +188,9 @@ async fn run(
                 }
                 other => {
                     if let Some(tx) = weak.upgrade() {
-                        let moving = moving.clone();
-                        backend.execute(&SessionHandle { tx, moving }, other);
+                        let (moving, ended) = (moving.clone(), ended.clone());
+                        let session = SessionHandle { tx, moving, ended };
+                        backend.execute(&session, other);
                     }
                 }
             }
@@ -190,6 +208,7 @@ async fn run(
 mod tests {
     use std::sync::Mutex;
 
+    use futures_util::FutureExt;
     use resonare::{MatchMode, ProviderId, TrackInfo};
 
     use super::*;
@@ -256,8 +275,12 @@ mod tests {
             Some("disconnect")
         );
 
+        let mut ended = std::pin::pin!(session.ended());
+        assert!(ended.as_mut().now_or_never().is_none());
+        assert!(session.is_alone(), "waiting for the end is not a handle");
         session.close().await;
         task.await.unwrap();
+        ended.await;
         assert!(session.run(|_, _| ()).await.is_err());
     }
 }

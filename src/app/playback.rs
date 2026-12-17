@@ -155,6 +155,7 @@ impl App {
             && let Some(session) = sessions.remove(&guild)
         {
             session.close().await;
+            self.forget_controls(guild);
         }
     }
 
@@ -380,6 +381,13 @@ impl App {
     /// Drops the results nobody can pick from any more.
     pub fn forget_expired(&self, now: Instant) {
         self.pending().items.retain(|c| c.expires > now);
+    }
+
+    /// Drops what the controls in `guild` referred to: its session ended, and
+    /// they are switched off with it.
+    pub(super) fn forget_controls(&self, guild: u64) {
+        self.pending().items.retain(|c| c.guild != guild);
+        self.batches().forget(guild);
     }
 
     /// A track of a search that `caller` still has open.

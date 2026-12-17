@@ -505,6 +505,30 @@ async fn unused_menus_and_buttons_expire() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_results_go_with_the_session() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let menu = rig.app.offer(
+        caller(ALICE),
+        vec![track],
+        MatchMode::Exact,
+        Purpose::Search,
+    );
+    let Some(Row::Select { action, .. }) = menu.rows.first() else {
+        panic!("no menu: {:?}", menu.rows);
+    };
+    rig.say(ALICE, "leave").await;
+    refused(
+        &rig.app
+            .component(caller(ALICE), action, &["0".to_owned()])
+            .await,
+        "expired",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reload_does_not_switch_on_what_was_never_checked() {
     let path = std::env::temp_dir().join(format!("serenya-reload-{}.yml", std::process::id()));
     let text =

@@ -36,6 +36,12 @@ pub(crate) struct Batches {
     items: VecDeque<Batch>,
 }
 
+impl Batches {
+    pub(super) fn forget(&mut self, guild: u64) {
+        self.items.retain(|b| b.guild != guild);
+    }
+}
+
 /// The card of a command whose handler did not name its own: the nearest
 /// approved title.
 pub(crate) fn command_event(command: &str) -> Event {

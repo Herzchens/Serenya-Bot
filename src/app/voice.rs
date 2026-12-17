@@ -57,6 +57,7 @@ impl App {
                 "removed from a server; ending its session"
             );
             session.close().await;
+            self.forget_controls(guild);
             self.platform.voice(guild).disconnect().await;
         }
     }

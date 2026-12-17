@@ -9,7 +9,7 @@ pub use redact::{MakeRedactingWriter, redact_secrets, register_secret_to_redact}
 /// Marks what happens inside it as belonging to one bot account, so that its
 /// log lines reach that account's webhook.
 pub fn account_span(account: &str) -> tracing::Span {
-    tracing::error_span!(target: "serenya", "account", account = %account)
+    tracing::error_span!(target: "serenya", parent: None, "account", account = %account)
 }
 
 /// [`tokio::spawn`], keeping the account the caller belongs to.
