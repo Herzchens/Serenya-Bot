@@ -33,6 +33,9 @@ pub enum AudioError {
     NeedsRestart,
     #[error("source cannot be seeked")]
     NotSeekable,
+    /// A later seek replaced this one before its audio was there.
+    #[error("another seek replaced this one")]
+    Superseded,
     #[error("pipeline is stopped")]
     Stopped,
     #[error("internal audio engine failure: {0}")]

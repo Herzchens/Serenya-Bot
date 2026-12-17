@@ -459,3 +459,55 @@ async fn a_seek_between_frames_jumps_without_reading_from_the_start() {
         .count();
     assert_eq!(from_start, 0, "the seek reopened the stream from the start");
 }
+
+/// A mono 8 kHz WAV whose data chunk holds `bytes` bytes.
+fn wav(bytes: u32) -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(8_000u32.to_le_bytes());
+    wav.extend(16_000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(bytes.to_le_bytes());
+    wav.resize(wav.len() + bytes as usize, 0);
+    wav
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_last_of_several_seeks_succeeds() {
+    // Every jump needs a request that takes a while.
+    let file = wav(16_000 * 600);
+    let server = Server::start(move |request| {
+        if request.range.is_some_and(|(from, _)| from > 1_000_000) {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        Reply::ranged(&file, request)
+    })
+    .await;
+    let pipeline = engine()
+        .open(
+            server.source("long.wav", Container::Wav),
+            OpenOptions::default(),
+        )
+        .await
+        .unwrap();
+    let mut seeks = Vec::new();
+    // The first is being carried out when the others arrive.
+    for (target, pause) in [(200, 100), (300, 20), (400, 0)] {
+        let handle = pipeline.handle.clone();
+        seeks.push(tokio::spawn(async move {
+            handle.seek(Duration::from_secs(target)).await
+        }));
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
+    let mut results = Vec::new();
+    for seek in seeks {
+        results.push(seek.await.unwrap());
+    }
+    assert!(results[2].is_ok(), "{results:?}");
+    let replaced = Err(serenya_audio::AudioError::Superseded);
+    assert!(results[..2].iter().all(|r| *r == replaced), "{results:?}");
+}

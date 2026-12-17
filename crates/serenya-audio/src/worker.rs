@@ -591,7 +591,7 @@ impl Worker {
                     return;
                 }
                 if let Some((_, superseded)) = self.swap.take() {
-                    let _ = superseded.send(Ok(()));
+                    let _ = superseded.send(Err(AudioError::Superseded));
                 }
                 match self.seek(target48) {
                     Ok(()) => {

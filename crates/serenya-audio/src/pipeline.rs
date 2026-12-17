@@ -707,11 +707,15 @@ impl PipelineHandle {
         }
         if matches!(command, Command::Seek { .. }) {
             state.seeking = true;
-            // Only the latest target matters; the ones it replaces answer
-            // `Stopped`, so a burst of seeks cannot pile up.
-            state
-                .commands
-                .retain(|queued| !matches!(queued, Command::Seek { .. }));
+            // Only the latest target matters, so a burst of seeks cannot pile up.
+            for queued in std::mem::take(&mut state.commands) {
+                match queued {
+                    Command::Seek { reply, .. } => {
+                        let _ = reply.send(Err(AudioError::Superseded));
+                    }
+                    other => state.commands.push_back(other),
+                }
+            }
         }
         state.commands.push_back(command);
         drop(state);
@@ -719,7 +723,8 @@ impl PipelineHandle {
         Ok(())
     }
 
-    /// Moves playback to `to`. Resolves once audio from there is queued.
+    /// Moves playback to `to`. Resolves once audio from there is queued, or with
+    /// [`Superseded`](AudioError::Superseded) when a later seek came first.
     pub async fn seek(&self, to: Duration) -> Result<(), AudioError> {
         if !self.info.seekable {
             return Err(AudioError::NotSeekable);

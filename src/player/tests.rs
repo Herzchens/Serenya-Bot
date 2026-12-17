@@ -933,11 +933,11 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
         .await
         .expect("every seek answers");
     assert!(results.iter().any(Result::is_ok));
-    // A replaced seek reports `Stopped`, and nothing else goes wrong.
+    // A replaced seek says so, and nothing else goes wrong.
     assert!(
         results
             .iter()
-            .all(|r| matches!(r, Ok(()) | Err(serenya_audio::AudioError::Stopped)))
+            .all(|r| matches!(r, Ok(()) | Err(serenya_audio::AudioError::Superseded)))
     );
     pipeline.handle.stop();
     tokio::time::timeout(Duration::from_secs(10), async {

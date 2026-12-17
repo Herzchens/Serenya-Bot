@@ -697,6 +697,8 @@ impl Worker {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
+                    // The later seek reports where playback is.
+                    Err(AudioError::Superseded) => return,
                     Err(error) => {
                         tracing::warn!(%error, "cannot seek");
                         announce(Event::PlaybackFailed.card(crate::tr!("notice.seek_failed")));
