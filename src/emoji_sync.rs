@@ -138,6 +138,7 @@ const BUNDLED: &[(&str, &[u8])] = &[
     ("deezer", include_bytes!("../assets/emoji/deezer.png")),
     ("direct", include_bytes!("../assets/emoji/direct.png")),
     ("gdrive", include_bytes!("../assets/emoji/gdrive.png")),
+    ("hearthis", include_bytes!("../assets/emoji/hearthis.png")),
     ("jamendo", include_bytes!("../assets/emoji/jamendo.png")),
     ("netease", include_bytes!("../assets/emoji/netease.png")),
     ("niconico", include_bytes!("../assets/emoji/niconico.png")),
