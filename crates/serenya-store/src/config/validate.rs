@@ -84,6 +84,8 @@ fn credentials(mut c: Credentials, problems: &mut Problems) -> Credentials {
         &mut c.spotify_client_id,
         &mut c.spotify_client_secret,
         &mut c.jamendo_client_id,
+        &mut c.audiomack_consumer_key,
+        &mut c.audiomack_consumer_secret,
         &mut c.audius_app_name,
         &mut c.youtube_cookie,
         &mut c.netease_cookie,
@@ -96,6 +98,10 @@ fn credentials(mut c: Credentials, problems: &mut Problems) -> Credentials {
     problems.check(
         c.spotify_client_id.is_some() == c.spotify_client_secret.is_some(),
         "providers.credentials: spotify-client-id and spotify-client-secret must be set together",
+    );
+    problems.check(
+        c.audiomack_consumer_key.is_some() == c.audiomack_consumer_secret.is_some(),
+        "providers.credentials: audiomack-consumer-key and audiomack-consumer-secret must be set together",
     );
     c
 }
@@ -111,10 +117,13 @@ fn resolver(
     let spotify = credentials.spotify_sp_dc.is_some()
         || (credentials.spotify_client_id.is_some() && credentials.spotify_client_secret.is_some());
     let jamendo = credentials.jamendo_client_id.is_some();
+    let audiomack = credentials.audiomack_consumer_key.is_some()
+        && credentials.audiomack_consumer_secret.is_some();
     // Providers that cannot work without credentials. Spotify can: its links
     // are read from public pages, only searching it needs credentials.
     let usable = |id: ProviderId| match id {
         ProviderId::Jamendo => jamendo,
+        ProviderId::Audiomack => audiomack,
         _ => true,
     };
 
@@ -139,8 +148,10 @@ fn resolver(
                 let after = list.iter().position(|p| *p == ProviderId::YouTubeMusic);
                 list.insert(after.map_or(0, |i| i + 1), ProviderId::Spotify);
             }
-            if jamendo && !list.contains(&ProviderId::Jamendo) {
-                list.push(ProviderId::Jamendo);
+            for id in [ProviderId::Jamendo, ProviderId::Audiomack] {
+                if !list.contains(&id) {
+                    list.push(id);
+                }
             }
             list.retain(|id| usable(*id));
             list

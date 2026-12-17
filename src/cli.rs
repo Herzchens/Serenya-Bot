@@ -37,7 +37,7 @@ flags:
   --exclude-provider <name>  run, check, doctor, status (repeatable)
 
 credential providers: spotify-app, spotify, youtube, netease, qqmusic, bilibili, \
-soundcloud, jamendo, audius";
+soundcloud, jamendo, audiomack, audius";
 
 /// How a command reports.
 #[derive(Debug, Clone, Copy, Default)]

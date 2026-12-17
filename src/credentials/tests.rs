@@ -242,7 +242,7 @@ fn only_enabled_providers_still_missing_a_credential_are_offered() {
     // Everything on by default, the ones that matter first. A token is not
     // needed to set providers up.
     let all = offered("bot:\n");
-    assert_eq!(all[..4], ["jamendo", "spotify-app", "spotify", "qqmusic"]);
+    assert_eq!(all[..4], ["jamendo", "audiomack", "spotify-app", "spotify"]);
     assert_eq!(all.len(), TARGETS.len());
 
     let some = "resolver:\n  providers: [youtubemusic, jamendo]\n";

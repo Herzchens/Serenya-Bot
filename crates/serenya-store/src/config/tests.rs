@@ -31,6 +31,7 @@ fn minimal_file_gets_the_documented_defaults() {
     // Spotify reads links without credentials; only its search needs them.
     assert!(config.resolver.providers.contains(&ProviderId::Spotify));
     assert!(!config.resolver.providers.contains(&ProviderId::Jamendo));
+    assert!(!config.resolver.providers.contains(&ProviderId::Audiomack));
     assert!(!config.resolver.search_order.contains(&ProviderId::Spotify));
 
     let resonare = config.resonare_config();
@@ -105,6 +106,8 @@ providers:
     spotify-client-id: ID-SECRET
     spotify-client-secret: CS-SECRET
     jamendo-client-id: JA-SECRET
+    audiomack-consumer-key: AK-SECRET
+    audiomack-consumer-secret: AS-SECRET
     youtube-cookie: YT-SECRET
     netease-cookie: NE-SECRET
 "#,
@@ -245,6 +248,16 @@ fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     assert_eq!(config.resolver.skipped, [ProviderId::Jamendo]);
     let message = problems(with("resolver:\n  providers: [jamendo]\n"));
     assert!(message.contains("at least one provider"), "{message}");
+
+    let half = "providers:\n  credentials:\n    audiomack-consumer-key: x\n";
+    let message = problems(with(half));
+    assert!(message.contains("must be set together"), "{message}");
+    let whole = format!("{half}    audiomack-consumer-secret: y\n");
+    let config = with(&whole).unwrap();
+    assert!(config.resolver.providers.contains(&ProviderId::Audiomack));
+    let given = config.resonare_config().credentials;
+    assert_eq!(given.audiomack_consumer_key.as_deref(), Some("x"));
+    assert_eq!(given.audiomack_consumer_secret.as_deref(), Some("y"));
 
     let config = with("providers:\n  credentials:\n    spotify-sp-dc: x\n").unwrap();
     assert!(config.resolver.providers.contains(&ProviderId::Spotify));

@@ -177,6 +177,7 @@ pub const PROVIDERS: &[&str] = &[
     "niconico",
     "audius",
     "jamendo",
+    "audiomack",
     "bandcamp",
     "hearthis",
     "archive",

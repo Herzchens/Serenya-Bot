@@ -108,7 +108,7 @@ const fn site(
     })
 }
 
-pub static TARGETS: [Target; 9] = [
+pub static TARGETS: [Target; 10] = [
     // Official client credentials: no user sign-in, tokens renew themselves.
     keys_only(
         "spotify-app",
@@ -166,6 +166,10 @@ pub static TARGETS: [Target; 9] = [
     },
     keys_only("soundcloud", &["soundcloud-client-id"]),
     keys_only("jamendo", &["jamendo-client-id"]),
+    keys_only(
+        "audiomack",
+        &["audiomack-consumer-key", "audiomack-consumer-secret"],
+    ),
     keys_only("audius", &["audius-app-name"]),
 ];
 
@@ -425,12 +429,18 @@ const fn step(target: &'static str, default_yes: bool, account: bool, gain: &'st
 }
 
 /// In the order asked: what something does not work without comes first.
-static STEPS: [Step; 9] = [
+static STEPS: [Step; 10] = [
     step(
         "jamendo",
         true,
         false,
         "required: Jamendo is off without it",
+    ),
+    step(
+        "audiomack",
+        true,
+        false,
+        "required: Audiomack is off without the key and secret of an approved application",
     ),
     step(
         "spotify-app",

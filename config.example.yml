@@ -69,8 +69,9 @@ features:
   import: true
 
 resolver:
-  # Every supported provider. jamendo stays inactive until its credential is
-  # filled in below, and spotify only reads links (no search) without one.
+  # Every supported provider. jamendo and audiomack stay inactive until their
+  # credentials are filled in below, and spotify only reads links (no search)
+  # without one.
   providers:
     - "youtube"
     - "youtubemusic"
@@ -84,6 +85,7 @@ resolver:
     - "niconico"
     - "audius"
     - "jamendo"
+    - "audiomack"
     - "bandcamp"
     - "hearthis"
     - "archive"
@@ -117,6 +119,9 @@ providers:
     spotify-client-id: ""
     spotify-client-secret: ""
     jamendo-client-id: ""
+    # Audiomack: both, from https://audiomack.com/data-api once it approves you.
+    audiomack-consumer-key: ""
+    audiomack-consumer-secret: ""
     audius-app-name: ""
     youtube-cookie: ""
     netease-cookie: ""

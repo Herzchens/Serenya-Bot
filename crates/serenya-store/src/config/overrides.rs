@@ -8,11 +8,13 @@ use resonare::ProviderId;
 use super::{Config, ConfigError, Credentials, LogLevel, Secret};
 
 /// Credential keys under `providers.credentials`.
-pub const CREDENTIAL_KEYS: [&str; 10] = [
+pub const CREDENTIAL_KEYS: [&str; 12] = [
     "spotify-sp-dc",
     "spotify-client-id",
     "spotify-client-secret",
     "jamendo-client-id",
+    "audiomack-consumer-key",
+    "audiomack-consumer-secret",
     "audius-app-name",
     "youtube-cookie",
     "netease-cookie",
@@ -34,6 +36,8 @@ impl Credentials {
             &mut self.spotify_client_id,
             &mut self.spotify_client_secret,
             &mut self.jamendo_client_id,
+            &mut self.audiomack_consumer_key,
+            &mut self.audiomack_consumer_secret,
             &mut self.audius_app_name,
             &mut self.youtube_cookie,
             &mut self.netease_cookie,

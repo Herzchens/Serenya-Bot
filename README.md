@@ -49,7 +49,7 @@ Before connecting, every enabled feature does real work once: codecs, database, 
 
 ### Provider credentials
 
-`jamendo` stays off until it has a credential; `spotify` plays links without one but needs one for search. Others work without, some with reduced coverage.
+`jamendo` and `audiomack` stay off until they have their credentials; `spotify` plays links without one but needs one for search. Others work without, some with reduced coverage.
 
 ```powershell
 serenya login

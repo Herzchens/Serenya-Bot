@@ -67,6 +67,8 @@ pub(crate) fn register_secrets(config: &Config) {
         &c.spotify_client_id,
         &c.spotify_client_secret,
         &c.jamendo_client_id,
+        &c.audiomack_consumer_key,
+        &c.audiomack_consumer_secret,
         &c.audius_app_name,
         &c.youtube_cookie,
         &c.netease_cookie,

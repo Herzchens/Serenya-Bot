@@ -395,6 +395,8 @@ pub struct Credentials {
     pub spotify_client_id: Option<Secret>,
     pub spotify_client_secret: Option<Secret>,
     pub jamendo_client_id: Option<Secret>,
+    pub audiomack_consumer_key: Option<Secret>,
+    pub audiomack_consumer_secret: Option<Secret>,
     pub audius_app_name: Option<Secret>,
     pub youtube_cookie: Option<Secret>,
     pub netease_cookie: Option<Secret>,
@@ -675,6 +677,8 @@ impl Config {
         out.spotify_client_id = reveal(&c.spotify_client_id);
         out.spotify_client_secret = reveal(&c.spotify_client_secret);
         out.jamendo_client_id = reveal(&c.jamendo_client_id);
+        out.audiomack_consumer_key = reveal(&c.audiomack_consumer_key);
+        out.audiomack_consumer_secret = reveal(&c.audiomack_consumer_secret);
         out.audius_app_name = reveal(&c.audius_app_name);
         out.youtube_cookie = reveal(&c.youtube_cookie);
         out.netease_cookie = reveal(&c.netease_cookie);
