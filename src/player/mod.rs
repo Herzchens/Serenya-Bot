@@ -10,7 +10,7 @@ pub mod voice;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
@@ -22,7 +22,7 @@ use serenya_audio::{
 use serenya_dsp::{Analysis, Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
 use songbird::input::Input;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
@@ -303,7 +303,11 @@ struct Loaded {
     notices: Vec<Reply>,
     /// Another recording of the track than the requested one is what plays.
     substituted: bool,
+    admission: Weak<Admission>,
 }
+
+/// A place among the streams the host allows.
+type Admission = OwnedSemaphorePermit;
 
 /// The post for a newly started track. `matched_for` names the requested
 /// source when another recording of the track is what plays.
@@ -330,6 +334,8 @@ struct Current {
     bitrate: u32,
     watcher: JoinHandle<()>,
     overlap: Overlap,
+    /// Held by its decoder for as long as that runs.
+    admission: Weak<Admission>,
 }
 
 struct Worker {
@@ -489,8 +495,11 @@ impl Worker {
         let services = self.services.clone();
         let guild = self.guild;
         let wanted = request.clone();
+        // What is reopened while it plays stays one stream: the new decoder
+        // takes over as soon as it is ready.
+        let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
         let task = crate::logging::spawn(async move {
-            let result = open(&services, guild, &wanted).await;
+            let result = open(&services, guild, &wanted, held).await;
             // The worker is gone only when the session ended.
             let _ = inbox.send(Message::Opened(id, Box::new(result)));
         });
@@ -646,6 +655,7 @@ impl Worker {
             bitrate: loaded.bitrate,
             watcher,
             overlap: Overlap::Off,
+            admission: loaded.admission,
         });
         self.arm().await;
     }
@@ -814,7 +824,13 @@ fn to_frames(time: Duration) -> u64 {
         .saturating_mul(u64::from(SAMPLE_RATE) / 1000)
 }
 
-async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result<Loaded, Failure> {
+/// `held` is the admission of the stream that the new one replaces.
+async fn open(
+    services: &Services,
+    guild: u64,
+    request: &StartRequest,
+    held: Option<Arc<Admission>>,
+) -> Result<Loaded, Failure> {
     let entry = &request.entry;
     let failed = |kind, provider, reason: String| Failure {
         kind,
@@ -823,14 +839,23 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
     };
     // Taken before any work, so that simultaneous requests cannot all pass.
     // The wait covers a replaced pipeline whose thread is still leaving.
-    let admitted = tokio::time::timeout(ADMISSION_WAIT, services.streams.clone().acquire_owned());
-    let Ok(Ok(permit)) = admitted.await else {
+    let admitted = async {
+        let free = services.streams.clone().acquire_owned();
+        let permit = tokio::time::timeout(ADMISSION_WAIT, free).await.ok()?;
+        permit.ok().map(Arc::new)
+    };
+    let permit = match held {
+        Some(held) => Some(held),
+        None => admitted.await,
+    };
+    let Some(permit) = permit else {
         return Err(failed(
             FailureKind::Host,
             entry.track.provider,
             "the host's stream limit is reached".into(),
         ));
     };
+    let admission = Arc::downgrade(&permit);
     let asked = Instant::now();
     let source_failed =
         |e: resonare::Error| failed(FailureKind::Source, entry.track.provider, e.to_string());
@@ -877,8 +902,6 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
             }
         }
     }
-    // Shared by both attempts below, which never run at once.
-    let permit = Arc::new(permit);
     let start = request.position;
     // A transition blends decoded audio.
     let encode = transition_of(&profile).is_none().then_some(bitrate);
@@ -951,6 +974,7 @@ async fn open(services: &Services, guild: u64, request: &StartRequest) -> Result
         bitrate,
         notices,
         substituted: resolution.substituted,
+        admission,
     })
 }
 

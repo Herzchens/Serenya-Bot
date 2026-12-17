@@ -3,6 +3,7 @@
 
 use std::io::{Read, Write};
 use std::ops::Range;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,12 +28,14 @@ const OPUS: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/to
 pub(crate) fn serve() -> String {
     let long = Arc::new(silence(14));
     let beats = Arc::new(drums(70));
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().flatten() {
             let long = long.clone();
             let beats = beats.clone();
+            let gone = gone.clone();
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
                 let read = socket.read(&mut request).unwrap_or(0);
@@ -40,6 +43,10 @@ pub(crate) fn serve() -> String {
                 let found = request.split_whitespace().nth(1).is_some_and(|path| {
                     (path.ends_with(".wav") || path.ends_with(".opus")) && !path.contains("missing")
                 });
+                // `/withdraw` ends what `/fleeting` files were there for.
+                gone.fetch_or(request.contains("/withdraw"), Ordering::Relaxed);
+                let found =
+                    found && !(request.contains("/fleeting") && gone.load(Ordering::Relaxed));
                 let opus = request
                     .split_whitespace()
                     .nth(1)
@@ -729,7 +736,7 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
         opens.spawn(async move {
             let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
             let request = start_request(track, MatchMode::Exact);
-            super::open(&services, guild, &request).await
+            super::open(&services, guild, &request, None).await
         });
     }
     // The pipelines stay alive until all of them have been decided.
@@ -832,7 +839,7 @@ async fn a_dead_substitute_stream_is_not_served_again() {
     .unwrap();
     let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
     for _ in 0..2 {
-        assert!(super::open(&services, 1, &request).await.is_err());
+        assert!(super::open(&services, 1, &request, None).await.is_err());
     }
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
@@ -876,14 +883,39 @@ async fn a_missing_voice_connection_does_not_leave_the_session_loading() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_filter_that_cannot_be_reopened_leaves_the_audio_playing() {
+    let rig = filtered_while_playing("fleeting", true).await;
+    let status = rig.session.run(|s, _| s.status()).await.unwrap();
+    assert_eq!(status, Status::Playing, "the old audio still plays");
+    assert_eq!(rig.heard.lock().unwrap().inputs.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filter_needs_no_second_stream_at_the_limit() {
+    let rig = filtered_while_playing("long", false).await;
+    let status = rig.session.run(|s, _| s.status()).await.unwrap();
+    assert_eq!(status, Status::Playing);
+    assert_eq!(rig.heard.lock().unwrap().inputs.len(), 2, "it was reopened");
+    assert_eq!(rig.services.streams.available_permits(), 0);
+    rig.session.close().await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while rig.services.streams.available_permits() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the place is free again");
+}
+
+/// Turns a filter on while a passthrough track plays on a host that allows one
+/// stream, and gives the player time to reopen it.
+async fn filtered_while_playing(name: &str, withdraw: bool) -> Rig {
     let mut rig = Rig::new().await;
-    // Room for the one stream that plays, none for its replacement.
     let mut services = services().await;
     Arc::get_mut(&mut services).unwrap().streams = Arc::new(tokio::sync::Semaphore::new(1));
     rig.replace(services).await;
     // Barely heard, so that the short track outlasts the test.
     rig.heard.lock().unwrap().stalled = true;
-    let url = format!("{}/long.opus", rig.base);
+    let url = format!("{}/{name}.opus", rig.base);
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "opus");
     let actor = Actor {
         user: USER,
@@ -899,6 +931,12 @@ async fn a_filter_that_cannot_be_reopened_leaves_the_audio_playing() {
     while status().await != Status::Playing {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    if withdraw {
+        let address = rig.base.trim_start_matches("http://");
+        let mut socket = std::net::TcpStream::connect(address).unwrap();
+        socket.write_all(b"GET /withdraw HTTP/1.1\r\n\r\n").unwrap();
+        socket.read_to_end(&mut Vec::new()).unwrap();
+    }
     rig.services
         .store
         .update_user_settings(USER, |s| {
@@ -913,7 +951,7 @@ async fn a_filter_that_cannot_be_reopened_leaves_the_audio_playing() {
             .unwrap()
     );
     tokio::time::sleep(Duration::from_millis(4_000)).await;
-    assert_eq!(status().await, Status::Playing, "the old audio still plays");
+    rig
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -922,7 +960,7 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
     let url = format!("{}/long.wav", serve());
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
     let request = start_request(track, MatchMode::Exact);
-    let Ok(loaded) = super::open(&services, 1, &request).await else {
+    let Ok(loaded) = super::open(&services, 1, &request, None).await else {
         panic!("the track should open");
     };
     let pipeline = loaded.pipeline.into_pipeline();

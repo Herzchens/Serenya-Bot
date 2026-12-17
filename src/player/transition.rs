@@ -203,7 +203,7 @@ impl Worker {
         };
         // A result nobody waits for is dropped, which stops its pipeline.
         self.planning = Some(crate::logging::spawn(async move {
-            let result = open(&services, guild, &request).await;
+            let result = open(&services, guild, &request, None).await;
             let incoming = match &result {
                 Ok(loaded) if effect == Effect::SmartMix => smart::listen(&loaded.pipeline).await,
                 _ => None,
@@ -409,6 +409,7 @@ impl Worker {
             bitrate,
             notices: _,
             substituted,
+            admission,
         } = loaded;
         match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
@@ -432,6 +433,7 @@ impl Worker {
                     bitrate: old.bitrate,
                     watcher,
                     overlap: Overlap::Off,
+                    admission,
                 });
                 self.arm().await;
             }
@@ -448,6 +450,7 @@ impl Worker {
                     bitrate,
                     notices: Vec::new(),
                     substituted,
+                    admission,
                 };
                 Box::pin(self.play(session, request, loaded)).await;
             }
