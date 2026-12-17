@@ -481,18 +481,26 @@ impl Queue {
         self.touch();
     }
 
-    /// Removes waiting entries that repeat an earlier one (including the
-    /// current entry) according to `same`. The current entry never changes.
-    pub fn deduplicate(&mut self, same: impl Fn(&TrackInfo, &TrackInfo) -> bool) -> usize {
-        let mut kept: Vec<TrackInfo> = self.current.iter().map(|e| e.track.clone()).collect();
+    /// Removes waiting entries that repeat an earlier one (including the current
+    /// entry): the same item of a provider, or the same ISRC. The current entry
+    /// never changes.
+    pub fn deduplicate(&mut self) -> usize {
         let before = self.waiting.len();
-        self.waiting.retain(|entry| {
-            let duplicate = kept.iter().any(|k| same(k, &entry.track));
-            if !duplicate {
-                kept.push(entry.track.clone());
+        let (mut items, mut codes) = (HashSet::new(), HashSet::new());
+        let mut new = |track: &TrackInfo| {
+            let item = (track.provider, track.id.clone());
+            let known = items.contains(&item)
+                || track.isrc.as_ref().is_some_and(|code| codes.contains(code));
+            if !known {
+                items.insert(item);
+                codes.extend(track.isrc.clone());
             }
-            !duplicate
-        });
+            !known
+        };
+        if let Some(current) = &self.current {
+            new(&current.track);
+        }
+        self.waiting.retain(|entry| new(&entry.track));
         let removed = before - self.waiting.len();
         if removed > 0 {
             self.touch();

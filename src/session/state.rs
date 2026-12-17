@@ -915,13 +915,9 @@ impl SessionState {
         Ok(())
     }
 
-    pub fn deduplicate(
-        &mut self,
-        actor: Actor,
-        same: impl Fn(&TrackInfo, &TrackInfo) -> bool,
-    ) -> Result<usize, SessionError> {
+    pub fn deduplicate(&mut self, actor: Actor) -> Result<usize, SessionError> {
         self.gate(actor).manage_session()?;
-        Ok(self.queue.deduplicate(same))
+        Ok(self.queue.deduplicate())
     }
 
     pub fn set_autoplay(&mut self, actor: Actor, on: bool) -> Result<(), SessionError> {

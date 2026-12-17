@@ -78,12 +78,7 @@ impl App {
             }
             "deduplicate" => {
                 let removed = self
-                    .control(caller, |state, actor, _| {
-                        state.deduplicate(actor, |a, b| {
-                            (a.provider == b.provider && a.id == b.id)
-                                || (a.isrc.is_some() && a.isrc == b.isrc)
-                        })
-                    })
+                    .control(caller, |state, actor, _| state.deduplicate(actor))
                     .await?;
                 tr!("queue.removed", what = counted(removed as u64, "duplicate"))
             }

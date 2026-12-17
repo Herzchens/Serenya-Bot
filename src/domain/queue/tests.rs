@@ -231,7 +231,7 @@ fn shuffle_keeps_entries_and_reaches_every_order() {
 #[test]
 fn deduplicate_never_touches_current() {
     let mut q = queue(&["a", "b", "a", "b", "c"]);
-    let removed = q.deduplicate(|x, y| x.title == y.title);
+    let removed = q.deduplicate();
     assert_eq!(removed, 2);
     assert_eq!((current(&q), waiting(&q)), ("a", vec!["b", "c"]));
 }
