@@ -1,0 +1,8 @@
+plugins { id 'java'; id 'application' }
+repositories { mavenCentral(); maven { url 'https://jitpack.io' } }
+dependencies {
+  implementation 'com.github.teamnewpipe:NewPipeExtractor:v0.27.1'
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  implementation 'com.google.code.gson:gson:2.11.0'
+}
+application { mainClass = 'Adapter' }

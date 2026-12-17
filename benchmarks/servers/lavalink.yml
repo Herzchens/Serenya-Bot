@@ -1,0 +1,8 @@
+server: { port: 2333, address: 0.0.0.0 }
+lavalink:
+  server:
+    password: "bench"
+    sources: { youtube: false, bandcamp: false, soundcloud: false, twitch: false, vimeo: false, nico: false, http: true, local: false }
+logging:
+  level: { root: WARN, lavalink: WARN }
+  request: { enabled: false }

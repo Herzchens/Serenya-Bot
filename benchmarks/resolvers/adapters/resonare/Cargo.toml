@@ -1,0 +1,15 @@
+[package]
+name = "adapter"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[dependencies]
+resonare = { path = "../../../out/src/resonare" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
+serde_json = "1"
+url = "2"
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

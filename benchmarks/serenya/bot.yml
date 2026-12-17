@@ -1,0 +1,14 @@
+bot:
+  bot-token: "fake1"
+  owner-id: 1
+features:
+  lyrics: false
+logging:
+  level: "warn"
+storage:
+  path: "/run/serenya.db"
+resolver:
+  providers: ["direct"]
+limits:
+  max-active-streams: 1000
+  dsp-budget-units: 1000

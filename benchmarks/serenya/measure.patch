@@ -1,0 +1,122 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 399b439..d2067a3 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -29,7 +29,7 @@ tokio = "1.54"
+ # Tests that need Discord, other services or an installed browser.
+ live-tests = []
+ # Load measurements that live next to the code they measure.
+-measurements = []
++measurements = ["serenya-audio/measurements", "songbird/measure-plain-ws"]
+ 
+ [[test]]
+ name = "gateway_tls"
+diff --git a/src/lib.rs b/src/lib.rs
+index 14e5902..d330937 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,6 +8,8 @@ pub mod emoji_sync;
+ pub mod gateway;
+ pub mod language;
+ pub mod logging;
++#[cfg(feature = "measurements")]
++pub mod measure;
+ pub mod memory;
+ pub mod player;
+ pub mod preflight;
+diff --git a/src/measure.rs b/src/measure.rs
+new file mode 100644
+index 0000000..5e603f5
+--- /dev/null
++++ b/src/measure.rs
+@@ -0,0 +1,19 @@
++//! Hooks for `benchmarks/`. Compiled only with the `measurements` feature.
++//!
++//! - `SERENYA_MEASURE_DISCORD`: base URL that replaces `https://discord.com`
++//!   for every REST request; the gateway URL then comes from that server.
++//! - `SERENYA_MEASURE_ALLOW_PRIVATE`: lets the resolver and the audio engine
++//!   reach the benchmark's media server on a private address.
++
++use serenity::http::HttpBuilder;
++
++pub fn allow_private() -> bool {
++    std::env::var_os("SERENYA_MEASURE_ALLOW_PRIVATE").is_some()
++}
++
++pub fn http(builder: HttpBuilder) -> HttpBuilder {
++    match std::env::var("SERENYA_MEASURE_DISCORD") {
++        Ok(base) => builder.proxy(base),
++        Err(_) => builder,
++    }
++}
+diff --git a/src/startup.rs b/src/startup.rs
+index 12d9a9f..c7e3f1c 100644
+--- a/src/startup.rs
++++ b/src/startup.rs
+@@ -164,10 +164,21 @@ fn client_tuning() -> resonare::ClientTuning {
+ 
+ /// Builds what the configuration enables. Disabled features allocate nothing.
+ pub async fn services(config: &Config) -> Result<Services, StartError> {
++    #[allow(unused_mut)]
+     let mut resonare_config = config.resonare_config();
+     resonare_config.client_tuning = Some(client_tuning());
++    #[cfg(feature = "measurements")]
++    {
++        resonare_config.allow_private_networks = crate::measure::allow_private();
++    }
+     let resolver = Resonare::new(resonare_config)?;
+-    let engine = Engine::with_client(EngineConfig::default(), resolver.http().client().clone())?;
++    #[allow(unused_mut)]
++    let mut engine_config = EngineConfig::default();
++    #[cfg(feature = "measurements")]
++    {
++        engine_config.allow_private_network = crate::measure::allow_private();
++    }
++    let engine = Engine::with_client(engine_config, resolver.http().client().clone())?;
+     let store = Store::open(&config.storage.path, StoreLimits::from_config(config)).await?;
+     let lyrics = config
+         .features
+@@ -281,9 +292,10 @@ fn discord_client() -> Result<reqwest::Client, reqwest::Error> {
+ 
+ /// REST client of one account.
+ fn account_http(token: &str) -> Result<Http, reqwest::Error> {
+-    Ok(serenity::http::HttpBuilder::new(token)
+-        .client(discord_client()?)
+-        .build())
++    let builder = serenity::http::HttpBuilder::new(token).client(discord_client()?);
++    #[cfg(feature = "measurements")]
++    let builder = crate::measure::http(builder);
++    Ok(builder.build())
+ }
+ 
+ /// Signs every account in once.
+diff --git a/vendor/songbird/Cargo.toml b/vendor/songbird/Cargo.toml
+index 2a1b115..b381228 100644
+--- a/vendor/songbird/Cargo.toml
++++ b/vendor/songbird/Cargo.toml
+@@ -47,6 +47,9 @@ rustdoc-args = [
+ 
+ [features]
+ builtin-queue = []
++# Lets the benchmark serve the voice gateway over plain ws:// when
++# SONGBIRD_MEASURE_PLAIN_WS is set.
++measure-plain-ws = []
+ cached-inputs = [
+     "resample",
+     "dep:streamcatcher",
+diff --git a/vendor/songbird/src/driver/connection/mod.rs b/vendor/songbird/src/driver/connection/mod.rs
+index efd9a2c..4c96c71 100644
+--- a/vendor/songbird/src/driver/connection/mod.rs
++++ b/vendor/songbird/src/driver/connection/mod.rs
+@@ -354,6 +354,11 @@ impl Drop for Connection {
+ }
+ 
+ fn generate_url(endpoint: &str) -> Result<Url> {
++    #[cfg(feature = "measure-plain-ws")]
++    if std::env::var_os("SONGBIRD_MEASURE_PLAIN_WS").is_some() {
++        return Url::parse(&format!("ws://{endpoint}/?v={VOICE_GATEWAY_VERSION}"))
++            .or(Err(Error::EndpointUrl));
++    }
+     Url::parse(&format!("wss://{endpoint}/?v={VOICE_GATEWAY_VERSION}")).or(Err(Error::EndpointUrl))
+ }
+ 

@@ -1,0 +1,11 @@
+server: { port: 2333, address: 0.0.0.0 }
+lavalink:
+  plugins:
+    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      snapshot: false
+  server:
+    password: "bench"
+    sources: { youtube: false, bandcamp: true, soundcloud: true, twitch: true, vimeo: true, nico: true, http: true, local: false }
+logging:
+  level: { root: WARN, lavalink: WARN }
+  request: { enabled: false }
