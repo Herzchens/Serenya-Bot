@@ -842,7 +842,7 @@ impl Handler {
             return;
         }
         // Silent when full: answering every message of a flood only adds to it.
-        let Some(_permit) = self.admission.enter(caller.user) else {
+        let Some(_permit) = self.admission.enter(caller.user).await else {
             return;
         };
         let roles = message.member.as_ref().map(|m| m.roles.as_slice());
