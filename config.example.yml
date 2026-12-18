@@ -106,6 +106,13 @@ resolver:
   # Time given to each provider during a multi-provider search.
   search-timeout-ms: 3500
   max-concurrent-requests: 16
+  # Requests a second to a provider, after a burst of as many. A provider that is
+  # not listed has no limit, and neither has one set to 0.
+  requests-per-second:
+    youtube: 10
+    youtubemusic: 10
+  # The same for all providers together, on top of their own. 0: no limit.
+  max-requests-per-second: 0
   max-response-bytes: 8388608
 
 providers:

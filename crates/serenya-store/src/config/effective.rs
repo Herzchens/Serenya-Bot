@@ -94,6 +94,13 @@ impl Config {
             .map(|(key, value)| ((*key).to_owned(), shown(value.as_ref()).into()))
             .collect();
 
+        let rates: Map<String, Value> = resolver
+            .request_rates
+            .providers
+            .iter()
+            .map(|(id, rate)| (id.key().to_owned(), json!(rate)))
+            .collect();
+
         json!({
             "bot": bot_section,
             "logging": {
@@ -123,6 +130,8 @@ impl Config {
                 "request-timeout-ms": resolver.request_timeout_ms,
                 "search-timeout-ms": resolver.search_timeout_ms,
                 "max-concurrent-requests": resolver.max_concurrent_requests,
+                "requests-per-second": rates,
+                "max-requests-per-second": resolver.request_rates.together,
                 "max-response-bytes": resolver.max_response_bytes,
             },
             "providers": { "credentials": credentials },

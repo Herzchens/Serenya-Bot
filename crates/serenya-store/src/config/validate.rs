@@ -1,7 +1,9 @@
 //! Turns the parsed file into a [`Config`], collecting every problem.
 
+use std::collections::BTreeMap;
+
 use resonare::config::CacheConfig;
-use resonare::{ProviderId, ResonareConfig};
+use resonare::{ProviderId, RequestRates, ResonareConfig};
 use url::Url;
 
 use super::{
@@ -76,6 +78,38 @@ fn provider_list(name: &str, values: &[String], problems: &mut Problems) -> Vec<
         }
     }
     out
+}
+
+/// Rates given replace the default of their provider only.
+fn request_rates(
+    given: &BTreeMap<String, u32>,
+    together: Option<u32>,
+    defaults: RequestRates,
+    problems: &mut Problems,
+) -> RequestRates {
+    const MAX_RATE: u32 = 10_000;
+    let names: Vec<String> = given.keys().cloned().collect();
+    provider_list("resolver.requests-per-second", &names, problems);
+    let mut rates = defaults;
+    for (name, rate) in given {
+        problems.range(
+            &format!("resolver.requests-per-second.{name}"),
+            *rate,
+            0,
+            MAX_RATE,
+        );
+        if let Ok(id) = name.parse() {
+            rates.providers.insert(id, *rate);
+        }
+    }
+    rates.together = together.unwrap_or(rates.together);
+    problems.range(
+        "resolver.max-requests-per-second",
+        rates.together,
+        0,
+        MAX_RATE,
+    );
+    rates
 }
 
 fn credentials(mut c: Credentials, problems: &mut Problems) -> Credentials {
@@ -242,6 +276,12 @@ fn resolver(
             format!("resolver.markets: `{market}` is listed twice"),
         );
     }
+    let request_rates = request_rates(
+        &raw.requests_per_second,
+        raw.max_requests_per_second,
+        defaults.request_rates,
+        problems,
+    );
     let resolver = ResolverConfig {
         providers,
         search_order,
@@ -255,6 +295,7 @@ fn resolver(
         max_concurrent_requests: raw
             .max_concurrent_requests
             .unwrap_or(defaults.max_concurrent_requests),
+        request_rates,
         max_response_bytes: raw
             .max_response_bytes
             .unwrap_or(defaults.max_response_bytes),

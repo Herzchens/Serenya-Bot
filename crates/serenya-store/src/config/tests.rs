@@ -55,8 +55,40 @@ fn shipped_example_is_a_placeholder_that_parses_once_filled_in() {
     assert_eq!(config.resolver.audio_order, defaults.resolver.audio_order);
     assert_eq!(config.resolver.markets, defaults.resolver.markets);
     assert_eq!(config.resolver.search_order, defaults.resolver.search_order);
+    assert_eq!(
+        config.resolver.request_rates,
+        defaults.resolver.request_rates
+    );
     assert_eq!(config.limits.max_queue_size, defaults.limits.max_queue_size);
     assert_eq!(config.resolver.cache.stream, defaults.resolver.cache.stream);
+}
+
+#[test]
+fn a_request_rate_is_changed_for_its_provider_only() {
+    use resonare::ProviderId as P;
+
+    let rates = |yaml: &str| with(yaml).unwrap().resonare_config().request_rates;
+    let defaults = rates("");
+    assert_eq!(
+        (defaults.of(P::YouTube), defaults.of(P::YouTubeMusic)),
+        (10, 10)
+    );
+    assert_eq!((defaults.of(P::Bandcamp), defaults.together), (0, 0));
+
+    let changed = rates(
+        "resolver:\n  requests-per-second:\n    youtube: 0\n    bandcamp: 5\n  max-requests-per-second: 50\n",
+    );
+    assert_eq!(
+        (changed.of(P::YouTube), changed.of(P::YouTubeMusic)),
+        (0, 10)
+    );
+    assert_eq!((changed.of(P::Bandcamp), changed.together), (5, 50));
+
+    let wrong = problems(with(
+        "resolver:\n  requests-per-second:\n    nowhere: 5\n    deezer: 20000\n",
+    ));
+    assert!(wrong.contains("unknown provider `nowhere`"), "{wrong}");
+    assert!(wrong.contains("requests-per-second.deezer"), "{wrong}");
 }
 
 #[test]

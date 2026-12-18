@@ -14,7 +14,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use resonare::config::{CacheConfig, CacheSettings};
-use resonare::{ProviderId, ResonareConfig};
+use resonare::{ProviderId, RequestRates, ResonareConfig};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -418,6 +418,7 @@ pub struct ResolverConfig {
     pub request_timeout_ms: u64,
     pub search_timeout_ms: u64,
     pub max_concurrent_requests: usize,
+    pub request_rates: RequestRates,
     pub max_response_bytes: usize,
     pub credentials: Credentials,
     pub cache: CacheConfig,
@@ -558,6 +559,8 @@ struct RawResolver {
     request_timeout_ms: Option<u64>,
     search_timeout_ms: Option<u64>,
     max_concurrent_requests: Option<usize>,
+    requests_per_second: BTreeMap<String, u32>,
+    max_requests_per_second: Option<u32>,
     max_response_bytes: Option<usize>,
 }
 
@@ -669,6 +672,7 @@ impl Config {
         config.request_timeout_ms = r.request_timeout_ms;
         config.search_timeout_ms = r.search_timeout_ms;
         config.max_concurrent_requests = r.max_concurrent_requests;
+        config.request_rates = r.request_rates.clone();
         config.max_response_bytes = r.max_response_bytes;
         config.max_collection_tracks = self.limits.max_collection_import;
         config.cache = r.cache;
