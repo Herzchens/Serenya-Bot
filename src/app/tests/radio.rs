@@ -16,11 +16,10 @@ impl Provider for Directory {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            search: true,
-            audio: true,
-            ..Capabilities::default()
-        }
+        let mut can = Capabilities::default();
+        can.search = true;
+        can.audio = true;
+        can
     }
 
     fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
@@ -60,14 +59,10 @@ async fn a_station_is_found_played_and_names_its_song() {
     })
     .await;
     let mut services = services().await;
-    Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
-        ResonareConfig {
-            allow_private_networks: true,
-            ..ResonareConfig::default()
-        },
-        vec![Arc::new(Directory(server.base.clone()))],
-    )
-    .unwrap();
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, vec![Arc::new(Directory(server.base.clone()))]).unwrap();
     let rig = Rig::with(services).await;
     refused(&rig.say(ALICE, "radio").await, "Give a station name");
 

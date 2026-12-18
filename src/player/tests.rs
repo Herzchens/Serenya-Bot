@@ -273,14 +273,12 @@ fn consume_as_a_connection_would(input: &mut impl Read, heard: &Mutex<Heard>, in
 
 /// The real services, limited to direct links and allowed to reach loopback.
 pub(crate) async fn services() -> Arc<Services> {
-    let resolver = Resonare::new(ResonareConfig {
-        providers: vec![ProviderId::Direct],
-        search_order: Vec::new(),
-        audio_order: Vec::new(),
-        allow_private_networks: true,
-        ..ResonareConfig::default()
-    })
-    .unwrap();
+    let mut config = ResonareConfig::default();
+    config.providers = vec![ProviderId::Direct];
+    config.search_order = Vec::new();
+    config.audio_order = Vec::new();
+    config.allow_private_networks = true;
+    let resolver = Resonare::new(config).unwrap();
     let engine = Engine::new(EngineConfig {
         allow_private_network: true,
         retry_backoff: Duration::from_millis(5),
@@ -790,11 +788,10 @@ impl resonare::Provider for Stale {
     }
     fn capabilities(&self) -> resonare::Capabilities {
         let delivers = self.0 == ProviderId::SoundCloud;
-        resonare::Capabilities {
-            search: delivers,
-            audio: delivers,
-            ..Default::default()
-        }
+        let mut can = resonare::Capabilities::default();
+        can.search = delivers;
+        can.audio = delivers;
+        can
     }
     fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
         None
@@ -838,15 +835,11 @@ async fn a_dead_substitute_stream_is_not_served_again() {
         })
         .to_vec();
     let mut services = services().await;
-    Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
-        ResonareConfig {
-            audio_order: vec![ProviderId::SoundCloud],
-            allow_private_networks: true,
-            ..ResonareConfig::default()
-        },
-        providers,
-    )
-    .unwrap();
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
+    config.audio_order = vec![ProviderId::SoundCloud];
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, providers).unwrap();
     let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
     for _ in 0..2 {
         assert!(super::open(&services, 1, &request, None).await.is_err());
@@ -862,11 +855,10 @@ async fn a_seek_past_the_life_of_the_address_gets_a_new_one_and_lands() {
     // Longer than what is read ahead, so that a seek has to ask again.
     let url = format!("{}/beats.wav", rig.base);
     let mut services = services().await;
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
     Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
-        ResonareConfig {
-            allow_private_networks: true,
-            ..ResonareConfig::default()
-        },
+        config,
         vec![Arc::new(Stale(
             ProviderId::SoundCloud,
             asked.clone(),

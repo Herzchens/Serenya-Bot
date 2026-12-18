@@ -218,7 +218,8 @@ fn admit(
     }
     tracing::info!("preflight passed\n{report}");
     for id in ProviderId::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|id| preflight::may_be_suspended(*id))
     {
         let name = preflight::provider_check(id);
@@ -694,11 +695,10 @@ mod tests {
             self.1
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities {
-                search: true,
-                audio: true,
-                ..Capabilities::default()
-            }
+            let mut can = Capabilities::default();
+            can.search = true;
+            can.audio = true;
+            can
         }
         fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
             None

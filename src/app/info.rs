@@ -121,9 +121,10 @@ impl App {
             }
         };
         let track = self.subject(caller, invocation).await?;
-        let lyrics = service
-            .fetch(&track, &LyricsRequest { provider, format })
-            .await?;
+        let mut request = LyricsRequest::default();
+        request.provider = provider;
+        request.format = format;
+        let lyrics = service.fetch(&track, &request).await?;
         let title = truncate(&lyrics.matched.title, 200);
         if lyrics.instrumental {
             return Ok(Reply::info(tr!("info.instrumental")).title(title));

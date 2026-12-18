@@ -76,11 +76,7 @@ mod tests {
     fn a_lighter_rendition_replaces_an_encoder() {
         let mut source = opus(Some(130_000));
         source.lighter = [70_000, 50_000]
-            .map(|bitrate_bps| resonare::Rendition {
-                url: "https://example.com/b".into(),
-                bitrate_bps,
-                content_length: None,
-            })
+            .map(|bitrate| resonare::Rendition::new("https://example.com/b", bitrate))
             .into();
         let chosen = |target| lighter(&source, target).and_then(|s| s.bitrate_bps);
         // Passed through as it is.

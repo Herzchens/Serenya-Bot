@@ -221,16 +221,15 @@ fn resolver(
         &defaults.audio_order,
     );
 
-    let base = CacheConfig::default();
-    let cache = CacheConfig {
-        search: cache.search.over(base.search),
-        metadata: cache.metadata.over(base.metadata),
-        stream: cache.stream.over(base.stream),
-        negative: cache.negative.over(base.negative),
-        stream_expiry_margin_seconds: cache
-            .stream_expiry_margin_seconds
-            .unwrap_or(base.stream_expiry_margin_seconds),
-    };
+    let mut limits = CacheConfig::default();
+    limits.search = cache.search.over(limits.search);
+    limits.metadata = cache.metadata.over(limits.metadata);
+    limits.stream = cache.stream.over(limits.stream);
+    limits.negative = cache.negative.over(limits.negative);
+    if let Some(margin) = cache.stream_expiry_margin_seconds {
+        limits.stream_expiry_margin_seconds = margin;
+    }
+    let cache = limits;
     for (name, settings) in [
         ("search", cache.search),
         ("metadata", cache.metadata),

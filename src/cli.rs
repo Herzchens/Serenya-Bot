@@ -97,7 +97,8 @@ fn usage<T>(why: impl Into<String>) -> Result<T, Usage> {
 
 fn provider(name: &str) -> Result<ProviderId, Usage> {
     ProviderId::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .find(|id| id.key().eq_ignore_ascii_case(name))
         .ok_or_else(|| {
             let names: Vec<&str> = ProviderId::ALL.iter().map(|p| p.key()).collect();

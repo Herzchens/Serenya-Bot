@@ -18,17 +18,13 @@ impl Provider for Spotify {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            audio: true,
-            ..Capabilities::default()
-        }
+        let mut can = Capabilities::default();
+        can.audio = true;
+        can
     }
 
     fn parse_url(&self, url: &reqwest::Url) -> Option<Link> {
-        (url.as_str() == LINK).then(|| Link {
-            kind: resonare::EntityKind::Track,
-            id: "abc".into(),
-        })
+        (url.as_str() == LINK).then(|| Link::new(resonare::EntityKind::Track, "abc"))
     }
 
     async fn track(&self, id: &str) -> resonare::Result<TrackInfo> {
@@ -53,14 +49,10 @@ impl Provider for Spotify {
 async fn a_stored_spotify_track_is_a_link_until_it_is_shown_or_played() {
     let base = serve();
     let mut services = services().await;
-    Arc::get_mut(&mut services).unwrap().resolver = Resonare::with_providers(
-        ResonareConfig {
-            allow_private_networks: true,
-            ..ResonareConfig::default()
-        },
-        vec![Arc::new(Spotify(base))],
-    )
-    .unwrap();
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, vec![Arc::new(Spotify(base))]).unwrap();
     let rig = Rig::with(services).await;
     let added = rig.say(ALICE, &format!("favorite add {LINK}")).await;
     assert_eq!(added.body, "Added 1 to your favorites.");
