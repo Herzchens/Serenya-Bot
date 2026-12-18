@@ -519,6 +519,8 @@ async fn search_results_go_with_the_session() {
     let Some(Row::Select { action, .. }) = menu.rows.first() else {
         panic!("no menu: {:?}", menu.rows);
     };
+    // Playback that is still winding down keeps the session a little longer.
+    let _busy = rig.app.session(1).await.unwrap();
     rig.say(ALICE, "leave").await;
     refused(
         &rig.app
