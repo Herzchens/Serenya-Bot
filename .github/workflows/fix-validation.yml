@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "fix/**"
+    paths-ignore: ["site/**", "benchmarks/**", ".github/ISSUE_TEMPLATE/**", ".github/workflows/site.yml", "*.md", "LICENSE"]
 
 concurrency:
   group: fix-validation-${{ github.ref_name }}

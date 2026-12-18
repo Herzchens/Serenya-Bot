@@ -2,9 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main, "feat/**", "validate/**"]
+    branches: [main, "validate/**"]
   pull_request:
     branches: [main]
+
+# A new push to a pull request replaces the run of the previous one. Pushes to branches all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -22,8 +27,39 @@ defaults:
     working-directory: serenya
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: serenya
+          # A pull request is checked out as a merge, so its first parent is the base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      # The bot is built unless every changed file is known not to be part of it.
+      - id: files
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          code=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_REF" == refs/heads/main ]] && files="$(git diff --name-only --no-renames "$BASE" HEAD)"; then
+            echo "$files"
+            grep -qvE '^(site/|benchmarks/|\.github/ISSUE_TEMPLATE/|\.github/workflows/site\.yml$|[^/]+\.md$|LICENSE$)' <<< "$files" || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+      # tests/style.rs checks this too, but does not run for documents alone.
+      - name: No em dash
+        run: |
+          ! git grep -InF $'\xe2\x80\x94' -- ':!vendor'
+
   formatting:
     name: Formatting
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -38,6 +74,8 @@ jobs:
 
   lint:
     name: Lint / Clippy
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -52,6 +90,8 @@ jobs:
 
   security:
     name: Security / Dependencies / Licenses
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -80,6 +120,8 @@ jobs:
 
   linux:
     name: Linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -96,6 +138,8 @@ jobs:
 
   windows:
     name: Windows
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -113,6 +157,8 @@ jobs:
 
   macos:
     name: macOS
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -129,7 +175,7 @@ jobs:
 
   all-checks:
     name: All Checks
-    needs: [formatting, lint, security, linux, windows, macos]
+    needs: [changes, formatting, lint, security, linux, windows, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -138,10 +184,14 @@ jobs:
         working-directory: ${{ github.workspace }}
     steps:
       - name: Verify all upstream jobs succeeded
+        env:
+          # Without a change to the bot, its jobs have to be skipped, not failed or cancelled.
+          WANT: ${{ needs.changes.outputs.code == 'false' && 'skipped' || 'success' }}
         run: |
+          [[ "${{ needs.changes.result }}" == success ]] || { echo "Changes: ${{ needs.changes.result }}" >&2; exit 1; }
           for res in "${{ needs.formatting.result }}" "${{ needs.lint.result }}" "${{ needs.security.result }}" "${{ needs.linux.result }}" "${{ needs.windows.result }}" "${{ needs.macos.result }}"; do
-            if [ "$res" != "success" ]; then
-              echo "Required job did not succeed: $res" >&2
+            if [ "$res" != "$WANT" ]; then
+              echo "Expected $WANT, got $res" >&2
               exit 1
             fi
           done
