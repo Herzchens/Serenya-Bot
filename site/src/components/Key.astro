@@ -1,0 +1,14 @@
+---
+import { icons } from '../lib/icons';
+import type { Lang } from '../lib/i18n';
+import { medal } from '../lib/render';
+const { lang } = Astro.props as { lang: Lang };
+const en = lang === 'en';
+---
+<dl class="key" aria-label={en ? 'Signs in the charts' : 'Ký hiệu trong biểu đồ'}>
+  <div><dt><span class="medals">{[1, 2, 3, 4].map((n) => <span class={`medal m${n}`} set:html={medal(n)} />)}</span></dt><dd>{en ? 'First to fourth place. Equal results share a medal.' : 'Hạng nhất tới hạng tư. Kết quả bằng nhau thì cùng huy chương.'}</dd></div>
+  <div><dt><span class="state">{<Fragment set:html={icons.warning} />}</span></dt><dd>{en ? 'Not ranked: a try failed, or 99% or less of the sound arrived. A chart of that share itself is still ranked.' : 'Không xếp hạng: có lần thử bị hỏng, hoặc tỷ lệ âm thanh tới nơi không quá 99%. Riêng biểu đồ về tỷ lệ này thì vẫn xếp hạng.'}</dd></div>
+  <div><dt><span class="state failed">{<Fragment set:html={icons.failed} />}</span></dt><dd>{en ? 'No try worked.' : 'Không lần nào thành công.'}</dd></div>
+  <div><dt><span class="sample"></span></dt><dd>{en ? 'Striped bar or hollow point: not ranked, for the same reasons.' : 'Thanh kẻ sọc hoặc điểm rỗng: không xếp hạng, cùng lý do trên.'}</dd></div>
+  <div><dt><span class="span">41 - 43</span></dt><dd>{en ? 'Lowest and highest run. If two ranges overlap, treat them as a tie.' : 'Lượt thấp nhất và cao nhất. Nếu hai khoảng chồng lên nhau thì coi như ngang nhau.'}</dd></div>
+</dl>

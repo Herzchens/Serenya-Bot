@@ -1,0 +1,13 @@
+---
+import Cells from './Cells.astro';
+import type { Cell } from '../lib/views';
+import type { Lang } from '../lib/i18n';
+const { caption, head, columns, rows, lang } = Astro.props as { caption: string; head: string; columns: string[]; rows: { label: string; cells: Cell[] }[]; lang: Lang };
+---
+<div class="scroll" tabindex="0" role="region" aria-label={caption.split('. ')[0]}>
+  <table>
+    <caption><span>{caption}</span></caption>
+    <thead><tr><th scope="col">{head}</th>{columns.map((c) => <th scope="col" set:html={c} />)}</tr></thead>
+    <tbody>{rows.map((r) => <tr><th scope="row">{r.label}</th>{r.cells.map((cell) => <Cells cell={cell} lang={lang} />)}</tr>)}</tbody>
+  </table>
+</div>

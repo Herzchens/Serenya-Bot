@@ -1,0 +1,55 @@
+---
+import manifest from '../../public/data/manifest.json';
+import Layout from './Layout.astro';
+import { experiments, rows } from '../lib/data';
+import { number, strings, tools, type Lang } from '../lib/i18n';
+import { base } from '../lib/paths';
+import { tested } from '../lib/tested';
+const { lang } = Astro.props as { lang: Lang };
+const t = strings[lang];
+const en = lang === 'en';
+const days = (iso: string) => iso.split('/').map((d) => Number(d.slice(8))).join(en ? ' and ' : ' và ') + (en ? ' Dec 2026' : '/12/2026');
+const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, rows: rows.filter((r) => r.experiment === id) }));
+---
+<Layout lang={lang} page="datasets/" title={`${t.data}, ${t.title}`}>
+  <h1>{t.data}</h1>
+  <div class="split">
+  <div class="prose">
+    <p>{en ? `All ${number(lang, rows.length, 0)} values behind these pages. Each row has the experiment, the system, the workload, the unit, the median, the lowest and highest run, and how many samples succeeded.` : `Toàn bộ ${number(lang, rows.length, 0)} giá trị được dùng trên trang web này. Mỗi dòng có nhóm đo, chương trình, loại tải, đơn vị, trung vị, lượt thấp nhất và cao nhất, và số mẫu thành công.`}</p>
+    <ul>
+      {manifest.snapshots[0].files.map((f) => <li><a href={base + f.path}>{f.path.replace('data/', '')}</a>, {number(lang, f.bytes / 1000, 0)} kB<span class="hash">sha256 {f.sha256}</span></li>)}
+      <li><a href={`${base}data/manifest.json`}>manifest.json</a></li>
+    </ul>
+    <p>{en ? 'An empty median means that nothing succeeded. Empty lowest and highest values mean that all samples were pooled, so there is no range between runs.' : 'Ô trung vị để trống nghĩa là không lần nào thành công. Ô thấp nhất và cao nhất để trống nghĩa là mọi mẫu đã gộp lại, nên không có số riêng của từng lượt.'}</p>
+  </div>
+  <div>
+  <h2>{en ? 'Revision 2' : 'Bản sửa 2'}</h2>
+  <ul class="prose">{(en ? [
+    'The old column "delivered" held two different things. It is now split into audio_delivered and packets_delivered.',
+    'The DAVE runs only counted packets. Their values no longer carry an audio name.',
+    'New for the DAVE runs: share of encrypted packets, packets that could not be decrypted, lost packets, gaps, errors, wakeups and threads.',
+    'New for every experiment: date, versions, test tool, runs and limits. New for every metric: unit, direction and precision.',
+  ] : [
+    'Cột "delivered" cũ chứa hai thứ khác nhau. Giờ nó được tách thành audio_delivered và packets_delivered.',
+    'Các lượt DAVE chỉ đếm gói, nên số của chúng không còn được gọi là âm thanh.',
+    'Mới cho các lượt DAVE: tỷ lệ gói được mã hóa, gói không giải mã được, gói mất, khoảng ngắt, lỗi, số lần thức và số luồng.',
+    'Mới cho mọi nhóm đo: ngày, phiên bản, công cụ đo, số lượt và giới hạn. Mới cho mọi chỉ số: đơn vị, cao hay thấp là tốt, và độ chính xác.',
+  ]).map((x) => <li>{x}</li>)}</ul>
+  </div>
+  </div>
+  <h2>{en ? 'Experiments' : 'Các nhóm đo'}</h2>
+  <p class="prose">{en ? 'Grouped by the tool that measured them. Numbers from two experiments should not be put into one chart.' : 'Gom theo công cụ đo. Không nên ghép số của hai nhóm vào cùng một biểu đồ.'}</p>
+  <div class="scroll" tabindex="0" role="region" aria-label={en ? 'Experiments' : 'Các nhóm đo'}>
+    <table class="list">
+      <thead><tr><th scope="col">{en ? 'Experiment' : 'Nhóm đo'}</th><th scope="col">{en ? 'What was tested' : 'Đo cái gì'}</th><th scope="col">{t.measured}</th><th scope="col">{en ? 'Delivery counted as' : 'Đếm theo'}</th><th scope="col" class="amount">{en ? 'Compared' : 'Số bên được so'}</th><th scope="col" class="amount">{en ? 'Values' : 'Giá trị'}</th></tr></thead>
+      {Object.entries(tools).map(([tool, name]) => (
+        <tbody>
+          <tr class="group"><th scope="rowgroup" colspan="6">{name[lang]}</th></tr>
+          {groups.filter((g) => experiments[g.id].harness === tool).map((g) => (
+            <tr><th scope="row" lang="en">{g.id}</th><td>{tested[g.id][lang]}</td><td class="day">{days(experiments[g.id].measured)}</td><td>{{ audio: en ? 'Music' : 'Nhạc', packets: en ? 'Packets' : 'Gói', none: '-' }[experiments[g.id].delivery ?? 'none']}</td><td class="amount">{new Set(g.rows.map((r) => r.system)).size}</td><td class="amount">{g.rows.length}</td></tr>
+          ))}
+        </tbody>
+      ))}
+    </table>
+  </div>
+</Layout>

@@ -1,0 +1,92 @@
+---
+import Bars from './Bars.astro';
+import Key from './Key.astro';
+import Layout from './Layout.astro';
+import { sections } from '../lib/captions';
+import { bots, engines, rows, snapshot } from '../lib/data';
+import { icons, type Icon } from '../lib/icons';
+import { strings, type Lang } from '../lib/i18n';
+import { home, runs } from '../lib/paths';
+import { link } from '../lib/views';
+const { lang, page = '' } = Astro.props as { lang: Lang; page?: string };
+const t = strings[lang];
+const en = lang === 'en';
+const run = runs(lang);
+const finders = [...new Set(rows.filter((r) => r.experiment === 'resolvers').map((r) => r.system))];
+const jobs: [string, boolean][] = en
+  ? [['Takes commands in Discord', false], ['Checks who may use them', false], ['Finds the music', true], ['Plays it in the voice channel', true], ['Replies and shows what is playing', false]]
+  : [['Nhận lệnh trong Discord', false], ['Kiểm tra ai được dùng lệnh', false], ['Tìm nhạc', true], ['Phát nhạc trong kênh thoại', true], ['Trả lời và hiện bài đang phát', false]];
+const about: Record<string, string> = en ? {
+  bots: 'Serenya, Red, MusicBot and Muse', engines: 'Serenya next to RezaletLink, Lavalink and NodeLink', resolvers: `Resonare and ${finders.length - 1} other ways to look up a track`, quality: 'Re-encoded sound against the original file',
+  dave: 'What DAVE, Discord\'s end-to-end encryption, costs', reliability: 'Dead links, stalled sources, small servers', tuning: 'Serenya against its own older versions',
+} : {
+  bots: 'Serenya, Red, MusicBot và Muse', engines: 'Serenya bên cạnh RezaletLink, Lavalink và NodeLink', resolvers: `Resonare và ${finders.length - 1} cách tra cứu nhạc khác`, quality: 'Âm thanh sau khi mã hóa lại so với file gốc',
+  dave: 'DAVE, mã hóa đầu cuối của Discord, tốn thêm bao nhiêu', reliability: 'Link hỏng, nguồn nhạc bị treo, máy yếu', tuning: 'Serenya so với các bản cũ của chính nó',
+};
+const pages: { href: string; name: string; about: string; icon: Icon }[] = [
+  ...Object.entries(sections).map(([path, s]) => ({ href: `${run}${path}/`, name: t[s.key], about: about[s.key], icon: s.key })),
+  { href: `${home(lang)}methodology/`, name: t.method, about: en ? 'Test machine, ranking rules, limits, glossary' : 'Máy đo, cách xếp hạng, giới hạn, giải nghĩa từ', icon: 'method' },
+  { href: `${home(lang)}datasets/`, name: t.data, about: en ? 'Every value to download, and what each test covers' : 'Tải mọi giá trị, xem từng nhóm đo gồm những gì', icon: 'data' },
+];
+---
+<Layout lang={lang} page={page} title={page ? `${snapshot}, ${t.title}` : t.title}>
+  <h1>{en ? 'Serenya next to other Discord music bots and audio servers' : 'Serenya bên cạnh các bot nhạc và audio server khác'}</h1>
+  <div class="intro">
+    <div class="prose">
+      {en ? <>
+        <p><strong>Serenya is a complete music bot.</strong> Type a command in Discord and it checks your permissions, looks up the track, queues it, plays it and answers you. Playlists, filters, lyrics and history come with it. The lookups are done by <Fragment set:html={link(lang, 'resonare')} />, its own library.</p>
+        <p>An audio server only looks up and plays. You still need a bot in front of it, and that bot is not in the numbers here. For a like-for-like comparison, start with the music bots.</p>
+      </> : <>
+        <p><strong>Serenya là bot nhạc trọn gói.</strong> Bạn gõ lệnh trong Discord, bot kiểm tra quyền, tìm bài, xếp vào hàng đợi, phát nhạc và trả lời bạn. Playlist, bộ lọc, lời bài hát và lịch sử nghe đều có sẵn. Việc tìm bài do <Fragment set:html={link(lang, 'resonare')} /> đảm nhận, một thư viện của cùng dự án.</p>
+        <p>Audio server chỉ tìm và phát nhạc. Bạn vẫn cần một bot riêng để nhận lệnh, và số đo ở đây không tính bot đó. Muốn so ngang hàng thì xem phần bot nhạc trước.</p>
+      </>}
+    </div>
+    <table class="jobs">
+      <caption>{en ? 'Who does what' : 'Bên nào làm được gì'}</caption>
+      <thead><tr><th scope="col">{en ? 'Job' : 'Việc'}</th><th scope="col">{en ? 'Serenya and other bots' : 'Serenya và bot khác'}</th><th scope="col">{t.engines}</th></tr></thead>
+      <tbody>{jobs.map(([job, server]) => <tr><th scope="row">{job}</th><td><span class="yes"><Fragment set:html={icons.check} />{en ? 'Yes' : 'Có'}</span></td><td>{server ? <span class="yes"><Fragment set:html={icons.check} />{en ? 'Yes' : 'Có'}</span> : <span class="no"><Fragment set:html={icons.missing} />{en ? 'No' : 'Không'}</span>}</td></tr>)}</tbody>
+    </table>
+  </div>
+
+  <section aria-labelledby="reading" class="wide-key">
+    <h2 id="reading">{t.reading}</h2>
+    <Key lang={lang} />
+  </section>
+
+  <section aria-labelledby="bots">
+    <h2 id="bots"><Fragment set:html={icons.bots} />{t.bots}</h2>
+    <p class="prose">{en ? 'Each bot played in 50 voice channels at once.' : 'Mỗi bot phát cùng lúc ở 50 kênh thoại.'}</p>
+    <div class="charts">
+      <Bars lang={lang} title={en ? 'Memory (MiB)' : 'RAM (MiB)'} of={['bots', bots, 'pass', 50, 'pss']} />
+      <Bars lang={lang} title={en ? 'CPU (cores)' : 'CPU (nhân)'} of={['bots', bots, 'pass', 50, 'cores']} />
+      <Bars lang={lang} title={en ? 'From "play" to the sound (ms)' : 'Từ lệnh "play" tới tiếng nhạc (ms)'} of={['bots', bots, 'play', null, 'audible_p50']} />
+    </div>
+    <p class="next"><a class="go" href={`${run}music-bots/`}><span>{t.all}: {t.bots}</span><Fragment set:html={icons.next} /></a></p>
+  </section>
+
+  <section aria-labelledby="engines">
+    <h2 id="engines"><Fragment set:html={icons.engines} />{t.engines}</h2>
+    <p class="prose">{en ? 'First 600 voice channels with music that needs no conversion, then 300 with MP3 that does. Serenya is counted as a whole bot. The others are counted without the bot they need.' : 'Trước là 600 kênh thoại phát nhạc không cần chuyển đổi, sau là 300 kênh phát MP3 phải chuyển đổi. Số của Serenya là của cả bot. Số của các bên kia chưa gồm bot riêng mà chúng cần.'}</p>
+    <div class="charts">
+      <Bars lang={lang} title={en ? 'CPU (cores)' : 'CPU (nhân)'} of={['engines', engines, 'pass', 600, 'cores']} />
+      <Bars lang={lang} title={en ? 'Memory (MiB)' : 'RAM (MiB)'} of={['engines', engines, 'pass', 600, 'pss']} />
+      <Bars lang={lang} title={en ? 'Music heard, 300 MP3 channels (%)' : 'Nhạc nghe được, 300 kênh MP3 (%)'} of={['engines', engines, 'mp3', 300, 'audio_delivered']} />
+    </div>
+    <p class="next"><a class="go" href={`${run}audio-engines/`}><span>{t.all}: {t.engines}</span><Fragment set:html={icons.next} /></a></p>
+  </section>
+
+  <section aria-labelledby="resolvers">
+    <h2 id="resolvers"><Fragment set:html={icons.resolvers} />{t.resolvers}</h2>
+    <p class="prose">{en ? 'How long until a link can be played. These lookups went to YouTube and SoundCloud themselves, so read the number of tries that worked before the time.' : 'Mất bao lâu thì một link phát được. Các lượt tra cứu này hỏi thẳng YouTube và SoundCloud, nên hãy xem số lần thành công trước rồi mới xem thời gian.'}</p>
+    <div class="charts two">
+      <Bars lang={lang} title={en ? 'YouTube track (ms)' : 'Bài YouTube (ms)'} of={['resolvers', finders, 'audio', null, 'lookup_ms']} counts />
+      <Bars lang={lang} title={en ? 'SoundCloud track (ms)' : 'Bài SoundCloud (ms)'} of={['resolvers', finders, 'sc-track', null, 'lookup_ms']} counts />
+    </div>
+    <p class="next"><a class="go" href={`${run}resolvers/`}><span>{t.all}: {t.resolvers}</span><Fragment set:html={icons.next} /></a></p>
+  </section>
+
+  <section aria-labelledby="all">
+    <h2 id="all">{en ? 'All sections' : 'Tất cả các phần'}</h2>
+    <ul class="pages">{pages.map((p) => <li><a href={p.href}><Fragment set:html={icons[p.icon]} /><span><strong>{p.name}</strong><span>{p.about}</span></span><Fragment set:html={icons.next} /></a></li>)}</ul>
+  </section>
+</Layout>

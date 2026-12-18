@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 2,
+  "latest": "2026-12-18",
+  "snapshots": [
+    {
+      "id": "2026-12-18",
+      "revision": 2,
+      "changes": [
+        "Revision 2: delivered is split into audio_delivered and packets_delivered. Runs with rl-tools only counted packets and no longer carry an audio name.",
+        "Revision 2: added DAVE share, undecryptable and lost packets, gaps, errors, wakeups and threads for the rl-tools runs.",
+        "Revision 2: added experiments (date, builds, harness, runs, limits) and metrics (unit, direction, published precision)."
+      ],
+      "measured": "2026-12-17/2026-12-18",
+      "rows": 3368,
+      "files": [
+        {
+          "path": "data/2026-12-18.csv",
+          "bytes": 227785,
+          "sha256": "7158cad3c45e354b59cee9dbd85ee06ea08e7c77ae9e89d89948df6bb70d0055"
+        },
+        {
+          "path": "data/2026-12-18.json",
+          "bytes": 652966,
+          "sha256": "fc202415d94665530d789c8097b448a9296a614e86753276f38e35dcd837cd46"
+        },
+        {
+          "path": "data/2026-12-18.md",
+          "bytes": 275904,
+          "sha256": "1ebaa6f9aee212b19c1dec2c619bb0a3e188914142cbdd27d5852cbcd157510a"
+        }
+      ]
+    }
+  ]
+}
