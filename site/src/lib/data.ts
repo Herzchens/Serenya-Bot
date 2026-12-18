@@ -3,10 +3,27 @@ import raw from '../data/2026-12-18.json';
 export { names, owner, sites } from './projects';
 
 export type Direction = 'lower' | 'higher' | 'none';
-export type Experiment = { harness: string; measured: string; runs: number | null; delivery: 'audio' | 'packets' | null; versions: Record<string, string>; notes: string };
+export type Experiment = {
+  harness: string;
+  measured: string;
+  runs: number | null;
+  delivery: 'audio' | 'packets' | null;
+  versions: Record<string, string>;
+  notes: string;
+};
 export type Row = {
-  experiment: string; system: string; workload: string; x: number | null; metric: string; unit: string; direction: Direction;
-  median: number | null; min: number | null; max: number | null; samples: number; attempts: number;
+  experiment: string;
+  system: string;
+  workload: string;
+  x: number | null;
+  metric: string;
+  unit: string;
+  direction: Direction;
+  median: number | null;
+  min: number | null;
+  max: number | null;
+  samples: number;
+  attempts: number;
 };
 export const snapshot: string = raw.snapshot;
 export const rows = raw.rows as Row[];

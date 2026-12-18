@@ -15,24 +15,58 @@ const t = strings[lang];
 const { key, figures } = sections[section];
 const order = Object.keys(sections) as Section[];
 const after = order[order.indexOf(section) + 1];
-const tables: Partial<Record<Section, Name[]>> = { reliability: ['faults'], 'dave-validation': ['harness'], 'optimization-history': ['outage', 'memory', 'dependencies'] };
+const tables: Partial<Record<Section, Name[]>> = {
+  reliability: ['faults'],
+  'dave-validation': ['harness'],
+  'optimization-history': ['outage', 'memory', 'dependencies'],
+};
 const own = tables[section] ?? [];
 const { lead, tips } = guides[section];
 const anchors = figures.map((name) => entry(name));
 ---
+
 <Layout lang={lang} page={`runs/${snapshot}/${section}/`} title={`${t[key]}, ${t.title}`}>
   <h1>{t[key]}</h1>
   <div class="guide">
     <div class="prose">
       <p set:html={lead[lang]} />
       <h2>{t.reading}</h2>
-      <ul>{tips.map((tip) => <li>{tip[lang]}</li>)}</ul>
+      <ul>
+        {tips.map((tip) => (
+          <li>{tip[lang]}</li>
+        ))}
+      </ul>
     </div>
     <Key lang={lang} />
   </div>
-  {anchors.length > 2 && <nav class="here" aria-label={t.here}><span aria-hidden="true">{t.here}</span><ul>{anchors.map((a) => <li><a href={`#${a.id}`}>{a.title[lang]}</a></li>)}</ul></nav>}
+  {anchors.length > 2 && (
+    <nav class="here" aria-label={t.here}>
+      <span aria-hidden="true">{t.here}</span>
+      <ul>
+        {anchors.map((a) => (
+          <li>
+            <a href={`#${a.id}`}>{a.title[lang]}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )}
   {section === 'reliability' && own.map((name) => <Table {...table(lang, name)} lang={lang} />)}
-  {figures.map((name) => <Figure name={name} lang={lang} />)}
-  {section !== 'reliability' && own.map((name) => <div class="block"><Table {...table(lang, name)} lang={lang} /></div>)}
-  <p class="next"><a class="go" href={after ? `${runs(lang)}${after}/` : `${home(lang)}methodology/`}><span>{t.next}: {after ? t[sections[after].key] : t.method}</span><Fragment set:html={icons.next} /></a></p>
+  {figures.map((name) => (
+    <Figure name={name} lang={lang} />
+  ))}
+  {section !== 'reliability' &&
+    own.map((name) => (
+      <div class="block">
+        <Table {...table(lang, name)} lang={lang} />
+      </div>
+    ))}
+  <p class="next">
+    <a class="go" href={after ? `${runs(lang)}${after}/` : `${home(lang)}methodology/`}>
+      <span>
+        {t.next}: {after ? t[sections[after].key] : t.method}
+      </span>
+      <Fragment set:html={icons.next} />
+    </a>
+  </p>
 </Layout>

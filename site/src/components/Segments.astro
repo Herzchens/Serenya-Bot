@@ -1,8 +1,30 @@
 ---
 /** One choice out of two. The script and the browser see plain radio buttons. */
-const { name, label, options, hidden = false, theme = false, quiet = false } = Astro.props as { name: string; label: string; options: { value: string; label: string }[]; hidden?: boolean; theme?: boolean; quiet?: boolean };
+const {
+  name,
+  label,
+  options,
+  hidden = false,
+  theme = false,
+  quiet = false,
+} = Astro.props as {
+  name: string;
+  label: string;
+  options: { value: string; label: string }[];
+  hidden?: boolean;
+  theme?: boolean;
+  quiet?: boolean;
+};
 ---
+
 <fieldset class:list={['segments', { round: theme }]} hidden={hidden}>
   <legend class:list={[{ sr: quiet }]}>{label}</legend>
-  <div class="seg">{options.map((o, i) => <label><input type="radio" name={name} value={o.value} checked={!theme && i === 0} data-theme-pick={theme ? '' : undefined} /><span>{o.label}</span></label>)}</div>
+  <div class="seg">
+    {options.map((o, i) => (
+      <label>
+        <input type="radio" name={name} value={o.value} checked={!theme && i === 0} data-theme-pick={theme ? '' : undefined} />
+        <span>{o.label}</span>
+      </label>
+    ))}
+  </div>
 </fieldset>

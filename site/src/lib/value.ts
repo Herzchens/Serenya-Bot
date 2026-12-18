@@ -9,5 +9,12 @@ export function values(lang: Lang) {
     if (!r || r.median === null) throw new Error(`no data: ${key.join(' ')}`);
     return r;
   };
-  return { row, v: (...key: Key) => { const r = row(...key); return number(lang, r.median!, metrics[r.metric].digits); }, seconds: (...key: Key) => number(lang, row(...key).median! / 1000, 1) };
+  return {
+    row,
+    v: (...key: Key) => {
+      const r = row(...key);
+      return number(lang, r.median!, metrics[r.metric].digits);
+    },
+    seconds: (...key: Key) => number(lang, row(...key).median! / 1000, 1),
+  };
 }

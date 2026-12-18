@@ -3,4 +3,5 @@ import View from '../../components/Overview.astro';
 import { languages } from '../../lib/paths';
 export const getStaticPaths = () => languages;
 ---
+
 <View lang={Astro.props.lang} />

@@ -21,44 +21,111 @@ const prompt = en
   ? `Read ${at('llms.txt')} and ${at('summary.md')}. Answer my question from these benchmarks only. Name the test, the number of players and the date with each number, and say so if the data does not cover it. My question: `
   : `Đọc ${at('llms.txt')} và ${at('summary.md')}. Chỉ dùng các số đo này để trả lời câu hỏi của tôi. Mỗi con số ghi kèm bài đo, số player và ngày đo. Nếu dữ liệu không có, hãy nói rõ. Câu hỏi của tôi: `;
 const files: [string, string, string][] = [
-  ['llms.txt', en ? 'Start here with an AI agent. It lists the other files.' : 'AI agent bắt đầu từ đây. File này liệt kê các file còn lại.', length(llms)],
-  ['summary.md', en ? 'The main results, short enough to paste into a chat.' : 'Các kết quả chính, đủ ngắn để dán vào khung chat.', length(summary)],
+  [
+    'llms.txt',
+    en ? 'Start here with an AI agent. It lists the other files.' : 'AI agent bắt đầu từ đây. File này liệt kê các file còn lại.',
+    length(llms),
+  ],
+  [
+    'summary.md',
+    en ? 'The main results, short enough to paste into a chat.' : 'Các kết quả chính, đủ ngắn để dán vào khung chat.',
+    length(summary),
+  ],
   [`data/${snapshot}.md`, en ? 'Every value as Markdown tables.' : 'Mọi giá trị, dạng bảng Markdown.', size('.md')],
-  [`data/${snapshot}.json`, en ? 'Every value with units, versions and limits, for code.' : 'Mọi giá trị kèm đơn vị, phiên bản và giới hạn, dùng cho code.', size('.json')],
+  [
+    `data/${snapshot}.json`,
+    en ? 'Every value with units, versions and limits, for code.' : 'Mọi giá trị kèm đơn vị, phiên bản và giới hạn, dùng cho code.',
+    size('.json'),
+  ],
   [`data/${snapshot}.csv`, en ? 'Every value for Excel or pandas.' : 'Mọi giá trị, dùng cho Excel hoặc pandas.', size('.csv')],
 ];
 const docs: [string, string, string][] = [
   ['Serenya README', `${sites.serenya}#readme`, en ? 'Install and configure the bot.' : 'Cài và cấu hình bot.'],
-  ['Resonare README', `${sites.resonare}#readme`, en ? 'Look up tracks from your own Rust program.' : 'Tra cứu nhạc từ chương trình Rust của bạn.'],
-  ['Benchmark README', `${sites.serenya}/blob/main/benchmarks/README.md`, en ? 'Run the same tests on your machine.' : 'Chạy lại các bài đo này trên máy bạn.'],
+  [
+    'Resonare README',
+    `${sites.resonare}#readme`,
+    en ? 'Look up tracks from your own Rust program.' : 'Tra cứu nhạc từ chương trình Rust của bạn.',
+  ],
+  [
+    'Benchmark README',
+    `${sites.serenya}/blob/main/benchmarks/README.md`,
+    en ? 'Run the same tests on your machine.' : 'Chạy lại các bài đo này trên máy bạn.',
+  ],
 ];
 ---
+
 <Layout lang={lang} page="resources/" title={`${t.resources}, ${t.title}`}>
   <h1>{t.resources}</h1>
-  <p class="prose">{en ? 'The main numbers on one page, with the files that you or an AI agent may need.' : 'Các số chính gom vào một trang, kèm những file mà bạn hoặc AI agent có thể cần.'}</p>
-  <nav class="here" aria-label={t.here}><span aria-hidden="true">{t.here}</span><ul>
-    <li><a href="#numbers">{en ? 'Main numbers' : 'Các số chính'}</a></li><li><a href="#agents">{en ? 'For AI agents' : 'Cho AI agent'}</a></li><li><a href="#files">{en ? 'Files' : 'File tải về'}</a></li><li><a href="#docs">{en ? 'Documents' : 'Tài liệu'}</a></li>
-  </ul></nav>
+  <p class="prose">
+    {en
+      ? 'The main numbers on one page, with the files that you or an AI agent may need.'
+      : 'Các số chính gom vào một trang, kèm những file mà bạn hoặc AI agent có thể cần.'}
+  </p>
+  <nav class="here" aria-label={t.here}>
+    <span aria-hidden="true">{t.here}</span>
+    <ul>
+      <li>
+        <a href="#numbers">{en ? 'Main numbers' : 'Các số chính'}</a>
+      </li>
+      <li>
+        <a href="#agents">{en ? 'For AI agents' : 'Cho AI agent'}</a>
+      </li>
+      <li>
+        <a href="#files">{en ? 'Files' : 'File tải về'}</a>
+      </li>
+      <li>
+        <a href="#docs">{en ? 'Documents' : 'Tài liệu'}</a>
+      </li>
+    </ul>
+  </nav>
 
   <section aria-labelledby="numbers">
     <h2 id="numbers">{en ? 'Main numbers' : 'Các số chính'}</h2>
-    <p class="prose">{en ? 'Medians, with the lowest and highest run below. Medals and numbers show the rank in that row.' : 'Số lớn là trung vị, bên dưới là lượt thấp nhất và cao nhất. Huy chương và số trong ô là thứ hạng của dòng đó.'}</p>
-    <div class="block"><Table {...table(lang, 'bots')} lang={lang} /></div>
-    <div class="block"><Table {...table(lang, 'summary')} lang={lang} /></div>
-    <p class="next"><a class="go" href={`${runs(lang)}music-bots/`}><span>{en ? 'See the charts' : 'Xem biểu đồ'}</span><Fragment set:html={icons.next} /></a></p>
+    <p class="prose">
+      {en
+        ? 'Medians, with the lowest and highest run below. Medals and numbers show the rank in that row.'
+        : 'Số lớn là trung vị, bên dưới là lượt thấp nhất và cao nhất. Huy chương và số trong ô là thứ hạng của dòng đó.'}
+    </p>
+    <div class="block">
+      <Table {...table(lang, 'bots')} lang={lang} />
+    </div>
+    <div class="block">
+      <Table {...table(lang, 'summary')} lang={lang} />
+    </div>
+    <p class="next">
+      <a class="go" href={`${runs(lang)}music-bots/`}>
+        <span>{en ? 'See the charts' : 'Xem biểu đồ'}</span>
+        <Fragment set:html={icons.next} />
+      </a>
+    </p>
   </section>
 
   <section aria-labelledby="agents">
     <h2 id="agents">{en ? 'For AI agents' : 'Cho AI agent'}</h2>
     <div class="split">
-    <div>
-    <p class="prose">{en ? 'Paste this into your assistant and add your question at the end.' : 'Dán đoạn này vào khung chat với AI, rồi viết câu hỏi của bạn ở cuối.'}</p>
-    <div class="prompt"><p id="prompt">{prompt}</p><button type="button" data-copy="prompt" data-done={t.copied} hidden><Fragment set:html={icons.copy} /><span>{t.copy}</span></button><span class="sr" role="status"></span></div>
-    </div>
-    <div>
-    <h3>{en ? 'Before you quote a number' : 'Trước khi trích một con số'}</h3>
-    <ul class="prose">{rules.map((r) => <li>{r[lang]}</li>)}</ul>
-    </div>
+      <div>
+        <p class="prose">
+          {en
+            ? 'Paste this into your assistant and add your question at the end.'
+            : 'Dán đoạn này vào khung chat với AI, rồi viết câu hỏi của bạn ở cuối.'}
+        </p>
+        <div class="prompt">
+          <p id="prompt">{prompt}</p>
+          <button type="button" data-copy="prompt" data-done={t.copied} hidden>
+            <Fragment set:html={icons.copy} />
+            <span>{t.copy}</span>
+          </button>
+          <span class="sr" role="status"></span>
+        </div>
+      </div>
+      <div>
+        <h3>{en ? 'Before you quote a number' : 'Trước khi trích một con số'}</h3>
+        <ul class="prose">
+          {rules.map((r) => (
+            <li>{r[lang]}</li>
+          ))}
+        </ul>
+      </div>
     </div>
   </section>
 
@@ -66,19 +133,55 @@ const docs: [string, string, string][] = [
     <h2 id="files">{en ? 'Files' : 'File tải về'}</h2>
     <div class="scroll" tabindex="0" role="region" aria-label={en ? 'Table of files' : 'Bảng các file'}>
       <table class="list">
-        <thead><tr><th scope="col">File</th><th scope="col">{en ? 'Good for' : 'Dùng để'}</th><th scope="col" class="amount">{en ? 'Size' : 'Dung lượng'}</th></tr></thead>
-        <tbody>{files.map(([path, use, bytes]) => <tr><th scope="row"><a href={base + path}>{path.replace('data/', '')}</a></th><td>{use}</td><td class="amount">{bytes}</td></tr>)}</tbody>
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">{en ? 'Good for' : 'Dùng để'}</th>
+            <th scope="col" class="amount">
+              {en ? 'Size' : 'Dung lượng'}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {files.map(([path, use, bytes]) => (
+            <tr>
+              <th scope="row">
+                <a href={base + path}>{path.replace('data/', '')}</a>
+              </th>
+              <td>{use}</td>
+              <td class="amount">{bytes}</td>
+            </tr>
+          ))}
+        </tbody>
       </table>
     </div>
-    <p class="prose">{en ? 'Checksums and a description of every experiment are on the ' : 'Mã kiểm tra và mô tả từng nhóm đo nằm ở trang '}<a href={`${home(lang)}datasets/`}>{t.data}</a>{en ? ' page.' : '.'}</p>
+    <p class="prose">
+      {en ? 'Checksums and a description of every experiment are on the ' : 'Mã kiểm tra và mô tả từng nhóm đo nằm ở trang '}
+      <a href={`${home(lang)}datasets/`}>{t.data}</a>
+      {en ? ' page.' : '.'}
+    </p>
   </section>
 
   <section aria-labelledby="docs">
     <h2 id="docs">{en ? 'Documents' : 'Tài liệu'}</h2>
     <div class="scroll" tabindex="0" role="region" aria-label={en ? 'Table of documents' : 'Bảng tài liệu'}>
       <table class="list">
-        <thead><tr><th scope="col">{en ? 'Document' : 'Tài liệu'}</th><th scope="col">{en ? 'Good for' : 'Dùng để'}</th></tr></thead>
-        <tbody>{docs.map(([name, href, use]) => <tr><th scope="row"><a href={href}>{name}</a></th><td>{use}</td></tr>)}</tbody>
+        <thead>
+          <tr>
+            <th scope="col">{en ? 'Document' : 'Tài liệu'}</th>
+            <th scope="col">{en ? 'Good for' : 'Dùng để'}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {docs.map(([name, href, use]) => (
+            <tr>
+              <th scope="row">
+                <a href={href}>{name}</a>
+              </th>
+              <td>{use}</td>
+            </tr>
+          ))}
+        </tbody>
       </table>
     </div>
   </section>

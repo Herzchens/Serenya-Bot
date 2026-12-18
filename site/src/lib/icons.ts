@@ -29,8 +29,36 @@ import warning from '@phosphor-icons/core/regular/warning.svg?raw';
 import failed from '@phosphor-icons/core/regular/x-circle.svg?raw';
 
 const raw = {
-  archive, github, resources: books, copy, next: arrowRight, glossary: bookOpen, open: caretDown, tuning: gitBranch, check, data: database, download, external, overview: house, info, menu: list, dave: lock, resolvers: search,
-  missing: minus, bots: robot, method: ruler, reliability: plugs, options: sliders, quality: speaker, engines: stack, lower: down, higher: up, warning, failed,
+  archive,
+  github,
+  resources: books,
+  copy,
+  next: arrowRight,
+  glossary: bookOpen,
+  open: caretDown,
+  tuning: gitBranch,
+  check,
+  data: database,
+  download,
+  external,
+  overview: house,
+  info,
+  menu: list,
+  dave: lock,
+  resolvers: search,
+  missing: minus,
+  bots: robot,
+  method: ruler,
+  reliability: plugs,
+  options: sliders,
+  quality: speaker,
+  engines: stack,
+  lower: down,
+  higher: up,
+  warning,
+  failed,
 };
 export type Icon = keyof typeof raw;
-export const icons = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v.replace('<svg ', `<svg class="icon${k === 'method' ? ' level' : ''}" aria-hidden="true" `)])) as Record<Icon, string>;
+export const icons = Object.fromEntries(
+  Object.entries(raw).map(([k, v]) => [k, v.replace('<svg ', `<svg class="icon${k === 'method' ? ' level' : ''}" aria-hidden="true" `)]),
+) as Record<Icon, string>;
