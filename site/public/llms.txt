@@ -1,0 +1,11 @@
+# Serenya & Resonare Benchmarks
+
+> Measured CPU, memory, packet timing and lookup results for the Serenya music bot and the Resonare resolver, compared with other projects on one machine.
+
+- [Methodology](https://herzchens.github.io/Serenya-Bot/methodology/): setup, what is not equal, limits
+- [Summary](https://herzchens.github.io/Serenya-Bot/summary.md): main results and rules for quoting them, read this first
+- [Results as Markdown](https://herzchens.github.io/Serenya-Bot/data/2026-12-18.md): every value, about 280 kB
+- [Results as JSON](https://herzchens.github.io/Serenya-Bot/data/2026-12-18.json)
+- [Results as CSV](https://herzchens.github.io/Serenya-Bot/data/2026-12-18.csv)
+- [Manifest with checksums](https://herzchens.github.io/Serenya-Bot/data/manifest.json)
+- [Source code](https://github.com/Herzchens/Serenya-Bot)

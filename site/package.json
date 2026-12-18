@@ -1,0 +1,23 @@
+{
+  "name": "serenya-benchmarks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro check && astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@phosphor-icons/core": "2.1.1",
+    "astro": "7.5.2",
+    "echarts": "6.1.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
+  }
+}

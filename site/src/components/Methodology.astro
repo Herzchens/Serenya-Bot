@@ -1,0 +1,218 @@
+---
+import Layout from './Layout.astro';
+import { strings, type Lang } from '../lib/i18n';
+const { lang } = Astro.props as { lang: Lang };
+const t = strings[lang];
+const parts = lang === 'en'
+  ? [['setup', 'Setup'], ['ranking', 'How the ranking works'], ['unequal', 'What is not equal'], ['dave', 'DAVE'], ['resolvers', 'Finding music'], ['tuning', 'Versions'], ['left-out', 'Left out'], ['limits', 'Limits'], ['credits', 'Credits'], ['glossary', 'Glossary']]
+  : [['setup', 'Môi trường đo'], ['ranking', 'Cách xếp hạng'], ['unequal', 'Những điểm chưa ngang nhau'], ['dave', 'DAVE'], ['resolvers', 'Tìm nhạc'], ['tuning', 'Trước và sau'], ['left-out', 'Những số không đưa vào'], ['limits', 'Giới hạn'], ['credits', 'Ghi công'], ['glossary', 'Giải nghĩa từ']];
+---
+<Layout lang={lang} page="methodology/" title={`${t.method}, ${t.title}`}>
+  <h1>{t.method}</h1>
+  <nav class="here" aria-label={t.here}><span aria-hidden="true">{t.here}</span><ul>{parts.map(([id, name]) => <li><a href={`#${id}`}>{name}</a></li>)}</ul></nav>
+  <div class="method">
+  {lang === 'en' ? <>
+    <section aria-labelledby="setup">
+      <h2 id="setup">Setup</h2>
+      <ul>
+        <li>Laptop with a Ryzen 5 7535HS and 32 GB of RAM. The tests ran in WSL2, which had 4 vCPU and 16 GB of that RAM, on kernel 6.18 with Docker. The program under test had vCPU 0 and 1. The test tool, listener, music server and simulated Discord had vCPU 2 and 3.</li>
+        <li>Each server or bot could use up to 8 GiB of RAM and no swap. The small server tests gave it 512 or 256 MiB instead.</li>
+        <li>Every program was restarted for each run, and the order rotated between runs.</li>
+        <li>CPU and memory cover the whole container, child processes included. Memory is PSS.</li>
+        <li>The listener recorded when each packet arrived and decoded it. Two shares come out of this. <strong>Packets delivered</strong> counts everything that arrived. <strong>Music heard</strong> leaves out the silence that a program put in when it had no music ready.</li>
+        <li>Command time runs from sending the command to the first packet that carries the new state.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="ranking">
+      <h2 id="ranking">How the ranking works</h2>
+      <ul>
+        <li>A result gets a rank when every try worked and more than 99% was delivered. The share is music heard where the sound was checked, and packets where only packets were counted, as in the DAVE tests.</li>
+        <li>Each metric has one fixed precision. Values are rounded to it once, and that value is both shown and ranked. Equal values share a rank.</li>
+        <li>Results without a rank stay visible, with the reason next to them.</li>
+        <li>When the runs of the first two overlap, the page says that their order is not certain.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="unequal">
+      <h2 id="unequal">What is not equal</h2>
+      <ul>
+        <li>Serenya is a whole bot: its numbers include taking commands from Discord, permission checks and building replies. The audio servers take commands over their API and need a separate bot process, which is not counted.</li>
+        <li>Serenya's voice WebSocket had no TLS in the main tests, the others had it. The audio itself was encrypted the same way.</li>
+        <li>Default bitrates differ when re-encoding: Serenya 128, RezaletLink 160, NodeLink about 125, Lavalink about 99 kbps.</li>
+        <li>NodeLink's three request limits were turned off, because it refused the test load with them on. Its earlier runs with limits on are not used.</li>
+        <li>RezaletLink was built from source, changed only to trust the test certificate.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="dave">
+      <h2 id="dave">DAVE</h2>
+      <ul>
+        <li>Measured with rl-tools from RezaletLink's source release, in a private copy with two changes: it announces the listener before adding it to the DAVE group, and it drops a sequence number that does not exist in voice gateway version 4, the version Serenya uses.</li>
+        <li>One listener per room, on a simulated Discord. The tool counts packets and checks their encryption, but not the sound inside. This is a cross-check, not an independent audit.</li>
+        <li>In a paired check, memory and the share of packets delivered matched the main test tool. CPU was about 1.1 to 1.7 times higher in rl-tools, and the cause was not found.</li>
+        <li>A first set of runs was thrown out: the tool's own log slowed the listener down. All three runs were repeated with the log written elsewhere.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="resolvers">
+      <h2 id="resolvers">Finding music</h2>
+      <ul>
+        <li>Each lookup was checked, and audio addresses were tested by downloading from the start and the middle of the track.</li>
+        <li>Audio servers play tracks themselves and do not hand out audio addresses, so they are missing from the audio address results.</li>
+        <li>Resonare's slowest YouTube case came from waiting for an anonymous session that could only fetch the start of each track. That was fixed afterwards. The numbers here are from before the fix.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="tuning">
+      <h2 id="tuning">Versions</h2>
+      <ul>
+        <li>Most of these runs call the playback engine directly, without Discord commands. They show changes between two builds, not what a whole bot uses.</li>
+        <li>Two builds were run in turns, except where a chart says they come from different days.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="left-out">
+      <h2 id="left-out">Left out</h2>
+      <ul>
+        <li>An older table of direct link lookups, replaced by the later one that includes Resonare.</li>
+        <li>The numbers RezaletLink publishes itself. They come from another machine and cannot be compared.</li>
+        <li>The NodeLink runs with its request limits on and the first DAVE runs, for the reasons above.</li>
+        <li>Docker image sizes. Some images were built for this test, and the size depends on the build.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="limits">
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>The voice tests had no packet loss and no real network delay.</li>
+        <li>The laptop was shared with Windows, so some runs are noisy. They are kept, and the range is always given. A range is the lowest and highest run, not a confidence interval.</li>
+        <li>Three runs are too few to prove one program better when the ranges overlap.</li>
+        <li>Not measured: human listening tests, ARM, large servers.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="credits">
+      <h2 id="credits">Credits</h2>
+      <p>Typeface: JetBrains Mono, SIL Open Font License 1.1. Charts: Apache ECharts, Apache License 2.0. Icons: Phosphor Icons, MIT License.</p>
+    </section>
+    <section aria-labelledby="glossary">
+      <h2 id="glossary">Glossary</h2>
+      <dl class="glossary">
+        <div><dt>Player</dt><dd>One bot playing in one voice channel. 600 players means 600 channels at the same time.</dd></div>
+        <div><dt>Audio server</dt><dd>A program that only plays sound. A separate bot tells it what to do.</dd></div>
+        <div><dt>Opus</dt><dd>The sound format that Discord uses. Music that is already Opus can be sent as is.</dd></div>
+        <div><dt>Re-encoding</dt><dd>Converting music from another format, such as MP3, into Opus. It costs far more CPU.</dd></div>
+        <div><dt>Core</dt><dd>One of the processing units in a CPU. 0.5 cores means that half of one was busy.</dd></div>
+        <div><dt>Packet</dt><dd>A piece of sound 20 ms long. Each player sends 50 of them every second.</dd></div>
+        <div><dt>Median</dt><dd>The middle value. Half of the runs were lower and half were higher.</dd></div>
+        <div><dt>p50, p95, p99</dt><dd>Percentiles: 50, 95 or 99 of 100 tries stayed under this value. p99 shows the rare slow cases.</dd></div>
+        <div><dt>PSS</dt><dd>Proportional set size: memory in use, with shared parts divided between the programs that share them.</dd></div>
+        <div><dt>MiB, GiB</dt><dd>Units of memory. 1 MiB is 1048576 bytes and 1 GiB is 1024 MiB.</dd></div>
+        <div><dt>ms</dt><dd>Millisecond. 1000 ms are one second.</dd></div>
+        <div><dt>kbps</dt><dd>Kilobits per second: how much sound data is sent.</dd></div>
+        <div><dt>dB</dt><dd>Decibel. Here it says how far two sounds are apart.</dd></div>
+        <div><dt>Audio address</dt><dd>The link to the sound file itself, which a player can download.</dd></div>
+        <div><dt>Mixer</dt><dd>The part of Serenya that prepares the sound for one voice channel. One thread runs several.</dd></div>
+        <div><dt>Complexity</dt><dd>An Opus setting from 0 to 10. A higher setting sounds a little better and costs more CPU.</dd></div>
+        <div><dt>DAVE</dt><dd>Discord Audio and Video End-to-End Encryption. Only the people in the channel can hear the sound.</dd></div>
+        <div><dt>rl-tools</dt><dd>The test tool that the RezaletLink project publishes.</dd></div>
+        <div><dt>vCPU, WSL2</dt><dd>A virtual processor, and the Linux system inside Windows in which the tests ran.</dd></div>
+      </dl>
+    </section>
+  </> : <>
+    <section aria-labelledby="setup">
+      <h2 id="setup">Môi trường đo</h2>
+      <ul>
+        <li>Laptop Ryzen 5 7535HS, RAM 32 GB. Bài đo chạy trong WSL2, được cấp 4 vCPU và 16 GB trong 32 GB RAM đó, kernel 6.18, dùng Docker. Chương trình được đo dùng vCPU 0 và 1. Công cụ đo, chương trình nghe, server nhạc và Discord giả dùng vCPU 2 và 3.</li>
+        <li>Mỗi server hoặc bot được dùng tối đa 8 GiB RAM, không có swap. Riêng bài đo máy yếu chỉ cấp 512 hoặc 256 MiB.</li>
+        <li>Mỗi lượt đều khởi động lại chương trình được đo, và thứ tự các chương trình xoay vòng giữa các lượt.</li>
+        <li>CPU và RAM tính cho cả container, gồm mọi tiến trình con. RAM là PSS.</li>
+        <li>Chương trình nghe ghi lại thời điểm nhận từng gói, rồi giải mã gói đó. Từ đây có hai tỷ lệ. <strong>Gói tới nơi</strong> đếm mọi gói đã tới. <strong>Nhạc nghe được</strong> không tính phần im lặng mà chương trình tự chèn khi chưa có nhạc để phát.</li>
+        <li>Thời gian lệnh tính từ lúc gửi lệnh tới gói đầu tiên mang trạng thái mới.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="ranking">
+      <h2 id="ranking">Cách xếp hạng</h2>
+      <ul>
+        <li>Một kết quả được xếp hạng khi mọi lần thử đều thành công và hơn 99% đã tới nơi. Tỷ lệ này là nhạc nghe được ở bài đo có kiểm tra âm thanh, và là gói tới nơi ở bài đo chỉ đếm gói, như phần DAVE.</li>
+        <li>Mỗi chỉ số có một mức làm tròn cố định. Giá trị chỉ làm tròn một lần, và cả phần hiển thị lẫn xếp hạng đều dùng giá trị đó. Giá trị bằng nhau thì cùng hạng.</li>
+        <li>Kết quả không được xếp hạng vẫn hiện ra, kèm lý do.</li>
+        <li>Khi các lượt của hai chương trình đầu chồng lên nhau, trang sẽ ghi rằng thứ tự chưa chắc chắn.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="unequal">
+      <h2 id="unequal">Những điểm chưa ngang nhau</h2>
+      <ul>
+        <li>Serenya là cả một bot, nên số đo của nó gồm cả việc nhận lệnh từ Discord, kiểm tra quyền và soạn câu trả lời. Các audio server nhận lệnh qua API và cần thêm một tiến trình bot riêng, không được tính ở đây.</li>
+        <li>Voice WebSocket của Serenya không có TLS trong các bài đo chính, các chương trình khác có. Âm thanh được mã hóa như nhau.</li>
+        <li>Bitrate mặc định khi mã hóa lại khác nhau: Serenya 128, RezaletLink 160, NodeLink khoảng 125, Lavalink khoảng 99 kbps.</li>
+        <li>Ba lớp giới hạn yêu cầu của NodeLink được tắt, vì khi bật, nó từ chối bớt yêu cầu của bài đo. Các lượt đo lúc còn bật giới hạn không được dùng.</li>
+        <li>RezaletLink được build từ mã nguồn, chỉ sửa để chấp nhận chứng chỉ của bài đo.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="dave">
+      <h2 id="dave">DAVE</h2>
+      <ul>
+        <li>Đo bằng rl-tools trong gói mã nguồn của RezaletLink, trên bản riêng có sửa hai chỗ: báo có người nghe vào phòng trước khi thêm họ vào nhóm DAVE, và bỏ một số thứ tự không tồn tại trong voice gateway bản 4, là bản mà Serenya dùng.</li>
+        <li>Mỗi phòng một người nghe, trên Discord giả. Công cụ đếm gói và kiểm tra mã hóa, không kiểm tra âm thanh bên trong. Đây là phép đo kiểm chéo, không phải kiểm định độc lập.</li>
+        <li>Khi đo xen kẽ bằng cả hai công cụ, RAM và tỷ lệ gói tới nơi khớp với công cụ đo chính. CPU trong rl-tools cao hơn khoảng 1.1 đến 1.7 lần, chưa tìm được nguyên nhân.</li>
+        <li>Các lượt đo đầu tiên bị bỏ, vì việc ghi nhật ký của công cụ làm chậm chương trình nghe. Cả ba lượt được đo lại sau khi ghi nhật ký ra nơi khác.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="resolvers">
+      <h2 id="resolvers">Tìm nhạc</h2>
+      <ul>
+        <li>Mỗi kết quả đều được kiểm tra, riêng địa chỉ nhạc được tải thử ở đầu và giữa bài.</li>
+        <li>Audio server tự phát nhạc và không đưa ra địa chỉ nhạc, nên không có trong phần kết quả về địa chỉ nhạc.</li>
+        <li>Lượt YouTube chậm nhất của Resonare là do phải chờ một phiên ẩn danh, mà phiên này chỉ tải được đoạn đầu của mỗi bài. Lỗi đã được sửa sau đó. Các số ở đây là từ trước khi sửa.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="tuning">
+      <h2 id="tuning">Trước và sau</h2>
+      <ul>
+        <li>Phần lớn các lượt này gọi thẳng phần phát nhạc, không qua lệnh Discord. Chúng cho thấy khác biệt giữa hai bản, không phải mức tài nguyên của cả bot.</li>
+        <li>Hai bản được đo xen kẽ, trừ khi biểu đồ ghi rõ là đo khác ngày.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="left-out">
+      <h2 id="left-out">Những số không đưa vào</h2>
+      <ul>
+        <li>Bảng tra cứu link trực tiếp cũ, đã thay bằng bảng sau có thêm Resonare.</li>
+        <li>Số do RezaletLink tự công bố, vì đo trên máy khác nên không so được.</li>
+        <li>Các lượt NodeLink khi còn bật giới hạn yêu cầu, và các lượt DAVE đầu tiên, vì lý do đã nêu ở trên.</li>
+        <li>Dung lượng image Docker, vì một số image được build riêng cho bài đo và dung lượng phụ thuộc vào cách build.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="limits">
+      <h2 id="limits">Giới hạn</h2>
+      <ul>
+        <li>Các bài đo voice không có mất gói và không có độ trễ của mạng thật.</li>
+        <li>Laptop dùng chung với Windows nên có lượt bị nhiễu. Các lượt đó vẫn được giữ và khoảng đo luôn được ghi. Khoảng đo là từ lượt thấp nhất tới lượt cao nhất, không phải khoảng tin cậy.</li>
+        <li>Ba lượt là quá ít để chứng minh chương trình nào tốt hơn khi các khoảng chồng lên nhau.</li>
+        <li>Không đo: người thật nghe thử, ARM, máy chủ lớn.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="credits">
+      <h2 id="credits">Ghi công</h2>
+      <p>Phông chữ: JetBrains Mono, SIL Open Font License 1.1. Biểu đồ: Apache ECharts, Apache License 2.0. Biểu tượng: Phosphor Icons, giấy phép MIT.</p>
+    </section>
+    <section aria-labelledby="glossary">
+      <h2 id="glossary">Giải nghĩa từ</h2>
+      <dl class="glossary">
+        <div><dt>Player</dt><dd>Một bot phát trong một kênh thoại. 600 player là 600 kênh cùng lúc.</dd></div>
+        <div><dt>Audio server</dt><dd>Chương trình chỉ phát âm thanh. Một bot riêng ra lệnh cho nó.</dd></div>
+        <div><dt>Opus</dt><dd>Định dạng âm thanh Discord dùng. Nhạc đã là Opus thì gửi thẳng được.</dd></div>
+        <div><dt>Mã hóa lại</dt><dd>Chuyển nhạc từ định dạng khác, như MP3, sang Opus. Việc này tốn CPU hơn nhiều.</dd></div>
+        <div><dt>Nhân</dt><dd>Một trong các đơn vị xử lý của CPU. 0.5 nhân nghĩa là dùng hết một nửa của một nhân.</dd></div>
+        <div><dt>Gói</dt><dd>Một đoạn âm thanh dài 20 ms. Mỗi player gửi 50 gói mỗi giây.</dd></div>
+        <div><dt>Trung vị</dt><dd>Giá trị ở giữa. Một nửa số lượt thấp hơn, một nửa cao hơn.</dd></div>
+        <div><dt>p50, p95, p99</dt><dd>Phân vị: 50, 95 hoặc 99 trên 100 lần đo nằm dưới mức này. p99 cho thấy những lần chậm hiếm gặp.</dd></div>
+        <div><dt>PSS</dt><dd>Proportional set size: RAM đang dùng, phần dùng chung được chia đều cho các chương trình dùng nó.</dd></div>
+        <div><dt>MiB, GiB</dt><dd>Đơn vị bộ nhớ. 1 MiB là 1048576 byte, 1 GiB là 1024 MiB.</dd></div>
+        <div><dt>ms</dt><dd>Mili giây. 1000 ms là một giây.</dd></div>
+        <div><dt>kbps</dt><dd>Kilobit mỗi giây: lượng dữ liệu âm thanh được gửi.</dd></div>
+        <div><dt>dB</dt><dd>Decibel. Ở đây cho biết hai âm thanh khác nhau bao nhiêu.</dd></div>
+        <div><dt>Địa chỉ nhạc</dt><dd>Đường dẫn tới chính file âm thanh, để player tải về phát.</dd></div>
+        <div><dt>Mixer</dt><dd>Phần của Serenya chuẩn bị âm thanh cho một kênh thoại. Một luồng chạy nhiều mixer.</dd></div>
+        <div><dt>Complexity</dt><dd>Một cài đặt của Opus, từ 0 đến 10. Cao hơn thì nghe tốt hơn một chút và tốn CPU hơn.</dd></div>
+        <div><dt>DAVE</dt><dd>Discord Audio and Video End-to-End Encryption, mã hóa đầu cuối của Discord. Chỉ người trong kênh nghe được.</dd></div>
+        <div><dt>rl-tools</dt><dd>Công cụ đo do dự án RezaletLink công bố.</dd></div>
+        <div><dt>vCPU, WSL2</dt><dd>Bộ xử lý ảo, và hệ Linux bên trong Windows nơi chạy bài đo.</dd></div>
+      </dl>
+    </section>
+  </>}
+  </div>
+</Layout>

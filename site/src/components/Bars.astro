@@ -1,0 +1,15 @@
+---
+import { icons } from '../lib/icons';
+import { strings, type Lang } from '../lib/i18n';
+import type { Metric } from '../lib/metrics';
+import { single } from '../lib/views';
+const { lang, of: [experiment, systems, workload, x, metric], title, counts = false } = Astro.props as { lang: Lang; of: [string, string[], string, number | null, Metric]; title: string; counts?: boolean };
+const t = strings[lang];
+const { direction, help, html } = single(lang, experiment, systems, workload, x, metric, counts);
+---
+<div class="chart">
+  <h3>{title}</h3>
+  <p class="direction"><Fragment set:html={direction === 'none' ? '' : icons[direction]} />{t[direction]}</p>
+  <p class="help">{help}</p>
+  <Fragment set:html={html} />
+</div>

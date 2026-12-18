@@ -1,0 +1,6 @@
+---
+import { place, remarks, type Cell } from '../lib/views';
+import type { Lang } from '../lib/i18n';
+const { cell, lang } = Astro.props as { cell: Cell; lang: Lang };
+---
+<td><span class="value"><Fragment set:html={cell.status === 'missing' ? '' : place(lang, cell)} />{cell.text}</span>{cell.range && <span class="note">{cell.range}</span>}{remarks(lang, cell).map((n) => <span class="note">{n}</span>)}</td>
