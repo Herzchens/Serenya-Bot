@@ -738,6 +738,8 @@ impl App {
             })
             .await?;
         self.note_stay(caller.guild, None).await;
+        // Not left to the end of the session, which playback may still delay.
+        self.forget_controls(caller.guild);
         self.discard_unused(caller.guild).await;
         Ok(Event::Left.card(match channel {
             Some(channel) => tr!("body.left", channel = channel),
