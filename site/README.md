@@ -5,8 +5,12 @@ Static site built with Astro. English is at `/`, Vietnamese at `/vi/`.
 ```sh
 npm ci
 npm run dev      # work on it
+npm run format   # Prettier
+npm run lint     # Prettier, ESLint and Stylelint
 npm run build    # type check and build into dist/
+npm run lint:html
 python tools/check.py .
+ruff check tools && ruff format --check tools
 ```
 
 Where things are:

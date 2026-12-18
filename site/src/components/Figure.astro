@@ -16,27 +16,77 @@ const first = figure.a.options[0];
 const workload = (a: string) => figure.a.options.find((o) => o.id === a)!.label;
 const kinds = new Set(figure.views.map((v) => v.kind));
 /** A few builds are named by a date and a remark, which the data set gives in English. */
-const versionName = (v: string) => lang === 'en' ? v : v.replace(/(\d+) Dec (\d+)/, '$1/12/$2').replace('before ', 'trước bản ').replace('with the old limit of 10 requests per second', 'với giới hạn cũ 10 yêu cầu mỗi giây');
+const versionName = (v: string) =>
+  lang === 'en'
+    ? v
+    : v
+        .replace(/(\d+) Dec (\d+)/, '$1/12/$2')
+        .replace('before ', 'trước bản ')
+        .replace('with the old limit of 10 requests per second', 'với giới hạn cũ 10 yêu cầu mỗi giây');
 const tests = [...new Set(spec.loads.map((l) => l.experiment))].map((e) => ({ id: e, ...experiments[e] }));
 const facts: [string, string[]][] = [
   [t.measured, tests.map((e) => date(lang, e.measured))],
-  ...[...new Set(tests.flatMap((e) => Object.keys(e.versions)))].map((k): [string, string[]] => [link(lang, k), tests.map((e) => e.versions[k] ? versionName(e.versions[k]) : t.absent)]),
+  ...[...new Set(tests.flatMap((e) => Object.keys(e.versions)))].map((k): [string, string[]] => [
+    link(lang, k),
+    tests.map((e) => (e.versions[k] ? versionName(e.versions[k]) : t.absent)),
+  ]),
   [t.tool, tests.map((e) => tools[e.harness][lang])],
-  [t.repeats, tests.map((e) => e.runs === null ? t.several : e.runs === 1 ? '1' : `${e.runs}, ${t.middle}`)],
-  [t.counted, tests.map((e) => e.delivery ? t[e.delivery] : t.nothing)],
+  [t.repeats, tests.map((e) => (e.runs === null ? t.several : e.runs === 1 ? '1' : `${e.runs}, ${t.middle}`))],
+  [t.counted, tests.map((e) => (e.delivery ? t[e.delivery] : t.nothing))],
   [t.machine, tests.map(() => t.machineName)],
 ];
 ---
-<figure class="figure" id={id} data-lang={lang} data-source={`Serenya & Resonare Benchmarks, ${snapshot}. ${source[lang]}`} aria-labelledby={`${id}-title`}>
+
+<figure
+  class="figure"
+  id={id}
+  data-lang={lang}
+  data-source={`Serenya & Resonare Benchmarks, ${snapshot}. ${source[lang]}`}
+  aria-labelledby={`${id}-title`}
+>
   <h2 id={`${id}-title`}>{title[lang]}</h2>
   <div class="controls" hidden>
-    {figure.a.options.length === 1 ? <p class="fixed">{first.label}<input type="hidden" data-pick="a" value={first.id} /></p> : (
-      <label>{figure.a.label}<span class="select"><select data-pick="a">{figure.a.options.map((o) => <option value={o.id}>{o.label}</option>)}</select><Fragment set:html={icons.open} /></span></label>
+    {figure.a.options.length === 1 ? (
+      <p class="fixed">
+        {first.label}
+        <input type="hidden" data-pick="a" value={first.id} />
+      </p>
+    ) : (
+      <label>
+        {figure.a.label}
+        <span class="select">
+          <select data-pick="a">
+            {figure.a.options.map((o) => (
+              <option value={o.id}>{o.label}</option>
+            ))}
+          </select>
+          <Fragment set:html={icons.open} />
+        </span>
+      </label>
     )}
-    {figure.b.options.length === 1 ? <input type="hidden" data-pick="b" value={figure.b.options[0].id} /> : (
-      <label>{figure.b.label}<span class="select"><select data-pick="b">{figure.b.options.map((o) => <option value={o.id}>{o.label}</option>)}</select><Fragment set:html={icons.open} /></span></label>
+    {figure.b.options.length === 1 ? (
+      <input type="hidden" data-pick="b" value={figure.b.options[0].id} />
+    ) : (
+      <label>
+        {figure.b.label}
+        <span class="select">
+          <select data-pick="b">
+            {figure.b.options.map((o) => (
+              <option value={o.id}>{o.label}</option>
+            ))}
+          </select>
+          <Fragment set:html={icons.open} />
+        </span>
+      </label>
     )}
-    <Segments name={`${id}-view`} label={t.view} options={[{ value: 'chart', label: t.chart }, { value: 'table', label: t.table }]} />
+    <Segments
+      name={`${id}-view`}
+      label={t.view}
+      options={[
+        { value: 'chart', label: t.chart },
+        { value: 'table', label: t.table },
+      ]}
+    />
   </div>
   <p class="direction" hidden></p>
   <p class="help" hidden></p>
@@ -47,40 +97,116 @@ const facts: [string, string[]][] = [
     {figure.views.map((v) => (
       <div class="scroll" data-view={`${v.a}/${v.b}`} tabindex="0" role="region" aria-label={`${workload(v.a)}, ${v.label}`}>
         <table>
-          <caption><span>{workload(v.a)}. {v.label}. {t[v.direction]}.{v.direction !== 'none' && ` ${t.tableNote}`}</span></caption>
-          <thead><tr><th scope="col">{v.head}</th>{v.cols.map((c) => <th scope="col" set:html={link(lang, c.id, c.name)} />)}</tr></thead>
-          <tbody>{v.rows.map((r) => <tr><th scope="row" set:html={link(lang, r.id, r.label)} />{r.cells.map((cell) => <Cells cell={cell} lang={lang} />)}</tr>)}</tbody>
+          <caption>
+            <span>
+              {workload(v.a)}. {v.label}. {t[v.direction]}.{v.direction !== 'none' && ` ${t.tableNote}`}
+            </span>
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">{v.head}</th>
+              {v.cols.map((c) => (
+                <th scope="col" set:html={link(lang, c.id, c.name)} />
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {v.rows.map((r) => (
+              <tr>
+                <th scope="row" set:html={link(lang, r.id, r.label)} />
+                {r.cells.map((cell) => (
+                  <Cells cell={cell} lang={lang} />
+                ))}
+              </tr>
+            ))}
+          </tbody>
         </table>
       </div>
     ))}
   </div>
   {context && <p class="context">{context[lang]}</p>}
+  <script is:inline type="application/json" class="views" set:html={JSON.stringify(figure.views).replaceAll('<', '\\u003c')} />
   <figcaption>
     <details class="more tune" hidden>
-      <summary><Fragment set:html={icons.options} />{t.more}<Fragment set:html={icons.open} /></summary>
+      <summary>
+        <Fragment set:html={icons.options} />
+        {t.more}
+        <Fragment set:html={icons.open} />
+      </summary>
       <div class="controls">
-        {kinds.has('line') && <label class="check"><input type="checkbox" data-log /><span class="box"><Fragment set:html={icons.check} /></span><span>{t.log}</span></label>}
-        <label>{t.relative}<span class="select"><select data-relative><option value="">{t.absolute}</option></select><Fragment set:html={icons.open} /></span></label>
-        <div class="save" role="group" aria-label={t.save}><span aria-hidden="true">{t.save}</span><div>{['SVG', 'PNG', 'CSV', 'JSON'].map((f) => <button type="button" data-save={f.toLowerCase()}><Fragment set:html={icons.download} />{f}</button>)}</div></div>
+        {kinds.has('line') && (
+          <label class="check">
+            <input type="checkbox" data-log />
+            <span class="box">
+              <Fragment set:html={icons.check} />
+            </span>
+            <span>{t.log}</span>
+          </label>
+        )}
+        <label>
+          {t.relative}
+          <span class="select">
+            <select data-relative>
+              <option value="">{t.absolute}</option>
+            </select>
+            <Fragment set:html={icons.open} />
+          </span>
+        </label>
+        <div class="save" role="group" aria-label={t.save}>
+          <span aria-hidden="true">{t.save}</span>
+          <div>
+            {['SVG', 'PNG', 'CSV', 'JSON'].map((f) => (
+              <button type="button" data-save={f.toLowerCase()}>
+                <Fragment set:html={icons.download} />
+                {f}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </details>
     <details class="more">
-      <summary><Fragment set:html={icons.info} />{t.about}<Fragment set:html={icons.open} /></summary>
+      <summary>
+        <Fragment set:html={icons.info} />
+        {t.about}
+        <Fragment set:html={icons.open} />
+      </summary>
       <div class="about">
         {extra && <p>{extra[lang]}</p>}
         <div class="scroll" tabindex="0" role="region" aria-label={`${t.about}, ${title[lang]}`}>
           <table class="list facts">
-            {tests.length > 1 && <thead><tr><td></td>{tests.map((e) => <th scope="col">{tested[e.id][lang]}</th>)}</tr></thead>}
-            <tbody>{facts.map(([label, cells]) => <tr><th scope="row" set:html={label} />{cells.every((c) => c === cells[0]) ? <td colspan={cells.length}>{cells[0]}</td> : cells.map((c) => <td>{c}</td>)}</tr>)}</tbody>
+            {tests.length > 1 && (
+              <thead>
+                <tr>
+                  <td></td>
+                  {tests.map((e) => (
+                    <th scope="col">{tested[e.id][lang]}</th>
+                  ))}
+                </tr>
+              </thead>
+            )}
+            <tbody>
+              {facts.map(([label, cells]) => (
+                <tr>
+                  <th scope="row" set:html={label} />
+                  {cells.every((c) => c === cells[0]) ? <td colspan={cells.length}>{cells[0]}</td> : cells.map((c) => <td>{c}</td>)}
+                </tr>
+              ))}
+            </tbody>
           </table>
         </div>
         <ul class="links">
-          <li><a href={`${home(lang)}methodology/${method ? `#${method}` : ''}`}>{t.method}</a></li>
-          <li><a href={`${home(lang)}methodology/#glossary`}>{t.glossary}</a></li>
-          <li><a href={`${base}data/${snapshot}.json`}>{t.data} (JSON)</a></li>
+          <li>
+            <a href={`${home(lang)}methodology/${method ? `#${method}` : ''}`}>{t.method}</a>
+          </li>
+          <li>
+            <a href={`${home(lang)}methodology/#glossary`}>{t.glossary}</a>
+          </li>
+          <li>
+            <a href={`${base}data/${snapshot}.json`}>{t.data} (JSON)</a>
+          </li>
         </ul>
       </div>
     </details>
   </figcaption>
-  <script is:inline type="application/json" class="views" set:html={JSON.stringify(figure.views).replaceAll('<', '\\u003c')} />
 </figure>

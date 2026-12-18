@@ -3,11 +3,15 @@ import type { View } from '../lib/render';
 const root = document.documentElement;
 const header = document.querySelector<HTMLElement>('.top')!;
 let last = scrollY;
-addEventListener('scroll', () => {
-  if (Math.abs(scrollY - last) < 8) return;
-  header.classList.toggle('away', scrollY > last && scrollY > header.offsetHeight);
-  last = scrollY;
-}, { passive: true });
+addEventListener(
+  'scroll',
+  () => {
+    if (Math.abs(scrollY - last) < 8) return;
+    header.classList.toggle('away', scrollY > last && scrollY > header.offsetHeight);
+    last = scrollY;
+  },
+  { passive: true },
+);
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
   const label = b.querySelector('span')!;
@@ -16,7 +20,10 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
   b.addEventListener('click', async () => {
     await navigator.clipboard.writeText(document.getElementById(b.dataset.copy!)!.textContent!);
     label.textContent = b.nextElementSibling!.textContent = b.dataset.done!;
-    setTimeout(() => { label.textContent = before; b.nextElementSibling!.textContent = ''; }, 2000);
+    setTimeout(() => {
+      label.textContent = before;
+      b.nextElementSibling!.textContent = '';
+    }, 2000);
   });
 }
 

@@ -7,9 +7,21 @@ import { table, type Name } from './tables';
 const part = (name: Name) => {
   const { caption, head, names, rows } = table('en', name);
   const row = (cells: string[]) => `| ${cells.join(' | ')} |`;
-  return [caption, '', row([head, ...names]), row([':---', ...names.map(() => '---:')]), ...rows.map((r) => row([r.label, ...r.cells.map((c) => [c.text, c.range && `(${c.range})`, c.notes.join(', ')].filter(Boolean).join(' '))])), ''].join('\n');
+  return [
+    caption,
+    '',
+    row([head, ...names]),
+    row([':---', ...names.map(() => '---:')]),
+    ...rows.map((r) =>
+      row([r.label, ...r.cells.map((c) => [c.text, c.range && `(${c.range})`, c.notes.join(', ')].filter(Boolean).join(' '))]),
+    ),
+    '',
+  ].join('\n');
 };
-const builds = (id: string) => Object.entries(experiments[id].versions).map(([k, v]) => `${k} ${v}`).join(', ');
+const builds = (id: string) =>
+  Object.entries(experiments[id].versions)
+    .map(([k, v]) => `${k} ${v}`)
+    .join(', ');
 export const summary = `# Serenya & Resonare Benchmarks, ${snapshot}, summary
 
 Machine: ${strings.en.machineName} Each program had 2 vCPU and up to 8 GiB.

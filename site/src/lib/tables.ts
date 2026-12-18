@@ -4,15 +4,28 @@ import { COUNTS_FAILURE } from './metrics';
 import { link, plain, type Line, type Text } from './views';
 
 const T = (en: string, vi: string): Text => ({ en, vi });
-const line = (label: Text, experiment: string, workload: string, x: number | null, metric: string, direction = metrics[metric].direction): Line =>
-  ({ label, digits: metrics[metric].digits, direction, all: COUNTS_FAILURE.has(metric), get: (system) => find(experiment, system, workload, x, metric) });
+const line = (
+  label: Text,
+  experiment: string,
+  workload: string,
+  x: number | null,
+  metric: string,
+  direction = metrics[metric].direction,
+): Line => ({
+  label,
+  digits: metrics[metric].digits,
+  direction,
+  all: COUNTS_FAILURE.has(metric),
+  get: (system) => find(experiment, system, workload, x, metric),
+});
 const builds = ['before', 'after'];
 
 type Spec = { caption: Text; columns: string[]; lines: Line[]; head?: 'metric' | 'condition'; runs?: number };
 const specs = {
   bots: {
     caption: T('Music bots, Opus sent as is. Lower is better.', 'Bot nhạc, phát thẳng Opus. Thấp hơn là tốt.'),
-    columns: bots, runs: 3,
+    columns: bots,
+    runs: 3,
     lines: [
       line(T('CPU, 50 players (cores)', 'CPU, 50 player (nhân)'), 'bots', 'pass', 50, 'cores'),
       line(T('Memory, 50 players (MiB)', 'RAM, 50 player (MiB)'), 'bots', 'pass', 50, 'pss'),
@@ -23,7 +36,10 @@ const specs = {
     ],
   },
   summary: {
-    caption: T('Serenya and audio servers, Opus sent as is. Lower is better.', 'Serenya và audio server, phát thẳng Opus. Thấp hơn là tốt.'),
+    caption: T(
+      'Serenya and audio servers, Opus sent as is. Lower is better.',
+      'Serenya và audio server, phát thẳng Opus. Thấp hơn là tốt.',
+    ),
     columns: engines,
     lines: [
       line(T('CPU, 600 players (cores)', 'CPU, 600 player (nhân)'), 'engines', 'pass', 600, 'cores'),
@@ -36,19 +52,39 @@ const specs = {
     ],
   },
   faults: {
-    caption: T('When the music source breaks. Milliseconds, lower is better. Every track that was cut or went silent was playing again when the test ended.', 'Khi nguồn nhạc gặp sự cố. Đơn vị mili giây, thấp hơn là tốt. Mọi bài bị ngắt hoặc im giữa chừng đều phát lại được và vẫn đang phát khi bài đo kết thúc.'),
-    columns: engines, head: 'condition',
+    caption: T(
+      'When the music source breaks. Milliseconds, lower is better. Every track that was cut or went silent was playing again when the test ended.',
+      'Khi nguồn nhạc gặp sự cố. Đơn vị mili giây, thấp hơn là tốt. Mọi bài bị ngắt hoặc im giữa chừng đều phát lại được và vẫn đang phát khi bài đo kết thúc.',
+    ),
+    columns: engines,
+    head: 'condition',
     lines: [
       line(T('Source silent for 5 s, longest gap', 'Nguồn im 5 giây, khoảng ngắt dài nhất'), 'engines', 'silent-5s', null, 'longest_gap'),
       line(T('Connection cut, longest gap', 'Kết nối bị ngắt, khoảng ngắt dài nhất'), 'engines', 'cut', null, 'longest_gap'),
-      line(T('Source silent for 20 s, longest gap', 'Nguồn im 20 giây, khoảng ngắt dài nhất'), 'engines', 'silent-20s', null, 'longest_gap'),
-      line(T('One 503 error at the start, until heard', 'Một lỗi 503 lúc mở bài, tới khi nghe thấy'), 'engines', 'one-503', null, 'recovered_after'),
+      line(
+        T('Source silent for 20 s, longest gap', 'Nguồn im 20 giây, khoảng ngắt dài nhất'),
+        'engines',
+        'silent-20s',
+        null,
+        'longest_gap',
+      ),
+      line(
+        T('One 503 error at the start, until heard', 'Một lỗi 503 lúc mở bài, tới khi nghe thấy'),
+        'engines',
+        'one-503',
+        null,
+        'recovered_after',
+      ),
       line(T('Dead link, until the error is reported', 'Link hỏng, tới khi báo lỗi'), 'engines', 'dead-link', null, 'answered_after'),
     ],
   },
   harness: {
-    caption: T('The two test tools, run in turns. 300 players, Opus sent as is, no DAVE, median of 3 runs.', 'Hai công cụ đo chạy xen kẽ. 300 player, phát thẳng Opus, không DAVE, trung vị của 3 lượt.'),
-    columns: engines, runs: 3,
+    caption: T(
+      'The two test tools, run in turns. 300 players, Opus sent as is, no DAVE, median of 3 runs.',
+      'Hai công cụ đo chạy xen kẽ. 300 player, phát thẳng Opus, không DAVE, trung vị của 3 lượt.',
+    ),
+    columns: engines,
+    runs: 3,
     lines: [
       line(T('CPU, main tool (cores)', 'CPU, công cụ chính (nhân)'), 'harness-own', 'pass', 300, 'cores', 'none'),
       line(T('CPU, rl-tools (cores)', 'CPU, rl-tools (nhân)'), 'harness-rl', 'plain', 300, 'cores', 'none'),
@@ -59,11 +95,26 @@ const specs = {
     ],
   },
   outage: {
-    caption: T('A limit on decoder threads for sources that hang. Serenya 982d489 before. Playback engine alone, 3 runs for opening and 2 for playing. Lower is better.', 'Giới hạn số luồng giải mã khi nguồn bị treo. Serenya 982d489 ở cột trước. Chỉ riêng phần phát nhạc, 3 lượt lúc mở bài và 2 lượt lúc đang phát. Thấp hơn là tốt.'),
+    caption: T(
+      'A limit on decoder threads for sources that hang. Serenya 982d489 before. Playback engine alone, 3 runs for opening and 2 for playing. Lower is better.',
+      'Giới hạn số luồng giải mã khi nguồn bị treo. Serenya 982d489 ở cột trước. Chỉ riêng phần phát nhạc, 3 lượt lúc mở bài và 2 lượt lúc đang phát. Thấp hơn là tốt.',
+    ),
     columns: builds,
     lines: [
-      line(T('200 tracks opened at once, until heard, p50 (ms)', 'Mở 200 bài cùng lúc, tới khi nghe thấy, p50 (ms)'), 'outage', 'open', 200, 'opened_p50'),
-      line(T('200 tracks opened at once, until heard, p99 (ms)', 'Mở 200 bài cùng lúc, tới khi nghe thấy, p99 (ms)'), 'outage', 'open', 200, 'opened_p99'),
+      line(
+        T('200 tracks opened at once, until heard, p50 (ms)', 'Mở 200 bài cùng lúc, tới khi nghe thấy, p50 (ms)'),
+        'outage',
+        'open',
+        200,
+        'opened_p50',
+      ),
+      line(
+        T('200 tracks opened at once, until heard, p99 (ms)', 'Mở 200 bài cùng lúc, tới khi nghe thấy, p99 (ms)'),
+        'outage',
+        'open',
+        200,
+        'opened_p99',
+      ),
       line(T('Decoder threads running at once', 'Số luồng giải mã chạy cùng lúc'), 'outage', 'open', 200, 'decoders_running'),
       line(T('CPU, 1000 players, Opus as is (cores)', 'CPU, 1000 player, phát thẳng Opus (nhân)'), 'outage', 'hold-pass', 1000, 'cores'),
       line(T('CPU, 100 players, re-encoding (cores)', 'CPU, 100 player, mã hóa lại (nhân)'), 'outage', 'hold-encode', 100, 'cores'),
@@ -71,7 +122,10 @@ const specs = {
     ],
   },
   memory: {
-    caption: T('Giving memory back after everyone left. Serenya 173e980 before, pull request 42 after. Load: 1 run per build. Commands: all samples of 3 runs. Lower is better.', 'Trả RAM sau khi mọi người rời phòng. Serenya 173e980 ở cột trước, pull request 42 ở cột sau. Phần tải: 1 lượt mỗi bản. Phần lệnh: mọi mẫu của 3 lượt. Thấp hơn là tốt.'),
+    caption: T(
+      'Giving memory back after everyone left. Serenya 173e980 before, pull request 42 after. Load: 1 run per build. Commands: all samples of 3 runs. Lower is better.',
+      'Trả RAM sau khi mọi người rời phòng. Serenya 173e980 ở cột trước, pull request 42 ở cột sau. Phần tải: 1 lượt mỗi bản. Phần lệnh: mọi mẫu của 3 lượt. Thấp hơn là tốt.',
+    ),
     columns: builds,
     lines: [
       line(T('Memory 20 s after 600 players left (MiB)', 'RAM 20 giây sau khi 600 player rời (MiB)'), 'memory-fix', 'left', 20, 'pss'),
@@ -85,7 +139,10 @@ const specs = {
     ],
   },
   dependencies: {
-    caption: T('Fewer dependencies. Serenya 9e26b3e before and 173e980 after, Linux x86-64, median of 2 runs. Lower is better.', 'Cắt bớt thư viện phụ thuộc. Serenya 9e26b3e ở cột trước và 173e980 ở cột sau, Linux x86-64, trung vị của 2 lượt. Thấp hơn là tốt.'),
+    caption: T(
+      'Fewer dependencies. Serenya 9e26b3e before and 173e980 after, Linux x86-64, median of 2 runs. Lower is better.',
+      'Cắt bớt thư viện phụ thuộc. Serenya 9e26b3e ở cột trước và 173e980 ở cột sau, Linux x86-64, trung vị của 2 lượt. Thấp hơn là tốt.',
+    ),
     columns: builds,
     lines: [
       line(T('Packages', 'Số thư viện'), 'dependencies', 'build', null, 'packages'),
@@ -101,5 +158,11 @@ const specs = {
 export type Name = keyof typeof specs;
 export function table(lang: Lang, name: Name) {
   const { caption, columns, lines, head = 'metric', runs = null }: Omit<Spec, 'runs'> & { runs?: number | null } = specs[name];
-  return { caption: caption[lang], head: strings[lang][head], columns: columns.map((id) => link(lang, id)), names: columns.map((id) => names[id] ?? id), rows: plain(lang, columns, lines, runs) };
+  return {
+    caption: caption[lang],
+    head: strings[lang][head],
+    columns: columns.map((id) => link(lang, id)),
+    names: columns.map((id) => names[id] ?? id),
+    rows: plain(lang, columns, lines, runs),
+  };
 }

@@ -7,13 +7,38 @@ const { lang } = Astro.props as { lang: Lang };
 const t = strings[lang];
 const en = lang === 'en';
 ---
+
 <Layout lang={lang} page="history/" title={`${t.archive}, ${t.title}`}>
   <h1>{t.archive}</h1>
-  <p class="prose">{en ? 'The measurements of a published run are never replaced. New ones get a page of their own. When a label or a calculation was wrong, the run gets a new revision and the data page lists what changed. Runs are compared only when the machine, the settings and the metrics match.' : 'Số đo đã công bố thì không bao giờ bị thay đổi. Lần đo mới có trang riêng. Nếu tên gọi hoặc cách tính bị sai, lần đo đó có bản sửa mới, và trang dữ liệu ghi rõ đã đổi gì. Chỉ so các lần đo với nhau khi máy, cấu hình và chỉ số giống nhau.'}</p>
+  <p class="prose">
+    {en
+      ? 'The measurements of a published run are never replaced. New ones get a page of their own. When a label or a calculation was wrong, the run gets a new revision and the data page lists what changed. Runs are compared only when the machine, the settings and the metrics match.'
+      : 'Số đo đã công bố thì không bao giờ bị thay đổi. Lần đo mới có trang riêng. Nếu tên gọi hoặc cách tính bị sai, lần đo đó có bản sửa mới, và trang dữ liệu ghi rõ đã đổi gì. Chỉ so các lần đo với nhau khi máy, cấu hình và chỉ số giống nhau.'}
+  </p>
   <div class="scroll" tabindex="0" role="region" aria-label={t.archive}>
     <table>
-      <thead><tr><th scope="col">{en ? 'Run' : 'Lần đo'}</th><th scope="col">{en ? 'Revision' : 'Bản sửa'}</th><th scope="col">Serenya</th><th scope="col">{en ? 'Machine' : 'Máy'}</th><th scope="col">{t.data}</th></tr></thead>
-      <tbody><tr><th scope="row"><a href={runs(lang)}>{snapshot}</a></th><td>2</td><td>173e980, 3e9c85a</td><td>Ryzen 5 7535HS, WSL2</td><td><a href={`${base}data/${snapshot}.json`}>JSON</a></td></tr></tbody>
+      <thead>
+        <tr>
+          <th scope="col">{en ? 'Run' : 'Lần đo'}</th>
+          <th scope="col">{en ? 'Revision' : 'Bản sửa'}</th>
+          <th scope="col">Serenya</th>
+          <th scope="col">{en ? 'Machine' : 'Máy'}</th>
+          <th scope="col">{t.data}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">
+            <a href={runs(lang)}>{snapshot}</a>
+          </th>
+          <td>2</td>
+          <td>173e980, 3e9c85a</td>
+          <td>Ryzen 5 7535HS, WSL2</td>
+          <td>
+            <a href={`${base}data/${snapshot}.json`}>JSON</a>
+          </td>
+        </tr>
+      </tbody>
     </table>
   </div>
 </Layout>

@@ -1,0 +1,5 @@
+dist
+.astro
+public/data
+src/data
+package-lock.json

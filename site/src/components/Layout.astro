@@ -13,17 +13,26 @@ const home = root(lang);
 const other = root(lang === 'vi' ? 'en' : 'vi') + page;
 const links: { href: string; name: string; here: boolean; icon: Icon }[] = [
   { href: home, name: t.overview, here: page === '' || page === `runs/${snapshot}/`, icon: 'overview' },
-  ...Object.entries(sections).map(([path, s]) => ({ href: `${runs(lang)}${path}/`, name: t[s.key], here: page === `runs/${snapshot}/${path}/`, icon: s.key })),
+  ...Object.entries(sections).map(([path, s]) => ({
+    href: `${runs(lang)}${path}/`,
+    name: t[s.key],
+    here: page === `runs/${snapshot}/${path}/`,
+    icon: s.key,
+  })),
   { href: `${home}methodology/`, name: t.method, here: page === 'methodology/', icon: 'method' },
   { href: `${home}datasets/`, name: t.data, here: page === 'datasets/', icon: 'data' },
   { href: `${home}resources/`, name: t.resources, here: page === 'resources/', icon: 'resources' },
 ];
 /** Only what the header does not already offer. */
 const footer: [string, string][] = [
-  [t.archive, `${home}history/`], ['Serenya', sites.serenya], ['Resonare', sites.resonare], [t.report, `${sites.serenya}/issues`],
+  [t.archive, `${home}history/`],
+  ['Serenya', sites.serenya],
+  ['Resonare', sites.resonare],
+  [t.report, `${sites.serenya}/issues`],
 ];
 const at = (path: string) => new URL(path, Astro.site).href;
 ---
+
 <!doctype html>
 <html lang={lang}>
   <head>
@@ -39,53 +48,151 @@ const at = (path: string) => new URL(path, Astro.site).href;
     <link rel="alternate" type="application/json" href={at(`${base}data/${snapshot}.json`)} title={t.data} />
     <script is:inline>
       // Holds the tables back until the charts are drawn. If that never happens, they appear after 4 seconds.
-      document.documentElement.classList.add('js', 'wait'); setTimeout(() => document.documentElement.classList.remove('wait'), 4000);
-      try { const p = JSON.parse(localStorage.getItem('serenya-benchmarks:v1') || '{}'); if (p.theme === 'light' || p.theme === 'dark') document.documentElement.dataset.theme = p.theme; } catch { /* Storage is blocked: the system theme stays. */ }
+      document.documentElement.classList.add('js', 'wait');
+      setTimeout(() => document.documentElement.classList.remove('wait'), 4000);
+      try {
+        const p = JSON.parse(localStorage.getItem('serenya-benchmarks:v1') || '{}');
+        if (p.theme === 'light' || p.theme === 'dark') document.documentElement.dataset.theme = p.theme;
+      } catch {
+        /* Storage is blocked: the system theme stays. */
+      }
     </script>
-    <script is:inline type="speculationrules" set:html={JSON.stringify({ prefetch: [{ where: { href_matches: `${base}*` }, eagerness: 'moderate' }] })} />
+    <script
+      is:inline
+      type="speculationrules"
+      set:html={JSON.stringify({ prefetch: [{ where: { href_matches: `${base}*` }, eagerness: 'moderate' }] })}
+    />
   </head>
   <body id="top">
-    <a class="skip" href="#content">{t.skip}</a>
+    <a class="skip" href="#content">
+      {t.skip}
+    </a>
     <header class="top">
       <div class="wrap">
-        <a class="name" href={home}><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 26V15M16 26V6M26 26v-7" /></svg><span>Serenya &amp; Resonare <span class="sub">Benchmarks</span></span></a>
+        <a class="name" href={home}>
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M6 26V15M16 26V6M26 26v-7" />
+          </svg>
+          <span>
+            Serenya &amp; Resonare <span class="sub">Benchmarks</span>
+          </span>
+        </a>
         <div class="prefs">
           <nav class="seg" aria-label={t.language}>
-            {(['en', 'vi'] as const).map((l) => <a href={l === lang ? home + page : other} hreflang={l} lang={l} aria-current={l === lang ? 'true' : undefined} aria-label={l === 'en' ? 'EN, English' : 'VI, Tiếng Việt'}>{l.toUpperCase()}</a>)}
+            {(['en', 'vi'] as const).map((l) => (
+              <a
+                href={l === lang ? home + page : other}
+                hreflang={l}
+                lang={l}
+                aria-current={l === lang ? 'true' : undefined}
+                aria-label={l === 'en' ? 'EN, English' : 'VI, Tiếng Việt'}
+              >
+                {l.toUpperCase()}
+              </a>
+            ))}
           </nav>
-          <Segments name="theme" label={t.theme} theme quiet options={[{ value: 'light', label: t.light }, { value: 'dark', label: t.dark }]} />
+          <Segments
+            name="theme"
+            label={t.theme}
+            theme
+            quiet
+            options={[
+              { value: 'light', label: t.light },
+              { value: 'dark', label: t.dark },
+            ]}
+          />
           <script is:inline>
             // Runs before the first paint, so the control is there and right when the page appears.
             {
-              const root = document.documentElement, dark = matchMedia('(prefers-color-scheme: dark)'), picks = document.querySelectorAll('[data-theme-pick]');
-              const show = () => { const now = root.dataset.theme ?? (dark.matches ? 'dark' : 'light'); for (const p of picks) p.checked = p.value === now; };
+              const root = document.documentElement,
+                dark = matchMedia('(prefers-color-scheme: dark)'),
+                picks = document.querySelectorAll('[data-theme-pick]');
+              const show = () => {
+                const now = root.dataset.theme ?? (dark.matches ? 'dark' : 'light');
+                for (const p of picks) p.checked = p.value === now;
+              };
               const changed = () => document.dispatchEvent(new Event('themechange'));
-              for (const p of picks) p.addEventListener('change', () => {
-                root.dataset.theme = p.value;
-                try { localStorage.setItem('serenya-benchmarks:v1', JSON.stringify({ theme: p.value })); } catch { /* Storage is blocked: the choice lasts for this page only. */ }
+              for (const p of picks)
+                p.addEventListener('change', () => {
+                  root.dataset.theme = p.value;
+                  try {
+                    localStorage.setItem('serenya-benchmarks:v1', JSON.stringify({ theme: p.value }));
+                  } catch {
+                    /* Storage is blocked: the choice lasts for this page only. */
+                  }
+                  changed();
+                });
+              dark.addEventListener('change', () => {
+                show();
                 changed();
               });
-              dark.addEventListener('change', () => { show(); changed(); });
               addEventListener('pageshow', show); // A page from history gets its old radio state back.
               show();
             }
           </script>
-          <a class="round-link" href={owner} aria-label={t.profile} title={t.profile}><Fragment set:html={icons.github} /></a>
+          <a class="round-link" href={owner} aria-label={t.profile} title={t.profile}>
+            <Fragment set:html={icons.github} />
+          </a>
         </div>
       </div>
       <div class="bar">
         <div class="wrap">
-          <nav class="wide" aria-label={t.nav}>{links.map((l) => <a href={l.href} aria-current={l.here ? 'page' : undefined}><Fragment set:html={icons[l.icon]} />{l.name}</a>)}</nav>
-          <details class="menu"><summary><Fragment set:html={icons.menu} />{t.menu}<span class="now">{links.find((l) => l.here)?.name}</span><Fragment set:html={icons.open} /></summary><nav aria-label={t.nav}>{links.map((l) => <a href={l.href} aria-current={l.here ? 'page' : undefined}><Fragment set:html={icons[l.icon]} />{l.name}</a>)}</nav></details>
+          <nav class="wide" aria-label={t.nav}>
+            {links.map((l) => (
+              <a href={l.href} aria-current={l.here ? 'page' : undefined}>
+                <Fragment set:html={icons[l.icon]} />
+                {l.name}
+              </a>
+            ))}
+          </nav>
+          <details class="menu">
+            <summary>
+              <Fragment set:html={icons.menu} />
+              {t.menu}
+              <span class="now">{links.find((l) => l.here)?.name}</span>
+              <Fragment set:html={icons.open} />
+            </summary>
+            <nav aria-label={t.menu}>
+              {links.map((l) => (
+                <a href={l.href} aria-current={l.here ? 'page' : undefined}>
+                  <Fragment set:html={icons[l.icon]} />
+                  {l.name}
+                </a>
+              ))}
+            </nav>
+          </details>
         </div>
       </div>
     </header>
-    <main id="content" class="wrap" tabindex="-1"><slot /></main>
+    <main id="content" class="wrap" tabindex="-1">
+      <slot />
+    </main>
     <footer class="wrap">
-      <p>{t.by} <a href={owner}>Herzchens</a></p>
-      <p>{t.updated} <time datetime={snapshot}>{date(lang, snapshot)}</time></p>
-      <ul>{footer.map(([name, href]) => <li><a href={href} aria-current={href === home + page ? 'page' : undefined}>{name}{href.startsWith('https:') && <><Fragment set:html={icons.external} /><span class="sr"> (GitHub)</span></>}</a></li>)}</ul>
-      <a class="up" href="#top"><Fragment set:html={icons.higher} />{t.top}</a>
+      <p>
+        {t.by} <a href={owner}>Herzchens</a>
+      </p>
+      <p>
+        {t.updated} <time datetime={snapshot}>{date(lang, snapshot)}</time>
+      </p>
+      <ul>
+        {footer.map(([name, href]) => (
+          <li>
+            <a href={href} aria-current={href === home + page ? 'page' : undefined}>
+              {name}
+              {href.startsWith('https:') && (
+                <>
+                  <Fragment set:html={icons.external} />
+                  <span class="sr"> (GitHub)</span>
+                </>
+              )}
+            </a>
+          </li>
+        ))}
+      </ul>
+      <a class="up" href="#top">
+        <Fragment set:html={icons.higher} />
+        {t.top}
+      </a>
     </footer>
     <script src="../scripts/site.ts"></script>
   </body>
