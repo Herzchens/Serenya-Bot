@@ -110,7 +110,8 @@ impl Report {
             .map(|key| {
                 let key = key.as_str().ok_or_else(malformed)?;
                 ProviderId::ALL
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .find(|id| id.key() == key)
                     .ok_or_else(malformed)
             })
@@ -263,10 +264,8 @@ fn probe_query(provider: ProviderId) -> &'static str {
 
 /// Search, stream resolution, delivery and decoding of one real recording.
 async fn delivery(services: &Services, provider: ProviderId) -> Result<String, String> {
-    let options = ResolveOptions {
-        provider: Some(provider),
-        ..Default::default()
-    };
+    let mut options = ResolveOptions::default();
+    options.provider = Some(provider);
     let hits = services
         .resolver
         .search(probe_query(provider), EntityKind::Track, &options)
@@ -345,7 +344,7 @@ pub async fn run(config: &Config, services: &Services) -> Report {
             required: true,
         });
     }
-    let check = |status: &resonare::resolver::ProviderStatus| {
+    let check = |status: &resonare::ProviderStatus| {
         let id = status.id;
         let capabilities = status.capabilities;
         let required = !may_be_suspended(id);

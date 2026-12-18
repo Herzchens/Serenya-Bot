@@ -248,10 +248,8 @@ impl App {
             let track = match entry.search_query() {
                 None => Some(entry.to_track_info()),
                 Some(query) => {
-                    let options = resonare::ResolveOptions {
-                        mode: entry.match_mode,
-                        ..Default::default()
-                    };
+                    let mut options = resonare::ResolveOptions::default();
+                    options.mode = entry.match_mode;
                     match self.services.resolver.resolve(query, &options).await {
                         Ok(Resolution::Track(track)) => Some(*track),
                         _ => None,
@@ -570,10 +568,7 @@ impl App {
 
     /// A user-supplied file, size-capped and subject to the URL policy.
     async fn download(&self, url: &str, limit: usize) -> Result<Vec<u8>, Failed> {
-        let http = self.services.resolver.http();
-        http.check_url(url)?;
-        let file = http.download(ProviderId::Direct, http.get(url), limit);
-        Ok(file.await?)
+        Ok(self.services.resolver.http().fetch(url, limit).await?)
     }
 
     pub(super) async fn favorite(&self, caller: Caller, invocation: &Invocation) -> Outcome {

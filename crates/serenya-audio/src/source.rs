@@ -48,7 +48,8 @@ fn extension(container: Container) -> Result<Option<&'static str>, AudioError> {
         Container::MpegTs => {
             return Err(AudioError::Unsupported("progressive MPEG-TS".into()));
         }
-        Container::Unknown => None,
+        // Not stated, or newer than this player: the content decides.
+        _ => None,
     })
 }
 

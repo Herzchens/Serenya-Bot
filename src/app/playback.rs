@@ -86,20 +86,19 @@ impl App {
             Some(name) => Some(super::provider_id(name)?),
             None => user.provider,
         };
-        let options = ResolveOptions {
-            provider,
-            language: invocation
-                .text("language")
-                .map(str::to_owned)
-                .or(user.vocal_language),
-            version: invocation.text("version").map(str::to_owned),
-            mode: invocation
-                .text("mode")
-                .and_then(match_mode)
-                .unwrap_or(user.match_mode),
-            // A search shows its results to pick from; links need no choice.
-            auto_select: invocation.text("select") == Some("auto"),
-        };
+        let mut options = ResolveOptions::default();
+        options.provider = provider;
+        options.language = invocation
+            .text("language")
+            .map(str::to_owned)
+            .or(user.vocal_language);
+        options.version = invocation.text("version").map(str::to_owned);
+        options.mode = invocation
+            .text("mode")
+            .and_then(match_mode)
+            .unwrap_or(user.match_mode);
+        // A search shows its results to pick from; links need no choice.
+        options.auto_select = invocation.text("select") == Some("auto");
         Ok(Request { query, options })
     }
 
@@ -182,12 +181,10 @@ impl App {
             return refuse(tr!("radio.give_a_station"));
         }
         let user = self.services.store.user_settings(caller.user).await?;
-        let options = ResolveOptions {
-            provider: Some(ProviderId::Radio),
-            mode: user.match_mode,
-            auto_select: false,
-            ..ResolveOptions::default()
-        };
+        let mut options = ResolveOptions::default();
+        options.provider = Some(ProviderId::Radio);
+        options.mode = user.match_mode;
+        options.auto_select = false;
         let query = words.join(" ");
         self.play_request(caller, Request { query, options }).await
     }
