@@ -1,236 +1,666 @@
+<div align="center">
+
 # Serenya
 
-A self-hosted Discord music bot written in Rust. Serenya 2.0 is a rewrite: media is resolved by [Resonare](https://github.com/Herzchens/resonare), decoded and processed in-process, and sent through `songbird` with Discord's end-to-end encrypted voice (DAVE). It does not need FFmpeg or `yt-dlp`.
+A full-featured Discord music bot, engineered for efficiency.
 
-Upgrading from 1.x? Read [MIGRATION.md](MIGRATION.md).
+[![Release](https://img.shields.io/github/v/release/Herzchens/Serenya-Bot?include_prereleases&label=Release&color=3B82F6)](https://github.com/Herzchens/Serenya-Bot/releases)
+[![Stars](https://img.shields.io/github/stars/Herzchens/Serenya-Bot?label=Stars&color=5865F2)](https://github.com/Herzchens/Serenya-Bot/stargazers)
+[![CI](https://github.com/Herzchens/Serenya-Bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Herzchens/Serenya-Bot/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-1.100.1-B7410E)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/github/license/Herzchens/Serenya-Bot?label=License&color=3B82F6)](LICENSE)
 
-## Status
+[Install](#-installation) · [Features](#-features) · [Providers](#supported-providers) · [Commands](#commands) · [Configuration](#configuration) · [Performance](#-performance) · [FAQ](#-faq) · [Issues](https://github.com/Herzchens/Serenya-Bot/issues)
 
-2.0 is not released yet. Its automated tests exercise the resolver, audio pipeline, storage, sessions and commands against local servers. It has been run against Discord only for the measurements below (one guild, one voice channel, the YouTube provider); the other providers that need credentials have not been checked against the live services.
+</div>
 
-### Memory and CPU compared with 1.x
+Serenya is a self-hosted music bot for Discord, written in Rust. Version 2.0 is a rewrite that brings media resolution, audio processing, Discord voice transport and bot functionality into one application. It is designed for both small private servers and deployments with multiple simultaneous listening sessions, with built-in English and Vietnamese interfaces.
 
-Measured on a 1 vCPU, 2 GB VPS (Broadwell) with real Discord voice, playing the same track for 300 seconds in one guild. 1.x is counted together with its ffmpeg process.
+Search across music catalogs, manage queues and personal libraries, customize the sound of your tracks, and run multiple Discord bot accounts without deploying a separate audio server. [Resonare](https://github.com/Herzchens/resonare) is the built-in Rust library that finds recordings, metadata and playable audio sources; audio is decoded and processed in-process, without requiring FFmpeg or yt-dlp at runtime.
 
-| | 2.0 (PGO + BOLT build) | 1.x (with ffmpeg) |
+[Technical glossary](#glossary) · [Performance benchmarks](#-performance)
+
+## Why Serenya
+
+- **One process, no Lavalink.** Media resolution, decoding and Discord voice run inside the bot. No FFmpeg, yt-dlp or separate audio server.
+- **Light on resources.** In our full-bot benchmark (25 concurrent players, development build, simulated Discord), Serenya used about 0.04 CPU cores and 28 MiB of memory. [Methodology and limits →](#-performance)
+- **Up to 10 bot accounts** in one process, with separate voice sessions and queues.
+- **47 audio effects** with per-user profiles, plus tempo and pitch control.
+- **English and Vietnamese** built in.
+
+## 📦 Installation
+
+### Requirements
+
+- A supported 64-bit operating system (see the download table below) and writable persistent storage for configuration and SQLite data.
+- For a small private deployment, start with 1 vCPU and 512 MiB–1 GiB RAM available to the host. This is a planning recommendation, not a measured minimum. Concurrent streams, transcoding, effects, caches and the number of bot accounts affect resource needs.
+- Working DNS, outbound HTTPS and Discord Gateway WebSocket connections, plus bidirectional UDP traffic for Discord voice. The normal bot does not need a public HTTP server, inbound port forwarding or a separate audio server. Allow replies to outbound connections through the firewall or NAT. See [Discord voice connection requirements](https://docs.discord.com/developers/topics/voice-connections).
+
+### 1. Download Serenya
+
+Check [GitHub Releases](https://github.com/Herzchens/Serenya-Bot/releases) for published assets. The release workflow builds the following portable packages:
+
+| Platform | Asset | Minimum target |
 | --- | --- | --- |
-| Resident memory, average / peak | 34.1 / 36.5 MiB | 85.0 / 106.0 MiB |
-| Proportional memory (PSS), average / peak | 31.8 / 34.2 MiB | 89.2 / 101.8 MiB |
-| Idle resident memory | 25.8 MiB | 43.0 MiB (main process only) |
-| CPU, average | 1.2% | 2.5% |
-| Threads / open files | 10 / 28 | 12 / 24 |
+| Windows x86-64 | `Serenya-Windows.exe` | Windows 10 |
+| Linux x86-64 | `Serenya-Linux.tar.gz` | glibc 2.35 (Ubuntu 22.04, Debian 12) |
+| macOS Intel & Apple Silicon | `Serenya-macOS.dmg` | macOS 11 |
 
-These are single runs per cell. They do not cover several guilds, latency, throughput, audio underruns, effects, provider accuracy or long-running stability, and 2.0 ran with only the YouTube provider enabled. Treat them as a data point, not a guarantee.
+> [!IMPORTANT]
+> Release binaries are not publisher-signed or notarized (the macOS binary has an ad-hoc signature). Verify the downloaded asset against the SHA-256 hash and build provenance in the release before running it. Windows and macOS may display security warnings.
 
-The `smart-mix` transition is not offered yet. `smooth` and `crossfade` overlap two tracks only when both were queued by people who have the same transition on. 24/7 keeps the bot connected while it runs; it does not rejoin after a restart.
+### 2. Create your Discord application
 
-## Setup
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), select **New Application**, and give it a name.
+2. Open **Bot → Token → Reset Token**. Copy the new token and save it securely; Discord will not display it again after you leave the page. Resetting a token invalidates the previous one.
+3. In **Bot → Privileged Gateway Intents**, enable **Message Content Intent** if you want ordinary prefix commands. Otherwise set `bot.prefix-enabled: false`; slash commands and supported bot mentions still work.
+4. Open **Installation**, enable **Guild Install**, and select **Discord Provided Link** under Install Link. In **Default Install Settings → Guild Install**, add `bot` and `applications.commands`.
+5. Grant View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Connect and Speak. Grant Manage Messages only if you want `/cleanup` to delete other users' command messages. Save the settings; Administrator is not needed.
+6. Copy the install link, open it in your browser and select a server you can manage. If using the OAuth2 URL Generator instead, use the same scopes and permissions.
 
-1. Create an application in the Discord developer portal and add a bot.
-2. If you want the text prefix, enable the **Message Content** intent. Without it, set `bot.prefix-enabled: false`; slash commands and mentions still work.
-3. Invite it with the `bot` and `applications.commands` scopes and these permissions: View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Connect, Speak.
-4. Copy the example configuration and set `bot.bot-token` (or the `SERENYA_TOKEN` environment variable) and, if you want owner rights, `bot.owner-id`:
+See [Discord's official bot setup guide](https://docs.discord.com/developers/quick-start/getting-started) for the portal screens.
 
-```powershell
-Copy-Item config.example.yml config.yml
+### 3. Initialize and run
+
+First run `config init` for your platform, edit the generated configuration as shown below, then run the bot.
+
+Set your token under `bot.bot-token` in `config.yml` (or supply it through `SERENYA_TOKEN`). Set `bot.owner-id` to your Discord user ID if you need bot-owner commands. Never share the token or commit your populated configuration.
+
+```yaml
+bot:
+  bot-token: "YOUR_BOT_TOKEN"
+  owner-id: 0
+  prefix: "s."
+  prefix-enabled: true
+  language: "en"
 ```
 
-5. Start it:
+See [Languages and emojis](#languages-and-emojis) for localization. This is a minimal example; the generated file documents the other settings. `config init` refuses to overwrite existing files. The default configuration path is relative to the working directory; use `--config <file>` for a different path.
+
+Serenya creates its SQLite database when needed and includes translations and emoji assets. Run `config init` before the first `run`.
+
+#### Windows (PowerShell)
+
+Open PowerShell in the directory containing the downloaded executable:
 
 ```powershell
-serenya run --config config.yml
+.\Serenya-Windows.exe config init
 ```
 
-Slash commands are registered globally when the bot connects.
-
-### Startup checks
-
-Before connecting, every enabled feature does real work once: codecs, database, each permitted audio filter, each listed provider (including fetching and decoding a short piece of audio where it can search), and at least one lyrics catalog. A failure stops the start with a list of what failed; there is no flag to skip it. Remove a provider or disable a feature in `config.yml` if you do not want it checked.
-
-### Provider credentials
-
-`jamendo` and `audiomack` stay off until they have their credentials; `spotify` plays links without one but needs one for search. Others work without, some with reduced coverage.
+Edit the generated `config.yml`, then run:
 
 ```powershell
-serenya login
+.\Serenya-Windows.exe run
 ```
 
-Without a provider name it walks through the enabled providers that still lack a credential; each can be skipped, and each is saved as soon as it is done. Account cookies are skipped unless you ask for them. To set up one provider, or to pipe values from a script, name it: `serenya login spotify`.
+#### Linux
 
-On a desktop this opens a temporary, empty browser profile. On a server (`--headless`) it uses a QR code (bilibili, netease) or hidden input; scripts can pipe one value per line. `serenya status` shows what is configured and `serenya logout <provider>` removes it. Values are written to the configuration file, so protect it like a password.
+Check your glibc version with `ldd --version` (2.35 or newer is required for the prebuilt Linux binary).
 
-### Emojis
+```bash
+tar -xzf Serenya-Linux.tar.gz
+cd Serenya-Linux
+./serenya config init
+```
 
-The bot ships its own artwork in `assets/emoji`. When an account connects, it uploads the application emojis it lacks and reuses the ones it already has; nothing is configured and nothing is ever deleted. Licences are listed in `assets/emoji/LICENSES.md`.
+Edit `config.yml`, then:
 
-To use other artwork under the same names, upload it with `serenya sync-emojis <folder> --config config.yml`, which records the IDs in `config.yml`.
+```bash
+./serenya run
+```
+
+#### macOS
+
+1. Verify the DMG against its published release checksum using `shasum -a 256 Serenya-macOS.dmg` in the download directory.
+2. Open the DMG, copy its contents to a writable folder, and change to that folder in Terminal.
+3. If Gatekeeper blocks the verified binary when you try to run it, check **System Settings → Privacy & Security → Open Anyway**, if offered. Follow [Apple's guidance](https://support.apple.com/en-us/102445). If macOS reports damage or malware, re-download and investigate instead of bypassing the warning. Keep Gatekeeper enabled.
+
+Initialize the configuration:
+
+```bash
+./serenya config init
+```
+
+Edit `config.yml`, then:
+
+```bash
+./serenya run
+```
+
+### Your first five commands
+
+Once the bot connects and registers its commands, join a voice channel and try these in Discord. For `/play`, select the `query` option and enter a song title or a supported link.
+
+| Command | What it does |
+| --- | --- |
+| `/play query: Never Gonna Give You Up` | Find and play your first song |
+| `/nowplaying` | Open the interactive player |
+| `/queue` | View and manage the queue |
+| `/filter panel` | Customize your personal audio effects |
+| `/help` | Explore available commands |
+
+### Running continuously on Linux (systemd)
+
+For a VPS, systemd can start Serenya at boot and restart it after a failure. The following example assumes a Debian/Ubuntu host, an extracted Linux binary and a configured `config.yml`. Stop any foreground copy before starting the service.
+
+From the directory containing the binary and configuration:
+
+```bash
+sudo adduser --system --group --home /opt/serenya serenya
+sudo install -d -o serenya -g serenya -m 0750 /opt/serenya
+sudo install -o root -g root -m 0755 ./serenya /opt/serenya/serenya
+sudo install -o serenya -g serenya -m 0600 ./config.yml /opt/serenya/config.yml
+```
+
+If you already have a service user or installation, adapt the paths and skip account creation. For a fresh deployment, the default database is created in the working directory. To move an existing V2 installation, also move its stopped, backed-up database and any custom language files, preserving access for the service user. If using `SERENYA_TOKEN` instead of a token in the configuration, configure it securely for the service as well; a terminal's environment is not inherited automatically.
+
+Create `/etc/systemd/system/serenya.service`:
+
+```ini
+[Unit]
+Description=Serenya Discord music bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=serenya
+Group=serenya
+WorkingDirectory=/opt/serenya
+ExecStart=/opt/serenya/serenya run
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=120s
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now serenya
+sudo systemctl status serenya
+sudo journalctl -u serenya -f
+```
+
+This is an example service unit, rather than a bundled installer. Docker is used by the benchmark infrastructure; a production Docker deployment is not documented for this release.
+
+### Stopping and restarting
+
+Press **Ctrl+C** in the terminal when running in the foreground. On Linux, the bot also handles SIGTERM. For a systemd deployment, use `sudo systemctl stop serenya` or `sudo systemctl restart serenya`. Wait for shutdown to finish before copying or replacing the database. Avoid force-killing the process during normal operation.
+
+## Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Resonare | Serenya's media-resolution and recording-matching library |
+| Metadata | Information describing a recording rather than the audio itself |
+| Direct audio | Audio supplied by the original provider |
+| Matched audio | Audio from another provider selected to match the recording |
+| Opus | The compressed audio codec used by Discord voice |
+| Passthrough | Forward compatible encoded audio without re-encoding |
+| DSP | Digital signal processing, including effects and transitions |
+| DAVE | Discord Audio & Video End-to-End Encryption |
+| Preflight | Readiness checks before the bot starts accepting work |
+| Smart Mix | Experimental beat-matched transitions between tracks |
+
+## 🎵 Features
+
+Serenya combines playback, discovery, library management and administration in one process.
+
+### Playback & voice
+
+- **Playback control:** play a search result, URL, collection or Discord attachment. Pause, resume, skip, replay, return to previous tracks, seek, rewind or fast-forward. Use `/steer` to play a track now, next, or at a chosen queue position.
+- **Voice sessions:** join, leave, reconnect and, with bot-owner authorization, move an active session to another channel while retaining it. Reconnect attempts to resume playback at its previous position.
+- **24/7 mode:** stay connected while idle and return to the saved voice channel after a restart. This does not restore the previous playback queue.
+- **Listener-aware behavior:** pause and retain the session when the channel becomes empty; disconnect after configurable timeouts where applicable. Queue ownership, track ownership, session ownership and skip voting determine who can change playback.
+
+### Discovery & recording matching
+
+- **Multi-provider discovery:** search tracks, albums, artists, playlists and videos where the selected provider supports them. Play, queue next or save a result from the selection interface.
+- **Recording preferences:** choose from 24 vocal-language options, eight recording versions (original, cover, remix, live, instrumental, sped-up, slowed and acoustic), and three matching modes: `strict`, `exact` and `best`.
+- **Audio fallback:** resolve metadata-only catalog links to a matching recording on a configured audio source. The provider supplying audio may differ from the original catalog.
+- **Internet radio:** find stations by name, genre, country or language. Live streams are subject to different seeking and duration constraints from recorded tracks.
+
+### Queue & player interface
+
+- **Queue management:** remove individual entries, ranges or a user's queued tracks; move, swap, jump, shuffle, deduplicate or clear the queue. Repeat a track or the queue.
+- **Interactive queue:** paginated entries, All / Mine / Others / Autoplay filters, requester and source information, waiting duration and entry-specific actions.
+- **Now playing:** artwork, progress, playback status, active filters, transport buttons and an advanced menu for seeking, quality, 24/7, saving, history, reconnecting, refreshing and leaving.
+- **Interactive safeguards:** caller-scoped selections, confirmation for destructive actions where applicable, and permission checks on interactive controls as well as commands.
+
+### Audio engine & effects
+
+- **Native audio pipeline:** compatible streams encoded in Opus (Discord’s voice audio codec) can be forwarded without re-encoding (passthrough); other inputs are decoded, resampled and encoded in-process. Buffered streaming, shared decoding workers and prefetch help manage playback workloads.
+- **Format coverage:** WebM, Ogg, MP3, AAC, MP4/M4A, FLAC, WAV, MKA, MP2, AIFF, CAF and HLS are represented in the audio format test suite. Support depends on the actual codec/container combination.
+- **Personal effect profiles:** digital signal processing (DSP) provides 47 non-experimental effects across six categories, plus experimental Smart Mix. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
+- **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix, an experimental beat-matched transition, is disabled by default and requires explicit opt-in.
+- **Output quality:** six presets from Performance to Max. The user's preference takes precedence over the guild default. Target bitrate does not guarantee delivered bitrate or restore detail missing from the source.
+
+#### Audio effects (47 + 1 experimental)
+
+| Category | Effects |
+| --- | --- |
+| Spatial | `3d`, `8d`, `surround`, `autopan` |
+| Enhanced | `bassboost`, `trebleboost`, `vocalboost`, `clarity`, `lofi` |
+| Reverb | `small`, `medium`, `large`, `bathroom`, `chamber`, `concert`, `church`, `cathedral`, `arena`, `cave`, `plate`, `spring`, `gated`, `reverse`, `shimmer`, `ambient`, `modulated`, `infinite`, `vocal` |
+| Stereo | `widener`, `narrower`, `enhancer`, `swap`, `mono`, `left`, `right` |
+| Speed | `nightcore`, `daycore`, `slowed`, `super-slowed`, `sped-up`, `tempo`, `pitch`, `slowed-reverb` |
+| Transition | `fade-in`, `fade-out`, `smooth`, `crossfade`, `smart-mix` (experimental) |
+
+Availability is subject to the host's feature configuration and DSP resource budget. Use `/filter panel` to manage your profile, or `/filter reset` to reset a category or the entire profile.
+
+#### Quality presets
+
+| Preset | Target Opus bitrate |
+| --- | ---: |
+| Performance | 32 kbps |
+| Turbo | 48 kbps |
+| Balanced | 64 kbps |
+| Quality (built-in default) | 128 kbps |
+| Premium | 256 kbps |
+| Max | 320 kbps |
+
+### Music library & personalization
+
+- **Playlists:** create a collection from scratch or snapshot the current queue. Add recordings, remove entries, reorder, shuffle, deduplicate, play, clone, import and export. Control visibility with private, unlisted and public playlists.
+- **Favorites & listening history:** save favorites, play them as a collection, review or replay listening history, and clear or disable history. History retains up to 100 entries per user by default.
+- **Personal preferences:** store preferred provider, vocal language, matching mode, lyrics format, output quality and autoplay preference independently from guild settings.
+- **Private replies:** personal library and history responses are delivered privately where supported by the command surface.
+
+### Lyrics & automation
+
+- **Lyrics:** retrieve plain or timestamped lyrics for a matching recording, with a choice of catalog and format. Long results can be attached as text files. Lyrics are displayed as text.
+- **Recording information:** inspect metadata such as artist, album, duration, recording identifiers, language and artwork when available.
+- **Autoplay & sleep:** discover related recordings when the queue ends, or set and cancel a timer to stop playback.
+
+### Multiple bot accounts
+
+- Run up to **10 Discord bot accounts in one Serenya process**, each with independent voice sessions and queues.
+- Accounts share the resolver, persistent library, guild settings, resource limits and maintenance state. Prefix commands route to the account already in the caller's voice channel, otherwise to the first free account.
+
+### Administration & self-hosting
+
+- **Guild controls:** configure command prefix, announcements, vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
+- **Operational tools:** inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks.
+- **Portable deployment:** embedded English and Vietnamese messages, custom TOML translations, bundled application emojis, SQLite persistence, a CLI for config initialization and validation, and provider credential management.
+- **Runtime safeguards:** startup capability checks, bounded caches, stream and DSP admission limits, timeouts and playback recovery. Discord voice transport supports DAVE end-to-end encryption.
+
+## Supported providers
+
+Serenya uses Resonare to integrate **20 provider identifiers**. Not every music catalog supplies the audio that you hear.
+
+**Metadata** is recording information such as title, artist, album, duration and artwork, when available. **Direct audio** comes from the selected provider itself. **Matched audio** comes from another configured audio provider after recording matching. A provider may offer both paths, depending on the recording and credentials.
+
+| Provider | Catalog & metadata | Playback source | Credentials |
+| --- | --- | --- | --- |
+| YouTube | Search, tracks, collections | Direct audio | No login required; optional session |
+| YouTube Music | Search, tracks, collections | Direct audio | No login required; optional YouTube session |
+| Spotify | Public links; search with credentials | Matched audio only | Search requires Spotify app credentials or a supported account session |
+| SoundCloud | Search, tracks, collections | Direct audio | No user-supplied key required; optional Client ID |
+| Apple Music | Search, tracks, collections | Matched audio only | None required |
+| Deezer | Search, tracks, collections | Matched audio only | None required |
+| NetEase Cloud Music | Search, tracks, collections | Direct audio when available; matching fallback | No login required for public media; optional session |
+| QQ Music | Search, tracks, collections | Matched audio without login; direct audio with eligible session | Login required for direct audio only |
+| Bilibili | Search, videos, collections | Direct audio | No login required for public media; optional session |
+| NicoNico | Search, videos, collections | Direct audio | None required |
+| Audius | Search, tracks, collections | Direct audio | None required; optional application name |
+| Jamendo | Search, tracks, collections with Client ID | Direct audio | Client ID required to enable provider |
+| Audiomack | Search, tracks, collections with credentials | Direct audio | Approved application key and secret required to enable provider |
+| Bandcamp | Search, tracks, collections | Direct audio | None required |
+| HearThis.at | Search, tracks, collections | Direct audio | None required |
+| Internet Archive | Search, media, collections | Direct audio | None required |
+| Google Drive | Accessible file links; no catalog search | Direct file audio | No configured credentials; file must be accessible |
+| Twitch | Search, channels, media collections | Direct live/recorded audio | None required for supported public media |
+| Internet radio | Station search and metadata | Direct live audio | None required |
+| Direct URL | Accessible media links; no catalog search | Direct audio | No configured credentials; URL must be accessible |
+
+Jamendo and Audiomack are automatically skipped when required credentials are absent. Spotify remains enabled for eligible public links, but is removed from the search order until search credentials are configured. QQ Music remains enabled for catalog access without a login. The default matched-audio search order is YouTube Music → YouTube → SoundCloud.
+
+Availability varies by recording, region, account and service health. Credentials do not grant DRM bypass or redistribution rights.
+
+### Detailed catalog search capabilities
+
+| Provider | Track search | Album search | Artist search | Playlist search | Related recordings |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| YouTube | ✓ | - | - | ✓ | ✓ |
+| YouTube Music | ✓ | ✓ | - | ✓ | ✓ |
+| Spotify | Login or app credentials | Login or app credentials | Login or app credentials | Login or app credentials | - |
+| SoundCloud | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Apple Music | ✓ | ✓ | ✓ | - | - |
+| Deezer | ✓ | ✓ | ✓ | ✓ | ✓ |
+| NetEase | ✓ | ✓ | ✓ | ✓ | - |
+| QQ Music | ✓ | ✓ | ✓ | - | - |
+| Bilibili | ✓ | - | - | - | ✓ |
+| NicoNico | ✓ | - | - | - | ✓ |
+| Audius | ✓ | ✓ | ✓ | ✓ | - |
+| Jamendo | Client ID | Client ID | Client ID | Client ID | - |
+| Audiomack | App credentials | App credentials | App credentials | - | - |
+| Bandcamp | ✓ | ✓ | ✓ | - | - |
+| HearThis.at | ✓ | - | ✓ | ✓ | - |
+| Internet Archive | ✓ | ✓ | - | - | - |
+| Google Drive | - | - | - | - | - |
+| Twitch | ✓ | - | ✓ | - | - |
+| Internet radio | ✓ | - | - | - | - |
+| Direct URL | - | - | - | - | - |
+
+✓ = implemented without a user-supplied credential; - = not implemented. Twitch track/artist search refers to streams or videos/channels; radio search refers to stations. Collection link expansion is distinct from collection search (for example, Audiomack supports playlist links but not playlist search). Some collection links may return only limited public metadata.
+
+### Lyrics providers
+
+LRCLIB, NetEase, QQ Music and KuGou are enabled by default in Resonare's lyrics service. Kuwo is also implemented in Resonare, but is not part of its default catalog set. Lyrics may be plain or timestamped. Upstream catalogs and unofficial endpoints may change or become unavailable.
+
+## Discord interface
+
+Controls are embedded in Discord messages. The player brings together transport controls, playback progress, recording details, effects and library actions. The queue, search selection and filter panel expose their own context-sensitive controls.
+
+| Surface | Entry point | What you can do |
+| --- | --- | --- |
+| Player | `/nowplaying` | Control playback, open advanced actions, access recording information |
+| Queue | `/queue` | Browse pages, filter by requester, manage individual entries |
+| Discovery | `/search` or `/play` | Choose a recording, queue it next, or save it |
+| Filters | `/filter panel` | Manage your personal effects and transitions |
+| Library | `/playlist`, `/favorite`, `/history` | Browse and manage saved music |
+
+Personal replies are private where supported. Buttons and menus have their own permissions and expiration times.
 
 ## Commands
 
-Every command exists as a slash command; most also work with the prefix (`s.` by default) or by mentioning the bot. `/help` shows options and permissions. Answers that concern only you, such as your history, favorites and playlist exports, are visible to you alone after a slash command and sent as a direct message after the others.
+**87 registered command paths across 48 top-level commands and 13 categories.** All are registered as slash commands; 77 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
 
-| Group | Commands |
+| Category | Commands |
 | --- | --- |
-| Playback | `play` `pause` `resume` `stop` `skip` `previous` `replay` `seek` `fw` `rw` `steer` |
-| Voice | `join` `leave` `reconnect` `247` |
-| Queue | `queue` `remove` `move` `swap` `jump` `clear` `shuffle` `loop` `deduplicate` |
-| Discovery | `search` |
-| Audio | `filter spatial\|enhanced\|reverb\|stereo\|speed\|transition\|panel\|reset` `quality` |
-| Playlist | `playlist create\|delete\|rename\|list\|info\|add\|remove\|move\|swap\|shuffle\|deduplicate\|play\|import\|export\|clone\|visibility` |
-| Personal | `favorite add\|remove\|list\|play` `history show\|replay\|clear` |
-| Information | `nowplaying` `songinfo` `lyrics` |
-| Automation | `autoplay` `sleep set\|cancel` |
-| Settings | `settings user\|guild\|reset` |
-| Provider | `provider list\|status\|info` |
-| System | `help` `ping` `stats` `about` `invite` `support` |
-| Administration | `cleanup` `diagnostics guild\|voice` `admin reload\|diagnostics\|provider-test\|cache\|sessions\|preflight\|maintenance` `benchmark` |
+| Playback (12) | `/play`, `/radio`, `/pause`, `/resume`, `/stop`, `/skip`, `/previous`, `/replay`, `/seek`, `/fw`, `/rw`, `/steer` |
+| Voice (4) | `/join`, `/leave`, `/reconnect`, `/247` |
+| Queue (9) | `/queue`, `/remove`, `/move`, `/swap`, `/jump`, `/clear`, `/shuffle`, `/loop`, `/deduplicate` |
+| Discovery (1) | `/search` |
+| Audio (9) | `/filter`: `spatial`, `enhanced`, `reverb`, `stereo`, `speed`, `transition`, `panel`, `reset`; `/quality` |
+| Playlist (16) | `/playlist`: `create`, `delete`, `rename`, `list`, `info`, `add`, `remove`, `move`, `swap`, `shuffle`, `deduplicate`, `play`, `import`, `export`, `clone`, `visibility` |
+| Personal (7) | `/favorite`: `add`, `remove`, `list`, `play`; `/history`: `show`, `replay`, `clear` |
+| Information (3) | `/nowplaying`, `/songinfo`, `/lyrics` |
+| Automation (3) | `/autoplay`; `/sleep`: `set`, `cancel` |
+| Settings (3) | `/settings`: `user`, `guild`, `reset` |
+| Provider (3) | `/provider`: `list`, `status`, `info` |
+| System (6) | `/help`, `/ping`, `/stats`, `/about`, `/invite`, `/support` |
+| Administration (11) | `/cleanup`; `/diagnostics`: `guild`, `voice`; `/admin`: `reload`, `diagnostics`, `provider-test`, `cache`, `sessions`, `preflight`, `maintenance`; `/benchmark` |
 
-`cleanup` (Manage Messages in that channel, or more) checks the newest 100 messages of the channel, up to 2000 on request, and deletes the bot's messages and the commands that called it by prefix or mention. Messages older than 14 days stay. Deleting other people's messages needs the Manage Messages permission, which the invite link does not ask for.
+Use `/help` to explore available commands and their options, or see the [complete command reference](docs/COMMANDS.md) for arguments, aliases, permission requirements and supported values.
 
-### Several bots
+## Configuration
 
-A bot plays in one voice channel of a server at a time. For more, create further bot accounts in the Discord developer portal, put their tokens in `bot.instance-1` to `bot.instance-9` (gaps are fine; `SERENYA_TOKEN_1` to `SERENYA_TOKEN_9` also work), and invite each one. One process runs them all, and the start fails if any token does not sign in or two belong to one account.
+The commented [configuration template](config.example.yml) is the reference for host-level settings. Most defaults can be omitted. Server and personal preferences can also be managed through `/settings`.
 
-Slash commands, buttons and mentions go to the bot they name. A prefix command is answered by one of them: the bot already in your voice channel, otherwise the first free one in the order `bot-token`, `instance-1`, `instance-2`, and so on. When every bot is in another channel, you are told so. Server settings, playlists, history, maintenance mode and the resource limits are shared; queues and sessions are per bot.
+| Area | Configuration |
+| --- | --- |
+| `bot` | Tokens, additional accounts, owner, prefix, language |
+| `features` | DSP, experimental Smart Mix, lyrics, history, playlists, import and autoplay |
+| `resolver` | Providers, search and audio priority, markets, request limits |
+| `providers.credentials` | Optional or required provider credentials |
+| `cache` | TTL, entry counts, memory budgets and stream expiry margin |
+| `voice` | Idle timeout, empty-channel hold and reconnect cooldown |
+| `limits` | Queue, collection, library, history, active streams and DSP budgets |
+| `startup` | Per-check and total preflight timeouts |
+| `logging` | Log level and optional webhooks |
+| `storage` | SQLite database path |
 
-Filters belong to the person who chose them and apply to the tracks that person queued. `filter speed tempo 1.25` sets the speed without changing the pitch (0.1 to 3.0); without a number it returns to normal.
+See [Configuration & CLI reference](docs/CONFIGURATION.md) for defaults, command-line options and operating guidance.
 
-## Languages
+### Provider credentials
 
-The bot's messages come from `language/<code>.toml`; English is built in. To
-translate or reword it, copy `language/en.toml` to `language/<code>.toml`
-(for example `vi.toml`), change the text on the right of each `=` and set
-`language: <code>` under `bot:` of `config.yml`. Messages you
-leave out fall back to English. Keep every `{placeholder}` the English text
-has, add none of your own, and write `{{` or `}}` for a literal brace. A file
-that breaks these rules stops the bot from starting (or `/admin reload` from
-applying it), with the file and key named. Slash command names and
-descriptions are not translated yet.
+Provider credentials are separate from your Discord bot token. They are optional for the bot as a whole; only the features listed in the [provider table](#supported-providers) require them.
 
-## Downloads
-
-Release builds are standard portable builds, published as a draft first. They are **not** the PGO + BOLT build behind the measurements above.
-
-| Asset | Platform | Minimum OS |
+| Provider | Where to obtain credentials | CLI setup target |
 | --- | --- | --- |
-| `Serenya-Windows.exe` | Windows x86-64 | Windows 10 |
-| `Serenya-macOS.dmg` | macOS, universal (Intel and Apple Silicon) | macOS 11 |
-| `Serenya-Linux.tar.gz` | Linux x86-64 | glibc 2.35 (Ubuntu 22.04, Debian 12) |
+| Spotify (search only) | [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Create an app and obtain its Client ID and Secret, subject to Spotify's eligibility requirements | `spotify-app` |
+| Jamendo | [Jamendo Developer Portal](https://devportal.jamendo.com/). Register an application for a Client ID | `jamendo` |
+| Audiomack | [Audiomack API documentation](https://audiomack.com/data-api/docs). Use the consumer key and secret of an approved application; approval is not guaranteed | `audiomack` |
+| QQ Music, YouTube, NetEase, Bilibili | Supported account sign-in, only where you have authorization | `qqmusic`, `youtube`, `netease`, `bilibili` |
+| SoundCloud | Optional Client ID; no manual key required for the default path | `soundcloud` |
+| Audius | Optional application name; no authentication key required | `audius` |
 
-None of them is code-signed or notarized, and the macOS binary has an ad-hoc signature only, so Windows SmartScreen and macOS Gatekeeper will warn. Check the SHA-256 in the release notes against your download. Nothing but the binary, the licence, the docs and `config.example.yml` is packaged.
+Spotify search also supports a configured account session.
 
-Linux (the archive contains `config.example.yml`):
+For any supported provider, use the guided credential setup from your working directory (replace `serenya` with your platform's executable name):
 
-```bash
-tar -xzf Serenya-Linux.tar.gz && cd Serenya-Linux
-cp config.example.yml config.yml   # set bot.bot-token and optionally bot.owner-id
-./serenya run --config config.yml
+```text
+serenya login
+serenya login --headless
+serenya status
 ```
 
-macOS (open the image and copy the folder somewhere writable first):
+The headless guided flow requires a terminal. Provider-specific login can be used instead when needed. `serenya logout <provider>` removes a saved credential. Credentials are stored in the configuration file; treat it as sensitive and use only authorized access methods.
 
-```bash
-cp config.example.yml config.yml
-xattr -dr com.apple.quarantine serenya   # the binary is not notarized
-./serenya run --config config.yml
+### Startup checks
+
+Before accepting work, Serenya checks its codecs, storage, enabled effects and provider capabilities. Where a provider supports search and audio, the check attempts actual delivery and decoding. Other providers receive a health check. Failed required provider checks are retried once within the configured time budget; a required failure prevents startup.
+
+YouTube and YouTube Music are exceptions: failed checks suspend the affected provider for 300 seconds instead of blocking startup. If lyrics are enabled, at least one lyrics catalog must work. There is no general switch to skip preflight.
+
+### Multiple accounts
+
+Add `bot.instance-1` through `bot.instance-9`, or use the corresponding `SERENYA_TOKEN_1` through `SERENYA_TOKEN_9` environment variables. Invite each distinct bot account separately. The process shares server settings, library data, resolver and resource limits, while retaining separate voice sessions and queues. Every configured account must sign in successfully.
+
+### Languages and emojis
+
+English (`en`, default) and Vietnamese (`vi`) are embedded. To enable Vietnamese, edit the existing `bot` section:
+
+```yaml
+bot:
+  language: "vi"
 ```
 
-Windows (take `config.example.yml` from this repository; SmartScreen: More info, then Run anyway):
+To customize messages, copy [language/en.toml](language/en.toml) to `language/<code>.toml` and set `bot.language` to that code. Missing keys fall back to English; preserve every placeholder and use doubled braces for literal braces. A malformed override or missing custom language file is an error. Message translations do not localize slash command names.
 
-```powershell
-Copy-Item config.example.yml config.yml
-.\Serenya-Windows.exe run --config config.yml
+The built-in emoji artwork is embedded and the bot provisions missing application emojis for each account. Existing emojis are reused, not deleted. For custom artwork, use `serenya sync-emojis <folder>` with the names in [assets/emoji](assets/emoji).
+
+## 📊 Performance
+
+> [!NOTE]
+> These are controlled benchmarks of development builds, not production capacity guarantees. Each system was tested three times with simulated Discord infrastructure and Discord Audio & Video End-to-End Encryption (DAVE) disabled. The default active-stream limit in Serenya is 50.
+
+↓ = lower is better; ↑ = higher is better. **Bold** marks the best observed value within the same test, not statistical significance. PSS is proportional set size (memory usage including a proportional share of shared pages); p99 is the 99th percentile.
+
+### Audio Playback Performance
+
+*300 concurrent players. Serenya runs as a complete music bot, while competing audio servers are measured without external bot clients.*
+
+| Metric | Serenya V2 | RezaletLink | Lavalink | NodeLink |
+| --- | ---: | ---: | ---: | ---: |
+| **Serenya benchmark harness** | | | | |
+| CPU cores ↓ | **0.285** | 0.590 | 1.086 | 0.644 |
+| Memory (PSS) ↓ | 160.3 MiB | **116.3 MiB** | 529.4 MiB | 776.5 MiB |
+| Audio delivery ↑ | 99.995% | **100%** | 99.995% | 99.999% |
+| Packet interval (p99) ↓ | **20.40 ms** | 22.08 ms | 21.09 ms | 23.58 ms |
+| **RezaletLink rl-tools (modified)** | | | | |
+| CPU cores ↓ | **0.373** | 0.933 | 1.211 | 1.096 |
+| Memory (PSS) ↓ | 160.5 MiB | **115.0 MiB** | 522.2 MiB | 772.4 MiB |
+| Packet delivery ↑ | 100% | 100% | 100% | 100% |
+| Packet interval (p99) ↓ | **20 ms** | 26 ms | 23 ms | 36 ms |
+
+### Full Music Bot Performance
+
+*25 concurrent players. Whole-system resource consumption.*
+
+| Metric | Serenya V2 | Red-DiscordBot | MusicBot | Muse |
+| --- | ---: | ---: | ---: | ---: |
+| CPU cores ↓ | **0.040** | 0.202 | 1.114 | 0.672 |
+| Memory (PSS) ↓ | **28.4 MiB** | 487.3 MiB | 376.0 MiB | 723.7 MiB |
+| Audio delivery (median) ↑ | 99.994% | **99.995%** | 99.994% | 99.982% |
+| Audio delivery (lowest) ↑ | 99.992% | **99.995%** | 98.110% | 43.997% |
+| Packet interval (p99) ↓ | 20.25 ms | **20.17 ms** | 33.91 ms | 23.24 ms |
+| Longest gap (median) ↓ | **20.49 ms** | 20.85 ms | 129.81 ms | 48.80 ms |
+| Output bitrate | 118.9 kbps | 118.9 kbps | 116.3 kbps | 99.3 kbps |
+
+The audio-server and music-bot comparisons use Serenya builds `3e9c85a` and `173e980`, respectively. The modified `rl-tools` harness checks packet delivery, not audio content. Both audio-server tests use the same versions and an Opus input. Encoding strategies and output bitrates differ in the music-bot comparison. Delivery figures are rounded.
+
+**[Explore Full Benchmarks →](https://herzchens.github.io/Serenya-Bot/)** · [Reproduce the measurements](benchmarks/README.md)
+
+## Architecture
+
+Serenya is a modular, single-process application. The separate crates are libraries, not independent runtime services.
+
+```mermaid
+flowchart TD
+    D[Discord commands and interactions] --> G[Gateway and command handlers]
+    G --> S[Sessions and queues]
+    G --> L[(SQLite library and settings)]
+    S --> R[Resonare media resolution]
+    R --> A[Native audio pipeline]
+    A --> F[DSP and Opus output]
+    A --> V[Voice transport]
+    F --> V
+    V --> C[Discord voice with DAVE]
 ```
 
-### Release build configuration
+Compatible streams can take the passthrough path; other audio uses the decoding and processing path as needed.
 
-| | |
+| Project | Role |
 | --- | --- |
-| Compiler | Rust 1.100.1, `cargo build --release --locked` |
-| Targets | `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-apple-darwin` and `aarch64-apple-darwin` (joined with `lipo`) |
-| Optimisation | `opt-level = 3`, fat LTO, 1 codegen unit, `panic = "unwind"`, stripped |
-| CPU | the architecture baseline, no `target-cpu` |
-| libopus | built from source, linked statically |
-| Linker | the default of each target: rust-lld on Linux, MSVC `link.exe` on Windows, Apple `ld` on macOS |
-| macOS deployment target | 11.0 for both architectures |
-| PGO / BOLT | not used |
+| **Serenya** | Discord bot, playback orchestration, user interface, sessions, audio, DSP and persistence |
+| [Resonare](https://github.com/Herzchens/resonare) | Reusable Rust media resolver, recording matching and lyrics library |
+| [Arsenal](https://github.com/Herzchens/Arsenal) | Maintained dependency patches, upstream fixes and dependency-level verification |
 
-Every binary is started with `status --config config.example.yml` before the draft is created.
+### Source layout
 
-## Building
+| Path | Responsibility |
+| --- | --- |
+| `src/commands`, `src/app` | Command registry, parsing and application handlers |
+| `src/session`, `src/domain` | Session state, queue and authorization |
+| `src/player`, `src/gateway` | Playback orchestration, Discord interaction and voice integration |
+| `crates/serenya-audio` | Streaming, demuxing, decoding, resampling and encoding |
+| `crates/serenya-dsp` | Effects and transitions |
+| `crates/serenya-store` | Configuration, SQLite and library data |
+| `crates/serenya-testkit` | Shared test utilities |
+| `vendor` | [Patched dependencies](vendor/README.md) |
+| `benchmarks`, `site` | Measurement harness and public benchmark explorer |
 
-Requirements: Rust 1.100.1, a C toolchain and CMake (libopus is built from source), and Resonare checked out next to this repository.
+## Building and development
 
-```powershell
-cargo build --release --locked
-```
+### Build from source
 
-### Native build
-
-Builds target the baseline CPU of the platform. To tune a build for the machine it will run on, opt in and do not copy the result elsewhere:
-
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo build --release --locked
-```
-
-### PGO build
-
-Needs `rustup component add llvm-tools`. Run `.\build-pgo.ps1` (Windows) or `./build-pgo.sh` (Linux): it builds an instrumented binary, waits while you use the bot, then builds the optimised one in `target/pgo-use/`. A profile only fits the source it was recorded from; record a new one after code changes.
-
-### BOLT build (Linux x86-64 and AArch64)
-
-BOLT rewrites ELF files, so it does not apply to Windows or macOS. Use the `llvm-bolt` release that matches rustc's LLVM (`rustc -vV` prints it; Rust 1.100.1 uses LLVM 23.1.5), keep a few GB of RAM free for instrumentation, and build and optimise from the same source path, because crate hashes in symbol names depend on it.
+Requires Rust 1.100.1, Git, a native C toolchain and CMake. The source snapshot uses a sibling Resonare checkout at the revision recorded in `.github/resonare.rev`.
 
 ```bash
-# 1. PGO build that keeps symbols and relocations
-RUSTFLAGS="-C profile-use=$PWD/target/pgo-data/merged.profdata -C link-arg=-Wl,--emit-relocs"   CARGO_PROFILE_PGO_USE_STRIP=none cargo build --profile pgo-use --locked
-# 2. Instrument, then run it under a representative load (it writes /tmp/prof.fdata)
-llvm-bolt target/pgo-use/serenya -instrument -o serenya.inst
-# 3. Optimise with the collected profile
-llvm-bolt target/pgo-use/serenya -data=/tmp/prof.fdata   -reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -split-all-cold -split-eh -dyno-stats -o serenya.bolt
-# 4. Strip last (llvm-objcopy comes with the llvm-tools component)
-llvm-objcopy --strip-all serenya.bolt serenya
+git clone https://github.com/Herzchens/Serenya-Bot.git
+git clone https://github.com/Herzchens/resonare.git
+cd Serenya-Bot
+git -C ../resonare checkout --detach "$(cat .github/resonare.rev)"
+LIBOPUS_BUNDLED=1 LIBOPUS_STATIC=1 cargo +1.100.1 build --release --locked
 ```
 
-Do not trust a BOLT build blindly: check that `serenya --version` and `serenya status` run, and compare the match percentage `llvm-bolt` prints.
-
-## Development
+On Windows, use a native MSVC build environment and PowerShell:
 
 ```powershell
+git clone https://github.com/Herzchens/Serenya-Bot.git
+git clone https://github.com/Herzchens/resonare.git
+Set-Location Serenya-Bot
+git -C ../resonare checkout --detach (Get-Content .github/resonare.rev -Raw).Trim()
+$env:LIBOPUS_BUNDLED = '1'
+$env:LIBOPUS_STATIC = '1'
+cargo +1.100.1 build --release --locked
+```
+
+Install the [Rust 1.100.1 toolchain](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/) with `rustup toolchain install 1.100.1` first if needed. The executable is in `target/release`. Standard release builds use fat LTO, static libopus and the platform CPU baseline, without PGO or BOLT.
+
+### Development checks
+
+```bash
 cargo fmt --all --check
-```
-
-```powershell
 cargo clippy --workspace --all-targets --locked -- -D warnings
-```
-
-```powershell
 cargo test --workspace --locked
-```
-
-```powershell
 cargo deny check licenses bans sources
-```
-
-```powershell
 cargo audit
 ```
 
-Layout:
+The last two commands require `cargo-deny` and `cargo-audit`. See the [CI workflow](.github/workflows/ci.yml) for the actual checks and platform setup. Live-service tests are opt-in; passing local tests does not establish live provider availability. See [benchmarks/README.md](benchmarks/README.md) for the measurement environment and limitations.
 
-| Path | Contents |
+### Contributing and security
+
+For ordinary bugs, open a [GitHub issue](https://github.com/Herzchens/Serenya-Bot/issues). For changes, review the [CI workflow](.github/workflows/ci.yml) and run the relevant checks before submitting a pull request.
+
+For a suspected security vulnerability, check the [repository Security tab](https://github.com/Herzchens/Serenya-Bot/security) for a private reporting option. If unavailable, contact the maintainer privately to arrange a secure reporting channel. Avoid publishing exploit details, credentials or sensitive logs in public issues.
+
+## Troubleshooting
+
+| Problem | What to check |
 | --- | --- |
-| `src/commands`, `src/app` | Command registry, parsing and handlers, independent of Discord |
-| `src/session`, `src/domain` | Per-guild state machine, queue and permissions |
-| `src/player`, `src/gateway` | Playback effects, and the serenity/songbird layer |
-| `crates/serenya-audio` | Streaming, demuxing, decoding, resampling and encoding |
-| `crates/serenya-dsp` | Audio effects |
-| `crates/serenya-store` | Configuration and SQLite storage |
+| Configuration file not found | Run `config init` from the working directory or pass the correct `--config` path. |
+| Invalid configuration or token | Use `config validate`; verify the configured token or environment variable locally. |
+| Startup preflight fails | Run `check` or `doctor`. Inspect required failures, credentials and enabled providers. |
+| Prefix commands do not respond | Enable Message Content Intent, check `bot.prefix-enabled` and the guild prefix. |
+| Slash commands are missing | Check application command scope, registration logs and Discord command permissions. |
+| Cannot join or speak | Check Connect/Speak permissions, the voice channel and `/diagnostics voice`. |
+| A track or catalog is unavailable | Check `/provider status`; try an eligible alternative source or adjust your search preferences. |
+| An effect is unavailable | Check the effect allowlist, DSP feature flag, resource budget and conflicting filters. |
+| Missing artwork | Check application emoji provisioning logs and permissions; the default artwork is embedded. |
+| Database cannot open | Check directory permissions, disk space and filesystem support for SQLite WAL. |
 
-## Acknowledgements
+Use [GitHub Issues](https://github.com/Herzchens/Serenya-Bot/issues) for reproducible problems. Include the version, operating system, steps, and relevant redacted logs. Do not attach tokens, cookies, private webhook URLs or your unredacted configuration.
 
-Thanks to the authors of `serenity`, `songbird`, `davey`, `symphonia`, `rubato`, `tokio`, `reqwest`, `rquickjs`, `moka` and `rusqlite`, to the [yt-dlp](https://github.com/yt-dlp/yt-dlp) project for public research into stream extraction, and to [rusty_ytdl](https://github.com/Herzchens/rusty_ytdl), on which 1.x was built. Reverberation data is credited in [crates/serenya-dsp/data/NOTICE](crates/serenya-dsp/data/NOTICE).
+## ❔ FAQ
+
+<details>
+<summary>Do I need Lavalink, FFmpeg or yt-dlp?</summary>
+
+No external audio server or FFmpeg/yt-dlp executable is required by Serenya's normal playback pipeline. Media resolution and audio processing run inside the bot.
+
+</details>
+
+<details>
+<summary>Does Spotify Premium enable native Spotify streaming?</summary>
+
+No. Spotify is a catalog integration in this implementation. Credentials enable supported search operations; playback uses a matching audio source from the configured fallback providers. The same distinction applies to Apple Music and Deezer.
+
+</details>
+
+<details>
+<summary>Does 24/7 restore my queue after a restart?</summary>
+
+It preserves the voice-channel association for reconnection, not the entire playback queue. It is distinct from retaining an active session during a temporary disconnect or empty-channel hold.
+
+</details>
+
+<details>
+<summary>Why is Smart Mix disabled by default?</summary>
+
+Beat-matched transitions are experimental and have not been validated on real music to the same standard as the other offered effects. Operators can opt in through `features.smart-mix-experimental`.
+
+</details>
+
+<details>
+<summary>Can I use the bot with only slash commands?</summary>
+
+Yes. Disable the text prefix and do not enable the Message Content intent if you do not need it. Supported mention commands remain available.
+
+</details>
+
+<details>
+<summary>Does the benchmark mean Serenya can run 300 players with its default configuration?</summary>
+
+No. The harness uses dedicated test settings, local sources and simulated Discord infrastructure. The default active-stream limit is 50 across the process. The benchmark does not establish a universal deployment capacity or an end-to-end production comparison with an external bot plus audio server.
+
+</details>
+
+<details>
+<summary>Where are my settings and library stored?</summary>
+
+The configuration file contains host settings and saved credentials. SQLite stores the persistent library and user/guild state. Back up both securely; stop the bot before making a simple file-copy backup of the database. Optional request webhooks can transmit request information when configured.
+
+</details>
+
+<details>
+<summary>Why spend so much time optimizing a music bot?</summary>
+
+It was supposed to be a small music bot. Things escalated.
+
+</details>
+
+## Credits
+
+Developed by [Herzchens](https://github.com/Herzchens), with thanks to the maintainers and contributors of Serenity, Songbird, DAVEy, Symphonia, Rubato, Tokio, reqwest, rquickjs, Moka and rusqlite, and to the yt-dlp project for public research into media extraction. Dependency patches and their attribution are documented in [Arsenal](https://github.com/Herzchens/Arsenal) and [vendor/README.md](vendor/README.md).
+
+Artwork credits: [emoji licenses](assets/emoji/LICENSES.md). Reverberation and spatial audio data: [DSP data notice](crates/serenya-dsp/data/NOTICE).
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+Serenya is licensed under **GPL-3.0-only**. See [LICENSE](LICENSE). Third-party components retain their respective licenses. Operators are responsible for complying with applicable laws, Discord's rules and the terms and rights of media providers.
