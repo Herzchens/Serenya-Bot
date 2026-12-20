@@ -139,7 +139,7 @@ jobs:
   windows:
     name: Windows
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !startsWith(github.ref, 'refs/heads/validate/')
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -158,7 +158,7 @@ jobs:
   macos:
     name: macOS
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !startsWith(github.ref, 'refs/heads/validate/')
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -187,11 +187,16 @@ jobs:
         env:
           # Without a change to the bot, its jobs have to be skipped, not failed or cancelled.
           WANT: ${{ needs.changes.outputs.code == 'false' && 'skipped' || 'success' }}
+          # Branches under validate/ hold single commits of a series, whose tip is tested everywhere.
+          WANT_OTHERS: ${{ (needs.changes.outputs.code == 'false' || startsWith(github.ref, 'refs/heads/validate/')) && 'skipped' || 'success' }}
         run: |
           [[ "${{ needs.changes.result }}" == success ]] || { echo "Changes: ${{ needs.changes.result }}" >&2; exit 1; }
-          for res in "${{ needs.formatting.result }}" "${{ needs.lint.result }}" "${{ needs.security.result }}" "${{ needs.linux.result }}" "${{ needs.windows.result }}" "${{ needs.macos.result }}"; do
-            if [ "$res" != "$WANT" ]; then
-              echo "Expected $WANT, got $res" >&2
-              exit 1
-            fi
-          done
+          expect() {
+            local want=$1 res
+            shift
+            for res; do
+              [[ "$res" == "$want" ]] || { echo "Expected $want, got $res" >&2; exit 1; }
+            done
+          }
+          expect "$WANT" "${{ needs.formatting.result }}" "${{ needs.lint.result }}" "${{ needs.security.result }}" "${{ needs.linux.result }}"
+          expect "$WANT_OTHERS" "${{ needs.windows.result }}" "${{ needs.macos.result }}"
