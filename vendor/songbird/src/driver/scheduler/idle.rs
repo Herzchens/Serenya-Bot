@@ -372,6 +372,7 @@ mod test {
                 last_cost: None,
                 cull_handle: None,
             };
+            core.stats.add_worker();
             core.stats.add_idle_mixer();
             core.stats.move_mixer_to_live();
             worker.schedule_mixer(next_id.incr(), send_mixer).unwrap();
@@ -393,6 +394,9 @@ mod test {
             assert!(core.run_once(&mut timer).await);
         }
 
-        assert_eq!(core.stats.worker_threads(), 0);
+        // The thread counts itself out once it has seen that it is over.
+        while core.stats.worker_threads() != 1 {
+            tokio::time::sleep(TIMESTEP_LENGTH).await;
+        }
     }
 }
