@@ -145,6 +145,31 @@ async fn transient_server_errors_are_retried() {
     assert_eq!(reconnects, 2);
 }
 
+/// The first retry once waited 200 ms, all of it heard as silence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_single_server_error_is_overcome_at_once() {
+    let engine = Engine::new(EngineConfig {
+        allow_private_network: true,
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let mut opened = Vec::new();
+    for _ in 0..5 {
+        let server = webm_server(|request, reply| match request.hit {
+            0 => Reply::status(503),
+            _ => reply,
+        })
+        .await;
+        let source = server.source("a.webm", Container::WebM);
+        let asked = Instant::now();
+        let pipeline = engine.open(source, plain()).await.unwrap();
+        opened.push(asked.elapsed());
+        assert_eq!(pipeline.handle.reconnects(), 1);
+    }
+    opened.sort();
+    assert!(opened[2] < Duration::from_millis(150), "{opened:?}");
+}
+
 /// YouTube sends what is asked for in larger pieces at about twice the speed it
 /// plays at, so that a video of a day took 14 s to open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -33,7 +33,8 @@ pub struct EngineConfig {
     pub read_timeout: Duration,
     /// Consecutive attempts without progress before giving up.
     pub max_retries: u32,
-    /// First retry delay, doubled for each further attempt.
+    /// Delay of the second retry, doubled for each further one. The first comes
+    /// after a tenth of it.
     pub retry_backoff: Duration,
     /// Decoded audio queued ahead; also the delay of a processor change.
     pub buffer: Duration,
@@ -47,7 +48,7 @@ impl Default for EngineConfig {
             allow_private_network: false,
             connect_timeout: Duration::from_secs(10),
             read_timeout: Duration::from_secs(15),
-            max_retries: 4,
+            max_retries: 5,
             retry_backoff: Duration::from_millis(200),
             buffer: Duration::from_secs(1),
             passthrough_buffer: Duration::from_secs(4),
