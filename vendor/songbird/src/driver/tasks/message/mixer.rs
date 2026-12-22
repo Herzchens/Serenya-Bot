@@ -40,8 +40,9 @@ pub enum MixerMessage {
     ReplaceInterconnect(Interconnect),
     RebuildEncoder,
 
-    /// The event task was given something that waits for a point in time, which
-    /// a parked mixer has to count the steps to.
+    /// There is something to see to that a parked mixer would not notice: a
+    /// command for a track, or an event that waits for a point in time, to
+    /// which it has to count the steps.
     Wake,
 
     Poison,
@@ -52,7 +53,7 @@ impl MixerMessage {
     pub fn is_mixer_maybe_live(&self) -> bool {
         matches!(
             self,
-            Self::AddTrack(_) | Self::SetTrack(Some(_)) | Self::SetConn(..)
+            Self::AddTrack(_) | Self::SetTrack(Some(_)) | Self::SetConn(..) | Self::Wake
         )
     }
 }

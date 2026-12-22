@@ -221,6 +221,18 @@ impl ParkedMixer {
             .map_err(|_| MixerGone)
     }
 
+    /// Does what was asked of the tracks, as far as that takes no worker.
+    ///
+    /// # Errors
+    ///
+    /// [`MixerGone`] if the mixer could not rebuild its state.
+    pub fn apply_commands(&mut self) -> Result<(), MixerGone> {
+        let failure = self.mixer.apply_commands().is_err();
+        self.mixer
+            .do_rebuilds(failure, false)
+            .map_err(|_| MixerGone)
+    }
+
     /// When this mixer has to be ticked next, at the latest.
     #[must_use]
     pub fn next_tick(&self, now: Instant) -> Instant {

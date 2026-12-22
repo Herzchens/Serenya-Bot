@@ -403,6 +403,7 @@ impl Mixer {
     pub fn add_track(&mut self, track: TrackContext) -> Result<()> {
         let (track, evts, state, handle) = InternalTrack::decompose_track(track);
         self.tracks.push(track);
+        handle.wakes(&self.interconnect.mixer);
         self.track_handles.push(handle.clone());
         self.interconnect
             .events
@@ -429,6 +430,27 @@ impl Mixer {
 
     #[inline]
     pub(crate) fn audio_commands_events(&mut self) -> Result<()> {
+        self.apply_commands()?;
+
+        // Tick -- receive side also handles removals in same manner after it increments
+        // times etc.
+        self.tick_events()?;
+
+        Ok(())
+    }
+
+    /// Whether nothing is or will be heard until a message or command arrives.
+    #[inline]
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.silence_frames == 0
+            && self
+                .tracks
+                .iter()
+                .all(|track| !track.should_check_input() && track.commands.is_empty())
+    }
+
+    /// Applies what was asked of the tracks, and lets go of those that are over.
+    pub(crate) fn apply_commands(&mut self) -> Result<()> {
         // Apply user commands.
         for (i, track) in self.tracks.iter_mut().enumerate() {
             // This causes fallible event system changes,
@@ -501,10 +523,6 @@ impl Mixer {
                 i += 1;
             }
         }
-
-        // Tick -- receive side also handles removals in same manner after it increments
-        // times etc.
-        self.tick_events()?;
 
         Ok(())
     }
