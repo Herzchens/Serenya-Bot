@@ -342,7 +342,8 @@ impl App {
                 Ok(Event::Queue
                     .card(tr!("queue.removed", what = removed))
                     .toned(Tone::Success)
-                    .private())
+                    .private()
+                    .spending())
             }
             "steer" => {
                 let choices = waiting
@@ -377,7 +378,8 @@ impl App {
                 .await?;
                 Ok(Event::Added
                     .card(tr!("playback.playing_next", track = title))
-                    .private())
+                    .private()
+                    .spending())
             }
             _ => super::warn(Event::Expired, tr!("body.expired")),
         }

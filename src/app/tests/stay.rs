@@ -59,6 +59,22 @@ async fn only_247_brings_the_bot_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mode_alone_switches_247_over() {
+    let rig = Rig::new().await;
+    let stays = async || {
+        let settings = rig.app.services.store.guild_settings(1).await;
+        settings.unwrap().stay_247
+    };
+    act(&rig, admin(ALICE), "247").await;
+    assert!(stays().await);
+    act(&rig, admin(ALICE), "247 status").await;
+    assert!(stays().await);
+    refused(&rig.say(BOB, "247").await, "admin");
+    act(&rig, admin(ALICE), "247").await;
+    assert!(!stays().await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_channel_that_cannot_be_joined_leaves_no_session_behind() {
     let rig = Rig::new().await;
     act(&rig, admin(ALICE), "join").await;

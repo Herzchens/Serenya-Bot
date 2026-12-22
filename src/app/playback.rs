@@ -351,7 +351,7 @@ impl App {
     }
 
     pub(super) async fn pick(&self, caller: Caller, id: &str, values: &[String]) -> Outcome {
-        let (index, track, mode, purpose, left) = {
+        let (index, track, mode, purpose, left, used) = {
             let mut pending = self.pending();
             let found = pending.items.iter().position(|c| {
                 c.id.to_string() == id && c.guild == caller.guild && c.expires > Instant::now()
@@ -372,30 +372,48 @@ impl App {
             let left = pending.items[index]
                 .expires
                 .saturating_duration_since(Instant::now());
-            // Search results stay for the buttons on the picked one.
-            if !matches!(purpose, Purpose::Search) {
-                pending.items.remove(index);
-            }
-            (choice, track, mode, purpose, left)
+            // Search results stay for the buttons on the picked one. The
+            // others go before the work, so that two quick picks add one.
+            let used = (!matches!(purpose, Purpose::Search))
+                .then(|| pending.items.remove(index))
+                .flatten();
+            (choice, track, mode, purpose, left, used)
         };
-        match purpose {
-            Purpose::Play => {
-                // The menu may predate maintenance.
-                self.accepting(caller)?;
-                self.enter(caller).await?;
-                self.enqueue(caller, vec![track], mode, None).await
+        let result = match purpose {
+            Purpose::Play => self.play_found(caller, track, mode).await,
+            Purpose::Steer(position) => self.steer_found(caller, track, mode, position).await,
+            Purpose::Search => {
+                return Ok(self.result_card(id, index, &track).lasting(left));
             }
-            Purpose::Steer(position) => {
-                self.accepting(caller)?;
-                self.enter(caller).await?;
-                self.steer_in(caller, track, mode, position).await
-            }
-            Purpose::Search => Ok(self.result_card(id, index, &track).lasting(left)),
             Purpose::Add(playlist) => {
                 let entry = Entry::from_track(&track, mode);
                 self.add_to(caller, playlist, vec![entry]).await
             }
+        };
+        if result.is_err() {
+            // Nothing was added: the menu can be tried again.
+            self.pending().items.extend(used);
         }
+        result.map(Reply::spending)
+    }
+
+    async fn play_found(&self, caller: Caller, track: TrackInfo, mode: MatchMode) -> Outcome {
+        // The menu may predate maintenance.
+        self.accepting(caller)?;
+        self.enter(caller).await?;
+        self.enqueue(caller, vec![track], mode, None).await
+    }
+
+    async fn steer_found(
+        &self,
+        caller: Caller,
+        track: TrackInfo,
+        mode: MatchMode,
+        position: SteerPosition,
+    ) -> Outcome {
+        self.accepting(caller)?;
+        self.enter(caller).await?;
+        self.steer_in(caller, track, mode, position).await
     }
 
     fn result_card(&self, id: &str, index: usize, track: &TrackInfo) -> Reply {
@@ -461,11 +479,7 @@ impl App {
         };
         let (track, mode, left) = self.found(caller, id, index)?;
         match verb {
-            "play" => {
-                self.accepting(caller)?;
-                self.enter(caller).await?;
-                self.enqueue(caller, vec![track], mode, None).await
-            }
+            "play" => Ok(self.play_found(caller, track, mode).await?.spending()),
             "next" => {
                 self.accepting(caller)?;
                 self.enter(caller).await?;
@@ -477,7 +491,7 @@ impl App {
                 })
                 .await?;
                 self.requested(caller.user, provider, &link);
-                Ok(Reply::ok(tr!("playback.playing_next", track = line)))
+                Ok(Reply::ok(tr!("playback.playing_next", track = line)).spending())
             }
             "save" => {
                 let action = format!("save:{id}:{index}");
@@ -487,7 +501,6 @@ impl App {
         }
     }
 
-    /// A playlist was chosen for the saved result.
     /// Adds what is playing to one of the caller's playlists.
     pub(super) async fn save_current(&self, caller: Caller, playlist: PlaylistId) -> Outcome {
         let current = match self.session(caller.guild).await {
@@ -502,9 +515,11 @@ impl App {
             return super::warn(Event::NothingPlaying, tr!("body.nothing_playing"));
         };
         let entry = Entry::from_track(&track, mode);
-        self.add_to(caller, playlist, vec![entry]).await
+        let saved = self.add_to(caller, playlist, vec![entry]).await?;
+        Ok(saved.spending())
     }
 
+    /// A playlist was chosen for the saved result.
     pub(super) async fn save_found(
         &self,
         caller: Caller,
@@ -519,7 +534,8 @@ impl App {
             return refuse(tr!("playback.pick_one_of_the_listed_2"));
         };
         let entry = Entry::from_track(&track, mode);
-        self.add_to(caller, playlist, vec![entry]).await
+        let saved = self.add_to(caller, playlist, vec![entry]).await?;
+        Ok(saved.spending())
     }
 
     pub(super) async fn search(&self, caller: Caller, invocation: &Invocation) -> Outcome {
@@ -794,7 +810,8 @@ impl App {
         let on = match invocation.text("mode") {
             Some("on") => true,
             Some("off") => false,
-            _ => {
+            None => !current,
+            Some(_) => {
                 let state = if current { tr!("on") } else { tr!("off") };
                 return Ok(Event::Stay
                     .card(tr!("body.stay", state = state))
