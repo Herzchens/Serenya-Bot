@@ -15,6 +15,7 @@ use crate::{
         context_data::{DisconnectKind, DisconnectReason},
         internal_data::{InternalConnect, InternalDisconnect},
         CoreContext,
+        Event,
     },
     Config,
     ConnectionInfo,
@@ -157,7 +158,11 @@ async fn runner(mut config: Config, rx: Receiver<CoreMessage>, tx: Sender<CoreMe
                 drop(interconnect.mixer.send(MixerMessage::SetConfig(new_config)));
             },
             CoreMessage::AddEvent(evt) => {
+                let timed = matches!(evt.event, Event::Delayed(_) | Event::Periodic(..));
                 drop(interconnect.events.send(EventMessage::AddGlobalEvent(evt)));
+                if timed {
+                    drop(interconnect.mixer.send(MixerMessage::Wake));
+                }
             },
             CoreMessage::RemoveGlobalEvents => {
                 drop(interconnect.events.send(EventMessage::RemoveGlobalEvents));

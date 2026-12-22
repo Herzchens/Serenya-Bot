@@ -147,6 +147,7 @@ pub(crate) async fn runner(evt_rx: Receiver<EventMessage>, clock: Arc<EventClock
 
         let timed = global.store.has_timed() || events.iter().any(EventStore::has_timed);
         clock.timed.store(timed, Ordering::Relaxed);
+        clock.done.fetch_add(1, Ordering::Release);
     }
 
     trace!("Event thread exited.");
