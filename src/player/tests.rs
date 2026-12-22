@@ -1072,3 +1072,49 @@ async fn a_looped_track_without_audio_is_given_up() {
         .await
         .expect("it is not tried for ever");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_song_is_looked_up_before_this_one_ends() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut rig = Rig::new().await;
+    for file in ["long.wav", "long.opus"] {
+        asked.store(0, Ordering::SeqCst);
+        let url = format!("{}/{file}", rig.base);
+        let mut services = services().await;
+        let mut config = ResonareConfig::default();
+        config.allow_private_networks = true;
+        let provider = Stale(ProviderId::SoundCloud, asked.clone(), url, None);
+        Arc::get_mut(&mut services).unwrap().resolver =
+            Resonare::with_providers(config, vec![Arc::new(provider)]).unwrap();
+        rig.replace(services).await;
+        let entries = ["a", "b"].map(|id| {
+            NewEntry::by(
+                USER,
+                recording(ProviderId::SoundCloud, id),
+                MatchMode::Exact,
+            )
+        });
+        let actor = Actor {
+            user: USER,
+            in_channel: true,
+            ..Actor::default()
+        };
+        rig.session
+            .run(move |state, _| state.play(actor, entries.into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let current = || async {
+            let current = rig
+                .session
+                .run(|s, _| s.queue.current().map(|e| e.track.id.clone()));
+            current.await.unwrap()
+        };
+        let began = Instant::now();
+        while asked.load(Ordering::SeqCst) < 2 && began.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "{file}");
+        assert_eq!(current().await.as_deref(), Some("a"), "{file}");
+    }
+}

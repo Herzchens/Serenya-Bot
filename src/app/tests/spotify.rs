@@ -81,3 +81,74 @@ async fn a_stored_spotify_track_is_a_link_until_it_is_shown_or_played() {
     let now = rig.say(ALICE, "np").await;
     assert_eq!(now.title.as_deref(), Some("Found Again"));
 }
+
+/// Answers after a while, and notes when it was asked for audio.
+struct Distant(String, Arc<std::sync::Mutex<Option<std::time::Instant>>>);
+
+#[async_trait::async_trait]
+impl Provider for Distant {
+    fn id(&self) -> ProviderId {
+        ProviderId::Spotify
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Spotify(String::new()).capabilities()
+    }
+
+    fn parse_url(&self, url: &reqwest::Url) -> Option<Link> {
+        Spotify(String::new()).parse_url(url)
+    }
+
+    async fn track(&self, id: &str) -> resonare::Result<TrackInfo> {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Spotify(String::new()).track(id).await
+    }
+
+    async fn resolve_audio(&self, track: &TrackInfo) -> resonare::Result<MediaSource> {
+        self.1
+            .lock()
+            .unwrap()
+            .get_or_insert(std::time::Instant::now());
+        Spotify(self.0.clone()).resolve_audio(track).await
+    }
+
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_song_is_looked_up_while_the_bot_joins() {
+    let asked = Arc::default();
+    let mut services = services().await;
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
+    let provider = Arc::new(Distant(serve(), Arc::clone(&asked)));
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, vec![provider]).unwrap();
+    let rig = Rig::with(services).await;
+    let play = |channel| {
+        let words = prefix_words().unwrap();
+        let invocation = parse_prefix(&words, &format!("play {LINK}"), None);
+        let caller = Caller {
+            voice_channel: Some(channel),
+            ..caller(ALICE)
+        };
+        rig.app.dispatch(caller, invocation.unwrap().unwrap())
+    };
+    // One that cannot be entered is still said to be, and nothing plays.
+    let refused = play(98).await;
+    assert!(refused.body.contains("closed"), "{}", refused.body);
+    assert!(rig.app.session(1).await.is_none());
+    rig.app.services.resolver.clear_caches();
+    asked.lock().unwrap().take();
+
+    let began = std::time::Instant::now();
+    let reply = play(FAR).await;
+    let took = began.elapsed();
+    assert!(reply.body.contains("Preparing"), "{}", reply.body);
+    // The join takes 600 ms and the lookup 300.
+    assert!(took < Duration::from_millis(850), "{took:?}");
+    let audio = asked.lock().unwrap().expect("asked for audio") - began;
+    assert!(audio < Duration::from_millis(550), "{audio:?}");
+}
