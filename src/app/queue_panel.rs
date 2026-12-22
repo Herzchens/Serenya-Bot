@@ -10,7 +10,7 @@ use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, Modal, Reply, Row, SEPARATOR, Tone, counted, escape, truncate,
 };
-use crate::ui::views::{name, spoken};
+use crate::ui::views::{link_label, name, spoken};
 use std::time::Duration;
 
 const PAGE: usize = 10;
@@ -450,7 +450,7 @@ fn button_label(verb: &str) -> String {
 }
 
 fn linked(entry: &Entry) -> String {
-    let title = escape(&truncate(name(&entry.track), 70));
+    let title = link_label(name(&entry.track), 70);
     let url = entry.track.url.as_str();
     if url.starts_with("https://") && !url.contains(['>', ' ', '\n']) {
         format!("[{title}](<{url}>)")

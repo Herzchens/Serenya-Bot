@@ -20,7 +20,7 @@ use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, Modal, Reply, Row, Tone, counted, escape, truncate,
 };
-use crate::ui::views::{ascii_bar, name, spoken};
+use crate::ui::views::{ascii_bar, link_label, name, spoken};
 
 /// Everything the panel shows about the session, read at one instant.
 struct Snapshot {
@@ -470,7 +470,7 @@ impl App {
             ));
         }
         if let Some(next) = &now.next {
-            let title = escape(&truncate(name(next), 100));
+            let title = link_label(name(next), 100);
             let title = if linkable(&next.url) {
                 format!("{}[{title}]({})", self.source_icon(next.provider), next.url)
             } else {

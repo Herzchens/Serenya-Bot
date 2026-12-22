@@ -16,7 +16,7 @@ use crate::domain::queue::NewEntry;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, FileOut, Reply, Row, counted, escape, truncate,
 };
-use crate::ui::views::name;
+use crate::ui::views::{link_label, name};
 
 const PER_PAGE: usize = 10;
 /// Discord allows this many options in one menu.
@@ -38,7 +38,7 @@ impl App {
         } else {
             format!(" · {}", escape(&truncate(&artists, 60)))
         };
-        let title = escape(&truncate(name(&track), 80));
+        let title = link_label(name(&track), 80);
         // Spotify asks for its mark and a link wherever it is the source.
         let title = if entry.provider == ProviderId::Spotify {
             format!(
