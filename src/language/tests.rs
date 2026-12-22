@@ -123,6 +123,22 @@ fn the_english_file_and_the_code_agree_on_the_keys() {
     );
 }
 
+#[test]
+fn the_vietnamese_file_says_everything() {
+    let english = Catalog::english();
+    let written: BTreeSet<_> = parse(VIETNAMESE)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.0)
+        .collect();
+    let missing: Vec<_> = english
+        .messages
+        .keys()
+        .filter(|k| !written.contains(*k))
+        .collect();
+    assert!(missing.is_empty(), "not in language/vi.toml: {missing:?}");
+}
+
 /// Every catalog shipped in `language/` applies cleanly: no stray key, no
 /// placeholder the English message does not have.
 #[test]

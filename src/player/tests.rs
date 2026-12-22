@@ -51,6 +51,13 @@ pub(crate) fn serve() -> String {
                     .split_whitespace()
                     .nth(1)
                     .is_some_and(|path| path.ends_with(".opus"));
+                if request.contains("get /page") {
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 6\r\n\
+                          Connection: close\r\n\r\n<html>",
+                    );
+                    return;
+                }
                 if !found {
                     let _ = socket.write_all(
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
