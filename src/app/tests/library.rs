@@ -284,6 +284,30 @@ async fn system_commands_check_who_asks() {
     let preflight = slash(&rig, caller(OWNER), "admin preflight", &[]).await;
     assert!(preflight.body.contains("database"), "{}", preflight.body);
     ok(&slash(&rig, caller(OWNER), "admin sessions", &[]).await);
+
+    // Why a provider is not used is there for everyone to see.
+    let services = &rig.app.services;
+    let direct = resonare::ProviderId::Direct;
+    let down = crate::preflight::Check {
+        provider: Some(direct),
+        ..crate::preflight::Check::new("provider direct", false, Err("HTTP 503".into()))
+    };
+    services.recovery.record(&services.resolver, &[down]);
+    let status = slash(&rig, caller(ALICE), "provider status", &[])
+        .await
+        .body;
+    assert!(
+        status.contains("offline") && status.contains("HTTP 503"),
+        "{status}"
+    );
+    assert_eq!(status.matches("<t:").count(), 3, "{status}");
+    let hosts = slash(&rig, caller(OWNER), "admin diagnostics", &[]).await;
+    assert!(
+        hosts
+            .fields
+            .iter()
+            .any(|(name, value)| name == "Providers offline" && value != "none")
+    );
     // No file to read again.
     refused(
         &slash(&rig, caller(OWNER), "admin reload", &[]).await,

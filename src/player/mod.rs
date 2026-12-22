@@ -98,6 +98,7 @@ pub struct Services {
     pub history: bool,
     pub timings: timings::Timings,
     pub playing_from: PlayingFrom,
+    pub recovery: crate::recovery::Recovery,
     /// The panels in use, of every account.
     pub panels: Arc<crate::app::LivePanels>,
 }
