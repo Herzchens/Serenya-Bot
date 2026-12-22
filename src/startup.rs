@@ -242,7 +242,7 @@ fn admit(
     let (streams, load) = (services.streams.clone(), services.load.clone());
     let capacity = config.limits.max_active_streams;
     let (resolver, lyrics) = (services.resolver.clone(), services.lyrics.clone());
-    tokio::spawn(crate::memory::release_while_idle(
+    tokio::spawn(crate::memory::release_regularly(
         move || streams.available_permits() + load.streams().paused >= capacity,
         move || {
             resolver.trim();
