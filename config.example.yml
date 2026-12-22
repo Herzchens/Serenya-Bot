@@ -190,8 +190,10 @@ limits:
   dsp-budget-units: 100
 
 startup:
-  # Preflight checks every enabled feature and aborts on any failure. It cannot be
-  # skipped; only its time budget is configurable.
+  # Preflight checks every enabled feature. A broken codec, database or filter and
+  # refused credentials abort the start. A provider that is only out of reach does
+  # not: the bot starts without it and checks it again every five minutes. The
+  # checks cannot be skipped; only their time budget is configurable.
   check-timeout-ms: 20000
   total-timeout-ms: 120000
 
