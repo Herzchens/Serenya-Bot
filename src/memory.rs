@@ -19,13 +19,15 @@
 //! Unmapping as soon as playback stopped made the next play start 1-2 ms later
 //! (measured), so the bot waits until it has been idle for a whole check, which
 //! is a short one after it left a channel, and
-//! then unmaps again at each check while it stays idle.
+//! then unmaps again at each check while it stays idle. A paused stream plays
+//! nothing, so it counts as idle. After ten minutes only the connections are
+//! left at work, and a check does nothing until the bot has grown again.
 //! `SERENYA_KEEP_CODE_MAPPED=1` turns it off.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 /// How often an idle bot gives memory back.
@@ -35,6 +37,13 @@ const IDLE_CHECK: Duration = Duration::from_secs(30);
 /// is made again when somebody calls it back. Long enough for the call to have
 /// been taken down, and for channels left together to be one release.
 const LEFT_CHECK: Duration = Duration::from_secs(2);
+
+/// Idle checks that always give back. By the last of them everything cached
+/// for some minutes has expired.
+const SETTLING: u32 = 20;
+
+/// Growth since the last release that is worth another one.
+const GROWN: u64 = 1024 * 1024;
 
 /// Returns free heap pages to the system. A no-op off glibc.
 pub fn release() {
@@ -61,6 +70,15 @@ pub fn settle() {
     if !keep_code_mapped() {
         unmap_code();
     }
+}
+
+/// What of this process is in memory, in bytes. `None` where the system does
+/// not say.
+fn resident() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_ascii_whitespace().nth(1)?.parse().ok()?;
+    // The unit only scales the threshold; pages are 4 KiB on what we build for.
+    Some(pages * 4096)
 }
 
 /// The variable glibc reads, once, for its number of malloc arenas.
@@ -184,12 +202,12 @@ mod linux {
     }
 }
 
-/// Gives memory back every `IDLE_CHECK` while no stream is playing: trimming
-/// walks the heap, and audio needs the time more. A stream that starts just
-/// after the check overlaps it, which is harmless and takes well under a
-/// millisecond. `left` tells that the bot left a channel, and brings the next
-/// checks forward.
-pub async fn release_while_idle(streams: Arc<Semaphore>, capacity: usize, left: Arc<Notify>) {
+/// Gives memory back every `IDLE_CHECK` while nothing is heard: trimming walks
+/// the heap, and audio needs the time more. A stream that starts just after the
+/// check overlaps it, which is harmless and takes well under a millisecond.
+/// `left` tells that the bot left a channel, and brings the next checks
+/// forward. `expire` drops what is cached and has expired.
+pub async fn release_while_idle(is_idle: impl Fn() -> bool, expire: impl Fn(), left: Arc<Notify>) {
     let mut idle = Idle::default();
     let mut checks = Checks::new(Instant::now());
     loop {
@@ -197,18 +215,21 @@ pub async fn release_while_idle(streams: Arc<Semaphore>, capacity: usize, left: 
             () = tokio::time::sleep_until(checks.next) => {}
             () = left.notified() => {
                 checks.left(Instant::now());
+                idle.checks = 0;
                 continue;
             }
         }
         checks.done(Instant::now());
-        let give_back = match idle.step(streams.available_permits() >= capacity) {
+        let give_back = match idle.step(is_idle(), resident) {
             Release::Nothing => continue,
             Release::Heap => release,
             Release::HeapAndCode => settle,
         };
+        expire();
         if tokio::task::spawn_blocking(give_back).await.is_err() {
             tracing::warn!("returning memory to the system failed");
         }
+        idle.after = resident();
     }
 }
 
@@ -250,10 +271,12 @@ impl Checks {
 #[derive(Debug, Default)]
 struct Idle {
     checks: u32,
+    /// What was resident after the last release.
+    after: Option<u64>,
 }
 
 impl Idle {
-    fn step(&mut self, idle: bool) -> Release {
+    fn step(&mut self, idle: bool, resident: impl FnOnce() -> Option<u64>) -> Release {
         if !idle {
             self.checks = 0;
             return Release::Nothing;
@@ -261,10 +284,13 @@ impl Idle {
         self.checks = self.checks.saturating_add(1);
         // The first idle check may come just after playback stopped; the
         // second comes after a whole check without audio.
-        if self.checks >= 2 {
-            Release::HeapAndCode
-        } else {
-            Release::Heap
+        match self.checks {
+            1 => Release::Heap,
+            2..=SETTLING => Release::HeapAndCode,
+            _ => match (self.after, resident()) {
+                (Some(after), Some(now)) if now < after + GROWN => Release::Nothing,
+                _ => Release::HeapAndCode,
+            },
         }
     }
 }
@@ -281,7 +307,7 @@ mod tests {
             true, true, false, true, true, true, false, false, true, false, true, true,
         ]
         .into_iter()
-        .map(|quiet| idle.step(quiet))
+        .map(|quiet| idle.step(quiet, || None))
         .collect();
         assert_eq!(
             steps,
@@ -300,6 +326,36 @@ mod tests {
                 HeapAndCode
             ]
         );
+    }
+
+    #[test]
+    fn a_long_idle_bot_is_left_alone_until_it_has_grown() {
+        use super::Release::{Heap, HeapAndCode, Nothing};
+        use super::{GROWN, SETTLING};
+        let mut idle = super::Idle::default();
+        assert_eq!(idle.step(true, || None), Heap);
+        for _ in 2..=SETTLING {
+            assert_eq!(idle.step(true, || panic!("not asked yet")), HeapAndCode);
+        }
+        idle.after = Some(5 * GROWN);
+        for _ in 0..100 {
+            assert_eq!(idle.step(true, || Some(6 * GROWN - 1)), Nothing);
+        }
+        assert_eq!(idle.step(true, || Some(6 * GROWN)), HeapAndCode);
+        idle.after = Some(5 * GROWN);
+        assert_eq!(idle.step(true, || Some(5 * GROWN)), Nothing);
+        // Music, and it starts over.
+        assert_eq!(idle.step(false, || None), Nothing);
+        assert_eq!(idle.step(true, || Some(0)), Heap);
+        assert_eq!(idle.step(true, || Some(0)), HeapAndCode);
+    }
+
+    #[test]
+    fn the_system_says_what_is_resident() {
+        let before = super::resident().unwrap();
+        let held = vec![1_u8; 32 << 20];
+        assert!(super::resident().unwrap() >= before + (30 << 20));
+        assert_eq!(std::hint::black_box(&held)[7], 1);
     }
 
     #[test]
