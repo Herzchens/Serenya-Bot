@@ -15,6 +15,9 @@ use crate::session::state::StartRequest;
 
 /// How long before the overlap the next entry starts opening.
 const PREPARE_LEAD: Duration = Duration::from_secs(10);
+/// The same for looking up where the next entry is, without opening it. Long
+/// enough for a slow provider and a search for a substitute.
+const LOOKUP_LEAD: Duration = Duration::from_secs(20);
 /// How long before a Smart Mix overlap the splice is handed to the pipeline.
 const SPLICE_LEAD: Duration = Duration::from_millis(500);
 /// The analysis answers with the next decoded block.
@@ -23,6 +26,9 @@ const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(3);
 /// Where the playing entry stands on its way into the next one.
 pub(super) enum Overlap {
     Off,
+    /// The cue marks the time to look up the next entry, which then starts on
+    /// its own without that wait.
+    Alone,
     /// The cue marks the time to open the next entry.
     Waiting {
         effect: Effect,
@@ -104,26 +110,32 @@ impl Worker {
         let owner = current.request.entry.owner;
         let info = current.pipeline.info();
         let duration = info.duration.or(current.request.entry.track.duration);
-        let (Some(duration), false, Mode::Transcode) = (duration, info.live, info.mode) else {
+        let (Some(duration), false) = (duration, info.live) else {
             return;
         };
-        let Some(effect) = transition_of(&self.services.profile_of(owner).await) else {
-            return;
+        let effect = match info.mode {
+            Mode::Transcode => transition_of(&self.services.profile_of(owner).await),
+            Mode::Passthrough | Mode::Encode => None,
         };
         // A track shorter than two overlaps would never be heard alone.
-        let room = match effect {
-            Effect::SmartMix => (duration >= smart::MIN_DURATION).then_some(smart::ROOM),
-            _ => length(effect).filter(|l| duration >= *l * 2),
-        };
-        let Some(overlap) = room else {
-            return;
-        };
+        let room = effect.and_then(|effect| {
+            let room = match effect {
+                Effect::SmartMix => (duration >= smart::MIN_DURATION).then_some(smart::ROOM),
+                _ => length(effect).filter(|l| duration >= *l * 2),
+            };
+            Some((effect, room?))
+        });
         if let Some(current) = &mut self.current {
-            let at = duration - overlap;
-            current.overlap = Overlap::Waiting { effect, at };
-            current
-                .pipeline
-                .set_cue(Some(at.saturating_sub(PREPARE_LEAD)));
+            let (overlap, cue) = match room {
+                Some((effect, overlap)) => {
+                    let at = duration - overlap;
+                    let cue = at.saturating_sub(PREPARE_LEAD);
+                    (Overlap::Waiting { effect, at }, cue)
+                }
+                None => (Overlap::Alone, duration.saturating_sub(LOOKUP_LEAD)),
+            };
+            current.overlap = overlap;
+            current.pipeline.set_cue(Some(cue));
         }
     }
 
@@ -159,6 +171,7 @@ impl Worker {
                 self.cross(generation, next, *loaded, Mix::Smart(planned))
                     .await;
             }
+            Overlap::Alone => self.look_up_next(generation).await,
             // Still opening, or nothing planned: the track ends normally.
             Overlap::Opening { .. } | Overlap::Off => {}
         }
@@ -171,6 +184,30 @@ impl Worker {
             .await
             .ok()
             .flatten()
+    }
+
+    /// Has the resolver find the audio of the next entry, and keep the answer
+    /// for the player to ask for.
+    async fn look_up_next(&mut self, generation: u64) {
+        let Some(entry) = self.upcoming(generation).await else {
+            return;
+        };
+        let resolver = self.services.resolver.clone();
+        self.planning = Some(crate::logging::spawn(async move {
+            let track = &entry.track;
+            let found = async {
+                let named = match track.title.is_empty() {
+                    true => Some(resolver.track(track.provider, &track.id).await?),
+                    false => None,
+                };
+                let track = named.as_ref().unwrap_or(track);
+                resolver.resolve_audio(track, entry.mode, &[]).await
+            };
+            // The start of the entry asks again, and reports what is wrong.
+            if let Err(error) = found.await {
+                tracing::debug!(%error, "cannot look up the next track early");
+            }
+        }));
     }
 
     async fn prepare(&mut self, generation: u64, effect: Effect, at: Duration) {
