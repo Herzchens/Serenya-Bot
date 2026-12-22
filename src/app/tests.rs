@@ -231,6 +231,19 @@ async fn the_panel_shows_a_length_that_only_the_opened_file_told() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_cannot_play_is_explained_in_plain_words() {
+    let rig = Rig::new().await;
+    for (path, why) in [
+        ("page", crate::tr!("reason.not_playable")),
+        ("missing.wav", crate::tr!("reason.not_found")),
+    ] {
+        let reply = rig.say(ALICE, &format!("play {}/{path}", rig.base)).await;
+        refused(&reply, &why);
+        assert!(!reply.body.contains("Direct"), "{}", reply.body);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_users_cannot_take_over_the_session() {
     let rig = Rig::new().await;
     rig.queue_paused(ALICE, &["one", "two"]).await;
