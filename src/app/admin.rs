@@ -182,7 +182,13 @@ impl App {
         };
         let done = match self
             .platform
-            .cleanup(caller.guild, caller.text_channel, amount, prefix)
+            .cleanup(
+                caller.guild,
+                caller.text_channel,
+                amount,
+                prefix,
+                self.services.panels.clone(),
+            )
             .await
         {
             Ok(done) => done,
