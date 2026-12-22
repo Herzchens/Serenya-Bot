@@ -485,6 +485,17 @@ impl Servers {
         Some(server.voice_of(state.accounts[account].user))
     }
 
+    /// Memberships of all accounts, and how many of them are in a voice channel.
+    pub fn reach(&self) -> (usize, usize) {
+        let state = self.read();
+        let views = state.servers.values().flatten();
+        views.fold((0, 0), |(servers, calls), (account, server)| {
+            let user = state.accounts[*account].user;
+            let calling = server.voice_of(user).is_some();
+            (servers + 1, calls + usize::from(calling))
+        })
+    }
+
     /// True once after the last awaited server of `account` has come in.
     pub fn take_complete(&self, account: usize) -> bool {
         let mut state = self.0.write().unwrap_or_else(PoisonError::into_inner);
