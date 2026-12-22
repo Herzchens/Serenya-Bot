@@ -59,7 +59,7 @@ impl Store {
     pub async fn add_history(&self, user_id: u64, entry: Entry) -> Result<bool> {
         entry.validate()?;
         let cap = db_i64(self.limits.history_per_user as u64, "history cap")?;
-        self.write(move |tx| {
+        self.write_soon(move |tx| {
             if user::load(tx, user_id)?.is_some_and(|s| !s.history_enabled) {
                 return Ok(false);
             }

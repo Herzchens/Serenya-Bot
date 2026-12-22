@@ -373,7 +373,7 @@ impl Store {
     pub async fn add_guild_stats(&self, guild_id: u64, add: GuildStats) -> Result<()> {
         let songs = i64::try_from(add.songs_played).unwrap_or(i64::MAX);
         let seconds = i64::try_from(add.listening_seconds).unwrap_or(i64::MAX);
-        self.write(move |tx| {
+        self.write_soon(move |tx| {
             tx.execute(
                 "INSERT INTO guild_settings (guild_id, songs_played, listening_seconds)
                  VALUES (?1, ?2, ?3)
