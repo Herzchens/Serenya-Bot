@@ -1,6 +1,6 @@
 //! Bypass, graph swapping, timeline continuity and pause.
 
-use serenya_dsp::{Effect, Profile};
+use serenya_dsp::{Budget, Effect, Processor, Profile};
 use serenya_testkit::dsp::*;
 
 use Effect::*;
@@ -199,6 +199,34 @@ fn the_chosen_tempo_sets_the_length_across_the_whole_range() {
         assert!(
             out.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
             "{speed}"
+        );
+    }
+}
+
+/// A new number for the tempo is a new speed, though the effect stays the same.
+#[test]
+fn another_tempo_is_heard_without_leaving_the_effect() {
+    let tempo = |hundredths| {
+        let mut profile = Profile::new();
+        profile.set_tempo(hundredths).unwrap();
+        profile
+    };
+    let second = vec![0.1; 2 * 48_000];
+    let mut p = Processor::new(&tempo(30), &Budget::new(1000)).unwrap();
+    let mut out = Vec::new();
+    p.process(&second, &mut out);
+    for (hundredths, speed) in [(50, 0.5), (200, 2.0), (30, 0.3)] {
+        p.swap(&tempo(hundredths)).unwrap();
+        assert_eq!(p.rate(), speed);
+        // Long enough for the old graph to have been faded out.
+        p.process(&second, &mut out);
+        assert!(!p.is_swapping());
+        out.clear();
+        p.process(&second, &mut out);
+        let played = out.len() as f64 / 2.0 / 48_000.0;
+        assert!(
+            (played - 1.0 / speed).abs() < 0.1 / speed,
+            "{speed}: {played} s"
         );
     }
 }
