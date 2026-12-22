@@ -567,6 +567,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
 pub async fn run(path: &Path, no_color: bool) -> Result<(), StartError> {
     let config = Config::load(path)?;
     init_logging(&config, no_color)?;
+    tracing::info!(build = crate::build::IDENTITY, "starting");
     crate::language::use_configured(&config.bot)?;
     let result = serve(config, path.to_path_buf()).await;
     if let Err(error) = &result {
