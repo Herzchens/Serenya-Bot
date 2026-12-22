@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use resonare::Resonare;
 use resonare::lyrics::{LyricsConfig, LyricsService};
-use resonare::{ProviderId, Resonare};
 use serenity::client::ClientBuilder;
 use serenity::http::Http;
 use serenya_audio::{Engine, EngineConfig};
@@ -49,8 +49,23 @@ pub enum StartError {
     Preflight(preflight::Report),
     #[error("Discord: {0}")]
     Discord(Box<serenity::Error>),
+    /// Discord accepts none of the accounts any more.
+    #[error("no account is left running: {0}")]
+    Refused(String),
     #[error("{0}")]
     Internal(String),
+}
+
+impl StartError {
+    /// Whether starting again would fail in the same way until the operator
+    /// changes something.
+    pub fn needs_operator(&self) -> bool {
+        match self {
+            Self::Config(_) | Self::Language(_) | Self::Refused(_) => true,
+            Self::Preflight(report) => report.failed_for_certain(),
+            _ => false,
+        }
+    }
 }
 
 impl From<serenity::Error> for StartError {
@@ -192,6 +207,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         history: config.features.history,
         timings: Default::default(),
         playing_from: Default::default(),
+        recovery: Default::default(),
         panels: Default::default(),
     })
 }
@@ -218,26 +234,7 @@ fn admit(
         return Err(StartError::Preflight(report));
     }
     tracing::info!("preflight passed\n{report}");
-    for id in ProviderId::ALL
-        .iter()
-        .copied()
-        .filter(|id| preflight::may_be_suspended(*id))
-    {
-        let name = preflight::provider_check(id);
-        if let Some(Err(error)) = report
-            .checks
-            .iter()
-            .find(|c| c.name == name)
-            .map(|c| &c.result)
-        {
-            tracing::warn!(provider = id.key(), %error, "provider left out for now after a failed check");
-            services.resolver.suspend(
-                id,
-                preflight::SUSPENSION,
-                &format!("startup check failed: {error}"),
-            );
-        }
-    }
+    services.recovery.record(&services.resolver, &report.checks);
     services.timings.mark_checked();
     tokio::spawn(crate::memory::release_while_idle(
         services.streams.clone(),
@@ -293,11 +290,14 @@ pub(crate) async fn check_accounts(config: &Config) -> preflight::Report {
     let accounts = config.bot.accounts().into_iter().map(|(key, token)| {
         let http = account_http(token.expose());
         let identity = async move {
-            let http = http.map_err(|e| e.to_string())?;
+            let http = http.map_err(|error| Failure {
+                reason: error.to_string(),
+                fatal: true,
+            })?;
             http.get_current_user()
                 .await
                 .map(|user| (user.id.get(), user.name.clone()))
-                .map_err(|e| e.to_string())
+                .map_err(failure)
         };
         (key, identity)
     });
@@ -305,13 +305,13 @@ pub(crate) async fn check_accounts(config: &Config) -> preflight::Report {
     preflight::accounts(accounts, limit).await
 }
 
-/// A bad or repeated account stops the start before any of them connects.
+/// A refused or repeated account stops the start before any of them connects.
 async fn verify_accounts(config: &Config) -> Result<(), StartError> {
     let report = check_accounts(config).await;
     if !report.passed() {
         return Err(StartError::Preflight(report));
     }
-    tracing::info!("accounts verified\n{report}");
+    tracing::info!("accounts checked\n{report}");
     Ok(())
 }
 
@@ -471,6 +471,8 @@ fn voice_config() -> songbird::Config {
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let services = Arc::new(prepare(&config, &path).await?);
     verify_accounts(&config).await?;
+    let limit = Duration::from_millis(config.startup.check_timeout_ms);
+    tokio::spawn(crate::recovery::keep_checking(services.clone(), limit));
     let config = Arc::new(config);
     let tokens = config.bot.accounts();
     let fleet = Arc::new(Fleet::new(tokens.len()));
@@ -557,10 +559,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     if *stop.borrow() {
         Ok(())
     } else {
-        Err(StartError::Internal(format!(
-            "no account is left running: {}",
-            lost.join("; ")
-        )))
+        Err(StartError::Refused(lost.join("; ")))
     }
 }
 
@@ -582,7 +581,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use resonare::provider::{Link, SearchHit, SearchRequest};
-    use resonare::{Capabilities, Provider};
+    use resonare::{Capabilities, Provider, ProviderId};
 
     use super::*;
 
@@ -673,8 +672,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_provider_gets_a_second_chance_but_not_a_third() {
-        for (failures, passes) in [(1, true), (2, false)] {
+    async fn a_provider_gets_a_second_chance_and_then_the_bot_starts_without_it() {
+        for (failures, works) in [(1, true), (2, false)] {
             let scratch = Scratch::new(&format!("stumble-{failures}"));
             let config = config(&scratch.0.join("bot.db"), "");
             let mut services = services(&config).await.unwrap();
@@ -682,8 +681,82 @@ mod tests {
             services.resolver =
                 Resonare::with_providers(Default::default(), vec![provider]).unwrap();
             let report = preflight::run(&config, &services).await;
-            assert_eq!(report.passed(), passes, "{report}");
             assert_eq!(report.to_string().matches("provider deezer").count(), 1);
+            let line = if works { "ok    " } else { "warn  " };
+            assert!(
+                report
+                    .to_string()
+                    .contains(&format!("{line}provider deezer"))
+            );
+            let services = admit(&config, services, report).unwrap();
+            assert_eq!(services.resolver.status()[0].is_available(), works);
+            let known = services.recovery.attempts(ProviderId::Deezer);
+            assert_eq!(known.is_none(), works);
+        }
+    }
+
+    /// Answers every request to sign in with what `.1` says next, and the last
+    /// of it from then on.
+    struct Locked(ProviderId, std::sync::Mutex<Vec<resonare::Error>>);
+
+    #[async_trait::async_trait]
+    impl Provider for Locked {
+        fn id(&self) -> ProviderId {
+            self.0
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
+            None
+        }
+        async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+            Err(resonare::Error::NotFound(id.into()))
+        }
+        async fn health(&self) -> resonare::Result<()> {
+            let mut answers = self.1.lock().unwrap();
+            let answer = answers[0].clone();
+            if answers.len() > 1 {
+                answers.remove(0);
+            }
+            Err(answer)
+        }
+    }
+
+    #[tokio::test]
+    async fn only_credentials_that_were_refused_twice_stop_the_start() {
+        use ProviderId::{Bilibili, Jamendo};
+        let refused = |id| resonare::Error::Auth {
+            provider: id,
+            reason: "client id rejected".into(),
+        };
+        let outage = |id| resonare::Error::Unavailable {
+            provider: id,
+            reason: "HTTP 503".into(),
+        };
+        for (name, id, key, answers, starts) in [
+            ("refused", Jamendo, true, vec![refused(Jamendo)], false),
+            ("outage", Jamendo, true, vec![outage(Jamendo)], true),
+            (
+                "unsure",
+                Jamendo,
+                true,
+                vec![refused(Jamendo), outage(Jamendo)],
+                true,
+            ),
+            // Nothing the operator configured was refused.
+            ("no-key", Jamendo, false, vec![refused(Jamendo)], true),
+            ("no-login", Bilibili, true, vec![refused(Bilibili)], true),
+        ] {
+            let scratch = Scratch::new(name);
+            let config = config(&scratch.0.join("bot.db"), "");
+            let mut services = services(&config).await.unwrap();
+            let mut keys = resonare::ResonareConfig::default();
+            keys.credentials.jamendo_client_id = key.then(|| "id".to_owned());
+            let provider = Arc::new(Locked(id, std::sync::Mutex::new(answers)));
+            services.resolver = Resonare::with_providers(keys, vec![provider]).unwrap();
+            let report = preflight::run(&config, &services).await;
+            assert_eq!(report.passed(), starts, "{name}: {report}");
         }
     }
 
@@ -717,7 +790,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preflight_proves_delivery_instead_of_asking_twice_and_stays_strict() {
+    async fn preflight_proves_delivery_instead_of_asking_twice() {
         let scratch = Scratch::new("hollow");
         let config = config(&scratch.0.join("bot.db"), "");
         let mut services = services(&config).await.unwrap();
@@ -728,28 +801,23 @@ mod tests {
         )
         .unwrap();
         let report = preflight::run(&config, &services).await;
-        assert!(!report.passed(), "{report}");
+        assert!(report.checks.iter().any(|c| c.result.is_err()), "{report}");
         assert_eq!(checks.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
-    async fn a_failing_youtube_check_suspends_it_instead_of_stopping_the_start() {
-        let scratch = Scratch::new("youtube");
-        let config = config(&scratch.0.join("bot.db"), "");
-        let mut services = services(&config).await.unwrap();
-        let providers: Vec<Arc<dyn Provider>> = vec![
-            Arc::new(Hollow(Arc::default(), ProviderId::YouTube)),
-            Arc::new(Hollow(Arc::default(), ProviderId::YouTubeMusic)),
-        ];
-        services.resolver = Resonare::with_providers(Default::default(), providers).unwrap();
-        let report = preflight::run(&config, &services).await;
-        assert!(
-            report.to_string().contains("warn  provider youtube:"),
-            "{report}"
-        );
-        let services = admit(&config, services, report).unwrap();
-        for status in services.resolver.status() {
-            assert!(!status.health.is_available(), "{:?}", status.id);
-        }
+    async fn only_what_the_operator_must_mend_forbids_another_start() {
+        let report = |error: &str| {
+            let mut report = preflight::Report::default();
+            let check = preflight::Check::new("database", true, Err(error.into()));
+            report.checks.push(check);
+            StartError::Preflight(report)
+        };
+        assert!(report("quick_check failed").needs_operator());
+        assert!(!report(preflight::TIMED_OUT).needs_operator());
+        assert!(StartError::Refused("401".into()).needs_operator());
+        assert!(!StartError::Internal("no thread".into()).needs_operator());
+        let invalid = Config::from_yaml("bot: {}", None).unwrap_err();
+        assert!(StartError::Config(invalid).needs_operator());
     }
 }

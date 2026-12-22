@@ -60,12 +60,13 @@ async fn every_validated_effect_runs() {
 #[tokio::test]
 async fn every_account_must_sign_in_as_a_different_one() {
     use futures_util::FutureExt;
-    let ready = |result: Result<(u64, &str), &str>| {
-        std::future::ready(
-            result
-                .map(|(id, name)| (id, name.to_owned()))
-                .map_err(str::to_owned),
-        )
+    let ready = |result: Result<(u64, &str), (&str, bool)>| {
+        std::future::ready(result.map(|(id, name)| (id, name.to_owned())).map_err(
+            |(reason, fatal)| supervisor::Failure {
+                reason: reason.to_owned(),
+                fatal,
+            },
+        ))
         .boxed()
     };
     let limit = std::time::Duration::from_millis(50);
@@ -82,7 +83,7 @@ async fn every_account_must_sign_in_as_a_different_one() {
 
     let report = check(vec![
         ("bot-token", ready(Ok((1, "one")))),
-        ("instance-2", ready(Err("401: Unauthorized"))),
+        ("instance-2", ready(Err(("401: Unauthorized", true)))),
         ("instance-7", ready(Ok((1, "one")))),
         ("instance-9", std::future::pending().boxed()),
     ])
@@ -96,4 +97,62 @@ async fn every_account_must_sign_in_as_a_different_one() {
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
+
+    // Discord being out of reach says nothing about a token.
+    let outage = check(vec![
+        ("bot-token", ready(Err(("503", false)))),
+        ("instance-2", std::future::pending().boxed()),
+    ])
+    .await;
+    assert!(outage.passed(), "{outage}");
+    assert_eq!(outage.to_string().matches("warn  account").count(), 2);
+}
+
+/// Finds what no query asked for, and serves it.
+struct Offbeat(String);
+
+#[async_trait::async_trait]
+impl Provider for Offbeat {
+    fn id(&self) -> ProviderId {
+        ProviderId::YouTube
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        let mut can = resonare::Capabilities::default();
+        can.search = true;
+        can.audio = true;
+        can
+    }
+    fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
+        None
+    }
+    async fn search(&self, _: &SearchRequest) -> resonare::Result<Vec<SearchHit>> {
+        let title = "Hyungu plays 3 hours of rain (cover, slowed)";
+        let track = resonare::TrackInfo::new(self.id(), "a", "https://example.com/a", title);
+        Ok(vec![SearchHit::Track(Box::new(track))])
+    }
+    async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+        Err(resonare::Error::NotFound(id.into()))
+    }
+    async fn resolve_audio(
+        &self,
+        _: &resonare::TrackInfo,
+    ) -> resonare::Result<resonare::MediaSource> {
+        let url = format!("{}/tone.wav", self.0);
+        Ok(resonare::MediaSource::progressive(self.id(), url))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_provider_works_when_it_delivers_whatever_it_found() {
+    let mut services = Arc::into_inner(services().await).unwrap();
+    let base = crate::player::tests::serve();
+    services.resolver =
+        resonare::Resonare::with_providers(Default::default(), vec![Arc::new(Offbeat(base))])
+            .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let check = provider(&services, ProviderId::YouTube, deadline).await;
+    assert!(check.result.is_ok(), "{check:?}");
 }

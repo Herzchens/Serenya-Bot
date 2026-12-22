@@ -271,6 +271,9 @@ impl App {
             "diagnostics" => {
                 let usage = usage().await?;
                 let cache = self.services.resolver.cache_stats().await;
+                let status = self.services.resolver.status();
+                let offline = status.iter().filter(|s| s.offline.is_some());
+                let offline: Vec<_> = offline.map(|s| self.source_label(s.id)).collect();
                 Reply::info("")
                     .title(tr!("admin.host_diagnostics"))
                     .field(tr!("benchmark.memory"), mebibytes(usage.memory))
@@ -298,6 +301,14 @@ impl App {
                             search = cache.search,
                             streams = cache.stream
                         ),
+                    )
+                    .field(
+                        tr!("admin.offline"),
+                        if offline.is_empty() {
+                            tr!("admin.none")
+                        } else {
+                            offline.join(", ")
+                        },
                     )
                     .field(
                         tr!("admin.dropped_logs"),
@@ -363,7 +374,7 @@ impl App {
                 })
             }
             "preflight" => {
-                let report = crate::preflight::run(&self.config(), &self.services).await;
+                let report = crate::recovery::check_all(&self.config(), &self.services).await;
                 let reply = if report.passed() {
                     Reply::ok(report.to_string())
                 } else {
@@ -421,7 +432,7 @@ impl App {
             ));
         }
         if old.dsp_effects != new.dsp_effects {
-            let report = crate::preflight::run(&config, &self.services).await;
+            let report = crate::recovery::check_all(&config, &self.services).await;
             if !report.passed() {
                 return refuse(tr!("admin.reload_preflight", report = report));
             }
