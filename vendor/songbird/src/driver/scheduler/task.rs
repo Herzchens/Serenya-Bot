@@ -9,6 +9,7 @@ use rand::random;
 use tokio::runtime::Handle;
 
 use crate::{
+    constants::TIMESTEP_LENGTH,
     driver::tasks::{
         error::Error as DriverError,
         message::{Interconnect, MixerMessage},
@@ -18,6 +19,11 @@ use crate::{
 };
 
 use super::SchedulerMessage;
+
+/// How long parked mixers are left alone when none of them is due. It bounds how
+/// late a lost event task is noticed, and how late the first firing of a timed
+/// event can be that a handler returned, rather than the driver was given.
+pub(super) const LONGEST_NAP: Duration = Duration::from_secs(1);
 
 /// Typesafe counter used to identify individual mixer/worker instances.
 #[derive(Copy, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -196,7 +202,7 @@ impl ParkedMixer {
     ///
     /// [`MixerGone`] if the mixer could not rebuild its state.
     pub fn tick_and_keepalive(&mut self, now: Instant) -> Result<(), MixerGone> {
-        let mut events_failure = self.mixer.tick_events().is_err();
+        let mut events_failure = self.mixer.tick_events_until(now).is_err();
 
         let ka_err = self
             .mixer
@@ -213,6 +219,21 @@ impl ParkedMixer {
         self.mixer
             .do_rebuilds(events_failure, conn_failure)
             .map_err(|_| MixerGone)
+    }
+
+    /// When this mixer has to be ticked next, at the latest.
+    #[must_use]
+    pub fn next_tick(&self, now: Instant) -> Instant {
+        let soonest = now + TIMESTEP_LENGTH;
+        if self.mixer.interconnect.events.needs_steps() {
+            return soonest;
+        }
+        let latest = now + LONGEST_NAP;
+        if self.mixer.conn_active.is_some() {
+            latest.min(self.mixer.keepalive_deadline).max(soonest)
+        } else {
+            latest
+        }
     }
 
     /// Tells the voice gateway that this mixer is about to speak.
