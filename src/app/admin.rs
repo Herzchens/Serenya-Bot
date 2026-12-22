@@ -237,7 +237,7 @@ impl App {
             "reload" => self.reload().await?,
             "diagnostics" => {
                 let usage = usage().await?;
-                let cache = self.services.resolver.cache_stats().await;
+                let cache = self.services.resolver.cache_stats();
                 let status = self.services.resolver.status();
                 let offline = status.iter().filter(|s| s.offline.is_some());
                 let offline: Vec<_> = offline.map(|s| self.source_label(s.id)).collect();
@@ -314,7 +314,7 @@ impl App {
                     self.services.resolver.clear_caches();
                     Reply::ok(tr!("admin.caches_cleared"))
                 } else {
-                    let c = self.services.resolver.cache_stats().await;
+                    let c = self.services.resolver.cache_stats();
                     Reply::info(tr!(
                         "admin.cache_long",
                         search = c.search,

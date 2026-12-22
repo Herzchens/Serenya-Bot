@@ -188,7 +188,8 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
     let lyrics = config
         .features
         .lyrics
-        .then(|| LyricsService::new(resolver.http().clone(), LyricsConfig::default()));
+        .then(|| LyricsService::new(resolver.http().clone(), LyricsConfig::default()))
+        .map(Arc::new);
     Ok(Services {
         resolver,
         engine,
@@ -238,9 +239,17 @@ fn admit(
     tracing::info!("preflight passed\n{report}");
     services.recovery.record(&services.resolver, &report.checks);
     services.timings.mark_checked();
+    let (streams, load) = (services.streams.clone(), services.load.clone());
+    let capacity = config.limits.max_active_streams;
+    let (resolver, lyrics) = (services.resolver.clone(), services.lyrics.clone());
     tokio::spawn(crate::memory::release_while_idle(
-        services.streams.clone(),
-        config.limits.max_active_streams,
+        move || streams.available_permits() + load.streams().paused >= capacity,
+        move || {
+            resolver.trim();
+            if let Some(lyrics) = &lyrics {
+                lyrics.trim();
+            }
+        },
         services.left.clone(),
     ));
     Ok(services)

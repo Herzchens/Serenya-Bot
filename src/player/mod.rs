@@ -82,7 +82,7 @@ pub struct Services {
     pub store: Store,
     pub budget: Budget,
     /// `None` when lyrics are disabled.
-    pub lyrics: Option<LyricsService>,
+    pub lyrics: Option<Arc<LyricsService>>,
     pub default_quality: Quality,
     /// One permit per decode thread the host may run.
     pub streams: Arc<Semaphore>,
@@ -758,7 +758,7 @@ impl Worker {
                     // wanted to go, not where it was.
                     Err(error) if error.is_delivery() => {
                         tracing::debug!(provider = provider.key(), %error, "opening again to seek");
-                        services.resolver.invalidate_audio(&recording).await;
+                        services.resolver.invalidate_audio(&recording);
                         let kind = failure_kind(&error);
                         let _ = session
                             .post(move |state, _| {
@@ -938,7 +938,7 @@ async fn open(
     };
     let track = named.as_ref().unwrap_or(&entry.track);
     if request.refresh {
-        services.resolver.invalidate_audio(track).await;
+        services.resolver.invalidate_audio(track);
     }
     let resolution = services
         .resolver
@@ -1016,7 +1016,7 @@ async fn open(
         Ok(pipeline) => pipeline,
         Err(error) => {
             // The address may be a substitute's, which a retry would not name.
-            services.resolver.invalidate_audio(&recording).await;
+            services.resolver.invalidate_audio(&recording);
             return Err(failed(failure_kind(&error), provider, error.to_string()));
         }
     };
@@ -1130,11 +1130,7 @@ async fn watch(mut watch: Watch) {
                 tracing::warn!(provider = watch.provider.key(), %error, "playback failed");
                 let kind = failure_kind(&error);
                 let provider = watch.provider;
-                watch
-                    .services
-                    .resolver
-                    .invalidate_audio(&watch.recording)
-                    .await;
+                watch.services.resolver.invalidate_audio(&watch.recording);
                 watch
                     .session
                     .post(move |state, _| {
