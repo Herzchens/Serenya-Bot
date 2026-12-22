@@ -73,6 +73,7 @@ impl Platform for FakePlatform {
         _: u64,
         scan: usize,
         prefix: Option<String>,
+        _: Arc<crate::app::LivePanels>,
     ) -> BoxFuture<'_, Result<Cleaned, String>> {
         assert_eq!(prefix.as_deref(), Some("s."));
         Box::pin(async move {

@@ -302,6 +302,7 @@ pub(crate) async fn services() -> Arc<Services> {
         history: true,
         timings: Default::default(),
         playing_from: Default::default(),
+        panels: Default::default(),
     })
 }
 
