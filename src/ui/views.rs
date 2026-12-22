@@ -21,13 +21,37 @@ pub fn name(track: &TrackInfo) -> &str {
     }
 }
 
+/// At most `max` characters of `text` for the label of a link. Discord leaves a
+/// link as raw text if a bracket in its label, even an escaped one, has no
+/// partner or stands inside another pair.
+pub fn link_label(text: &str, max: usize) -> String {
+    let text = truncate(text, max);
+    let (mut label, mut depth) = (String::with_capacity(text.len() + 2), 0usize);
+    for c in text.chars() {
+        match c {
+            '[' => {
+                depth += 1;
+                label.push(if depth == 1 { '[' } else { '(' });
+            }
+            ']' if depth == 0 => {}
+            ']' => {
+                label.push(if depth == 1 { ']' } else { ')' });
+                depth -= 1;
+            }
+            c => label.push(c),
+        }
+    }
+    label.extend((1..=depth).rev().map(|d| if d == 1 { ']' } else { ')' }));
+    escape(&label)
+}
+
 pub fn track_line(track: &TrackInfo) -> String {
     let artists = track.artist_line();
-    let title = escape(&truncate(name(track), 80));
+    let title = link_label(name(track), 80);
     let by = if artists.is_empty() {
         String::new()
     } else {
-        format!(" · {}", escape(&truncate(&artists, 60)))
+        format!(" · {}", link_label(&artists, 60))
     };
     let length = if track.live {
         crate::tr!("info.live")
@@ -142,6 +166,22 @@ mod tests {
         let playlist = help(Some("playlist"), "s.");
         assert!(playlist.body.contains("playlist visibility"));
         assert!(!playlist.body.ends_with('…'), "fits the description");
+    }
+
+    /// Discord shows the raw text of a link whose label has a bracket without
+    /// its partner, or one inside another, escaped or not.
+    #[test]
+    fn labels_have_no_stray_brackets() {
+        for (text, label) in [
+            ("Song [Live]", r"Song \[Live\]"),
+            ("[Theme for a long name", r"\[Theme for a lo…\]"),
+            ("a] b [c]", r"a b \[c\]"),
+            ("[a [b] c] [d]", r"\[a (b) c\] \[d\]"),
+            ("]][[", r"\[(…)\]"),
+            ("bài hát 夜に駆ける", "bài hát 夜に駆ける"),
+        ] {
+            assert_eq!(link_label(text, 16), label.replace("(…)", "()"), "{text}");
+        }
     }
 
     #[test]
