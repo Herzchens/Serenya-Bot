@@ -192,6 +192,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         history: config.features.history,
         timings: Default::default(),
         playing_from: Default::default(),
+        panels: Default::default(),
     })
 }
 

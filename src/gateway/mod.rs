@@ -33,7 +33,7 @@ pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
-use crate::app::{App, Caller, PanelMessage, channel_id};
+use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
@@ -387,6 +387,7 @@ struct ChannelPanel {
     http: Arc<Http>,
     channel: ChannelId,
     message: MessageId,
+    listed: Listed,
 }
 
 impl PanelMessage for ChannelPanel {
@@ -410,7 +411,7 @@ impl PanelMessage for ChannelPanel {
 
     fn repost(&self, reply: Reply) -> BoxFuture<'_, Option<Arc<dyn PanelMessage>>> {
         Box::pin(async move {
-            let new = send_panel(&self.http, self.channel, reply).await?;
+            let new = send_panel(&self.http, self.listed.panels(), self.channel, reply).await?;
             self.remove().await;
             Some(new)
         })
@@ -432,6 +433,7 @@ impl PanelMessage for ChannelPanel {
 
 async fn send_panel(
     http: &Arc<Http>,
+    panels: &Arc<LivePanels>,
     channel: ChannelId,
     reply: Reply,
 ) -> Option<Arc<dyn PanelMessage>> {
@@ -441,6 +443,7 @@ async fn send_panel(
             http: http.clone(),
             channel,
             message: sent.id,
+            listed: panels.list(sent.id.get()),
         })),
         Err(error) => {
             tracing::warn!(%error, "cannot post the panel");
@@ -452,7 +455,13 @@ async fn send_panel(
 /// Puts the panel below an answer that asked for it.
 async fn summon_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller) {
     if let Some(card) = app.panel_card(caller).await
-        && let Some(message) = send_panel(http, ChannelId::new(caller.text_channel), card).await
+        && let Some(message) = send_panel(
+            http,
+            &app.services.panels,
+            ChannelId::new(caller.text_channel),
+            card,
+        )
+        .await
     {
         app.keep_panel(caller, message).await;
     }
@@ -468,6 +477,7 @@ async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, po
                 http: http.clone(),
                 channel: sent.channel_id,
                 message: sent.id,
+                listed: app.services.panels.list(sent.id.get()),
             };
             app.keep_panel(caller, Arc::new(message)).await;
         }
@@ -909,6 +919,7 @@ impl Handler {
                         http: ctx.http.clone(),
                         channel: sent.channel_id,
                         message: sent.id,
+                        listed: self.app.services.panels.list(sent.id.get()),
                     };
                     self.app.keep_panel(caller, Arc::new(message)).await;
                 } else if let Some(after) = vanish {
