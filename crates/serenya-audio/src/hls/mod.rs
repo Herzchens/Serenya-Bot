@@ -100,8 +100,12 @@ impl HlsSource {
 
 fn fetch_playlist(fetch: &Fetcher, url: &Url) -> Result<(Playlist, Url), AudioError> {
     let (body, final_url) = fetch.get_all(url, None, MAX_PLAYLIST_BYTES)?;
-    let text = String::from_utf8_lossy(&body.bytes);
-    Ok((playlist::parse(&text, &final_url)?, final_url))
+    let mut playlist = playlist::parse(&String::from_utf8_lossy(&body.bytes), &final_url)?;
+    drop(body);
+    if let Playlist::Media(media) = &mut playlist {
+        media.charged = fetch.charge(media.weight())?.map(Arc::new);
+    }
+    Ok((playlist, final_url))
 }
 
 fn decrypt(key: [u8; 16], iv: [u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, AudioError> {
