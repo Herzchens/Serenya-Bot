@@ -23,6 +23,8 @@ const ALICE: u64 = 7;
 const BOB: u64 = 8;
 const CAROL: u64 = 9;
 const ROOM: u64 = 100;
+/// A channel that takes long to join.
+const FAR: u64 = 97;
 
 /// Counts the joins it is asked for.
 struct FakePlatform(Arc<AtomicUsize>);
@@ -32,7 +34,8 @@ impl Platform for FakePlatform {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             // Discord takes its time, and other commands run meanwhile.
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            let takes = if channel == FAR { 600 } else { 20 };
+            tokio::time::sleep(Duration::from_millis(takes)).await;
             // Channel 98 stands for one the bot cannot enter.
             (channel != 98).then_some(()).ok_or("closed".to_owned())
         })

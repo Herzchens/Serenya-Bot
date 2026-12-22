@@ -5,6 +5,7 @@ use crate::ui::events::Event;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use futures_util::future::{Either, select};
 use resonare::provider::SearchHit;
 use resonare::{EntityKind, ProviderId, Resolution, ResolveOptions, TrackInfo};
 use serenya_store::{Entry, MatchMode, PlaylistId};
@@ -189,18 +190,52 @@ impl App {
         self.play_request(caller, Request { query, options }).await
     }
 
+    /// Has the resolver find the audio of a track that is about to play. The
+    /// player's own request for it then joins this one or finds its answer. A
+    /// track that needs a substitute is left to the player, since two searches
+    /// for one would not share their work.
+    fn look_up_audio(&self, track: &TrackInfo) {
+        let resolver = self.services.resolver.clone();
+        let own = resolver.provider(track.provider);
+        if !own.is_ok_and(|p| p.capabilities().audio) {
+            return;
+        }
+        let track = track.clone();
+        crate::logging::spawn(async move {
+            let found = resolver.resolve_audio(&track, MatchMode::Strict, &[]);
+            if let Err(error) = found.await {
+                tracing::debug!(%error, "cannot look up the audio early");
+            }
+        });
+    }
+
     async fn play_request(&self, caller: Caller, request: Request) -> Outcome {
-        self.enter(caller).await?;
         let mode = request.options.mode;
-        let asked = Instant::now();
-        let resolved = self
-            .services
-            .resolver
-            .resolve(&request.query, &request.options)
-            .await;
-        // Neither the query nor the result is logged.
-        tracing::info!(ms = asked.elapsed().as_millis(), "query resolved");
-        self.services.timings.record(Stage::Query, asked.elapsed());
+        let find = async {
+            let asked = Instant::now();
+            let resolver = &self.services.resolver;
+            let resolved = resolver.resolve(&request.query, &request.options).await;
+            // Neither the query nor the result is logged.
+            tracing::info!(ms = asked.elapsed().as_millis(), "query resolved");
+            self.services.timings.record(Stage::Query, asked.elapsed());
+            resolved
+        };
+        // Joining takes about as long as looking up, and neither needs the
+        // other. A refusal to join ends the lookup.
+        let (enter, find) = (std::pin::pin!(self.enter(caller)), std::pin::pin!(find));
+        let resolved = match select(enter, find).await {
+            Either::Left((entered, find)) => {
+                entered?;
+                find.await
+            }
+            Either::Right((resolved, enter)) => {
+                if let Ok(Resolution::Track(track)) = &resolved {
+                    self.look_up_audio(track);
+                }
+                enter.await?;
+                resolved
+            }
+        };
         match resolved? {
             Resolution::Track(track) => self.enqueue(caller, vec![*track], mode, None).await,
             Resolution::Collection(collection) => {
