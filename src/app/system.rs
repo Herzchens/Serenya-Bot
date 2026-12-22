@@ -1,13 +1,16 @@
 //! Help, links and provider information.
 
-use super::{App, Caller, Outcome, refuse};
+use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
 use crate::tr;
-use crate::ui::reply::{Reply, escape, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Reply, Row, escape, truncate};
 use crate::ui::views;
+use serenya_store::PublicInstance;
 
 /// Every provider being offline at once must still fit in one message.
 const REASON_LENGTH: usize = 80;
+/// What Discord allows.
+const BUTTONS_PER_ROW: usize = 5;
 
 impl App {
     pub(super) async fn about(&self, caller: Caller, invocation: &Invocation) -> Reply {
@@ -18,14 +21,21 @@ impl App {
             None => Reply::warn(tr!("system.no_link", what = what)),
         };
         match invocation.command.path {
+            "invite" if !bot.public_instances.is_empty() => {
+                let reply = Reply::info(tr!("system.invite_pick"));
+                self.invites(|_| true).into_iter().fold(reply, Reply::row)
+            }
             "invite" => link(&bot.invite_url, &tr!("system.invite")),
             "support" => link(&bot.support_url, &tr!("system.support")),
-            "about" => Reply::info(tr!(
-                "system.about",
-                name = escape(&self.platform.account_name()),
-                version = crate::build::IDENTITY
-            ))
-            .footer("GPL-3.0"),
+            "about" => {
+                let reply = Reply::info(tr!(
+                    "system.about",
+                    name = escape(&self.platform.account_name()),
+                    version = crate::build::IDENTITY
+                ))
+                .footer("GPL-3.0");
+                self.invites(|_| true).into_iter().fold(reply, Reply::row)
+            }
             _ => {
                 let prefix = self
                     .services
@@ -35,9 +45,42 @@ impl App {
                     .ok()
                     .and_then(|g| g.prefix)
                     .unwrap_or_else(|| bot.prefix.clone());
-                views::help(invocation.text("command"), &prefix)
+                let command = invocation.text("command");
+                let reply = views::help(command, &prefix);
+                let offered = command.is_none();
+                let rows = self.invites(|_| offered);
+                rows.into_iter().fold(reply, Reply::row)
             }
         }
+    }
+
+    /// Buttons that open the invites of the public instances that are `wanted`.
+    fn invites(&self, wanted: impl Fn(&PublicInstance) -> bool) -> Vec<Row> {
+        let buttons: Vec<Button> = self
+            .config()
+            .bot
+            .public_instances
+            .iter()
+            .filter(|instance| wanted(instance))
+            .map(|i| Button::new(&i.invite_url, &i.name, ButtonStyle::Link))
+            .collect();
+        let rows = buttons.chunks(BUTTONS_PER_ROW);
+        rows.map(|row| Row::Buttons(row.to_vec())).collect()
+    }
+
+    /// Adds the public instances that this server could still invite to the
+    /// refusal of somebody whose voice channel no bot can come to.
+    pub(super) fn offer_another(&self, caller: Caller, mut failed: Failed) -> Failed {
+        let rows = self.invites(|instance| {
+            let id = instance.application_id();
+            !id.is_some_and(|id| self.platform.has_application(caller.guild, id))
+        });
+        if !rows.is_empty() {
+            failed.0.push_str("\n\n");
+            failed.0.push_str(&tr!("system.invite_another"));
+            failed.2 = rows;
+        }
+        failed
     }
 
     /// What is known of a provider that is out of service.

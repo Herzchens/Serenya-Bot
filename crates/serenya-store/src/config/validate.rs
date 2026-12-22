@@ -47,6 +47,9 @@ impl Problems {
 }
 
 /// Empty strings in the file mean "not set".
+/// Four rows of five buttons, which leaves one row of a message free.
+const MAX_PUBLIC_INSTANCES: usize = 20;
+
 fn unset_if_blank(value: &mut Option<String>) {
     if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
         *value = None;
@@ -381,6 +384,7 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         prefix: raw_bot.prefix,
         prefix_enabled: raw_bot.prefix_enabled,
         invite_url: raw_bot.invite_url,
+        public_instances: raw_bot.public_instances,
         support_url: raw_bot.support_url,
         language: raw_bot.language,
         selected: Vec::new(),
@@ -410,6 +414,29 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         p.check(
             value.as_deref().is_none_or(|v| is_web_url(v, false)),
             format!("{name} must be an http or https URL"),
+        );
+    }
+
+    p.check(
+        bot.public_instances.len() <= MAX_PUBLIC_INSTANCES,
+        format!("bot.public-instances takes at most {MAX_PUBLIC_INSTANCES} entries"),
+    );
+    let mut names = std::collections::BTreeSet::new();
+    for (index, instance) in bot.public_instances.iter_mut().enumerate() {
+        let key = format!("bot.public-instances[{index}]");
+        instance.name = instance.name.trim().to_owned();
+        p.check(
+            (1..=80).contains(&instance.name.chars().count()),
+            format!("{key}.name takes 1 to 80 characters"),
+        );
+        p.check(
+            names.insert(instance.name.to_lowercase()),
+            format!("{key}.name is used twice"),
+        );
+        // Discord refuses a button with a longer address.
+        p.check(
+            is_web_url(&instance.invite_url, false) && instance.invite_url.len() <= 512,
+            format!("{key}.invite-url must be an http or https URL of at most 512 characters"),
         );
     }
 

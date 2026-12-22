@@ -12,6 +12,8 @@
 no = "no"
 system.invite = "invite"
 system.support = "support"
+system.invite_pick = "Add these bots to your server. Each of them can play in a voice channel of its own."
+system.invite_another = "To hear music in your channel too, a server admin can add another bot:"
 system.available = "available"
 system.paused = "paused after errors"
 system.no_link = "No {what} link is configured."

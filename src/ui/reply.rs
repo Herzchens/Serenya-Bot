@@ -268,9 +268,14 @@ impl Reply {
     }
 
     /// How long this reply's menus and buttons stay usable; `None` when it
-    /// has none.
+    /// has none. Links never stop working.
     pub fn expires_in(&self) -> Option<Duration> {
-        (!self.rows.is_empty() && !self.panel).then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
+        let links = |row: &Row| {
+            matches!(row, Row::Buttons(buttons)
+                if buttons.iter().all(|b| b.style == ButtonStyle::Link))
+        };
+        (!self.rows.iter().all(links) && !self.panel)
+            .then(|| self.lifetime.unwrap_or(CONTROL_LIFETIME))
     }
 
     pub fn vanishing(mut self, after: Duration) -> Self {

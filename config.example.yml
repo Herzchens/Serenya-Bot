@@ -28,6 +28,14 @@ bot:
   prefix-enabled: true
   # Used by /invite and /support.
   invite-url: ""
+  # Optional. Bots that people may invite: /invite offers all of them instead
+  # of invite-url, and so do /about, /help and the reply to somebody who finds
+  # every bot taken. They may run elsewhere. An account above that is not
+  # listed here is never shown. For example:
+  #   public-instances:
+  #     - name: "First bot"
+  #       invite-url: "https://discord.com/oauth2/authorize?client_id=..."
+  public-instances: []
   support-url: ""
   # Language of the bot's messages. "en" and "vi" are built in; for another,
   # or to reword one, put a copy of language/en.toml from the repository in

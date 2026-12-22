@@ -38,7 +38,7 @@ use crate::domain::perms::{Actor, Presence};
 use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionError, SessionSettings, SessionState};
-use crate::ui::reply::Reply;
+use crate::ui::reply::{Reply, Row};
 pub(crate) use playback::channel_id;
 
 /// Names looked up at once, and how long a listing waits for them.
@@ -55,6 +55,9 @@ pub trait Platform: Send + Sync + 'static {
     /// Whether the host runs several accounts and none of them is in `channel`
     /// or free to join it.
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool;
+    /// Whether an account of this process that belongs to `application` is in
+    /// the server.
+    fn has_application(&self, guild: u64, application: u64) -> bool;
     /// Where the accounts of this process are.
     fn reach(&self) -> Reach;
     /// The name Discord knows this account by.
@@ -113,7 +116,7 @@ pub struct Caller {
 
 /// A failure shown to the caller as one of the approved cards.
 #[derive(Debug)]
-pub(crate) struct Failed(String, Event);
+pub(crate) struct Failed(String, Event, Vec<Row>);
 
 impl<E: std::fmt::Display + 'static> From<E> for Failed {
     fn from(error: E) -> Self {
@@ -127,23 +130,25 @@ impl<E: std::fmt::Display + 'static> From<E> for Failed {
             Some(SessionError::Denied(denied)) => Some(denied),
             _ => None,
         });
-        match (queue, denied, session) {
-            (Some(QueueError::Full(_)), ..) => Self(tr!("body.queue_full"), Event::QueueFull),
-            (Some(QueueError::OutOfRange(_)), ..) => Self(error.to_string(), Event::BadPosition),
+        let (text, event) = match (queue, denied, session) {
+            (Some(QueueError::Full(_)), ..) => (tr!("body.queue_full"), Event::QueueFull),
+            (Some(QueueError::OutOfRange(_)), ..) => (error.to_string(), Event::BadPosition),
             (Some(QueueError::NothingPlaying), ..) | (.., Some(SessionError::NothingPlaying)) => {
-                Self(tr!("body.nothing_playing"), Event::NothingPlaying)
+                (tr!("body.nothing_playing"), Event::NothingPlaying)
             }
-            (_, Some(Denied::NotInChannel), _) => Self(error.to_string(), Event::WrongVoice),
-            (_, Some(Denied::OwnerOnlyMove), _) => Self(error.to_string(), Event::MoveDenied),
-            (_, Some(_), _) => Self(error.to_string(), Event::NotAllowed),
-            _ => Self(error.to_string(), Event::BadInput),
-        }
+            (_, Some(Denied::NotInChannel), _) => (error.to_string(), Event::WrongVoice),
+            (_, Some(Denied::OwnerOnlyMove), _) => (error.to_string(), Event::MoveDenied),
+            (_, Some(_), _) => (error.to_string(), Event::NotAllowed),
+            _ => (error.to_string(), Event::BadInput),
+        };
+        Self(text, event, Vec::new())
     }
 }
 
 impl Failed {
     fn reply(self) -> Reply {
-        self.1.card(self.0).private()
+        let card = self.1.card(self.0).private();
+        self.2.into_iter().fold(card, Reply::row)
     }
 }
 
@@ -160,11 +165,11 @@ fn refused(caller: Caller, what: &str, why: &str) {
 }
 
 pub(crate) fn refuse<T>(message: impl Into<String>) -> Result<T, Failed> {
-    Err(Failed(message.into(), Event::BadInput))
+    Err(Failed(message.into(), Event::BadInput, Vec::new()))
 }
 
 pub(crate) fn warn<T>(event: Event, message: impl Into<String>) -> Result<T, Failed> {
-    Err(Failed(message.into(), event))
+    Err(Failed(message.into(), event, Vec::new()))
 }
 
 pub(crate) fn provider_id(name: &str) -> Result<ProviderId, Failed> {

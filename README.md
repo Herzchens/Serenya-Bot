@@ -451,6 +451,17 @@ There is no general switch to skip preflight.
 
 Add `bot.instance-1` through `bot.instance-9`, or use the corresponding `SERENYA_TOKEN_1` through `SERENYA_TOKEN_9` environment variables. Invite each distinct bot account separately. The process shares server settings, library data, resolver and resource limits, while retaining separate voice sessions and queues. Every configured account must sign in successfully.
 
+List the bots that people may invite under `bot.public-instances`, each with a `name` and an `invite-url`:
+
+```yaml
+bot:
+  public-instances:
+    - name: "First bot"
+      invite-url: "https://discord.com/oauth2/authorize?client_id=..."
+```
+
+`/invite`, `/about` and `/help` then show a button for each. Someone who finds every bot taken is offered those that are not in the server yet. The list may name bots that run elsewhere, and an account that is not on it is never shown. Without the list, `/invite` shows `bot.invite-url`.
+
 ### Languages and emojis
 
 English (`en`, default) and Vietnamese (`vi`) are embedded. To enable Vietnamese, edit the existing `bot` section:

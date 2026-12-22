@@ -5,6 +5,8 @@
 no = "không"
 system.invite = "mời"
 system.support = "hỗ trợ"
+system.invite_pick = "Thêm các bot này vào máy chủ của bạn. Mỗi bot phát được ở một kênh thoại riêng."
+system.invite_another = "Để nghe nhạc ở cả kênh của bạn, quản trị viên máy chủ có thể thêm một bot khác:"
 system.available = "sẵn sàng"
 system.paused = "tạm dừng sau lỗi"
 system.no_link = "Chưa cấu hình liên kết {what}."

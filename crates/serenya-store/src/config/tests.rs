@@ -518,3 +518,30 @@ fn credentials_can_come_from_the_environment_and_are_never_shown() {
         "<set>"
     );
 }
+
+#[test]
+fn public_instances_are_a_checked_list_of_names_and_links() {
+    let config = with(concat!(
+        "  public-instances:\n",
+        "    - name: ' First '\n",
+        "      invite-url: https://discord.com/oauth2/authorize?scope=bot&client_id=123\n",
+        "    - name: Second\n",
+        "      invite-url: https://example.com/second\n",
+    ))
+    .unwrap();
+    let listed = &config.bot.public_instances;
+    assert_eq!(listed[0].name, "First");
+    assert_eq!(listed[0].application_id(), Some(123));
+    assert_eq!(listed[1].application_id(), None);
+    assert!(with("").unwrap().bot.public_instances.is_empty());
+
+    let wrong = problems(with(concat!(
+        "  public-instances:\n",
+        "    - {name: '', invite-url: https://example.com}\n",
+        "    - {name: a, invite-url: 'javascript:alert(1)'}\n",
+        "    - {name: A, invite-url: https://example.com}\n",
+    )));
+    for expected in ["[0].name", "[1].invite-url", "[2].name is used twice"] {
+        assert!(wrong.contains(expected), "{expected}: {wrong}");
+    }
+}

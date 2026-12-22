@@ -115,7 +115,7 @@ impl App {
         if current.is_some_and(|c| c != channel)
             && self.platform.all_accounts_busy(caller.guild, channel)
         {
-            return refuse(tr!("playback.all_busy"));
+            return refuse(tr!("playback.all_busy")).map_err(|e| self.offer_another(caller, e));
         }
         if current.is_none() {
             if let Err(error) = self.platform.join(caller.guild, channel).await {
@@ -135,7 +135,11 @@ impl App {
         }
         drop(moving);
         self.control(caller, |state, actor, _| Ok(state.gate(actor).play()?))
-            .await?;
+            .await
+            .map_err(|refused| match current {
+                Some(taken) if taken != channel => self.offer_another(caller, refused),
+                _ => refused,
+            })?;
         Ok(session)
     }
 
@@ -727,7 +731,7 @@ impl App {
             && caller.user != owner
             && self.platform.all_accounts_busy(caller.guild, channel)
         {
-            return refuse(tr!("playback.all_busy"));
+            return refuse(tr!("playback.all_busy")).map_err(|e| self.offer_another(caller, e));
         }
         if current.is_some() {
             session
@@ -735,7 +739,8 @@ impl App {
                     let actor = super::actor_for(owner, caller, state);
                     state.gate(actor).move_channel(active)
                 })
-                .await??;
+                .await?
+                .map_err(|refused| self.offer_another(caller, refused.into()))?;
         }
         if let Err(error) = self.platform.join(caller.guild, channel).await {
             drop(session);
