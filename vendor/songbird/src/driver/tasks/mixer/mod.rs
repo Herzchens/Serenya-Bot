@@ -343,6 +343,8 @@ impl Mixer {
 
                 Ok(())
             },
+            // It is awake by now.
+            MixerMessage::Wake => Ok(()),
             MixerMessage::RebuildEncoder => {
                 self.encoder = None;
                 Ok(())
@@ -391,6 +393,16 @@ impl Mixer {
     pub(crate) fn tick_events(&self) -> Result<()> {
         if !self.prevent_events {
             self.interconnect.events.tick()?;
+        }
+
+        Ok(())
+    }
+
+    /// Steps the clock of the event task by the time since it was last stepped,
+    /// for a mixer that is not looked at in every step.
+    pub(crate) fn tick_events_until(&self, now: Instant) -> Result<()> {
+        if !self.prevent_events {
+            self.interconnect.events.tick_until(now)?;
         }
 
         Ok(())
@@ -748,7 +760,9 @@ impl Mixer {
             let now = now.unwrap_or_else(Instant::now);
             if now >= self.keepalive_deadline {
                 conn.udp_tx.send(&self.keepalive_packet)?;
-                self.keepalive_deadline += UDP_KEEPALIVE_GAP;
+                // Not a step from the old deadline: a connection that was made long
+                // after the mixer would owe every packet of the time before it.
+                self.keepalive_deadline = now + UDP_KEEPALIVE_GAP;
             }
         }
 
