@@ -2,6 +2,7 @@
 //! Nothing here prompts; a problem ends the process with a message.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -467,6 +468,38 @@ fn voice_config() -> songbird::Config {
         .disposer(DisposalThread::run())
 }
 
+/// Waits for every account to end, and asks them to at the first interrupt.
+/// Returns why any of them ended on its own. A second interrupt does not wait
+/// for them: Discord may be out of reach, and saying goodbye takes long then.
+async fn until_ended<F: Future<Output = ()>>(
+    interrupt: impl Fn() -> F,
+    stop: &watch::Sender<bool>,
+    mut accounts: JoinSet<Result<(), String>>,
+) -> Result<Vec<String>, StartError> {
+    let mut lost = Vec::new();
+    let mut interrupted = std::pin::pin!(interrupt());
+    loop {
+        tokio::select! {
+            () = &mut interrupted => {
+                if *stop.borrow() {
+                    let reason = "interrupted again before every account had left";
+                    return Err(StartError::Internal(reason.into()));
+                }
+                interrupted.set(interrupt());
+                tracing::info!("shutting down");
+                // Every supervisor may already have ended.
+                let _ = stop.send(true);
+            }
+            ended = accounts.join_next() => match ended {
+                Some(Ok(Ok(()))) => {}
+                Some(Ok(Err(reason))) => lost.push(reason),
+                Some(Err(error)) => lost.push(error.to_string()),
+                None => return Ok(lost),
+            },
+        }
+    }
+}
+
 /// Runs every configured account until interrupted. An account that fails is
 /// restarted or given up on by itself; the process ends only without any left.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
@@ -537,24 +570,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
         ));
     }
 
-    let mut lost = Vec::new();
-    let interrupt = interrupted();
-    tokio::pin!(interrupt);
-    loop {
-        tokio::select! {
-            () = &mut interrupt, if !*stop.borrow() => {
-                tracing::info!("shutting down");
-                // Every supervisor may already have ended.
-                let _ = stop.send(true);
-            }
-            ended = accounts.join_next() => match ended {
-                Some(Ok(Ok(()))) => {}
-                Some(Ok(Err(reason))) => lost.push(reason),
-                Some(Err(error)) => lost.push(error.to_string()),
-                None => break,
-            },
-        }
-    }
+    let lost = until_ended(interrupted, &stop, accounts).await?;
     let counts = host.template.services.resolver.metrics();
     tracing::info!(%counts, "provider requests since the start");
     if *stop.borrow() {
@@ -821,5 +837,23 @@ mod tests {
         assert!(!StartError::Internal("no thread".into()).needs_operator());
         let invalid = Config::from_yaml("bot: {}", None).unwrap_err();
         assert!(StartError::Config(invalid).needs_operator());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_interrupt_does_not_wait_for_the_accounts() {
+        let every_second = || tokio::time::sleep(Duration::from_secs(1));
+        for (needs, clean) in [(500, true), (3_600_000, false)] {
+            let (stop, mut stopping) = watch::channel(false);
+            let mut accounts = JoinSet::new();
+            accounts.spawn(async move {
+                let _ = stopping.wait_for(|stop| *stop).await;
+                tokio::time::sleep(Duration::from_millis(needs)).await;
+                Ok(())
+            });
+            let began = tokio::time::Instant::now();
+            let ended = until_ended(every_second, &stop, accounts).await;
+            assert_eq!(ended.is_ok(), clean);
+            assert!(began.elapsed() <= Duration::from_secs(2));
+        }
     }
 }
