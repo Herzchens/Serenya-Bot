@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use serenity::all::CreateAttachment;
 
-use crate::ui::reply::{Button, ButtonStyle, Modal, Reply, Row, SEPARATOR, Tone, truncate};
+use crate::ui::reply::{Button, ButtonStyle, Choice, Modal, Reply, Row, SEPARATOR, Tone, truncate};
 
 const EPHEMERAL: u64 = 1 << 6;
 const COMPONENTS_V2: u64 = 1 << 15;
@@ -66,6 +66,31 @@ fn button(button: &Button, expired: bool) -> Value {
     out
 }
 
+fn select(action: &str, placeholder: &str, choices: &[Choice], expired: bool) -> Value {
+    let options: Vec<Value> = choices
+        .iter()
+        .take(25)
+        .map(|c| {
+            let mut option = json!({
+                "label": truncate(&c.label, 100),
+                "value": c.value,
+                "default": c.selected,
+            });
+            if let Some(icon) = c.emoji.as_deref().and_then(emoji) {
+                option["emoji"] = icon;
+            }
+            option
+        })
+        .collect();
+    json!({
+        "type": STRING_SELECT,
+        "custom_id": action,
+        "placeholder": truncate(placeholder, 150),
+        "options": options,
+        "disabled": expired,
+    })
+}
+
 fn row(row: &Row, expired: bool) -> Value {
     let components = match row {
         Row::Buttons(buttons) => buttons.iter().take(5).map(|b| button(b, expired)).collect(),
@@ -73,29 +98,17 @@ fn row(row: &Row, expired: bool) -> Value {
             action,
             placeholder,
             choices,
+        } => vec![select(action, placeholder, choices, expired)],
+        Row::Toggles {
+            action,
+            placeholder,
+            choices,
+            most,
         } => {
-            let options: Vec<Value> = choices
-                .iter()
-                .take(25)
-                .map(|c| {
-                    let mut option = json!({
-                        "label": truncate(&c.label, 100),
-                        "value": c.value,
-                        "default": c.selected,
-                    });
-                    if let Some(icon) = c.emoji.as_deref().and_then(emoji) {
-                        option["emoji"] = icon;
-                    }
-                    option
-                })
-                .collect();
-            vec![json!({
-                "type": STRING_SELECT,
-                "custom_id": action,
-                "placeholder": truncate(placeholder, 150),
-                "options": options,
-                "disabled": expired,
-            })]
+            let mut menu = select(action, placeholder, choices, expired);
+            menu["min_values"] = json!(0);
+            menu["max_values"] = json!(most);
+            vec![menu]
         }
     };
     json!({"type": ACTION_ROW, "components": components})
@@ -247,7 +260,7 @@ impl Rendered {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::reply::{Choice, FileOut};
+    use crate::ui::reply::FileOut;
 
     fn texts(value: &Value, into: &mut Vec<String>) {
         if value["type"] == TEXT {
@@ -424,5 +437,27 @@ mod tests {
         );
         with.emoji = None;
         assert_eq!(button(&with, false)["label"], json!("Skip"));
+    }
+
+    #[test]
+    fn a_menu_of_toggles_can_be_emptied_and_holds_what_is_on() {
+        let on = |value: &str| Choice {
+            value: value.into(),
+            label: value.into(),
+            selected: true,
+            emoji: None,
+        };
+        let menu = Row::Toggles {
+            action: "a".into(),
+            placeholder: "p".into(),
+            choices: vec![on("x"), on("y")],
+            most: 2,
+        };
+        let menu = &row(&menu, false)["components"][0];
+        assert_eq!(
+            (&menu["min_values"], &menu["max_values"]),
+            (&json!(0), &json!(2))
+        );
+        assert_eq!(menu["options"][1]["default"], true);
     }
 }

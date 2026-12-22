@@ -72,6 +72,13 @@ pub enum Row {
         placeholder: String,
         choices: Vec<Choice>,
     },
+    /// Up to `most` of the choices at once, or none.
+    Toggles {
+        action: String,
+        placeholder: String,
+        choices: Vec<Choice>,
+        most: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

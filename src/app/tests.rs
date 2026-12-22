@@ -347,6 +347,7 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
     );
 }
 
+mod filter_panel;
 mod instances;
 mod library;
 mod radio;
@@ -391,7 +392,7 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
         .iter()
         .filter_map(|row| match row {
             Row::Buttons(buttons) => Some(buttons.iter().map(|b| b.action.as_str()).collect()),
-            Row::Select { .. } => None,
+            Row::Select { .. } | Row::Toggles { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -615,19 +616,6 @@ async fn typing_is_completed_from_local_data() {
     assert_eq!(words(number), ["3"]);
     let help = rig.app.suggest(ALICE, "help", "command", "playlist").await;
     assert!(words(help).contains(&"playlist create".to_owned()));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_filter_panel_resets_everything() {
-    let rig = Rig::new().await;
-    rig.say(ALICE, "filter speed nightcore on").await;
-    let panel = rig.say(ALICE, "filter panel").await;
-    let Some(Row::Buttons(last)) = panel.rows.last() else {
-        panic!("buttons");
-    };
-    assert_eq!(last[0].action, "panel:reset");
-    rig.app.component(caller(ALICE), &last[0].action, &[]).await;
-    assert_eq!(rig_settings(&rig, ALICE).await, None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -855,7 +843,7 @@ async fn the_panel_uses_icons_and_the_segment_bar() {
     for row in &card.rows {
         match row {
             Row::Buttons(buttons) => icons.extend(buttons.iter().map(|b| b.emoji.clone())),
-            Row::Select { choices, .. } => {
+            Row::Select { choices, .. } | Row::Toggles { choices, .. } => {
                 assert_eq!(choices.len(), 8);
                 assert!(choices.iter().all(|c| c.emoji.is_some()));
             }

@@ -207,30 +207,6 @@ async fn personal_settings_are_private_and_reset() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_filter_panel_leads_to_a_menu_that_toggles() {
-    let rig = Rig::new().await;
-    let panel = rig.say(ALICE, "filter").await;
-    let Some(Row::Buttons(buttons)) = panel.rows.first() else {
-        panic!("category buttons: {}", panel.body);
-    };
-    let menu = rig
-        .app
-        .component(caller(ALICE), &buttons[0].action, &[])
-        .await;
-    let Some(Row::Select {
-        action, choices, ..
-    }) = menu.rows.first()
-    else {
-        panic!("an effect menu: {}", menu.body);
-    };
-    let picked = vec![choices[0].value.clone()];
-    ok(&rig.app.component(caller(ALICE), action, &picked).await);
-    assert!(rig_settings(&rig, ALICE).await.is_some());
-    ok(&rig.app.component(caller(ALICE), action, &picked).await);
-    assert_eq!(rig_settings(&rig, ALICE).await, None);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_refuses_new_requests_from_all_but_the_owner() {
     let rig = Rig::new().await;
     rig.queue_paused(ALICE, &["one"]).await;
