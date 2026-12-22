@@ -62,8 +62,9 @@ async fn only_247_brings_the_bot_back() {
 async fn the_mode_alone_switches_247_over() {
     let rig = Rig::new().await;
     let stays = async || {
-        let settings = rig.app.services.store.guild_settings(1).await;
-        settings.unwrap().stay_247
+        let status = act(&rig, admin(ALICE), "247 status").await;
+        assert!(status.body.contains("on.") || status.body.contains("off."));
+        status.body.contains("on.")
     };
     act(&rig, admin(ALICE), "247").await;
     assert!(stays().await);
@@ -82,4 +83,50 @@ async fn a_channel_that_cannot_be_joined_leaves_no_session_behind() {
     rig.app.bot_voice(1, Some(98)).await;
     let rig = restarted(&rig).await;
     assert!(rig.app.session(1).await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_account_and_server_has_its_own_247() {
+    let rig = Rig::new().await;
+    let joins = Arc::new(AtomicUsize::new(0));
+    let second = rig.app.sibling(Arc::new(FakePlatform(joins.clone(), 8)));
+    let on = async |app: &App, guild: u64, text: &str| {
+        let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
+            .unwrap()
+            .unwrap();
+        let who = Caller {
+            guild,
+            ..admin(ALICE)
+        };
+        let reply = app.dispatch(who, invocation).await;
+        assert!(
+            matches!(reply.tone, Tone::Success | Tone::Info),
+            "{}",
+            reply.body
+        );
+        reply.body.contains("on.")
+    };
+    assert!(on(&rig.app, 1, "247").await);
+    assert!(!on(&second, 1, "247 status").await);
+    assert!(!on(&rig.app, 9, "247 status").await);
+
+    // Its sessions leave when they are done, and it does not come back.
+    on(&second, 1, "join").await;
+    let session = second.session(1).await.unwrap();
+    assert!(!session.run(|state, _| state.stay_247).await.unwrap());
+    second.shutdown().await;
+    let before = joins.load(Ordering::SeqCst);
+    let second = rig.app.sibling(Arc::new(FakePlatform(joins.clone(), 8)));
+    second.return_to_stays().await;
+    assert_eq!(joins.load(Ordering::SeqCst), before);
+
+    // Switching one over leaves the other.
+    assert!(on(&second, 1, "247").await);
+    assert!(!on(&rig.app, 1, "247").await);
+    assert!(on(&second, 1, "247 status").await);
+    // So does the reset of the settings that they share.
+    assert!(on(&rig.app, 1, "247").await);
+    on(&second, 1, "settings reset guild").await;
+    assert!(!on(&second, 1, "247 status").await);
+    assert!(on(&rig.app, 1, "247 status").await);
 }

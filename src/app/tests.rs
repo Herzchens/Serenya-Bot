@@ -27,7 +27,8 @@ const ROOM: u64 = 100;
 const FAR: u64 = 97;
 
 /// Counts the joins it is asked for.
-struct FakePlatform(Arc<AtomicUsize>);
+/// Counts its joins; the second is the application ID.
+struct FakePlatform(Arc<AtomicUsize>, u64);
 
 impl Platform for FakePlatform {
     fn join(&self, _: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
@@ -59,7 +60,7 @@ impl Platform for FakePlatform {
     }
 
     fn application_id(&self) -> u64 {
-        7
+        self.1
     }
 
     fn account_name(&self) -> String {
@@ -130,7 +131,7 @@ impl Rig {
                 Arc::new(config),
                 None,
                 services,
-                Arc::new(FakePlatform(joins.clone())),
+                Arc::new(FakePlatform(joins.clone(), 7)),
             )),
             base: serve(),
             joins,
@@ -264,7 +265,7 @@ async fn another_account_has_its_own_session_and_the_same_switches() {
     let rig = Rig::new().await;
     let second = rig
         .app
-        .sibling(Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)))));
+        .sibling(Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)), 8)));
     rig.queue_paused(ALICE, &["one"]).await;
     assert!(rig.app.session(1).await.is_some());
     assert!(second.session(1).await.is_none());
@@ -593,7 +594,7 @@ async fn reload_does_not_switch_on_what_was_never_checked() {
         Arc::new(off),
         Some(path.clone()),
         services().await,
-        Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)))),
+        Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)), 8)),
     );
     let reload = || {
         let command = crate::commands::registry::find("admin reload").unwrap();

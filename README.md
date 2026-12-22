@@ -215,7 +215,7 @@ Serenya combines playback, discovery, library management and administration in o
 
 - **Playback control:** play a search result, URL, collection or Discord attachment. Pause, resume, skip, replay, return to previous tracks, seek, rewind or fast-forward. Use `/steer` to play a track now, next, or at a chosen queue position.
 - **Voice sessions:** join, leave, reconnect and, with bot-owner authorization, move an active session to another channel while retaining it. Reconnect attempts to resume playback at its previous position.
-- **24/7 mode:** stay connected while idle and return to the saved voice channel after a restart. This does not restore the previous playback queue.
+- **24/7 mode:** stay connected while idle and return to the saved voice channel after a restart. Each bot account has its own switch in each server. This does not restore the previous playback queue.
 - **Listener-aware behavior:** pause and retain the session when the channel becomes empty; disconnect after configurable timeouts where applicable. Queue ownership, track ownership, session ownership and skip voting determine who can change playback.
 
 ### Discovery & recording matching

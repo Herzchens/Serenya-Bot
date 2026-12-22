@@ -234,6 +234,7 @@ impl App {
                 .await?;
             let current = self.services.store.guild_settings(caller.guild).await?;
             self.apply_settings(caller.guild, &current).await?;
+            self.switch_stay(caller, false).await?;
             return Ok(Reply::ok(tr!("settings.server_reset")));
         }
         self.services.store.reset_user_settings(caller.user).await?;

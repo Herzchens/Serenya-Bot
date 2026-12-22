@@ -107,8 +107,22 @@ const V4: &str = "CREATE TABLE stays (
          PRIMARY KEY (application_id, guild_id)
      ) STRICT, WITHOUT ROWID;";
 
+/// 24/7 mode belongs to one account in one server. What was on for a server
+/// stays on for the accounts known to stay there. Where none is, the old column
+/// keeps it for the first account that looks.
+const V5: &str = "CREATE TABLE stay_modes (
+         application_id INTEGER NOT NULL,
+         guild_id INTEGER NOT NULL,
+         PRIMARY KEY (application_id, guild_id)
+     ) STRICT, WITHOUT ROWID;
+     INSERT INTO stay_modes (application_id, guild_id)
+         SELECT application_id, guild_id FROM stays JOIN guild_settings USING (guild_id)
+         WHERE stay_247 = 1;
+     UPDATE guild_settings SET stay_247 = 0
+         WHERE guild_id IN (SELECT guild_id FROM stay_modes);";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -172,6 +186,7 @@ mod tests {
             "playlist_entries",
             "history",
             "stays",
+            "stay_modes",
         ] {
             assert!(has_table(&conn, table), "{table}");
         }
@@ -224,6 +239,29 @@ mod tests {
         assert!(
             conn.prepare("SELECT ui_language FROM user_settings")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_24_7_server_becomes_that_of_the_accounts_that_stay_there() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, &[V1, V2, V3, V4]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO guild_settings (guild_id, stay_247) VALUES (1, 1), (2, 1), (3, 0);
+             INSERT INTO stays VALUES (7, 1, 10, 20), (8, 1, 11, 20), (7, 3, 12, 20);",
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+        let all = |sql: &str| -> Vec<(i64, i64)> {
+            let mut statement = conn.prepare(sql).unwrap();
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+            rows.unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(all("SELECT * FROM stay_modes"), [(7, 1), (8, 1)]);
+        // Nobody is known to stay in the second.
+        assert_eq!(
+            all("SELECT guild_id, stay_247 FROM guild_settings ORDER BY 1"),
+            [(1, 0), (2, 1), (3, 0)]
         );
     }
 

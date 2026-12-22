@@ -801,12 +801,7 @@ impl App {
     }
 
     pub(super) async fn stay(&self, caller: Caller, invocation: &Invocation) -> Outcome {
-        let current = self
-            .services
-            .store
-            .guild_settings(caller.guild)
-            .await?
-            .stay_247;
+        let current = self.stays_in(caller.guild).await?;
         let on = match invocation.text("mode") {
             Some("on") => true,
             Some("off") => false,
@@ -821,17 +816,28 @@ impl App {
         if !caller.guild_admin && !self.is_owner(caller.user) {
             return Err(crate::domain::perms::Denied::AdminOnly.into());
         }
+        self.switch_stay(caller, on).await?;
+        let state = if on { tr!("on") } else { tr!("off") };
+        Ok(Event::Stay.card(tr!("body.stay", state = state)))
+    }
+
+    /// Whether this account has 24/7 mode in `guild`; others there have their own.
+    pub(super) async fn stays_in(&self, guild: u64) -> Result<bool, super::Failed> {
+        let application = self.platform.application_id();
+        Ok(self.services.store.stay_mode(application, guild).await?)
+    }
+
+    pub(super) async fn switch_stay(&self, caller: Caller, on: bool) -> Result<(), super::Failed> {
         self.services
             .store
-            .update_guild_settings(caller.guild, move |s| s.stay_247 = on)
+            .set_stay_mode(self.platform.application_id(), caller.guild, on)
             .await?;
         if let Some(session) = self.session(caller.guild).await {
             session.run(move |state, _| state.set_247(on)).await?;
         }
         self.note_stay(caller.guild, Some(caller.text_channel))
             .await;
-        let state = if on { tr!("on") } else { tr!("off") };
-        Ok(Event::Stay.card(tr!("body.stay", state = state)))
+        Ok(())
     }
 }
 
