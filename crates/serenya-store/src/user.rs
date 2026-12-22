@@ -134,6 +134,18 @@ impl Store {
         .await
     }
 
+    /// Keeps the filters of a user. They are switched while music plays and
+    /// heard at once, so this does not wait for the disk.
+    pub async fn set_filter_profile(&self, user_id: u64, profile: Option<String>) -> Result<()> {
+        self.write_soon(move |tx| {
+            let mut settings = load(tx, user_id)?.unwrap_or_default();
+            settings.filter_profile = profile;
+            settings.validate()?;
+            save(tx, user_id, &settings)
+        })
+        .await
+    }
+
     /// Restores defaults, including the filter profile. Playlists, favorites
     /// and history are not touched.
     pub async fn reset_user_settings(&self, user_id: u64) -> Result<()> {

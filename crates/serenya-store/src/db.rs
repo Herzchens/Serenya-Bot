@@ -178,13 +178,35 @@ impl Store {
         response.await.map_err(|_| Error::Closed)?
     }
 
-    /// Runs `operation` in an immediate transaction; an error rolls back.
+    /// Runs `operation` in an immediate transaction; an error rolls back. What
+    /// it changed is on the disk when this returns.
     pub(crate) async fn write<T, F>(&self, operation: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     {
+        self.commit("FULL", operation).await
+    }
+
+    /// Like [`Store::write`], for what may be lost: it does not wait for the
+    /// disk, and neither do the commands behind it. The change survives the end
+    /// of this process, but a power cut can take the last seconds back. The
+    /// database stays consistent either way.
+    pub(crate) async fn write_soon<T, F>(&self, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    {
+        self.commit("NORMAL", operation).await
+    }
+
+    async fn commit<T, F>(&self, synchronous: &'static str, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    {
         self.call(move |conn| {
+            conn.pragma_update(None, "synchronous", synchronous)?;
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let value = operation(&tx)?;
             tx.commit()?;
@@ -298,6 +320,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((mode.as_str(), keys, timeout), ("wal", 1, 5000));
+    }
+
+    #[tokio::test]
+    async fn only_what_may_be_lost_does_not_wait_for_the_disk() {
+        const FULL: i64 = 2;
+        const NORMAL: i64 = 1;
+        let mode = |tx: &Transaction<'_>| {
+            let mode: i64 = tx.query_row("PRAGMA synchronous", [], |r| r.get(0))?;
+            Ok(mode)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = Store::open(&path, StoreLimits::default()).await.unwrap();
+        assert_eq!(store.write(mode).await.unwrap(), FULL);
+        assert_eq!(store.write_soon(mode).await.unwrap(), NORMAL);
+        assert_eq!(store.write(mode).await.unwrap(), FULL);
+
+        // Neither an error nor a panic leaves the next one without it.
+        let panicked: Result<()> = store.write_soon(|_| panic!("interrupted")).await;
+        assert!(matches!(panicked, Err(Error::Closed)));
+        assert_eq!(store.write(mode).await.unwrap(), FULL);
+
+        // Another process would see it at once, so this one may be killed.
+        let insert = |tx: &Transaction<'_>| Ok(tx.execute(INSERT, [])?);
+        store.write_soon(insert).await.unwrap();
+        let other = Store::open(&path, StoreLimits::default()).await.unwrap();
+        assert_eq!(rows(&other).await, 1);
     }
 
     #[tokio::test]
