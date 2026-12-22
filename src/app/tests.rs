@@ -63,6 +63,14 @@ impl Platform for FakePlatform {
         Arc::new(|_| {})
     }
 
+    fn reach(&self) -> super::Reach {
+        super::Reach {
+            accounts: 1,
+            servers: 1,
+            calls: 1,
+        }
+    }
+
     fn latency(&self, _: u64) -> Option<Duration> {
         Some(Duration::from_millis(37))
     }
