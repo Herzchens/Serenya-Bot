@@ -5,7 +5,7 @@ use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime};
 
-use resonare::Container;
+use resonare::{Container, ProviderId};
 use serenya_audio::{AudioError, Engine, EngineConfig, OpenOptions, PipelineEvent};
 use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
@@ -143,6 +143,52 @@ async fn transient_server_errors_are_retried() {
     assert!((length - 3.0).abs() < 0.1);
     assert!(matches!(last, PipelineEvent::Finished { .. }));
     assert_eq!(reconnects, 2);
+}
+
+/// YouTube sends what is asked for in larger pieces at about twice the speed it
+/// plays at, so that a video of a day took 14 s to open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_youtube_stream_is_asked_for_in_pieces() {
+    const PIECE: u64 = 10 << 20;
+    // A minute of silence, 11.5 MB.
+    let frames = 60 * 48_000u32;
+    let mut data = Vec::new();
+    data.extend_from_slice(b"RIFF");
+    data.extend_from_slice(&(36 + frames * 4).to_le_bytes());
+    data.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    data.extend_from_slice(&48_000u32.to_le_bytes());
+    data.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+    data.extend_from_slice(b"\x04\0\x10\0data");
+    data.extend_from_slice(&(frames * 4).to_le_bytes());
+    data.resize(data.len() + frames as usize * 4, 0);
+    let server = Server::start(move |request| Reply::ranged(&data, request)).await;
+    let engine = engine();
+    for (provider, in_pieces) in [(ProviderId::YouTube, true), (ProviderId::Direct, false)] {
+        server.log.lock().unwrap().clear();
+        let mut source = server.source("a.wav", Container::Wav);
+        source.provider = provider;
+        let mut pipeline = engine.open(source, plain()).await.unwrap();
+        let handle = pipeline.handle.clone();
+        let audio = Consumer::new(pipeline.input, handle.clone())
+            .await
+            .rest()
+            .await;
+        let last = drain_events(&mut pipeline.events).pop().unwrap();
+        assert!(matches!(last, PipelineEvent::Finished { .. }), "{last:?}");
+        assert!((seconds(&audio) - 60.0).abs() < 0.1, "{}", seconds(&audio));
+        assert_eq!(handle.reconnects(), 0, "a further piece is no fault");
+        let log = server.log.lock().unwrap();
+        let small = |r: &Request| {
+            r.range
+                .is_some_and(|(first, last)| last.is_some_and(|last| last - first < PIECE))
+        };
+        assert_eq!(log.iter().all(small), in_pieces, "{log:?}");
+        assert!(
+            log.iter()
+                .any(|r| r.range.is_some_and(|(at, _)| at == PIECE))
+                || !in_pieces
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

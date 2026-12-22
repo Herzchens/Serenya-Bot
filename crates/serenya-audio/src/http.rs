@@ -12,6 +12,7 @@ use reqwest::header::{
     HeaderMap, HeaderName, HeaderValue, RANGE, TRANSFER_ENCODING,
 };
 use reqwest::{StatusCode, Url, Version};
+use resonare::ProviderId;
 use symphonia::core::io::MediaSource as SymphoniaSource;
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -21,6 +22,15 @@ use tokio_util::sync::CancellationToken;
 use crate::error::{AudioError, Fault};
 use crate::icy::Icy;
 use crate::supply::Supply;
+
+/// The most YouTube sends at full speed for one request. A larger or open range
+/// comes at about 32 KiB/s, and the index of a long video alone takes 14 s.
+const YOUTUBE_PIECE: u64 = 10 << 20;
+
+/// The largest range to ask `provider` for at once, if it matters.
+pub(crate) fn piece(provider: ProviderId) -> Option<u64> {
+    matches!(provider, ProviderId::YouTube | ProviderId::YouTubeMusic).then_some(YOUTUBE_PIECE)
+}
 
 /// Response chunks buffered ahead of the demuxer.
 const READ_AHEAD_CHUNKS: usize = 32;
@@ -152,6 +162,8 @@ pub(crate) struct Fetcher {
     pub read_ahead_kib: Arc<AtomicU32>,
     /// From [`large_bodies`], one for all streams.
     pub large_bodies: Arc<Semaphore>,
+    /// From [`piece`].
+    pub piece: Option<u64>,
 }
 
 pub(crate) fn parse_url(url: &str, allow_private: bool) -> Result<Url, AudioError> {
@@ -639,7 +651,19 @@ async fn request(
     offset: u64,
     hint: Option<u64>,
 ) -> Result<Reply, AudioError> {
-    let response = fetch.send(url, Some((offset, None))).await?;
+    let last = fetch.piece.map(|size| offset.saturating_add(size - 1));
+    let mut response = fetch.send(url, Some((offset, last))).await?;
+    let sized = |r: &reqwest::Response| {
+        let range = r.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+        content_range(range)?.2
+    };
+    // The end of a piece can only be told from that of the whole by its size.
+    if last.is_some()
+        && response.status() == StatusCode::PARTIAL_CONTENT
+        && sized(&response).is_none()
+    {
+        response = fetch.send(url, Some((offset, None))).await?;
+    }
     let headers = response.headers();
     let text = |name| {
         headers
@@ -990,6 +1014,7 @@ mod tests {
             counters: Arc::new(Counters::default()),
             read_ahead_kib: Arc::new(READ_AHEAD_MAX_KIB.into()),
             large_bodies: large_bodies(),
+            piece: None,
         }
     }
 
