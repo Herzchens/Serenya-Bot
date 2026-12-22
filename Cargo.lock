@@ -3805,6 +3805,7 @@ dependencies = [
  "reqwest 0.13.5+1",
  "resonare",
  "rpassword",
+ "serde",
  "serde_json",
  "serenity",
  "serenya-audio",

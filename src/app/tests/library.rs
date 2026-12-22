@@ -423,10 +423,24 @@ async fn the_benchmark_is_for_the_owner_and_reports_what_was_played() {
     ok(&report);
     assert!(report.private);
     let fields = format!("{:?}", report.fields);
-    for expected in ["MiB", "average", "1 samples", "x realtime", "Startup"] {
+    for expected in ["RSS", "CPU", "average", "1 samples", "Startup", "paused 1"] {
         assert!(fields.contains(expected), "{expected}: {fields}");
     }
     assert!(!fields.contains("nothing played"), "{fields}");
+    // Work of its own would be in the next measurement.
+    assert!(!fields.contains("x realtime"), "{fields}");
+    let raw = report.file.expect("the raw measurement");
+    let raw: serde_json::Value = serde_json::from_slice(&raw.bytes).unwrap();
+    assert_eq!(raw["build"]["commit"], crate::build::COMMIT);
+    assert_eq!(raw["samples"].as_array().unwrap().len(), 1);
+    assert_eq!(raw["samples"][0]["workload"]["streams"]["paused"], 1);
+    assert_eq!(raw["samples"][0]["workload"]["servers"], 1);
+
+    let mut invocation = Invocation::new(find("benchmark").unwrap());
+    invocation.set("seconds", Value::Integer(1)).unwrap();
+    invocation.set("probes", Value::Boolean(true)).unwrap();
+    let report = rig.app.dispatch(caller(OWNER), invocation).await;
+    assert!(format!("{:?}", report.fields).contains("x realtime"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
