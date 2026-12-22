@@ -64,7 +64,7 @@ const HEAD_LIMIT: usize = 16 * 1024;
 const MAX_TOTAL_RECONNECTS: u64 = 128;
 /// Attempts in a row to get a broadcast back, about a minute with the pauses
 /// between them, and how long it must last to count as back.
-const BROADCAST_RETRIES: u32 = 12;
+const BROADCAST_RETRIES: u32 = 13;
 const BROADCAST_STEADY: Duration = Duration::from_secs(10);
 /// Audio between two titles; servers use 8 to 32 KiB.
 const MAX_ICY_INTERVAL: usize = 1 << 20;
@@ -283,9 +283,11 @@ impl Fetcher {
     }
 
     async fn pause(&self, attempt: u32) {
-        let delay = self
-            .retry_backoff
-            .saturating_mul(1 << attempt.saturating_sub(1).min(5));
+        // Most errors that go away do so at once.
+        let delay = match attempt {
+            0 | 1 => self.retry_backoff / 10,
+            _ => self.retry_backoff.saturating_mul(1 << (attempt - 2).min(5)),
+        };
         tokio::time::sleep(delay).await;
         self.counters.reconnects.fetch_add(1, Ordering::Relaxed);
     }
