@@ -73,6 +73,15 @@ pub(crate) fn large_bodies() -> Arc<Semaphore> {
     Arc::new(Semaphore::new(LARGE_BODY_STEPS))
 }
 
+/// Fails instead of waiting when the budget is used up: those who hold it may
+/// be paused for hours.
+fn take_steps(budget: &Arc<Semaphore>, steps: usize) -> Result<OwnedSemaphorePermit, AudioError> {
+    u32::try_from(steps)
+        .ok()
+        .and_then(|steps| budget.clone().try_acquire_many_owned(steps).ok())
+        .ok_or_else(|| AudioError::Network("too many large resources at once".into()))
+}
+
 /// A whole resource, and its share of the budget while it is kept.
 #[derive(Debug, Default)]
 pub(crate) struct Body {
@@ -81,19 +90,14 @@ pub(crate) struct Body {
 }
 
 impl Body {
-    /// Makes room for `more` bytes. Fails instead of waiting when the budget
-    /// is used up: those who hold it may be paused for hours.
+    /// Makes room for `more` bytes.
     fn grow(&mut self, more: usize, budget: &Arc<Semaphore>) -> Result<(), AudioError> {
         let steps = self.charged.as_ref().map_or(0, |c| c.num_permits());
         let wanted = (self.bytes.len() + more).div_ceil(FREE_BODY) - 1;
         let Some(missing) = wanted.checked_sub(steps).filter(|m| *m > 0) else {
             return Ok(());
         };
-        let Ok(permit) = budget.clone().try_acquire_many_owned(missing as u32) else {
-            return Err(AudioError::Network(
-                "too many large segments at once".into(),
-            ));
-        };
+        let permit = take_steps(budget, missing)?;
         match &mut self.charged {
             Some(charged) => charged.merge(permit),
             None => self.charged = Some(permit),
@@ -250,6 +254,15 @@ impl Fetcher {
             StatusCode::GONE => Err(AudioError::Gone),
             s => Err(AudioError::HttpStatus(s.as_u16())),
         }
+    }
+
+    /// The share of [`large_bodies`] for `bytes` that are kept beyond the free
+    /// ones, for as long as it is held.
+    pub fn charge(&self, bytes: usize) -> Result<Option<OwnedSemaphorePermit>, AudioError> {
+        let steps = bytes.div_ceil(FREE_BODY).saturating_sub(1);
+        (steps > 0)
+            .then(|| take_steps(&self.large_bodies, steps))
+            .transpose()
     }
 
     /// Sleeps before retry number `attempt` (from 1).
@@ -978,6 +991,29 @@ mod tests {
             read_ahead_kib: Arc::new(READ_AHEAD_MAX_KIB.into()),
             large_bodies: large_bodies(),
         }
+    }
+
+    /// What a playlist lists takes several times the room of its text.
+    #[test]
+    fn a_long_playlist_is_charged_to_the_budget_of_all_streams() {
+        let text = format!("#EXTM3U\n{}", "#EXTINF:1,\na/b/c/d\n".repeat(20_000));
+        let text: &'static [u8] = Box::leak(text.into_bytes().into_boxed_slice());
+        assert!(text.len() < FREE_BODY);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let load = |budget: &Arc<Semaphore>| {
+            let url = serve(text);
+            let fetch = Fetcher {
+                large_bodies: budget.clone(),
+                ..fetcher(runtime.handle().clone(), &url)
+            };
+            crate::hls::HlsSource::load(&fetch, &url)
+        };
+        assert!(load(&Arc::new(Semaphore::new(1))).is_err());
+        let budget = large_bodies();
+        let playlist = load(&budget).unwrap();
+        assert!(budget.available_permits() < LARGE_BODY_STEPS);
+        drop(playlist);
+        assert_eq!(budget.available_permits(), LARGE_BODY_STEPS);
     }
 
     /// Bytes the pump queues for a reader that never reads, or that reads what

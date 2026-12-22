@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use reqwest::Url;
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::error::AudioError;
 
@@ -51,6 +52,16 @@ pub(crate) struct MediaPlaylist {
     pub segments: Vec<Segment>,
     pub target_duration: f64,
     pub ended: bool,
+    /// Its share of the memory all streams may hold in large resources.
+    pub charged: Option<Arc<OwnedSemaphorePermit>>,
+}
+
+impl MediaPlaylist {
+    /// Approximate footprint. The segments share their keys and sections.
+    pub fn weight(&self) -> usize {
+        let addresses = self.segments.iter().map(|s| s.resource.url.as_str().len());
+        self.segments.len() * size_of::<Segment>() + addresses.sum::<usize>()
+    }
 }
 
 #[derive(Debug)]
@@ -60,25 +71,23 @@ pub(crate) enum Playlist {
     Master(Url),
 }
 
-/// Splits `KEY=value,KEY="quoted,value"`.
-fn attributes(list: &str) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
+/// The value of `key` in `KEY=value,KEY="quoted,value"`. Nothing is collected:
+/// a playlist of a few megabytes may be one list of a million attributes.
+fn attribute<'a>(list: &'a str, key: &str) -> Option<&'a str> {
     let mut rest = list;
-    while let Some((key, tail)) = rest.split_once('=') {
+    while let Some((name, tail)) = rest.split_once('=') {
         let (value, next) = if let Some(quoted) = tail.strip_prefix('"') {
             let (value, next) = quoted.split_once('"').unwrap_or((quoted, ""));
             (value, next.strip_prefix(',').unwrap_or(next))
         } else {
             tail.split_once(',').unwrap_or((tail, ""))
         };
-        out.push((key.trim(), value));
+        if name.trim() == key {
+            return Some(value);
+        }
         rest = next;
     }
-    out
-}
-
-fn attribute<'a>(list: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
-    list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    None
 }
 
 /// `length[@offset]`, as offset and length; without an offset the range starts
@@ -182,21 +191,19 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
     let mut key: Option<Arc<Key>> = None;
     for line in lines {
         if let Some(value) = line.strip_prefix("#EXT-X-STREAM-INF:") {
-            let attrs = attributes(value);
             pending_variant = Some((
-                attribute(&attrs, "BANDWIDTH")
+                attribute(value, "BANDWIDTH")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0),
-                is_audio_only(attribute(&attrs, "CODECS").unwrap_or("")),
-                attribute(&attrs, "AUDIO").map(str::to_owned),
+                is_audio_only(attribute(value, "CODECS").unwrap_or("")),
+                attribute(value, "AUDIO").map(str::to_owned),
             ));
         } else if let Some(value) = line.strip_prefix("#EXT-X-MEDIA:") {
-            let attrs = attributes(value);
-            if attribute(&attrs, "TYPE") == Some("AUDIO")
+            if attribute(value, "TYPE") == Some("AUDIO")
                 && let (Some(group), Some(uri)) =
-                    (attribute(&attrs, "GROUP-ID"), attribute(&attrs, "URI"))
+                    (attribute(value, "GROUP-ID"), attribute(value, "URI"))
             {
-                let default = attribute(&attrs, "DEFAULT") == Some("YES");
+                let default = attribute(value, "DEFAULT") == Some("YES");
                 renditions.push((group.to_owned(), default, addresses.join(uri)?));
             }
         } else if let Some(value) = line.strip_prefix("#EXTINF:") {
@@ -220,17 +227,16 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
         } else if let Some(value) = line.strip_prefix("#EXT-X-BYTERANGE:") {
             range = Some(value);
         } else if let Some(value) = line.strip_prefix("#EXT-X-KEY:") {
-            let attrs = attributes(value);
-            let method = attribute(&attrs, "METHOD").unwrap_or("");
-            let plain = attribute(&attrs, "KEYFORMAT").is_none_or(|f| f == "identity");
+            let method = attribute(value, "METHOD").unwrap_or("");
+            let plain = attribute(value, "KEYFORMAT").is_none_or(|f| f == "identity");
             key = match method {
                 "NONE" => None,
                 // The standard cipher with a key the host hands to whoever it
                 // serves; DRM key formats are refused.
                 "AES-128" if plain => {
-                    let uri = attribute(&attrs, "URI")
+                    let uri = attribute(value, "URI")
                         .ok_or_else(|| AudioError::Unsupported("EXT-X-KEY without URI".into()))?;
-                    let iv = match attribute(&attrs, "IV") {
+                    let iv = match attribute(value, "IV") {
                         Some(text) => Some(vector(text).ok_or_else(|| {
                             AudioError::Unsupported("invalid EXT-X-KEY IV".into())
                         })?),
@@ -244,21 +250,19 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
                 _ => return Err(AudioError::Unsupported(format!("encrypted HLS ({method})"))),
             };
         } else if let Some(value) = line.strip_prefix("#EXT-X-MAP:") {
-            let attrs = attributes(value);
-            let uri = attribute(&attrs, "URI")
+            let uri = attribute(value, "URI")
                 .ok_or_else(|| AudioError::Unsupported("EXT-X-MAP without URI".into()))?;
             init = Some(Arc::new(Init {
                 resource: Resource {
                     url: addresses.join(uri)?,
-                    range: attribute(&attrs, "BYTERANGE")
+                    range: attribute(value, "BYTERANGE")
                         .map(|v| byte_range(v, Some(0)))
                         .transpose()?,
                 },
                 key: key.clone(),
             }));
         } else if let Some(value) = line.strip_prefix("#EXT-X-DATERANGE:") {
-            let attrs = attributes(value);
-            adverts |= attribute(&attrs, "CLASS") == Some("twitch-stitched-ad");
+            adverts |= attribute(value, "CLASS") == Some("twitch-stitched-ad");
         } else if line == "#EXT-X-ENDLIST" {
             media.ended = true;
         } else if line.starts_with('#') {
@@ -297,6 +301,7 @@ pub(crate) fn parse(text: &str, base: &Url) -> Result<Playlist, AudioError> {
                 .ok_or_else(|| AudioError::Unsupported("invalid EXT-X-MEDIA-SEQUENCE".into()))?;
         }
     }
+    media.segments.shrink_to_fit();
     if !variants.is_empty() {
         return choose(&variants, &renditions)
             .map(Playlist::Master)
