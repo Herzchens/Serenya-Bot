@@ -164,6 +164,10 @@ impl Platform for Discord {
         ))
     }
 
+    fn has_application(&self, guild: u64, application: u64) -> bool {
+        self.fleet.has(guild, application)
+    }
+
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool {
         self.fleet.all_busy(guild, channel)
     }

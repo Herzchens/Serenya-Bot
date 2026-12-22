@@ -54,6 +54,10 @@ impl Platform for FakePlatform {
         channel == 99
     }
 
+    fn has_application(&self, _: u64, application: u64) -> bool {
+        application == 7
+    }
+
     fn application_id(&self) -> u64 {
         7
     }
@@ -110,8 +114,13 @@ impl Rig {
     }
 
     async fn with(services: Arc<crate::player::Services>) -> Self {
+        Self::configured(services, "").await
+    }
+
+    /// `more` continues the `bot` section of the configuration.
+    async fn configured(services: Arc<crate::player::Services>, more: &str) -> Self {
         let config = Config::from_yaml(
-            &format!("bot:\n  bot-token: t\n  owner-id: {OWNER}\n"),
+            &format!("bot:\n  bot-token: t\n  owner-id: {OWNER}\n{more}"),
             None,
         )
         .unwrap();
@@ -338,6 +347,7 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
     );
 }
 
+mod instances;
 mod library;
 mod radio;
 mod spotify;

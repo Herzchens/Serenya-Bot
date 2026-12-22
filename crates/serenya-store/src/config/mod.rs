@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use resonare::config::{CacheConfig, CacheSettings};
 use resonare::{ProviderId, RequestRates, ResonareConfig};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub use edit::{credential_names, set_application_emojis, set_credentials};
@@ -186,6 +186,9 @@ pub struct BotConfig {
     pub prefix: String,
     pub prefix_enabled: bool,
     pub invite_url: Option<String>,
+    /// Bots that people may invite, in the order they are shown. They need not
+    /// run in this process, and accounts that do are not shown unless listed.
+    pub public_instances: Vec<PublicInstance>,
     pub support_url: Option<String>,
     /// Account keys this run is limited to; empty means every account.
     pub selected: Vec<String>,
@@ -193,6 +196,22 @@ pub struct BotConfig {
     pub language: String,
     /// Folder with message catalogs, `<code>.toml`.
     pub language_dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PublicInstance {
+    pub name: String,
+    pub invite_url: String,
+}
+
+impl PublicInstance {
+    /// The Discord application the link invites, when it names one.
+    pub fn application_id(&self) -> Option<u64> {
+        let url = url::Url::parse(&self.invite_url).ok()?;
+        let (_, id) = url.query_pairs().find(|(key, _)| key == "client_id")?;
+        id.parse().ok()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +260,7 @@ struct RawBot {
     prefix: String,
     prefix_enabled: bool,
     invite_url: Option<String>,
+    public_instances: Vec<PublicInstance>,
     support_url: Option<String>,
     language: String,
     language_dir: String,
@@ -279,6 +299,7 @@ impl Default for RawBot {
             prefix: "s.".into(),
             prefix_enabled: true,
             invite_url: None,
+            public_instances: Vec::new(),
             support_url: None,
             language: "en".into(),
             language_dir: "language".into(),

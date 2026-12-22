@@ -55,6 +55,7 @@ impl Config {
             "prefix": bot.prefix,
             "prefix-enabled": bot.prefix_enabled,
             "invite-url": bot.invite_url,
+            "public-instances": bot.public_instances,
             "support-url": bot.support_url,
             "language": bot.language,
             "language-dir": bot.language_dir,

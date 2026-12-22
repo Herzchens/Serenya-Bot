@@ -167,6 +167,15 @@ impl Fleet {
             )
     }
 
+    /// Whether one of the accounts belongs to this application and is a member
+    /// of the server.
+    pub(super) fn has(&self, guild: u64, application: u64) -> bool {
+        let standing = self.standing(GuildId::new(guild));
+        self.connected().zip(standing).any(|(cache, standing)| {
+            standing.is_some() && cache.is_some_and(|c| c.current_user().id.get() == application)
+        })
+    }
+
     /// Decided once per message: the first account to ask settles it, so that
     /// what that account then does cannot change the answer for the others.
     fn claim(&self, message: u64, decide: impl FnOnce() -> usize) -> usize {
