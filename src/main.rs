@@ -50,7 +50,7 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
     let output = cli::Output { json, quiet };
     match command {
         Command::Help => println!("{}", cli::HELP),
-        Command::Version => println!("serenya {}", env!("CARGO_PKG_VERSION")),
+        Command::Version => println!("serenya {}", serenya::build::IDENTITY),
         Command::Run { login } => {
             if let Some(sign_in) = login {
                 serenya::credentials::setup(&config, sign_in.headless, sign_in.all)
