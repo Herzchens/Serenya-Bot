@@ -205,7 +205,7 @@ impl App {
             profile.set_tempo(hundredths)?;
         }
         self.save_profile(caller, profile).await?;
-        Ok(Reply::ok(describe(&profile)).private())
+        Ok(Reply::ok(describe(&profile)).private().spending())
     }
 
     pub(super) async fn reset_filters(&self, caller: Caller, invocation: &Invocation) -> Outcome {

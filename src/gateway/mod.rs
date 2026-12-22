@@ -19,8 +19,8 @@ use tracing::Instrument;
 use serde_json::{Value, json};
 use serenity::all::{
     ActionRowComponent, ChannelId, Command, CommandInteraction, CreateAttachment,
-    CreateAutocompleteResponse, Event, Guild, InteractionId, MessageId, ModalInteraction,
-    ResumedEvent, UnavailableGuild,
+    CreateAutocompleteResponse, Event, Guild, InteractionId, MessageId, MessageInteractionMetadata,
+    ModalInteraction, ResumedEvent, UnavailableGuild,
 };
 use serenity::all::{
     ComponentInteraction, ComponentInteractionDataKind, Context, CreateInteractionResponse,
@@ -37,7 +37,8 @@ use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
-use serenity::futures::future::BoxFuture;
+use serenity::futures::future::{BoxFuture, OptionFuture};
+use tokio::sync::oneshot;
 
 /// Discord gives three seconds to answer an interaction.
 const ANSWER_WINDOW: Duration = Duration::from_secs(2);
@@ -171,6 +172,18 @@ async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
     }
 }
 
+/// What a message with controls may be waited for by. Discord tells the ID of
+/// the answer to an interaction only together with a click on it.
+fn keys(message: &Message) -> impl Iterator<Item = u64> {
+    let answered = match message.interaction_metadata.as_deref() {
+        Some(MessageInteractionMetadata::Command(i)) => Some(i.id),
+        Some(MessageInteractionMetadata::Component(i)) => Some(i.id),
+        Some(MessageInteractionMetadata::ModalSubmit(i)) => Some(i.id),
+        _ => None,
+    };
+    std::iter::once(message.id.get()).chain(answered.map(|id| id.get()))
+}
+
 enum Surface<'a> {
     Command(&'a CommandInteraction),
     Component(&'a ComponentInteraction),
@@ -189,6 +202,23 @@ impl Surface<'_> {
             Self::Command(i) => (i.id, &i.token),
             Self::Component(i) => (i.id, &i.token),
             Self::Modal(i) => (i.id, &i.token),
+        }
+    }
+
+    /// The message whose control was used.
+    fn message(&self) -> Option<&Message> {
+        match self {
+            Self::Command(_) => None,
+            Self::Component(i) => Some(&i.message),
+            Self::Modal(i) => i.message.as_deref(),
+        }
+    }
+
+    /// What the controls of an answer are found by when they are used.
+    fn key(&self, posted: &Posted, replaced: Option<u64>) -> u64 {
+        match posted {
+            Posted::Original(..) => replaced.unwrap_or(self.id_and_token().0.get()),
+            Posted::Followup(_, id, _) | Posted::Message(_, id, _) => id.get(),
         }
     }
 
@@ -278,19 +308,10 @@ impl Surface<'_> {
             Reply::error(tr!("gateway.command_failed"))
         };
         let mut task = crate::logging::spawn(work);
-        let expiry;
-        let settling;
-        let panel;
-        let summon;
-        let sent = match tokio::time::timeout(ANSWER_WINDOW, &mut task).await {
-            Ok(done) => {
-                let reply = done.unwrap_or_else(failed);
-                expiry = reply.expires_in();
-                settling = reply.then.clone();
-                panel = reply.panel && !reply.private && !reply.in_place;
-                summon = reply.summon;
-                self.send(http, reply).await
-            }
+        let quick = tokio::time::timeout(ANSWER_WINDOW, &mut task).await;
+        let deferred = quick.is_err();
+        let reply = match quick {
+            Ok(done) => done.unwrap_or_else(failed),
             Err(_) => {
                 let (kind, data) = match self {
                     Self::Command(_) => {
@@ -302,14 +323,30 @@ impl Surface<'_> {
                 if let Err(error) = self.create(http, kind, data, Vec::new()).await {
                     return tracing::warn!(%error, "cannot acknowledge an interaction");
                 }
-                let reply = task.await.unwrap_or_else(failed);
-                expiry = reply.expires_in();
-                settling = reply.then.clone();
-                panel = reply.panel && !reply.private && !reply.in_place;
-                summon = reply.summon;
-                self.finish(http, reply, likely_private).await
+                task.await.unwrap_or_else(failed)
             }
         };
+        let expiry = reply.expires_in();
+        let settling = reply.then.clone();
+        let panel = reply.panel && !reply.private && !reply.in_place;
+        let (summon, spent, in_place) = (reply.summon, reply.spent, reply.in_place);
+        let sent = if deferred {
+            self.finish(http, reply, likely_private).await
+        } else {
+            self.send(http, reply).await
+        };
+        // The message whose control was used, by the key it is waited for.
+        let used = self.message().map(|message| {
+            let open = app.controls.find(keys(message));
+            open.unwrap_or(message.id.get())
+        });
+        if let Some(used) = used.filter(|_| spent) {
+            app.controls.use_up(used);
+        }
+        let replaced = used.filter(|_| in_place && sent.is_ok());
+        if let Some(replaced) = replaced {
+            app.controls.forget(replaced);
+        }
         match sent {
             Ok(posted) if panel => {
                 if let Some(caller) = caller {
@@ -320,12 +357,21 @@ impl Surface<'_> {
                 Some(settling) => {
                     let guild = caller.map(|c| c.guild);
                     let summon = caller.filter(|_| summon);
-                    settle(http.clone(), app.clone(), posted, settling, guild, summon);
+                    let key = self.key(&posted, replaced);
+                    settle(
+                        http.clone(),
+                        app.clone(),
+                        (key, posted),
+                        settling,
+                        guild,
+                        summon,
+                    );
                 }
                 None => {
                     if let Some(after) = expiry {
                         let guild = caller.map(|c| c.guild);
-                        retire(http.clone(), app.clone(), posted, guild, after);
+                        let key = self.key(&posted, replaced);
+                        retire(http.clone(), app.clone(), (key, posted), guild, after);
                     }
                     if let Some(caller) = caller.filter(|_| summon) {
                         summon_panel(http, app, caller).await;
@@ -489,7 +535,7 @@ async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, po
 fn settle(
     http: Arc<Http>,
     app: Arc<App>,
-    posted: Posted,
+    (key, posted): (u64, Posted),
     settling: Settling,
     guild: Option<u64>,
     summon: Option<Caller>,
@@ -507,7 +553,7 @@ fn settle(
                     summon_panel(&http, &app, caller).await;
                 }
                 if let Some(after) = expiry {
-                    retire(http, app, posted.expiring(expired), guild, after);
+                    retire(http, app, (key, posted.expiring(expired)), guild, after);
                 }
             }
             Err(error) => tracing::debug!(%error, "cannot finish a loading card"),
@@ -515,10 +561,18 @@ fn settle(
     });
 }
 
-/// Once `after` has passed, or the session in `guild` has ended, releases what
-/// the controls referred to and disables them. The content stays.
-fn retire(http: Arc<Http>, app: Arc<App>, posted: Posted, guild: Option<u64>, after: Duration) {
-    crate::logging::spawn(retirement(http, app, posted, guild, after));
+/// Once `after` has passed, the session in `guild` has ended or the controls
+/// are used up, releases what they referred to and disables them. The content
+/// stays. A message shown anew is left to its new wait.
+fn retire(
+    http: Arc<Http>,
+    app: Arc<App>,
+    (key, posted): (u64, Posted),
+    guild: Option<u64>,
+    after: Duration,
+) {
+    let used_up = app.controls.add(key);
+    crate::logging::spawn(retirement(http, app, posted, guild, after, used_up));
 }
 
 /// Every answer with controls waits here for minutes, so what it holds
@@ -529,18 +583,23 @@ async fn retirement(
     posted: Posted,
     guild: Option<u64>,
     after: Duration,
+    mut used_up: oneshot::Receiver<()>,
 ) {
     let session = match guild {
         Some(guild) => app.session(guild).await,
         None => None,
     };
-    match session.map(|s| s.ended()) {
-        // Without a session the controls are for starting one.
-        None => tokio::time::sleep(after).await,
-        Some(ended) => tokio::select! {
-            () = ended => {}
-            () = tokio::time::sleep(after) => {}
-        },
+    // Without a session the controls are for starting one.
+    let ended = OptionFuture::from(session.map(|s| s.ended()));
+    let ours = tokio::select! {
+        Some(()) = ended => true,
+        () = tokio::time::sleep(after) => true,
+        used_up = &mut used_up => used_up.is_ok(),
+    };
+    drop(used_up);
+    app.controls.sweep();
+    if !ours {
+        return;
     }
     app.forget_expired(std::time::Instant::now());
     // The message may have been deleted or dismissed meanwhile.
@@ -770,7 +829,9 @@ impl Handler {
         // The panel stays for as long as its session; its controls check
         // the session themselves.
         let panel = action.starts_with("control:") || action == "advanced:player";
-        let old = !panel && stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+        // So may a message that was shown anew: its age says nothing then.
+        let open = self.app.controls.find(keys(&interaction.message)).is_some();
+        let old = !panel && !open && stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
         let work = self.admission.clone().run(caller.user, async move {
             if old {
                 return Reply::error(tr!("gateway.these_controls_have_expired"));
@@ -938,7 +999,7 @@ impl Handler {
                     settle(
                         ctx.http.clone(),
                         self.app.clone(),
-                        posted,
+                        (sent.id.get(), posted),
                         settling,
                         guild,
                         summon,
@@ -946,6 +1007,7 @@ impl Handler {
                 } else if let Some(after) = expiry {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     let guild = Some(caller.guild);
+                    let posted = (sent.id.get(), posted);
                     retire(ctx.http.clone(), self.app.clone(), posted, guild, after);
                 }
                 if summon && !settles {
@@ -1105,7 +1167,7 @@ mod tests {
     use crate::ui::reply::{Button, ButtonStyle, Row};
 
     /// What `future` takes up for as long as it waits.
-    fn waiting_size<A, B, C, D, E, F>(_: fn(A, B, C, D, E) -> F) -> usize {
+    fn waiting_size<A, B, C, D, E, G, F>(_: fn(A, B, C, D, E, G) -> F) -> usize {
         std::mem::size_of::<F>()
     }
 
@@ -1219,6 +1281,32 @@ mod tests {
             assert!(calls[1].contains("/channels/9/messages"), "{calls:?}");
             assert!(calls[1].contains("my own history"), "{calls:?}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn used_up_controls_are_switched_off_and_replaced_ones_left_alone() {
+        const LATER: Duration = Duration::from_secs(300);
+        let app = crate::app::tests::Rig::new().await.app;
+        let (http, seen) = discord(true);
+        let http = Arc::new(http);
+        let show = |content: &str, after| {
+            let off = json!({"content": content}).to_string().into_boxed_str();
+            let posted = Posted::Message(ChannelId::new(9), MessageId::new(7), off);
+            retire(http.clone(), app.clone(), (7, posted), None, after);
+        };
+        // The first page would be due before the second one is.
+        show("page one", Duration::from_millis(200));
+        show("page two", LATER);
+        assert!(seen.recv_timeout(Duration::from_millis(600)).is_err());
+        assert_eq!(app.controls.find([7]), Some(7));
+
+        app.controls.use_up(7);
+        let edit = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            edit.starts_with("PATCH ") && edit.contains("page two"),
+            "{edit}"
+        );
+        assert_eq!(app.controls.find([7]), None);
     }
 
     #[test]

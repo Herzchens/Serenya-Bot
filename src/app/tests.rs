@@ -102,14 +102,14 @@ impl Platform for FakePlatform {
     }
 }
 
-struct Rig {
-    app: Arc<App>,
+pub(crate) struct Rig {
+    pub(crate) app: Arc<App>,
     base: String,
     joins: Arc<AtomicUsize>,
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         Self::with(services().await).await
     }
 
@@ -487,6 +487,34 @@ async fn a_search_result_offers_play_next_and_save() {
     );
 }
 
+/// A refused pick leaves the menu as it was; one that worked uses it up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_menu_is_used_up_by_the_pick_that_works() {
+    let rig = Rig::new().await;
+    let url = format!("{}/found.wav", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "found");
+    let menu = rig
+        .app
+        .offer(caller(ALICE), vec![track], MatchMode::Exact, Purpose::Play);
+    let Some(Row::Select { action, .. }) = menu.rows.first() else {
+        panic!("no menu: {:?}", menu.rows);
+    };
+    let picked = ["0".to_owned()];
+    let outside = Caller {
+        voice_channel: None,
+        ..caller(ALICE)
+    };
+    let no_voice = rig.app.component(outside, action, &picked).await;
+    refused(&no_voice, "voice");
+    assert!(!no_voice.spent);
+    let added = rig.app.component(caller(ALICE), action, &picked).await;
+    assert!(added.spent, "{}", added.body);
+    refused(
+        &rig.app.component(caller(ALICE), action, &picked).await,
+        "expired",
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unused_menus_and_buttons_expire() {
     let rig = Rig::new().await;
@@ -515,6 +543,8 @@ async fn unused_menus_and_buttons_expire() {
     };
     let picked = ["0".to_owned()];
     let found = rig.app.component(caller(ALICE), action, &picked).await;
+    // Another result can still be picked.
+    assert!(!found.spent);
     // The buttons live only as long as the results behind them.
     assert!(found.expires_in().unwrap() <= Duration::from_secs(120));
 

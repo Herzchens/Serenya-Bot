@@ -4,6 +4,7 @@
 mod admin;
 mod audio;
 mod benchmark;
+mod controls;
 mod feedback;
 mod filter_panel;
 mod info;
@@ -187,6 +188,7 @@ pub struct App {
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     choices: SyncMutex<playback::Pending>,
     batches: SyncMutex<feedback::Batches>,
+    pub controls: controls::OpenControls,
     panels: SyncMutex<HashMap<u64, Arc<panel::Panel>>>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
     /// Guilds whose connection `reconnect` is rebuilding right now, each with
@@ -218,6 +220,7 @@ impl App {
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
             batches: SyncMutex::default(),
+            controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
@@ -240,6 +243,7 @@ impl App {
             sessions: Mutex::default(),
             choices: SyncMutex::default(),
             batches: SyncMutex::default(),
+            controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
@@ -622,4 +626,4 @@ fn actor_for(owner: u64, caller: Caller, state: &SessionState) -> Actor {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

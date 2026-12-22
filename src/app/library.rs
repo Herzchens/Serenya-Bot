@@ -193,7 +193,7 @@ impl App {
         let id = id.parse::<PlaylistId>()?;
         let playlist = store.get_playlist(caller.user, PlaylistRef::Id(id)).await?;
         store.delete_playlist(caller.user, id).await?;
-        Ok(Reply::ok(tr!("library.deleted", name = shown(&playlist))))
+        Ok(Reply::ok(tr!("library.deleted", name = shown(&playlist))).spending())
     }
 
     /// Resolves what should be stored; ambiguous queries offer a menu.

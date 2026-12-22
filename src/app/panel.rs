@@ -662,7 +662,8 @@ impl App {
         };
         if menu == "sleep" {
             let minutes: u32 = value.parse()?;
-            return self.run_line(caller, &format!("sleep set {minutes}")).await;
+            let line = format!("sleep set {minutes}");
+            return Ok(self.run_line(caller, &line).await?.spending());
         }
         if menu == "save" {
             return self

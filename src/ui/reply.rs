@@ -108,6 +108,9 @@ pub struct Reply {
     pub embed: bool,
     /// Replaces the message whose control was used.
     pub in_place: bool,
+    /// The control that was used has done what it was for: it is switched off
+    /// at once instead of being left to expire.
+    pub spent: bool,
     /// Asks for one line of text instead of answering.
     pub modal: Option<Modal>,
     /// Bring the Now Playing panel below this answer.
@@ -200,6 +203,7 @@ impl Reply {
             vanish: None,
             embed: false,
             in_place: false,
+            spent: false,
             then: None,
             url: None,
             modal: None,
@@ -261,6 +265,12 @@ impl Reply {
 
     pub fn in_place(mut self) -> Self {
         self.in_place = true;
+        self
+    }
+
+    /// Uses up the control this answers, unless it achieved nothing.
+    pub fn spending(mut self) -> Self {
+        self.spent = !matches!(self.tone, Tone::Warning | Tone::Error);
         self
     }
 
