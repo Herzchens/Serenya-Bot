@@ -379,7 +379,9 @@ impl Processor {
         if *profile == self.profile {
             return Ok(());
         }
-        let rebuild = !graph_effects(profile).eq(graph_effects(&self.profile));
+        // Another tempo is another graph, though the effect is the same.
+        let rebuild = profile.tempo() != self.profile.tempo()
+            || !graph_effects(profile).eq(graph_effects(&self.profile));
         let needed = if rebuild || self.switch.is_some() {
             self.reservation.units().max(profile.cost_units())
         } else {
