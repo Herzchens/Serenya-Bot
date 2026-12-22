@@ -1,6 +1,6 @@
 //! Keeps one bot account running without involving the others: a connection
-//! that ends is started again after a growing pause, a bounded number of
-//! times, and an account that cannot work is given up on by itself.
+//! that ends is started again after a growing pause, for as long as it takes,
+//! and an account that Discord refuses is given up on by itself.
 
 use std::future::Future;
 use std::time::Duration;
@@ -12,9 +12,7 @@ use tokio::time::Instant;
 pub struct Policy {
     pub first_delay: Duration,
     pub max_delay: Duration,
-    /// Restarts in a row before giving up.
-    pub restarts: u32,
-    /// A connection that lasted this long starts the count again.
+    /// After a connection that lasted this long the pause is short again.
     pub stable: Duration,
 }
 
@@ -22,8 +20,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             first_delay: Duration::from_secs(1),
-            max_delay: Duration::from_secs(60),
-            restarts: 8,
+            max_delay: Duration::from_secs(300),
             stable: Duration::from_secs(300),
         }
     }
@@ -44,8 +41,9 @@ pub struct Failure {
     pub fatal: bool,
 }
 
-/// Runs `connect` until it ends on request (`Ok`) or the account has to be
-/// given up on. `connect` is expected to return `Ok` once `stop` turns true.
+/// Runs `connect` until it ends on request (`Ok`) or the account is refused.
+/// An outage, however long, is waited out: ending the process instead would
+/// only have it started again into the same outage, without its sessions. `connect` is expected to return `Ok` once `stop` turns true.
 pub async fn supervise<F, Fut>(
     account: &str,
     policy: Policy,
@@ -56,7 +54,7 @@ where
     F: FnMut(watch::Receiver<bool>) -> Fut,
     Fut: Future<Output = Result<(), Failure>>,
 {
-    let mut failures = 0;
+    let mut failures = 0u32;
     loop {
         if *stop.borrow() {
             return Ok(());
@@ -68,8 +66,8 @@ where
         if started.elapsed() >= policy.stable {
             failures = 0;
         }
-        failures += 1;
-        if failure.fatal || failures > policy.restarts {
+        failures = failures.saturating_add(1);
+        if failure.fatal {
             return Err(failure);
         }
         let delay = policy.delay(failures);
@@ -103,19 +101,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn restarts_are_bounded_and_spaced_out() {
-        let (_stop, receiver) = watch::channel(false);
+    async fn an_outage_is_waited_out_with_growing_pauses() {
+        let (stop, receiver) = watch::channel(false);
         let began = Instant::now();
-        let mut tries = 0;
+        let mut tries = Vec::new();
         let ended = supervise("a", Policy::default(), receiver, |_| {
-            tries += 1;
+            tries.push(began.elapsed().as_secs());
+            if tries.len() == 13 {
+                stop.send(true).unwrap();
+            }
             async { Err(failure(false)) }
         })
         .await;
-        assert_eq!(ended, Err(failure(false)));
-        assert_eq!(tries, 9);
-        // 1+2+4+8+16+32 and then two capped at a minute.
-        assert_eq!(began.elapsed(), Duration::from_secs(183));
+        assert_eq!(ended, Ok(()));
+        // Doubling from a second, then every five minutes.
+        let expected = [0, 1, 3, 7, 15, 31, 63, 127, 255, 511, 811, 1111, 1411];
+        assert_eq!(tries, expected);
     }
 
     #[tokio::test(start_paused = true)]
@@ -132,16 +133,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_long_connection_earns_the_attempts_back() {
-        let (_stop, receiver) = watch::channel(false);
-        let mut tries = 0;
-        let policy = Policy {
-            restarts: 1,
-            ..Policy::default()
-        };
-        let ended = supervise("a", policy, receiver, |_| {
-            tries += 1;
-            let lasts = tries < 4;
+    async fn after_a_long_connection_the_pause_is_short_again() {
+        let (stop, receiver) = watch::channel(false);
+        let mut began = Vec::new();
+        supervise("a", Policy::default(), receiver, |_| {
+            began.push(Instant::now());
+            let lasts = began.len() == 5;
+            if began.len() == 6 {
+                stop.send(true).unwrap();
+            }
             async move {
                 if lasts {
                     tokio::time::sleep(Duration::from_secs(400)).await;
@@ -149,9 +149,10 @@ mod tests {
                 Err(failure(false))
             }
         })
-        .await;
-        assert!(ended.is_err());
-        assert_eq!(tries, 4);
+        .await
+        .unwrap();
+        assert_eq!(began[4] - began[3], Duration::from_secs(8));
+        assert_eq!(began[5] - began[4], Duration::from_secs(401));
     }
 
     #[tokio::test(start_paused = true)]
