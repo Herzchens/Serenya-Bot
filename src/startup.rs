@@ -512,8 +512,10 @@ async fn until_ended<F: Future<Output = ()>>(
 /// Runs every configured account until interrupted. An account that fails is
 /// restarted or given up on by itself; the process ends only without any left.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
-    let services = Arc::new(prepare(&config, &path).await?);
-    verify_accounts(&config).await?;
+    // Neither needs the other. What the first one finds is told first.
+    let (services, accounts) = tokio::join!(prepare(&config, &path), verify_accounts(&config));
+    let services = Arc::new(services?);
+    accounts?;
     let limit = Duration::from_millis(config.startup.check_timeout_ms);
     tokio::spawn(crate::recovery::keep_checking(services.clone(), limit));
     let config = Arc::new(config);
