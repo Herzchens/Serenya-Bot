@@ -14,7 +14,7 @@ const LISTED: &str = "  public-instances:
 fn offered(reply: &Reply) -> Vec<&str> {
     let buttons = reply.rows.iter().flat_map(|row| match row {
         Row::Buttons(buttons) => buttons.as_slice(),
-        Row::Select { .. } => &[],
+        Row::Select { .. } | Row::Toggles { .. } => &[],
     });
     buttons
         .filter(|b| b.style == ButtonStyle::Link)

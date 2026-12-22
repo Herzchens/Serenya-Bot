@@ -5,6 +5,7 @@ mod admin;
 mod audio;
 mod benchmark;
 mod feedback;
+mod filter_panel;
 mod info;
 mod library;
 mod panel;
@@ -518,14 +519,13 @@ impl App {
                 Some(("save", rest)) => self.save_found(caller, rest, values).await,
                 Some(("control", name)) => self.press_control(caller, name).await,
                 Some(("advanced", menu)) => self.advanced(caller, menu, values).await,
+                Some(("modal", "tempo")) => self.tempo_typed(caller, values).await,
                 Some(("modal", "seek")) => self.seek_to(caller, values).await,
                 Some(("modal", rest)) if rest.starts_with("move:") => {
                     self.queue_move(caller, &rest[5..], values).await
                 }
                 Some(("replace", effect)) => self.replace_filter(caller, effect).await,
-                Some(("panel", "reset")) => self.reset_all_filters(caller).await,
-                Some(("panel", category)) => self.filter_menu(caller, category).await,
-                Some(("toggle", _)) => self.toggle_selected(caller, values).await,
+                Some(("filters", rest)) => self.filter_action(caller, rest, values).await,
                 Some(("view", "queue")) => self.view_queue(caller).await,
                 Some(("q", rest)) => self.queue_action(caller, rest, values).await,
                 Some(("batch", rest)) => self.batch_action(caller, rest, values).await,
