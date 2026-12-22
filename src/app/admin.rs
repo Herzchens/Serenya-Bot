@@ -276,6 +276,7 @@ impl App {
                 let offline: Vec<_> = offline.map(|s| self.source_label(s.id)).collect();
                 Reply::info("")
                     .title(tr!("admin.host_diagnostics"))
+                    .field(tr!("admin.build"), crate::build::IDENTITY)
                     .field(tr!("benchmark.memory"), mebibytes(usage.memory))
                     .field("CPU", format!("{:.1}%", usage.cpu_percent))
                     .field(
