@@ -11,6 +11,7 @@ pub mod logging;
 pub mod memory;
 pub mod player;
 pub mod preflight;
+pub mod recovery;
 pub mod session;
 pub mod startup;
 pub mod supervisor;

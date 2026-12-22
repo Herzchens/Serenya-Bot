@@ -49,11 +49,7 @@ pub async fn check(path: &Path, output: Output) -> Result<(), String> {
 }
 
 fn entry(name: &str, required: bool, result: Result<String, String>) -> Check {
-    Check {
-        name: name.into(),
-        result,
-        required,
-    }
+    Check::new(name, required, result)
 }
 
 /// Everything that can be looked at, going on after a failure.

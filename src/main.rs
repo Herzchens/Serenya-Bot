@@ -6,8 +6,13 @@ use serenya::logging::redact_secrets;
 /// Exit status for a command line that was refused.
 const USAGE_ERROR: u8 = 2;
 
+/// Exit status when only the operator can mend it (EX_CONFIG), for a service
+/// manager that should not start the bot again.
+const CONFIG_ERROR: u8 = 78;
+
 enum Failed {
     Usage(String),
+    Config(String),
     Runtime(String),
 }
 
@@ -54,7 +59,13 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
             }
             serenya::startup::run(&config, no_color)
                 .await
-                .map_err(runtime)?;
+                .map_err(|error| {
+                    if error.needs_operator() {
+                        Failed::Config(error.to_string())
+                    } else {
+                        runtime(error)
+                    }
+                })?;
         }
         Command::Check => serenya::diagnostics::check(&config, output)
             .await
@@ -116,6 +127,10 @@ async fn main() -> ExitCode {
         Err(Failed::Usage(why)) => {
             eprintln!("{why}");
             ExitCode::from(USAGE_ERROR)
+        }
+        Err(Failed::Config(error)) => {
+            eprintln!("{}", redact_secrets(&error));
+            ExitCode::from(CONFIG_ERROR)
         }
         Err(Failed::Runtime(error)) => {
             eprintln!("{}", redact_secrets(&error));

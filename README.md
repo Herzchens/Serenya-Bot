@@ -170,6 +170,7 @@ WorkingDirectory=/opt/serenya
 ExecStart=/opt/serenya/serenya run
 Restart=on-failure
 RestartSec=10s
+RestartPreventExitStatus=78
 TimeoutStopSec=120s
 
 [Install]
@@ -182,6 +183,8 @@ sudo systemctl enable --now serenya
 sudo systemctl status serenya
 sudo journalctl -u serenya -f
 ```
+
+Exit status 78 means that starting again cannot help until you change something, such as the configuration, a token or a damaged database, so the unit above stays down then instead of restarting in a loop. A lost connection to Discord does not end the process; Serenya reconnects by itself, at most five minutes apart.
 
 This is an example service unit, rather than a bundled installer. Docker is used by the benchmark infrastructure; a production Docker deployment is not documented for this release.
 
@@ -432,9 +435,17 @@ The headless guided flow requires a terminal. Provider-specific login can be use
 
 ### Startup checks
 
-Before accepting work, Serenya checks its codecs, storage, enabled effects and provider capabilities. Where a provider supports search and audio, the check attempts actual delivery and decoding. Other providers receive a health check. Failed required provider checks are retried once within the configured time budget; a required failure prevents startup.
+Before accepting work, Serenya checks its codecs, storage, enabled effects and provider capabilities. Where a provider supports search and audio, the check attempts actual delivery and decoding. Other providers receive a health check. A failed provider check is retried once within the configured time budget.
 
-YouTube and YouTube Music are exceptions: failed checks suspend the affected provider for 300 seconds instead of blocking startup. If lyrics are enabled, at least one lyrics catalog must work. There is no general switch to skip preflight.
+These failures prevent startup, since only you can fix them:
+
+- an invalid configuration, a refused bot token, or no enabled provider;
+- a broken codec, database or audio effect;
+- provider keys that the provider refused twice: Spotify, Jamendo, Audiomack, or your own SoundCloud client ID. Site cookies do not count, because those sites also ask bots to sign in for a single recording.
+
+A provider that is only unreachable, rate limited or out of results does not. Serenya starts without it, leaves it out of searches and fallbacks, and checks it again every 300 seconds, or later if the provider asked for a longer pause. It returns to service after a check succeeds. `/provider status` shows why and since when a provider is offline, the last check and the next one. `/admin preflight` runs the checks at once. Lyrics catalogs that do not answer only produce a warning.
+
+There is no general switch to skip preflight.
 
 ### Multiple accounts
 

@@ -1,6 +1,10 @@
 //! Startup capability checks. Every enabled feature does real work once;
-//! disabled features are not touched. A required failure stops the start and
-//! there is no flag to skip the checks.
+//! disabled features are not touched. There is no flag to skip them.
+//!
+//! What only the operator can mend stops the start: a broken codec, database
+//! or filter, and credentials that a provider refused. What passes by itself,
+//! such as an outage of a provider, does not: the bot starts without that
+//! provider and [`crate::recovery`] brings it back.
 
 use std::fmt;
 use std::future::Future;
@@ -9,8 +13,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use resonare::provider::SearchHit;
-use resonare::{EntityKind, MatchMode, ProviderId, ResolveOptions};
+use resonare::provider::{SearchHit, SearchRequest};
+use resonare::{Provider, ProviderId};
 use serde_json::{Value, json};
 use serenya_dsp::{Budget, Effect, Profile};
 use serenya_store::Config;
@@ -19,25 +23,15 @@ use tokio::time::Instant;
 use crate::logging::redact_secrets;
 
 use crate::player::Services;
+use crate::supervisor;
 
 /// A search every audio catalog can answer.
 const PROBE_QUERY: &str = "piano";
 /// A catalog's first hit may be restricted; a few are tried.
 const PROBE_ATTEMPTS: usize = 3;
-/// How long a provider whose check failed is left out after startup.
-pub const SUSPENSION: Duration = Duration::from_secs(300);
-
-/// YouTube refuses requests it takes for a bot from time to time. A failed
-/// check of it leaves it out for [`SUSPENSION`] instead of stopping the start;
-/// every other provider stays required.
-pub fn may_be_suspended(provider: ProviderId) -> bool {
-    matches!(provider, ProviderId::YouTube | ProviderId::YouTubeMusic)
-}
-
-/// The check name of a provider.
-pub fn provider_check(provider: ProviderId) -> String {
-    format!("provider {}", provider.key())
-}
+const PROBE_HITS: usize = 5;
+/// What a check that ran out of time reports.
+pub(crate) const TIMED_OUT: &str = "timed out";
 
 #[derive(Debug, Clone)]
 pub struct Check {
@@ -46,6 +40,22 @@ pub struct Check {
     pub result: Result<String, String>,
     /// A failure of a required check prevents startup.
     pub required: bool,
+    /// The provider this is the capability check of.
+    pub provider: Option<ProviderId>,
+    /// How long the provider asked to be left alone.
+    pub retry_after: Option<Duration>,
+}
+
+impl Check {
+    pub fn new(name: impl Into<String>, required: bool, result: Result<String, String>) -> Self {
+        Self {
+            name: name.into(),
+            result,
+            required,
+            provider: None,
+            retry_after: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -58,6 +68,13 @@ pub struct Report {
 impl Report {
     pub fn passed(&self) -> bool {
         self.checks.iter().all(|c| !c.required || c.result.is_ok())
+    }
+
+    /// Whether a required check failed for a reason other than its time limit,
+    /// which a busy host can cause as well.
+    pub fn failed_for_certain(&self) -> bool {
+        let mut failed = self.checks.iter().filter(|c| c.required);
+        failed.any(|c| c.result.as_ref().is_err_and(|error| error != TIMED_OUT))
     }
 
     /// The report as `check --json` prints it.
@@ -74,6 +91,8 @@ impl Report {
                     "ok": ok,
                     "required": check.required,
                     "detail": redact_secrets(detail),
+                    "provider": check.provider.map(ProviderId::key),
+                    "retryAfterSeconds": check.retry_after.map(|d| d.as_secs()),
                 })
             }).collect::<Vec<_>>(),
             "skipped": self.skipped.iter().map(|p| p.key()).collect::<Vec<_>>(),
@@ -97,9 +116,18 @@ impl Report {
                     false => Err(detail),
                 };
                 Ok(Check {
-                    name,
-                    result,
-                    required,
+                    provider: match &check["provider"] {
+                        Value::Null => None,
+                        key => Some(known_provider(key).ok_or_else(malformed)?),
+                    },
+                    retry_after: match &check["retryAfterSeconds"] {
+                        Value::Null => None,
+                        seconds => {
+                            let seconds = seconds.as_u64().ok_or_else(malformed)?;
+                            Some(Duration::from_secs(seconds))
+                        }
+                    },
+                    ..Check::new(name, required, result)
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -107,14 +135,7 @@ impl Report {
             .as_array()
             .ok_or_else(malformed)?
             .iter()
-            .map(|key| {
-                let key = key.as_str().ok_or_else(malformed)?;
-                ProviderId::ALL
-                    .iter()
-                    .copied()
-                    .find(|id| id.key() == key)
-                    .ok_or_else(malformed)
-            })
+            .map(|key| known_provider(key).ok_or_else(malformed))
             .collect::<Result<Vec<_>, String>>()?;
         let report = Self { checks, skipped };
         if value["passed"].as_bool() != Some(report.passed()) {
@@ -122,6 +143,11 @@ impl Report {
         }
         Ok(report)
     }
+}
+
+fn known_provider(key: &Value) -> Option<ProviderId> {
+    let key = key.as_str()?;
+    ProviderId::ALL.iter().copied().find(|id| id.key() == key)
 }
 
 /// Runs the checks in a short-lived `program check` process. Searching,
@@ -192,21 +218,20 @@ struct Clock {
 }
 
 impl Clock {
+    fn deadline(self) -> Instant {
+        self.end.min(Instant::now() + self.per_check)
+    }
+
     async fn check(
         self,
         name: impl Into<String>,
         required: bool,
         work: impl Future<Output = Result<String, String>>,
     ) -> Check {
-        let deadline = self.end.min(Instant::now() + self.per_check);
-        let result = tokio::time::timeout_at(deadline, work)
+        let result = tokio::time::timeout_at(self.deadline(), work)
             .await
-            .unwrap_or_else(|_| Err("timed out".into()));
-        Check {
-            name: name.into(),
-            result,
-            required,
-        }
+            .unwrap_or_else(|_| Err(TIMED_OUT.into()));
+        Check::new(name, required, result)
     }
 }
 
@@ -262,31 +287,69 @@ fn probe_query(provider: ProviderId) -> &'static str {
     }
 }
 
-/// Search, stream resolution, delivery and decoding of one real recording.
-async fn delivery(services: &Services, provider: ProviderId) -> Result<String, String> {
-    let mut options = ResolveOptions::default();
-    options.provider = Some(provider);
-    let hits = services
-        .resolver
-        .search(probe_query(provider), EntityKind::Track, &options)
+/// Why the capability check of a provider failed.
+struct Failure {
+    reason: String,
+    /// The provider said that what it was given to sign in with is wrong.
+    refused: bool,
+    retry_after: Option<Duration>,
+}
+
+impl Failure {
+    fn new(step: &str, error: &resonare::Error) -> Self {
+        Self {
+            reason: format!("{step}{error}"),
+            refused: matches!(error, resonare::Error::Auth { .. }),
+            retry_after: match error {
+                resonare::Error::RateLimited { retry_after, .. } => *retry_after,
+                _ => None,
+            },
+        }
+    }
+
+    fn other(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            refused: false,
+            retry_after: None,
+        }
+    }
+}
+
+/// Whether a refusal by `id` is about credentials the operator configured.
+/// Only keys count. A site that is read with a cookie also asks to sign in for
+/// a single recording, or when it takes the bot for one.
+fn signs_in_with_keys(services: &Services, id: ProviderId) -> bool {
+    let keys = &services.resolver.config().credentials;
+    match id {
+        ProviderId::Spotify => keys.spotify_client_id.is_some() || keys.spotify_sp_dc.is_some(),
+        ProviderId::Jamendo => keys.jamendo_client_id.is_some(),
+        ProviderId::Audiomack => keys.audiomack_consumer_key.is_some(),
+        ProviderId::SoundCloud => keys.soundcloud_client_id.is_some(),
+        _ => false,
+    }
+}
+
+/// Search, stream resolution, delivery and decoding of one real recording. The
+/// provider itself is asked: neither a cache nor another provider standing in
+/// for it, nor the judgement whether a hit is what somebody meant, says
+/// anything about it.
+async fn delivery(services: &Services, provider: &dyn Provider) -> Result<String, Failure> {
+    let query = probe_query(provider.id());
+    let hits = provider
+        .search(&SearchRequest::tracks(query, PROBE_HITS))
         .await
-        .map_err(|e| format!("search: {e}"))?;
-    let mut last = "search returned no track".to_owned();
+        .map_err(|e| Failure::new("search: ", &e))?;
+    let mut last = Failure::other("search returned no track");
     for track in hits
         .into_iter()
         .filter_map(SearchHit::into_track)
         .take(PROBE_ATTEMPTS)
     {
-        // A cached stream address would prove nothing.
-        services.resolver.invalidate_audio(&track).await;
-        let source = match services
-            .resolver
-            .resolve_audio(&track, MatchMode::Strict, &[])
-            .await
-        {
-            Ok(resolution) => resolution.source,
+        let source = match provider.resolve_audio(&track).await {
+            Ok(source) => source,
             Err(error) => {
-                last = format!("stream: {error}");
+                last = Failure::new("stream: ", &error);
                 continue;
             }
         };
@@ -297,10 +360,44 @@ async fn delivery(services: &Services, provider: ProviderId) -> Result<String, S
                     report.codec, report.sample_rate, report.bytes_received
                 ));
             }
-            Err(error) => last = format!("delivery: {error}"),
+            Err(error) => last = Failure::other(format!("delivery: {error}")),
         }
     }
     Err(last)
+}
+
+/// The capability check of one provider. It is required only when the provider
+/// refused the configured credentials.
+pub async fn provider(services: &Services, id: ProviderId, deadline: Instant) -> Check {
+    let work = async {
+        let found = services.resolver.provider(id);
+        let provider = found.map_err(|e| Failure::new("", &e))?;
+        let capabilities = provider.capabilities();
+        // Delivery searches, resolves and decodes, which covers the health
+        // check. Without search there is nothing to fetch until a user links
+        // it, so the health check is all there is.
+        if capabilities.audio && capabilities.search {
+            delivery(services, provider.as_ref()).await
+        } else {
+            let healthy = services.resolver.health_check(id).await;
+            healthy
+                .map(|()| "reachable".to_owned())
+                .map_err(|e| Failure::new("", &e))
+        }
+    };
+    let result = tokio::time::timeout_at(deadline, work)
+        .await
+        .unwrap_or_else(|_| Err(Failure::other(TIMED_OUT)));
+    let refused = matches!(&result, Err(failure) if failure.refused);
+    Check {
+        provider: Some(id),
+        retry_after: result.as_ref().err().and_then(|f| f.retry_after),
+        ..Check::new(
+            format!("provider {}", id.key()),
+            refused && signs_in_with_keys(services, id),
+            result.map_err(|failure| failure.reason),
+        )
+    }
 }
 
 pub async fn run(config: &Config, services: &Services) -> Report {
@@ -338,42 +435,30 @@ pub async fn run(config: &Config, services: &Services) -> Report {
 
     let providers = services.resolver.status();
     if providers.is_empty() {
-        report.checks.push(Check {
-            name: "providers".into(),
-            result: Err("no provider is enabled".into()),
-            required: true,
-        });
+        report.checks.push(Check::new(
+            "providers",
+            true,
+            Err("no provider is enabled".into()),
+        ));
     }
-    let check = |status: &resonare::ProviderStatus| {
-        let id = status.id;
-        let capabilities = status.capabilities;
-        let required = !may_be_suspended(id);
-        clock.check(provider_check(id), required, async move {
-            // Delivery searches, resolves and decodes, which covers the health
-            // check. Without search there is nothing to fetch until a user
-            // links it, so the health check is all there is.
-            if capabilities.audio && capabilities.search {
-                delivery(services, id).await
-            } else {
-                services
-                    .resolver
-                    .health_check(id)
-                    .await
-                    .map(|()| "reachable".to_owned())
-                    .map_err(|e| e.to_string())
-            }
-        })
-    };
-    let mut checks = join_all(providers.iter().map(check)).await;
-    // With this many services one is often out of reach for a moment, which
-    // is no reason to stay down. One that is really broken fails again.
+    let check = |id| provider(services, id, clock.deadline());
+    let mut checks = join_all(providers.iter().map(|status| check(status.id))).await;
+    // With this many services one is often out of reach for a moment, and a
+    // refusal has to be confirmed. One that asked for a pause gets it.
     let failed = checks.iter_mut().zip(&providers);
-    let failed = failed.filter(|(first, _)| first.required && first.result.is_err());
-    join_all(failed.map(|(first, status)| async { *first = check(status).await })).await;
+    let failed = failed.filter(|(first, _)| first.result.is_err() && first.retry_after.is_none());
+    join_all(failed.map(|(first, status)| async {
+        let refused = first.required;
+        let mut second = check(status.id).await;
+        second.required &= refused;
+        *first = second;
+    }))
+    .await;
     report.checks.extend(checks);
 
     if config.features.lyrics {
-        // Lyrics fall back between catalogs, so one working catalog is enough.
+        // Lyrics fall back between catalogs. When none answers the bot still
+        // plays, and asks them again for every song.
         let results = match &services.lyrics {
             Some(service) => {
                 join_all(service.providers().into_iter().map(|provider| {
@@ -390,30 +475,34 @@ pub async fn run(config: &Config, services: &Services) -> Report {
             None => Vec::new(),
         };
         let working = results.iter().filter(|c| c.result.is_ok()).count();
-        report.checks.push(Check {
-            name: "lyrics".into(),
-            result: if working > 0 {
-                Ok(format!("{working} of {} catalogs", results.len()))
-            } else {
-                Err("no lyrics catalog works".into())
+        report.checks.push(Check::new(
+            "lyrics",
+            services.lyrics.is_none(),
+            match (working, &services.lyrics) {
+                (_, None) => Err("enabled, but the service was not built".into()),
+                (0, _) => Err("no lyrics catalog works".into()),
+                _ => Ok(format!("{working} of {} catalogs", results.len())),
             },
-            required: true,
-        });
+        ));
         report.checks.extend(results);
     }
     report
 }
 
-/// One check per configured bot account: its token must sign in, and no two
-/// keys may sign in to the same account.
+/// One check per configured bot account. A refused token, or two that sign in
+/// to the same account, are required to be mended; Discord being out of reach
+/// is not, since the supervisor keeps trying.
 pub async fn accounts<F>(accounts: impl IntoIterator<Item = (String, F)>, limit: Duration) -> Report
 where
-    F: Future<Output = Result<(u64, String), String>>,
+    F: Future<Output = Result<(u64, String), supervisor::Failure>>,
 {
     let checks = accounts.into_iter().map(|(key, identity)| async move {
         let result = match tokio::time::timeout(limit, identity).await {
             Ok(result) => result,
-            Err(_) => Err("timed out".to_owned()),
+            Err(_) => Err(supervisor::Failure {
+                reason: TIMED_OUT.to_owned(),
+                fatal: false,
+            }),
         };
         (key, result)
     });
@@ -421,14 +510,17 @@ where
     let mut seen = std::collections::HashMap::new();
     for (key, result) in join_all(checks).await {
         let result = result.and_then(|(id, name)| match seen.insert(id, key.clone()) {
-            Some(other) => Err(format!("is the same Discord account as bot.{other}")),
+            Some(other) => Err(supervisor::Failure {
+                reason: format!("is the same Discord account as bot.{other}"),
+                fatal: true,
+            }),
             None => Ok(format!("{name} ({id})")),
         });
-        report.checks.push(Check {
-            name: format!("account bot.{key}"),
-            result,
-            required: true,
-        });
+        report.checks.push(Check::new(
+            format!("account bot.{key}"),
+            result.as_ref().is_err_and(|failure| failure.fatal),
+            result.map_err(|failure| failure.reason),
+        ));
     }
     report
 }
@@ -443,15 +535,11 @@ mod report_tests {
     fn sample() -> Report {
         Report {
             checks: vec![
+                Check::new("database", true, Ok("integrity ok".into())),
                 Check {
-                    name: "database".into(),
-                    result: Ok("integrity ok".into()),
-                    required: true,
-                },
-                Check {
-                    name: "lyrics".into(),
-                    result: Err("down".into()),
-                    required: false,
+                    provider: Some(ProviderId::Deezer),
+                    retry_after: Some(Duration::from_secs(40)),
+                    ..Check::new("provider deezer", false, Err("rate limited".into()))
                 },
             ],
             skipped: vec![ProviderId::Spotify],
@@ -462,6 +550,8 @@ mod report_tests {
     fn a_report_survives_the_trip_through_json() {
         let back = Report::from_json(&sample().to_json()).unwrap();
         assert_eq!(back.to_string(), sample().to_string());
+        assert_eq!(back.checks[1].provider, Some(ProviderId::Deezer));
+        assert_eq!(back.checks[1].retry_after, Some(Duration::from_secs(40)));
         assert!(back.passed());
     }
 
