@@ -320,6 +320,7 @@ impl Engine {
             counters,
             read_ahead_kib: Arc::new(crate::http::read_ahead_kib(source.bitrate_bps).into()),
             large_bodies: self.large_bodies.clone(),
+            piece: crate::http::piece(source.provider),
         };
         Ok(SourceSpec::new(source, fetch, url))
     }
