@@ -114,6 +114,10 @@ impl Worker {
 
 const PACKETS_PER_BLOCK: usize = 16;
 const MEMORY_CULL_TIMER: Duration = Duration::from_secs(10);
+/// How long before a packet is due it is mixed at the latest, for a thread that
+/// wakes late. Mixing is given several times what it cost lately on top, so a
+/// thread with much to do starts right after the last packet.
+const MIX_MARGIN: Duration = Duration::from_millis(2);
 
 /// A synchronous thread responsible for mixing, encoding, encrypting, and
 /// sending the audio output of many `Mixer`s.
@@ -130,6 +134,8 @@ pub struct Live {
 
     deadline: Instant,
     start_of_work: Option<Instant>,
+    /// What mixing one step has cost at most, forgotten over some seconds.
+    mix_cost: Duration,
 
     id: WorkerId,
     config: Config,
@@ -170,6 +176,7 @@ impl Live {
 
             deadline: Instant::now(),
             start_of_work: None,
+            mix_cost: Duration::ZERO,
 
             id,
             config,
@@ -210,6 +217,19 @@ impl Live {
     /// Returns whether the loop should exit (i.e., culled by main `Scheduler`).
     #[inline]
     pub fn run_once(&mut self) -> bool {
+        // What is commanded until then is heard in the packet mixed now, and
+        // not in the one after it.
+        self.wait_to_mix();
+
+        if self.start_of_work.is_some() {
+            for (i, mixer) in self.tasks.iter_mut().enumerate() {
+                let res = mixer
+                    .audio_commands_events()
+                    .and_then(|()| mixer.check_and_send_keepalive(self.start_of_work));
+                rebuild_if_err(mixer, res, &mut self.to_cull, i);
+            }
+        }
+
         // Check for new tasks.
         if self.handle_scheduler_msgs().is_err() {
             return false;
@@ -222,7 +242,8 @@ impl Live {
         self.demote_and_remove_mixers();
 
         // Take a clock measure before and after each packet.
-        let mut pre_pkt_time = Instant::now();
+        let start_of_mix = Instant::now();
+        let mut pre_pkt_time = start_of_mix;
         let mut worst_task = (0, Duration::default());
 
         for (i, (packet_len, mixer)) in self
@@ -249,6 +270,7 @@ impl Live {
         }
 
         let end_of_work = pre_pkt_time;
+        self.mix_cost = (self.mix_cost / 32 * 31).max(end_of_work - start_of_mix);
 
         let overloaded = self.start_of_work.is_some_and(|start_of_work| {
             self.stats.store_compute_cost(end_of_work - start_of_work) >= RESCHEDULE_THRESHOLD
@@ -279,13 +301,6 @@ impl Live {
                 mixer.test_signal_empty_tick();
             }
             advance_rtp_counters(packet);
-        }
-
-        for (i, mixer) in self.tasks.iter_mut().enumerate() {
-            let res = mixer
-                .audio_commands_events()
-                .and_then(|()| mixer.check_and_send_keepalive(self.start_of_work));
-            rebuild_if_err(mixer, res, &mut self.to_cull, i);
         }
 
         // Only now: a mixer takes the last one's place and its packet header,
@@ -335,6 +350,36 @@ impl Live {
     fn _march_deadline(&mut self) {
         std::thread::sleep(self.deadline.saturating_duration_since(Instant::now()));
         self.deadline += TIMESTEP_LENGTH;
+    }
+
+    /// Sleeps for as long as the next packets need not be mixed yet. An
+    /// overloaded thread does not sleep.
+    #[inline]
+    fn wait_to_mix(&mut self) {
+        #[cfg(test)]
+        if !self
+            .tasks
+            .iter()
+            .all(|m| matches!(m.config.tick_style, TickStyle::Timed))
+        {
+            return;
+        }
+        // Benchmarks drive the ticks themselves.
+        if cfg!(feature = "internals") {
+            return;
+        }
+        let lead = self.mix_cost * 4 + MIX_MARGIN;
+        let now = Instant::now();
+        let spare = self
+            .deadline
+            .saturating_duration_since(now)
+            .saturating_sub(lead);
+        if !spare.is_zero() {
+            std::thread::sleep(spare);
+            // Not a part of the work.
+            let slept = now.elapsed();
+            self.start_of_work = self.start_of_work.map(|start| start + slept);
+        }
     }
 
     #[inline]
@@ -879,6 +924,64 @@ mod test {
             "{} packets in {steps} steps",
             sequences.len()
         );
+    }
+
+    /// The next packet was once mixed right after the last one, so that a
+    /// command was heard a whole step later than it could be: after 30 ms on
+    /// average.
+    #[tokio::test]
+    async fn a_command_is_heard_in_the_next_packet() {
+        let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        listener
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let (mut mixer, track) = Mixer::test_with_float_unending(Handle::current(), false);
+        mixer.0.config = Arc::new(crate::Config::default());
+        let conn = mixer.0.conn_active.as_ref().unwrap();
+        conn.udp_tx.connect(listener.local_addr().unwrap()).unwrap();
+        conn.dave_protocol_version
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+
+        let MockScheduler { core, tx, .. } = MockScheduler::new(None);
+        let worker = running(core);
+        let parked = ParkedMixer {
+            mixer: Box::new(mixer.0),
+            ssrc: 7,
+            rtp_sequence: 41,
+            rtp_timestamp: 9600,
+            park_time: Instant::now(),
+            last_cost: None,
+            cull_handle: None,
+        };
+        assert!(tx.send((TaskId::new(), parked)).is_ok());
+
+        let mut buf = [0u8; VOICE_PACKET_MAX];
+        // A frame of silence has three bytes, one of the tone many more.
+        let mut silent = || {
+            let len = listener.recv(&mut buf).unwrap();
+            len < 60
+        };
+        let mut waits = vec![];
+        for _ in 0..20 {
+            // What the first steps cost must not count any more.
+            for _ in 0..25 {
+                silent();
+            }
+            // Early in a step, where the wait is the longest.
+            std::thread::sleep(TIMESTEP_LENGTH / 5);
+            let asked = Instant::now();
+            track.pause().unwrap();
+            while !silent() {}
+            waits.push(asked.elapsed());
+            track.play().unwrap();
+            while silent() {}
+        }
+        drop(tx);
+        worker.join().unwrap();
+
+        waits.sort();
+        let median = waits[waits.len() / 2];
+        assert!(median < TIMESTEP_LENGTH, "{waits:?}");
     }
 
     #[tokio::test]
