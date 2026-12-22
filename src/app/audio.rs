@@ -118,7 +118,7 @@ impl App {
         let stored = (!profile.is_empty()).then_some(json);
         self.services
             .store
-            .update_user_settings(caller.user, move |s| s.filter_profile = stored)
+            .set_filter_profile(caller.user, stored)
             .await?;
         if let Some(session) = self.session(caller.guild).await {
             session
