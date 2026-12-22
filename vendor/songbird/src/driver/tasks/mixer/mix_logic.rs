@@ -38,10 +38,9 @@ use symphonia_core::errors::Error as SymphoniaError;
 /// for a stream.
 #[inline]
 pub fn mix_symph_indiv(
-    // shared buffer to mix into.
-    symph_mix: &mut AudioBuffer<f32>,
-    // buffer to hold built up packet
-    resample_scratch: &mut AudioBuffer<f32>,
+    // what to mix in, built here once there is something to mix.
+    buffers: &mut Option<Box<MixBuffers>>,
+    mix_mode: MixMode,
     // the input stream to use
     input: &mut Parsed,
     // resampler state and positions into partially read packets
@@ -58,7 +57,9 @@ pub fn mix_symph_indiv(
     let mut track_status = MixStatus::Live;
     let codec_type = input.decoder.codec_params().codec;
 
-    resample_scratch.clear();
+    if let Some(buffers) = buffers {
+        buffers.scratch.clear();
+    }
 
     while samples_written != MONO_FRAME_SIZE {
         // fetch a packet: either in progress, passthrough (early exit), or
@@ -114,14 +115,16 @@ pub fn mix_symph_indiv(
         if source_packet.is_none() {
             #[cfg(feature = "resample")]
             if resample_in_progress {
+                let MixBuffers { mix, scratch, .. } =
+                    &mut **buffers.get_or_insert_with(|| Box::new(MixBuffers::new(mix_mode)));
                 // fill up remainder of buf with zeroes, resample, mix
                 let (chan_c, resampler, rs_out_buf) = local_state.resampler.as_mut().unwrap();
-                let in_len = resample_scratch.frames();
+                let in_len = scratch.frames();
                 let to_render = resampler.input_frames_next().saturating_sub(in_len);
 
                 if to_render != 0 {
-                    resample_scratch.render_reserved(Some(to_render));
-                    for plane in resample_scratch.planes_mut().planes() {
+                    scratch.render_reserved(Some(to_render));
+                    for plane in scratch.planes_mut().planes() {
                         for val in &mut plane[in_len..] {
                             *val = 0.0f32;
                         }
@@ -131,17 +134,17 @@ pub fn mix_symph_indiv(
                 // Luckily, we make use of the WHOLE input buffer here.
                 resampler
                     .process_into_buffer(
-                        &resample_scratch.planes().planes()[..*chan_c],
+                        &scratch.planes().planes()[..*chan_c],
                         rs_out_buf,
                         None,
                     )
                     .unwrap();
 
                 // Calculate true end position using sample rate math
-                let ratio = (rs_out_buf[0].len() as f32) / (resample_scratch.frames() as f32);
+                let ratio = (rs_out_buf[0].len() as f32) / (scratch.frames() as f32);
                 let out_samples = (ratio * (in_len as f32)).round() as usize;
 
-                mix_resampled(rs_out_buf, symph_mix, samples_written, volume);
+                mix_resampled(rs_out_buf, mix, samples_written, volume);
 
                 samples_written += out_samples;
             }
@@ -157,6 +160,11 @@ pub fn mix_symph_indiv(
         if pkt_frames == 0 {
             continue;
         }
+
+        let buffers = &mut **buffers.get_or_insert_with(|| Box::new(MixBuffers::new(mix_mode)));
+        let symph_mix = &mut buffers.mix;
+        #[cfg(feature = "resample")]
+        let resample_scratch = &mut buffers.scratch;
 
         if in_rate == SAMPLE_RATE_RAW as u32 {
             // No need to resample: mix as standard.
@@ -488,12 +496,8 @@ mod tests {
         else {
             panic!("a raw adapter always parses");
         };
-        let spec = SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, Layout::Stereo);
-        let mut mix = AudioBuffer::<f32>::new(MONO_FRAME_SIZE as u64, spec);
-        mix.render_reserved(Some(MONO_FRAME_SIZE));
-        let mut scratch = AudioBuffer::<f32>::new(MONO_FRAME_SIZE as u64, spec);
         let mut state = DecodeState::default();
-        mix_symph_indiv(&mut mix, &mut scratch, &mut parsed, &mut state, 1.0, None)
+        mix_symph_indiv(&mut None, MixMode::Stereo, &mut parsed, &mut state, 1.0, None)
     }
 
     #[test]
