@@ -30,6 +30,7 @@ use crate::domain::queue::{EntryId, NewEntry};
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest};
 use crate::ui::events::Event;
+use crate::ui::reasons;
 use crate::ui::reply::Reply;
 use crate::ui::views::linked_line;
 use timings::Stage;
@@ -338,7 +339,10 @@ fn failure_kind(error: &AudioError) -> FailureKind {
 struct Failure {
     kind: FailureKind,
     provider: ProviderId,
+    /// In the words of the language in use.
     reason: String,
+    /// For the log.
+    detail: String,
 }
 
 struct Current {
@@ -595,7 +599,7 @@ impl Worker {
                     .as_ref()
                     .is_some_and(|c| c.request.generation == generation) =>
             {
-                tracing::warn!(reason = failure.reason, "cannot reopen the track");
+                tracing::warn!(reason = failure.detail, "cannot reopen the track");
                 (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
                 // A closed session has no panel left to correct.
                 let _ = session
@@ -606,7 +610,7 @@ impl Worker {
             Err(failure) => {
                 tracing::warn!(
                     provider = failure.provider.key(),
-                    reason = failure.reason,
+                    reason = failure.detail,
                     "cannot open a track"
                 );
                 let at = request.position;
@@ -663,8 +667,8 @@ impl Worker {
             // A closed session wants no report.
             let _ = session
                 .post(move |state, _| {
-                    let reason = "there is no voice connection";
-                    state.on_failed(generation, FailureKind::Host, None, position, reason);
+                    let reason = crate::tr!("reason.no_voice");
+                    state.on_failed(generation, FailureKind::Host, None, position, &reason);
                 })
                 .await;
             return;
@@ -763,7 +767,7 @@ impl Worker {
                         let kind = failure_kind(&error);
                         let _ = session
                             .post(move |state, _| {
-                                let reason = error.to_string();
+                                let reason = reasons::audio(&error);
                                 state.on_failed(
                                     generation,
                                     kind,
@@ -903,10 +907,11 @@ async fn open(
     held: Option<Arc<Admission>>,
 ) -> Result<Loaded, Failure> {
     let entry = &request.entry;
-    let failed = |kind, provider, reason: String| Failure {
+    let failed = |kind, provider, reason: String, detail: String| Failure {
         kind,
         provider,
         reason,
+        detail,
     };
     // Taken before any work, so that simultaneous requests cannot all pass.
     // The wait covers a replaced pipeline whose thread is still leaving.
@@ -923,13 +928,16 @@ async fn open(
         return Err(failed(
             FailureKind::Host,
             entry.track.provider,
+            crate::tr!("reason.host_full"),
             "the host's stream limit is reached".into(),
         ));
     };
     let admission = Arc::downgrade(&permit);
     let asked = Instant::now();
-    let source_failed =
-        |e: resonare::Error| failed(FailureKind::Source, entry.track.provider, e.to_string());
+    let source_failed = |e: resonare::Error| {
+        let (kind, provider) = (FailureKind::Source, entry.track.provider);
+        failed(kind, provider, reasons::resolver(&e), e.to_string())
+    };
     let named = if entry.track.title.is_empty() {
         let known = &entry.track;
         let found = services.resolver.track(known.provider, &known.id).await;
@@ -1018,7 +1026,8 @@ async fn open(
         Err(error) => {
             // The address may be a substitute's, which a retry would not name.
             services.resolver.invalidate_audio(&recording);
-            return Err(failed(failure_kind(&error), provider, error.to_string()));
+            let (kind, reason) = (failure_kind(&error), reasons::audio(&error));
+            return Err(failed(kind, provider, reason, error.to_string()));
         }
     };
     let open_ms = asked.elapsed().as_millis() - resolve_ms;
@@ -1139,7 +1148,7 @@ async fn watch(mut watch: Watch) {
                 watch
                     .session
                     .post(move |state, _| {
-                        let reason = error.to_string();
+                        let reason = reasons::audio(&error);
                         state.on_failed(generation, kind, Some(provider), position, &reason);
                     })
                     .await

@@ -123,6 +123,11 @@ pub(crate) struct Failed(String, Event, Vec<Row>);
 impl<E: std::fmt::Display + 'static> From<E> for Failed {
     fn from(error: E) -> Self {
         let any: &dyn std::any::Any = &error;
+        if let Some(cause) = any.downcast_ref::<resonare::Error>() {
+            tracing::info!(%cause, "the resolver refused");
+            let text = crate::ui::reasons::resolver(cause);
+            return Self(text, Event::BadInput, Vec::new());
+        }
         let session = any.downcast_ref::<SessionError>();
         let queue = any.downcast_ref::<QueueError>().or(match session {
             Some(SessionError::Queue(queue)) => Some(queue),
