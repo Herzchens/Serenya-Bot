@@ -106,9 +106,14 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    // May start the program again, so nothing else is set up yet.
     serenya::memory::limit_arenas();
+    start()
+}
+
+#[tokio::main]
+async fn start() -> ExitCode {
     // Several TLS backends are linked, so one is chosen before anything dials.
     resonare::net::ensure_crypto_provider();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
