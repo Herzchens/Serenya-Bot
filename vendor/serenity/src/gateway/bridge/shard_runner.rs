@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::channel::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
 use futures::StreamExt;
@@ -398,8 +399,9 @@ impl ShardRunner {
     /// successful.
     #[instrument(skip(self))]
     async fn recv_event(&mut self) -> Result<(Option<Event>, Option<ShardAction>, bool)> {
+        let wait = self.shard.until_heartbeat();
         let Some(gw_event) =
-            next_input(&mut self.runner_rx, &mut self.shard.client, &mut self.pending).await
+            next_input(&mut self.runner_rx, &mut self.shard.client, &mut self.pending, wait).await
         else {
             // Handled at the top of the next iteration.
             return Ok((None, None, true));
@@ -501,10 +503,10 @@ impl ShardRunner {
     }
 }
 
-/// Waits for a message for the shard or an event from the gateway, whichever
-/// comes first, and returns the event. A message goes to `pending` instead, and
+/// Waits up to `wait` for a message for the shard or an event from the gateway,
+/// whichever comes first, and returns the event. A message goes to `pending` instead, and
 /// then there is no event. Reading the gateway first delayed every message, a
-/// voice join among them, by up to the gateway read timeout of 500 ms.
+/// voice join among them, by up to the gateway read timeout.
 ///
 /// Dropping the gateway read is safe: it is only waiting for the next frame,
 /// which the stream keeps.
@@ -512,6 +514,7 @@ async fn next_input(
     rx: &mut Receiver<ShardRunnerMessage>,
     client: &mut WsClient,
     pending: &mut Option<ShardRunnerMessage>,
+    wait: Duration,
 ) -> Option<Result<Option<GatewayEvent>>> {
     tokio::select! {
         biased;
@@ -520,7 +523,7 @@ async fn next_input(
             *pending = message;
             None
         },
-        event = client.recv_json() => Some(event),
+        event = client.recv_json(wait) => Some(event),
     }
 }
 
@@ -542,7 +545,7 @@ pub struct ShardRunnerOptions {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use super::*;
     use crate::model::user::OnlineStatus;
@@ -573,7 +576,8 @@ mod tests {
         });
         let start = Instant::now();
         let mut pending = None;
-        while let Some(event) = next_input(&mut rx, &mut client, &mut pending).await {
+        let wait = Duration::from_millis(500);
+        while let Some(event) = next_input(&mut rx, &mut client, &mut pending, wait).await {
             assert!(matches!(event, Ok(None)), "the gateway sent nothing");
         }
         let waited = start.elapsed();
@@ -581,6 +585,20 @@ mod tests {
         assert!(pending.is_some());
         assert!(waited < Duration::from_millis(200), "waited {waited:?}");
         drop(send.await);
+        server.abort();
+    }
+
+    /// The runner once woke up twice a second to see whether a heartbeat was
+    /// due.
+    #[tokio::test]
+    async fn a_quiet_gateway_is_left_alone_until_the_next_heartbeat() {
+        let (mut client, server) = silent_gateway().await;
+        let (_tx, mut rx) = mpsc::unbounded();
+        let wait = Duration::from_millis(1500);
+        let start = Instant::now();
+        let event = next_input(&mut rx, &mut client, &mut None, wait).await;
+        assert!(matches!(event, Some(Ok(None))), "the gateway sent nothing");
+        assert!(start.elapsed() >= wait, "woke up after {:?}", start.elapsed());
         server.abort();
     }
 }
