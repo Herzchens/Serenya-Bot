@@ -184,8 +184,27 @@ impl Live {
 
     #[inline]
     fn run(&mut self) {
-        while self.run_once() {}
+        while self.wait_for_mixer() && self.run_once() {}
         self.global_stats.remove_worker();
+    }
+
+    /// Without a mixer there is no packet to time, so this waits for one
+    /// rather than for the next step. The first one starts its own step at once.
+    ///
+    /// Returns `false` once the main `Scheduler` has culled this worker.
+    fn wait_for_mixer(&mut self) -> bool {
+        if !self.tasks.is_empty() {
+            return true;
+        }
+        self.remove_excess_blocks();
+        self.excess_buffer_cull_time = None;
+        let Ok((id, task)) = self.rx.recv() else {
+            return false;
+        };
+        self.deadline = Instant::now();
+        self.start_of_work = None;
+        self.add_task(task, id, self.deadline);
+        true
     }
 
     /// Returns whether the loop should exit (i.e., culled by main `Scheduler`).
@@ -787,6 +806,79 @@ mod test {
                 assert!(heard.insert(ssrc), "two packets of one stream");
             }
         }
+    }
+
+    /// A worker on a thread of its own, which ends once `tx` is dropped.
+    fn running(mut core: Live) -> std::thread::JoinHandle<Live> {
+        std::thread::spawn(move || {
+            core.run();
+            core
+        })
+    }
+
+    #[test]
+    fn a_worker_without_mixers_does_not_tick() {
+        let MockScheduler { core, tx, .. } = MockScheduler::new(None);
+        let start = core.deadline;
+        let worker = running(core);
+        std::thread::sleep(10 * TIMESTEP_LENGTH);
+        drop(tx);
+
+        let core = worker.join().unwrap();
+        let ticks = core.deadline.duration_since(start).as_millis() / TIMESTEP_LENGTH.as_millis();
+        assert!(ticks <= 1, "{ticks} ticks with nothing to play");
+        assert!(core.packets.is_empty(), "packet buffers kept for nobody");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_worker_starts_the_next_mixer_without_catching_up() {
+        let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        listener
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        let (mixer, _listeners) = Mixer::test_with_float(1, Handle::current(), false);
+        let conn = mixer.conn_active.as_ref().unwrap();
+        conn.udp_tx.connect(listener.local_addr().unwrap()).unwrap();
+        conn.dave_protocol_version
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+
+        let MockScheduler { core, tx, .. } = MockScheduler::new(None);
+        let worker = running(core);
+        // Fifty steps in which there was nothing to send.
+        std::thread::sleep(50 * TIMESTEP_LENGTH);
+
+        let parked = ParkedMixer {
+            mixer: Box::new(mixer),
+            ssrc: 7,
+            rtp_sequence: 41,
+            rtp_timestamp: 9600,
+            park_time: Instant::now(),
+            last_cost: None,
+            cull_handle: None,
+        };
+        let sent = Instant::now();
+        assert!(tx.send((TaskId::new(), parked)).is_ok());
+
+        let mut buf = [0u8; VOICE_PACKET_MAX];
+        let mut sequences = vec![];
+        while sent.elapsed() < 10 * TIMESTEP_LENGTH {
+            if let Ok(len) = listener.recv(&mut buf) {
+                if let Some(rtp) = RtpPacket::new(&buf[..len]).filter(|p| p.get_ssrc() == 7) {
+                    sequences.push(u16::from(rtp.get_sequence()));
+                }
+            }
+        }
+        let steps = sent.elapsed().as_millis() / TIMESTEP_LENGTH.as_millis();
+        drop(tx);
+        worker.join().unwrap();
+
+        assert_eq!(sequences.first(), Some(&41), "the stream lost its place");
+        assert!(sequences.is_sorted(), "{sequences:?}");
+        assert!(
+            sequences.len() as u128 <= steps + 2,
+            "{} packets in {steps} steps",
+            sequences.len()
+        );
     }
 
     #[tokio::test]
