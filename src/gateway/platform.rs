@@ -15,7 +15,7 @@ use std::sync::Weak;
 
 use super::render::Rendered;
 use super::{Fleet, addressed};
-use crate::app::{App, Cleaned, LivePanels, Platform};
+use crate::app::{App, Cleaned, LivePanels, Platform, Reach};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
 use crate::player::voice::SongbirdVoice;
@@ -171,6 +171,10 @@ impl Platform for Discord {
     fn application_id(&self) -> u64 {
         let id = self.handles().and_then(|h| h.http.application_id());
         id.map_or(0, |id| id.get())
+    }
+
+    fn reach(&self) -> Reach {
+        self.fleet.reach()
     }
 
     fn account_name(&self) -> String {

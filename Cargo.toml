@@ -57,6 +57,7 @@ songbird = { version = "0.7.0", default-features = false, features = [
 serenity = { version = "0.13.0", default-features = false, features = [
     "builder", "cache", "client", "gateway", "http", "model", "rustls_backend", "voice",
 ] }
+serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "process"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }

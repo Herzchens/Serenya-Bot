@@ -55,6 +55,8 @@ pub trait Platform: Send + Sync + 'static {
     /// Whether the host runs several accounts and none of them is in `channel`
     /// or free to join it.
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool;
+    /// Where the accounts of this process are.
+    fn reach(&self) -> Reach;
     /// The name Discord knows this account by.
     fn account_name(&self) -> String;
 
@@ -73,6 +75,17 @@ pub trait Platform: Send + Sync + 'static {
         prefix: Option<String>,
         panels: Arc<LivePanels>,
     ) -> BoxFuture<'_, Result<Cleaned, String>>;
+}
+
+/// Counts over every account of the process.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Reach {
+    /// Connected to Discord.
+    pub accounts: usize,
+    /// A server with two of the accounts counts twice.
+    pub servers: usize,
+    /// Accounts in a voice channel, playing or not.
+    pub calls: usize,
 }
 
 /// What a cleanup did.

@@ -303,6 +303,7 @@ pub(crate) async fn services() -> Arc<Services> {
         timings: Default::default(),
         playing_from: Default::default(),
         recovery: Default::default(),
+        load: Default::default(),
         panels: Default::default(),
     })
 }

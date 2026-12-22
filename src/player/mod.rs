@@ -3,6 +3,7 @@
 //! effects apply in order and slow loads never block the session.
 
 pub mod filters;
+mod load;
 mod smart;
 pub mod timings;
 mod transition;
@@ -35,6 +36,7 @@ use timings::Stage;
 use transition::{Overlap, transition_of};
 
 pub use filters::{FilterControl, Filters};
+pub use load::{Load, Streams};
 
 /// Candidates asked for when continuing a finished queue.
 const AUTOPLAY_CANDIDATES: usize = 10;
@@ -99,6 +101,7 @@ pub struct Services {
     pub timings: timings::Timings,
     pub playing_from: PlayingFrom,
     pub recovery: crate::recovery::Recovery,
+    pub load: Arc<Load>,
     /// The panels in use, of every account.
     pub panels: Arc<crate::app::LivePanels>,
 }
@@ -352,6 +355,17 @@ struct Current {
     provider: ProviderId,
     /// What plays, which may be a substitute for the entry.
     recording: Arc<TrackInfo>,
+    /// Whether effects change the sound now.
+    affected: bool,
+    counted: load::Counted,
+}
+
+impl Current {
+    fn count(&mut self, affected: bool) {
+        self.affected = affected;
+        let (mode, paused) = (self.pipeline.mode(), self.request.paused);
+        self.counted.update(mode, affected, paused);
+    }
 }
 
 struct Worker {
@@ -454,6 +468,7 @@ impl Worker {
                 if let Some(current) = &mut self.current {
                     current.request.paused = paused;
                     current.playing.set_paused(paused);
+                    current.count(current.affected);
                 } else if let Some(loading) = &mut self.loading {
                     loading.request.paused = paused;
                 }
@@ -654,6 +669,13 @@ impl Worker {
                 .await;
             return;
         };
+        let affected = loaded.filters.is_some();
+        let counted = load::Counted::new(
+            &self.services.load,
+            pipeline.handle.mode(),
+            affected,
+            request.paused,
+        );
         let recording = Arc::new(loaded.recording);
         let watcher = self.watcher(
             &session,
@@ -675,6 +697,8 @@ impl Worker {
             admission: loaded.admission,
             provider: loaded.provider,
             recording,
+            affected,
+            counted,
         });
         self.arm().await;
     }
@@ -782,7 +806,9 @@ impl Worker {
         if let Some(control) = &current.filters
             && !(blends && mode == Mode::Encode)
         {
+            let affected = !profile.is_empty();
             control.set(profile);
+            current.count(affected);
             self.arm().await;
             return;
         }
@@ -801,7 +827,10 @@ impl Worker {
         match Filters::new(&profile, &self.services.budget, duration) {
             Ok((filters, control)) => {
                 match current.pipeline.set_processor(Some(Box::new(filters))) {
-                    Ok(()) => current.filters = Some(control),
+                    Ok(()) => {
+                        current.filters = Some(control);
+                        current.count(true);
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "cannot apply filters");
                         (self.announce)(

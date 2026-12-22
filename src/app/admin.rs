@@ -57,39 +57,6 @@ async fn usage() -> Result<Usage, sysinfo::Error> {
     })
 }
 
-/// This process alone, cheap enough to sample every second without showing up
-/// in what it measures. It starts no helper processes.
-pub(super) struct Sampler {
-    system: System,
-    pid: Pid,
-}
-
-impl Sampler {
-    pub fn new() -> Result<Self, sysinfo::Error> {
-        let mut sampler = Self {
-            system: System::new()?,
-            pid: Pid::from_u32(std::process::id()),
-        };
-        sampler.sample();
-        Ok(sampler)
-    }
-
-    /// CPU is the share since the previous sample.
-    pub fn sample(&mut self) -> Usage {
-        self.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[self.pid]),
-            false,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
-        let process = self.system.process(self.pid);
-        Usage {
-            cpu_percent: process.map_or(0.0, |p| p.cpu_usage()),
-            memory: process.map_or(0, |p| p.memory()),
-            processes: 1,
-        }
-    }
-}
-
 pub(super) fn mebibytes(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }

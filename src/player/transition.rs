@@ -432,6 +432,9 @@ impl Worker {
                 );
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);
+                let affected = filters.is_some();
+                let mut counted = old.counted;
+                counted.update(handle.mode(), affected, request.paused);
                 self.current = Some(Current {
                     session,
                     request,
@@ -444,6 +447,8 @@ impl Worker {
                     admission,
                     provider,
                     recording,
+                    affected,
+                    counted,
                 });
                 self.arm().await;
             }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serenity::all::{Cache, GuildId};
 
 use super::servers::Servers;
+use crate::app::Reach;
 
 /// Longer than it takes one message to reach every account.
 const CLAIM_KEPT: Duration = Duration::from_secs(60);
@@ -98,6 +99,15 @@ impl Fleet {
             .flatten()
             .map(|cache| cache.current_user().id.get())
             .collect()
+    }
+
+    pub(super) fn reach(&self) -> Reach {
+        let (servers, calls) = self.servers.reach();
+        Reach {
+            accounts: self.connected().flatten().count(),
+            servers,
+            calls,
+        }
     }
 
     fn standing(&self, guild: GuildId) -> Vec<Standing> {
