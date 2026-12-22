@@ -1,7 +1,8 @@
 //! The Now Playing panel (section 1 of the response specification).
 
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use resonare::TrackInfo;
@@ -52,6 +53,48 @@ pub trait PanelMessage: Send + Sync {
     fn repost(&self, reply: Reply) -> BoxFuture<'_, Option<Arc<dyn PanelMessage>>>;
 
     fn remove(&self) -> BoxFuture<'_, ()>;
+}
+
+/// The messages that are the panel of a session right now, of every account of
+/// the process, so that a cleanup by any of them leaves them alone.
+#[derive(Default)]
+pub struct LivePanels(Mutex<HashSet<u64>>);
+
+impl LivePanels {
+    fn ids(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn contains(&self, message: u64) -> bool {
+        self.ids().contains(&message)
+    }
+
+    /// Lists `message` for as long as what is returned lives.
+    pub fn list(self: &Arc<Self>, message: u64) -> Listed {
+        self.ids().insert(message);
+        Listed {
+            panels: self.clone(),
+            message,
+        }
+    }
+}
+
+/// A message's place among the [`LivePanels`].
+pub struct Listed {
+    panels: Arc<LivePanels>,
+    message: u64,
+}
+
+impl Listed {
+    pub fn panels(&self) -> &Arc<LivePanels> {
+        &self.panels
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        self.panels.ids().remove(&self.message);
+    }
 }
 
 /// The one panel of a server's session.
@@ -661,5 +704,22 @@ impl App {
             return warn(Event::BadInput, tr!("playback.give_a_time_for_example"));
         }
         self.changed(caller, &format!("seek {time}")).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_is_listed_until_it_is_let_go() {
+        let panels = Arc::new(LivePanels::default());
+        let first = panels.list(1);
+        let second = panels.list(2);
+        assert!(panels.contains(1) && panels.contains(2));
+        drop(first);
+        assert!(!panels.contains(1) && panels.contains(2));
+        drop(second);
+        assert!(!panels.contains(2));
     }
 }

@@ -8,7 +8,7 @@ mod feedback;
 mod info;
 mod library;
 mod panel;
-pub use panel::PanelMessage;
+pub use panel::{Listed, LivePanels, PanelMessage};
 mod playback;
 mod queue;
 mod queue_panel;
@@ -64,13 +64,14 @@ pub trait Platform: Send + Sync + 'static {
     fn latency(&self, guild: u64) -> Option<Duration>;
     /// Looks at the `scan` newest messages of a text channel and deletes this
     /// bot's messages and the ones that used it: commands addressed by mention
-    /// or by `prefix`.
+    /// or by `prefix`. The panels that are in use stay.
     fn cleanup(
         &self,
         guild: u64,
         text_channel: u64,
         scan: usize,
         prefix: Option<String>,
+        panels: Arc<LivePanels>,
     ) -> BoxFuture<'_, Result<Cleaned, String>>;
 }
 
