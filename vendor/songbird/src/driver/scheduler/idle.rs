@@ -95,8 +95,10 @@ impl Idle {
                     if let Some(task) = self.tasks.get_mut(&id) {
                         match task.handle_message(mix_msg) {
                             Ok(false) if maybe_live => {
-                                if task.mixer.tracks.is_empty() {
-                                    // No tracks, likely due to SetConn.
+                                if task.apply_commands().is_err() {
+                                    self.to_cull.push(id);
+                                } else if task.mixer.is_quiet() {
+                                    // Nothing to play, likely due to SetConn or a pause.
                                     // Recreate message forwarding task.
                                     task.spawn_forwarder(self.tx.clone(), id);
                                 } else {
@@ -155,7 +157,11 @@ impl Idle {
         }
 
         for id in self.to_cull.drain(..) {
-            if let Some(tx) = self.tasks.remove(&id).and_then(|t| t.cull_handle) {
+            let Some(task) = self.tasks.remove(&id) else {
+                continue;
+            };
+            self.stats.remove_idle_mixers(1);
+            if let Some(tx) = task.cull_handle {
                 _ = tx.send_async(()).await;
             }
         }
@@ -241,7 +247,7 @@ mod test {
     use super::*;
     use crate::{
         constants::test_data::FILE_WEBM_TARGET,
-        driver::{tasks::mixer::Mixer, OutputMode},
+        driver::{tasks::mixer::Mixer, OutputMessage, OutputMode, TickMessage},
         events::{Event, EventContext, EventHandler},
         input::File,
         Driver,
@@ -380,6 +386,70 @@ mod test {
             sched.worker_threads(),
             n_tasks / (DEFAULT_MIXERS_PER_THREAD.get() as u64)
         );
+    }
+
+    /// Whether `count` calls are live soon.
+    async fn are_live(sched: &Scheduler, count: u64) -> bool {
+        for _ in 0..100 {
+            if sched.live_tasks() == count {
+                return true;
+            }
+            tokio::time::sleep(TIMESTEP_LENGTH).await;
+        }
+        false
+    }
+
+    async fn heard(packets: &flume::Receiver<TickMessage<OutputMessage>>) {
+        while !matches!(packets.recv_async().await, Ok(TickMessage::El(_))) {}
+    }
+
+    #[tokio::test]
+    async fn a_paused_call_is_parked_until_it_plays_on() {
+        let sched = Scheduler::new(Config::default());
+        let (tx, packets) = flume::unbounded();
+        let mut driver = Driver::new(
+            DriverConfig::default()
+                .scheduler(sched.clone())
+                .override_connection(Some(OutputMode::Raw(tx))),
+        );
+        let track = driver.play_input(File::new(FILE_WEBM_TARGET).into());
+        assert!(are_live(&sched, 1).await);
+        heard(&packets).await;
+
+        track.pause().unwrap();
+        assert!(are_live(&sched, 0).await, "still ticked while paused");
+        let paused_at = track.get_info().await.unwrap().position;
+
+        // Asking something or a change that is not heard needs no worker.
+        track.set_volume(0.5).unwrap();
+        let info = track.get_info().await.unwrap();
+        assert_eq!((info.volume, info.position), (0.5, paused_at));
+        assert_eq!(sched.live_tasks(), 0);
+
+        packets.drain();
+        track.play().unwrap();
+        assert!(are_live(&sched, 1).await);
+        heard(&packets).await;
+        assert!(track.get_info().await.unwrap().position >= paused_at);
+
+        // Also one that is stopped while it is parked.
+        track.pause().unwrap();
+        assert!(are_live(&sched, 0).await);
+        track.stop().unwrap();
+        while track.get_info().await.is_ok() {
+            tokio::time::sleep(TIMESTEP_LENGTH).await;
+        }
+        assert_eq!((sched.total_tasks(), sched.live_tasks()), (1, 0));
+
+        // The handle does not keep the call.
+        drop(driver);
+        for _ in 0..100 {
+            if sched.total_tasks() == 0 {
+                return;
+            }
+            tokio::time::sleep(TIMESTEP_LENGTH).await;
+        }
+        panic!("the call outlived its driver");
     }
 
     #[tokio::test]

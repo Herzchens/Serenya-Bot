@@ -1,8 +1,14 @@
 use super::*;
+use crate::driver::tasks::message::MixerMessage;
 use crate::events::{Event, EventData, EventHandler};
-use flume::{Receiver, Sender};
+use flume::{Receiver, Sender, WeakSender};
 use nonmax::NonMaxU32;
-use std::{any::Any, sync::Arc, time::Duration};
+use std::{
+    any::Any,
+    fmt,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
@@ -18,11 +24,23 @@ pub struct TrackHandle {
     inner: Arc<InnerHandle>,
 }
 
-#[derive(Debug)]
 struct InnerHandle {
     command_channel: Sender<TrackCommand>,
+    /// The mixer that has the track, which may be asleep. The mixer has this
+    /// handle too, so it must not be kept by it.
+    mixer: OnceLock<WeakSender<MixerMessage>>,
     uuid: Uuid,
     data: Arc<dyn Any + Send + Sync + 'static>,
+}
+
+impl fmt::Debug for InnerHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InnerHandle")
+            .field("command_channel", &self.command_channel)
+            .field("uuid", &self.uuid)
+            .field("data", &self.data)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TrackHandle {
@@ -37,6 +55,7 @@ impl TrackHandle {
     ) -> Self {
         let inner = Arc::new(InnerHandle {
             command_channel,
+            mixer: OnceLock::new(),
             uuid,
             data,
         });
@@ -220,7 +239,17 @@ impl TrackHandle {
         self.inner
             .command_channel
             .send(cmd)
-            .map_err(|_e| ControlError::Finished)
+            .map_err(|_e| ControlError::Finished)?;
+        if let Some(mixer) = self.inner.mixer.get().and_then(WeakSender::upgrade) {
+            // Without a mixer there is no track either.
+            drop(mixer.send(MixerMessage::Wake));
+        }
+        Ok(())
+    }
+
+    /// Has every command wake `mixer`, which was given the track.
+    pub(crate) fn wakes(&self, mixer: &Sender<MixerMessage>) {
+        drop(self.inner.mixer.set(mixer.downgrade()));
     }
 }
 
