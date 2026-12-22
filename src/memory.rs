@@ -7,7 +7,7 @@
 //! brought it to 12.1 MiB (measured). `malloc_trim` hands back every free page
 //! of every arena.
 //!
-//! The rest of an idle bot's RSS is its own machine code: startup touches
+//! The rest of a bot's RSS is its own machine code: startup touches
 //! about 20 MiB of it, which never runs again, while an idle bot runs about
 //! 4 MiB. Those pages stay mapped until the kernel needs the memory. Once
 //! startup is over the bot unmaps its code and its read-only data, leaving
@@ -15,12 +15,14 @@
 //! (measured on the real gateway: 20.6 -> 8-9.6 MiB of file pages, about 50
 //! minor faults, no major fault). The kernel does the same to clean code pages
 //! under memory pressure, so this adds no state the bot cannot already be in.
-//! Playback, and leaving a channel when idle, fault their paths back in.
-//! Unmapping as soon as playback stopped made the next play start 1-2 ms later
-//! (measured), so the bot waits until it has been idle for a whole check, which
-//! is a short one after it left a channel, and
-//! then unmaps again at each check while it stays idle. A paused stream plays
-//! nothing, so it counts as idle. After ten minutes only the connections are
+//!
+//! Music needs little of the code too, so it is unmapped at each check while
+//! something plays. The code that sends a packet comes back within
+//! microseconds, long before the next one is due. Unmapping as soon as
+//! playback stopped made the next play start 1-2 ms later (measured), so the
+//! first check without music, a short one after the bot left a channel, only
+//! gives back heap. A paused stream plays nothing, so it counts as idle.
+//! After ten idle minutes only the connections are
 //! left at work, and a check does nothing until the bot has grown again.
 //! `SERENYA_KEEP_CODE_MAPPED=1` turns it off.
 
@@ -30,8 +32,8 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-/// How often an idle bot gives memory back.
-const IDLE_CHECK: Duration = Duration::from_secs(30);
+/// How often the bot gives memory back.
+const CHECK: Duration = Duration::from_secs(30);
 
 /// The same just after the bot left a channel: what it needed there goes, and
 /// is made again when somebody calls it back. Long enough for the call to have
@@ -202,12 +204,10 @@ mod linux {
     }
 }
 
-/// Gives memory back every `IDLE_CHECK` while nothing is heard: trimming walks
-/// the heap, and audio needs the time more. A stream that starts just after the
-/// check overlaps it, which is harmless and takes well under a millisecond.
+/// Gives memory back every `CHECK`, unless a long idle bot has not grown.
 /// `left` tells that the bot left a channel, and brings the next checks
 /// forward. `expire` drops what is cached and has expired.
-pub async fn release_while_idle(is_idle: impl Fn() -> bool, expire: impl Fn(), left: Arc<Notify>) {
+pub async fn release_regularly(is_idle: impl Fn() -> bool, expire: impl Fn(), left: Arc<Notify>) {
     let mut idle = Idle::default();
     let mut checks = Checks::new(Instant::now());
     loop {
@@ -226,14 +226,20 @@ pub async fn release_while_idle(is_idle: impl Fn() -> bool, expire: impl Fn(), l
             Release::HeapAndCode => settle,
         };
         expire();
-        if tokio::task::spawn_blocking(give_back).await.is_err() {
-            tracing::warn!("returning memory to the system failed");
+        let timed = move || {
+            let began = std::time::Instant::now();
+            give_back();
+            began.elapsed()
+        };
+        match tokio::task::spawn_blocking(timed).await {
+            Ok(took) => tracing::debug!(?took, "gave memory back"),
+            Err(_) => tracing::warn!("returning memory to the system failed"),
         }
         idle.after = resident();
     }
 }
 
-/// What one idle check gives back.
+/// What one check gives back.
 #[derive(Debug, PartialEq, Eq)]
 enum Release {
     Nothing,
@@ -263,7 +269,7 @@ impl Checks {
     fn done(&mut self, now: Instant) {
         self.soon = self.soon.saturating_sub(1);
         let soon = self.soon > 0;
-        self.next = now + if soon { LEFT_CHECK } else { IDLE_CHECK };
+        self.next = now + if soon { LEFT_CHECK } else { CHECK };
     }
 }
 
@@ -279,11 +285,10 @@ impl Idle {
     fn step(&mut self, idle: bool, resident: impl FnOnce() -> Option<u64>) -> Release {
         if !idle {
             self.checks = 0;
-            return Release::Nothing;
+            return Release::HeapAndCode;
         }
         self.checks = self.checks.saturating_add(1);
-        // The first idle check may come just after playback stopped; the
-        // second comes after a whole check without audio.
+        // The first idle check may come just before the next song.
         match self.checks {
             1 => Release::Heap,
             2..=SETTLING => Release::HeapAndCode,
@@ -300,8 +305,8 @@ mod tests {
     use super::linux::file_ranges;
 
     #[test]
-    fn code_is_unmapped_at_each_check_after_a_whole_idle_one() {
-        use super::Release::{Heap, HeapAndCode, Nothing};
+    fn code_is_unmapped_at_each_check_but_the_first_without_music() {
+        use super::Release::{Heap, HeapAndCode};
         let mut idle = super::Idle::default();
         let steps: Vec<_> = [
             true, true, false, true, true, true, false, false, true, false, true, true,
@@ -314,14 +319,14 @@ mod tests {
             [
                 Heap,
                 HeapAndCode,
-                Nothing,
+                HeapAndCode,
                 Heap,
                 HeapAndCode,
                 HeapAndCode,
-                Nothing,
-                Nothing,
+                HeapAndCode,
+                HeapAndCode,
                 Heap,
-                Nothing,
+                HeapAndCode,
                 Heap,
                 HeapAndCode
             ]
@@ -345,7 +350,7 @@ mod tests {
         idle.after = Some(5 * GROWN);
         assert_eq!(idle.step(true, || Some(5 * GROWN)), Nothing);
         // Music, and it starts over.
-        assert_eq!(idle.step(false, || None), Nothing);
+        assert_eq!(idle.step(false, || None), HeapAndCode);
         assert_eq!(idle.step(true, || Some(0)), Heap);
         assert_eq!(idle.step(true, || Some(0)), HeapAndCode);
     }
@@ -362,11 +367,11 @@ mod tests {
 
     #[test]
     fn a_departure_brings_two_checks_forward() {
-        use super::{IDLE_CHECK, LEFT_CHECK};
+        use super::{CHECK, LEFT_CHECK};
         let start = tokio::time::Instant::now();
         let mut checks = super::Checks::new(start);
         checks.done(start);
-        assert_eq!(checks.next, start + IDLE_CHECK);
+        assert_eq!(checks.next, start + CHECK);
         checks.left(start);
         assert_eq!(checks.next, start + LEFT_CHECK);
         // Further departures do not put it off.
@@ -377,7 +382,7 @@ mod tests {
         assert_eq!(checks.next, first + LEFT_CHECK);
         let second = checks.next;
         checks.done(second);
-        assert_eq!(checks.next, second + IDLE_CHECK);
+        assert_eq!(checks.next, second + CHECK);
     }
 
     #[test]
