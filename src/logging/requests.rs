@@ -31,12 +31,23 @@ pub fn dropped_requests() -> u64 {
 
 /// The link as it may be shown to others, or `None` when it may not be. Catalog
 /// links are public pages; a direct link is whatever the user pasted, so one
-/// with a query or credentials, which may be a signature, is left out.
+/// with a query or credentials, which may be a signature, is left out. So are
+/// links that are the only key to what they open: files on Google Drive, and
+/// private SoundCloud tracks and sets, which end in a secret.
 pub fn public_link(provider: ProviderId, link: &str) -> Option<String> {
     let mut url = Url::parse(link).ok()?;
     let web = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
     let credentials = !url.username().is_empty() || url.password().is_some();
-    if !web || credentials || (provider == ProviderId::Direct && url.query().is_some()) {
+    let key = match provider {
+        ProviderId::Direct => url.query().is_some(),
+        ProviderId::GoogleDrive => true,
+        ProviderId::SoundCloud => {
+            let mut rest = url.path_segments().into_iter().flatten().skip(2);
+            rest.any(|segment| segment.starts_with("s-"))
+        }
+        _ => false,
+    };
+    if !web || credentials || key {
         return None;
     }
     url.set_fragment(None);
@@ -155,6 +166,28 @@ mod tests {
             assert_eq!(public_link(ProviderId::Direct, hidden), None, "{hidden}");
         }
         assert!(public_link(ProviderId::Direct, "https://example.com/a.mp3").is_some());
+        // Whoever has one of these can open what its owner never published.
+        for (provider, shared) in [
+            (
+                ProviderId::GoogleDrive,
+                "https://drive.google.com/file/d/abc/view?resourcekey=0-abc",
+            ),
+            (
+                ProviderId::GoogleDrive,
+                "https://drive.google.com/file/d/abc/view",
+            ),
+            (
+                ProviderId::SoundCloud,
+                "https://soundcloud.com/a/b/s-Secret",
+            ),
+            (
+                ProviderId::SoundCloud,
+                "https://soundcloud.com/a/sets/b/s-Secret",
+            ),
+        ] {
+            assert_eq!(public_link(provider, shared), None, "{shared}");
+        }
+        assert!(public_link(ProviderId::SoundCloud, "https://soundcloud.com/a/s-b").is_some());
     }
 
     #[test]
