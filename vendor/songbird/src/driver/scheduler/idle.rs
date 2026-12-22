@@ -1,7 +1,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use nohash_hasher::{BuildNoHashHasher, IntMap};
-use tokio::time::{Instant as TokInstant, Interval};
+use tokio::time::Instant as TokInstant;
 use tracing::info;
 
 use super::*;
@@ -22,6 +22,8 @@ pub(crate) struct Idle {
     next_worker_id: WorkerId,
     workers: Vec<Worker>,
     to_cull: Vec<TaskId>,
+    /// When the mixers and workers are looked at next.
+    due: TokInstant,
 }
 
 impl Idle {
@@ -31,7 +33,6 @@ impl Idle {
         let stats = Arc::default();
         let tasks = HashMap::with_capacity_and_hasher(128, BuildNoHashHasher::default());
 
-        // TODO: include heap of keepalive sending times?
         let out = Self {
             config,
             cull_timer: THREAD_CULL_TIMER,
@@ -43,6 +44,7 @@ impl Idle {
             next_worker_id: WorkerId::new(),
             workers: Vec::with_capacity(16),
             to_cull: vec![],
+            due: TokInstant::now(),
         };
 
         (out, tx)
@@ -50,16 +52,16 @@ impl Idle {
 
     /// Run the inner task until all external `Scheduler` handles are dropped.
     async fn run(&mut self) {
-        let mut interval = tokio::time::interval(TIMESTEP_LENGTH);
-        while self.run_once(&mut interval).await {}
+        while self.run_once().await {}
     }
 
     /// Run one 'tick' of idle thread maintenance.
     ///
     /// This is a priority system over 2 main tasks:
     ///  1) handle scheduling/upgrade/action requests for mixers
-    ///  2) [every 20ms]tick the main timer for each task, send keepalive if
-    ///     needed, reclaim & cull workers.
+    ///  2) [when one is due] tick the main timer for each task, send keepalive
+    ///     if needed, reclaim & cull workers. That is every 20ms only while an
+    ///     event waits for a point in time.
     ///
     /// Idle mixers spawn an async task each to forward their `MixerMessage`s
     /// on to this task to be handled by 1). These tasks self-terminate if a
@@ -67,7 +69,7 @@ impl Idle {
     ///
     /// Without a mixer or worker there is nothing to tick, and this only waits
     /// for messages.
-    async fn run_once(&mut self, interval: &mut Interval) -> bool {
+    async fn run_once(&mut self) -> bool {
         let ticking = !(self.tasks.is_empty() && self.workers.is_empty());
         tokio::select! {
             biased;
@@ -79,12 +81,14 @@ impl Idle {
                     mixer.spawn_forwarder(self.tx.clone(), id);
                     self.tasks.insert(id, mixer);
                     self.stats.add_idle_mixer();
+                    self.expect_within_step(ticking);
                 },
                 Ok(SchedulerMessage::Demote(id, mut task)) => {
                     task.send_gateway_not_speaking();
 
                     task.spawn_forwarder(self.tx.clone(), id);
                     self.tasks.insert(id, task);
+                    self.expect_within_step(ticking);
                 },
                 Ok(SchedulerMessage::Do(id, mix_msg)) => {
                     let maybe_live = mix_msg.is_mixer_maybe_live();
@@ -106,9 +110,11 @@ impl Idle {
                     } else {
                         info!("Received post-cull message for {id:?}, discarding.");
                     }
+                    self.expect_within_step(ticking);
                 },
                 Ok(SchedulerMessage::Overspill(worker_id, id, task)) => {
                     self.schedule_mixer(task, id, Some(worker_id));
+                    self.expect_within_step(ticking);
                 },
                 Ok(SchedulerMessage::GetStats(tx)) => {
                     _ = tx.send(self.workers.iter().map(Worker::stats).collect());
@@ -117,19 +123,18 @@ impl Idle {
                     return false;
                 },
             },
-            _ = interval.tick(), if ticking => {
-                // TODO: store keepalive sends in another data structure so
-                // we don't check every task every 20ms.
-                //
-                // if we can also make tick handling lazy(er), we can also optimise for that.
+            () = tokio::time::sleep_until(self.due), if ticking => {
                 let now = TokInstant::now();
+                let mut due = now + LONGEST_NAP;
 
                 for (id, task) in &mut self.tasks {
                     // NOTE: this is a non-blocking send so safe from async context.
                     if task.tick_and_keepalive(now.into()).is_err() {
                         self.to_cull.push(*id);
                     }
+                    due = due.min(task.next_tick(now.into()).into());
                 }
+                self.due = due;
 
                 // An empty worker waits for a call's next track. With no call
                 // left there is none to wait for.
@@ -155,12 +160,14 @@ impl Idle {
             }
         }
 
-        // The ticks slept through are not owed to the first mixer.
-        if !ticking {
-            interval.reset();
-        }
-
         true
+    }
+
+    /// A message may have given a mixer something to do, or brought the first.
+    fn expect_within_step(&mut self, ticking: bool) {
+        let soon = TokInstant::now() + TIMESTEP_LENGTH;
+        // Without anything to tick, the old time has no meaning.
+        self.due = if ticking { self.due.min(soon) } else { soon };
     }
 
     /// Promote a task to a live mixer thread.
@@ -235,9 +242,11 @@ mod test {
     use crate::{
         constants::test_data::FILE_WEBM_TARGET,
         driver::{tasks::mixer::Mixer, OutputMode},
+        events::{Event, EventContext, EventHandler},
         input::File,
         Driver,
     };
+    use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::runtime::Handle;
 
     #[tokio::test]
@@ -256,15 +265,88 @@ mod test {
     #[tokio::test(start_paused = true)]
     async fn a_scheduler_without_mixers_does_not_tick() {
         let (mut core, tx) = Idle::new(Config::default());
-        let mut timer = tokio::time::interval(TIMESTEP_LENGTH);
-        let turn = tokio::time::timeout(5 * TIMESTEP_LENGTH, core.run_once(&mut timer));
+        let turn = tokio::time::timeout(5 * TIMESTEP_LENGTH, core.run_once());
         assert!(turn.await.is_err(), "nothing to do, and yet it woke up");
 
         let (stats, _answer) = flume::bounded(1);
         tx.send(SchedulerMessage::GetStats(stats)).unwrap();
-        assert!(core.run_once(&mut timer).await);
-        let next = tokio::time::timeout(TIMESTEP_LENGTH / 2, timer.tick());
-        assert!(next.await.is_err(), "the missed ticks came at once");
+        assert!(core.run_once().await);
+    }
+
+    /// Runs the parked mixer of a test for `time` and counts how often it woke.
+    async fn turns_in(core: &mut Idle, time: Duration) -> u32 {
+        let end = TokInstant::now() + time;
+        let mut turns = 0;
+        while tokio::time::timeout_at(end, core.run_once()).await.is_ok() {
+            turns += 1;
+        }
+        turns
+    }
+
+    /// A scheduler that is turned by hand, and a call without a track on it.
+    fn parked_call() -> (Idle, Driver) {
+        let (core, tx) = Idle::new(Config::default());
+        let stats = core.stats.clone();
+        let sched = Scheduler {
+            inner: Arc::new(InnerScheduler { tx, stats }),
+        };
+        let driver = Driver::new(DriverConfig::default().scheduler(sched));
+        (core, driver)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_parked_mixer_is_not_ticked_for_nothing() {
+        let (mut core, _driver) = parked_call();
+        let turns = turns_in(&mut core, Duration::from_secs(10)).await;
+        assert_eq!(core.tasks.len(), 1);
+        assert!(turns <= 15, "woke up {turns} times in ten quiet seconds");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timed_event_of_a_parked_mixer_is_on_time() {
+        struct Count(Arc<AtomicU32>);
+        #[async_trait::async_trait]
+        impl EventHandler for Count {
+            async fn act(&self, _: &EventContext<'_>) -> Option<Event> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        }
+
+        let (mut core, mut driver) = parked_call();
+        turns_in(&mut core, Duration::from_millis(4_700)).await;
+
+        // The time before it was asked for is not its own.
+        let fired = Arc::default();
+        let period = Duration::from_millis(500);
+        driver.add_global_event(Event::Periodic(period, None), Count(Arc::clone(&fired)));
+        for count in 0..10 {
+            turns_in(&mut core, Duration::from_millis(450)).await;
+            assert_eq!(fired.load(Ordering::Relaxed), count);
+            turns_in(&mut core, Duration::from_millis(50)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_connection_does_not_owe_keepalives() {
+        let ((mut mixer, _listeners), _track) =
+            Mixer::test_with_float_unending(Handle::current(), false);
+        let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let conn = mixer.conn_active.as_ref().unwrap();
+        conn.udp_tx.connect(peer.local_addr().unwrap()).unwrap();
+        // The mixer was made long before it was given a connection.
+        let start = TokInstant::now();
+        mixer.keepalive_deadline = start.into();
+        let connected = start + Duration::from_secs(60);
+        for step in 0..10 {
+            let now = connected + step * TIMESTEP_LENGTH;
+            mixer.check_and_send_keepalive(Some(now.into())).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut buffer = [0; 64];
+        let sent = std::iter::from_fn(|| peer.recv(&mut buffer).ok()).count();
+        assert_eq!(sent, 1);
     }
 
     #[tokio::test]
@@ -314,7 +396,6 @@ mod test {
         };
         let workers = [worker(), worker()];
         core.workers.extend(workers);
-        let mut timer = tokio::time::interval(TIMESTEP_LENGTH);
 
         // A call without a track may still want its worker.
         let ((mixer, _listeners), _track) =
@@ -330,11 +411,11 @@ mod test {
         };
         let id = TaskId::new();
         core.tasks.insert(id, call);
-        assert!(core.run_once(&mut timer).await);
+        assert!(core.run_once().await);
         assert_eq!(core.workers.len(), 2);
 
         core.tasks.remove(&id);
-        assert!(core.run_once(&mut timer).await);
+        assert!(core.run_once().await);
         assert!(core.workers.is_empty());
     }
 
@@ -380,18 +461,17 @@ mod test {
             core.workers.push(worker);
         }
 
-        let mut timer = tokio::time::interval(TIMESTEP_LENGTH);
-        assert!(core.run_once(&mut timer).await);
+        assert!(core.run_once().await);
 
         // Stop one of the handles, allow it to exit, and then run core again.
         handles[1].0.stop().unwrap();
         while core.workers[1].is_busy() {
-            assert!(core.run_once(&mut timer).await);
+            assert!(core.run_once().await);
         }
 
         tokio::time::sleep(TEST_TIMER + Duration::from_secs(1)).await;
         while core.workers.len() != 1 {
-            assert!(core.run_once(&mut timer).await);
+            assert!(core.run_once().await);
         }
 
         // The thread counts itself out once it has seen that it is over.

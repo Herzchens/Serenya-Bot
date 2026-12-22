@@ -40,6 +40,10 @@ pub enum MixerMessage {
     ReplaceInterconnect(Interconnect),
     RebuildEncoder,
 
+    /// The event task was given something that waits for a point in time, which
+    /// a parked mixer has to count the steps to.
+    Wake,
+
     Poison,
 }
 
