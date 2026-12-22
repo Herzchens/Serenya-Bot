@@ -136,6 +136,11 @@ impl Queue {
         self.current.as_ref()
     }
 
+    /// To add what is only known once it plays.
+    pub fn current_track(&mut self) -> Option<&mut TrackInfo> {
+        self.current.as_mut().map(|entry| &mut entry.track)
+    }
+
     pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Entry> + DoubleEndedIterator {
         self.waiting.iter()
     }

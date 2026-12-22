@@ -718,6 +718,7 @@ impl Worker {
             session: session.clone(),
             generation: request.generation,
             seekable: pipeline.info().seekable,
+            length: pipeline.info().duration,
             provider,
             recording,
             started: self.started.clone(),
@@ -1049,6 +1050,7 @@ struct Watch {
     session: SessionHandle,
     generation: u64,
     seekable: bool,
+    length: Option<Duration>,
     provider: ProviderId,
     recording: Arc<TrackInfo>,
     started: Arc<AtomicU64>,
@@ -1096,10 +1098,13 @@ async fn watch(mut watch: Watch) {
                     continue;
                 }
                 tracing::info!(provider = watch.provider.key(), "audio started");
-                let seekable = watch.seekable;
+                let (seekable, length) = (watch.seekable, watch.length);
                 watch
                     .session
-                    .post(move |state, _| state.on_started(generation, seekable))
+                    .post(move |state, _| {
+                        state.on_length(generation, length);
+                        state.on_started(generation, seekable);
+                    })
                     .await
             }
             PipelineEvent::Title(title) => {

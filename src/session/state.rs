@@ -429,6 +429,16 @@ impl SessionState {
         }
     }
 
+    /// The opened stream plays for `length`, which not every source announces.
+    pub fn on_length(&mut self, generation: u64, length: Option<Duration>) {
+        if generation == self.generation
+            && let Some(track) = self.queue.current_track()
+            && !track.live
+        {
+            track.duration = track.duration.or(length);
+        }
+    }
+
     /// The pipeline for `generation` produced audio.
     pub fn on_started(&mut self, generation: u64, seekable: bool) {
         if generation != self.generation {

@@ -214,6 +214,22 @@ async fn playing_queues_and_shows_tracks() {
     assert_eq!(now.title.as_deref(), Some("one"));
 }
 
+/// A direct link or a file on Google Drive does not say how long it plays: that
+/// is known once it is open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_shows_a_length_that_only_the_opened_file_told() {
+    let rig = Rig::new().await;
+    rig.say(ALICE, &format!("play {}/long.wav", rig.base)).await;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    while !seen.iter().any(|body: &String| body.contains(" / 0:14")) {
+        assert!(std::time::Instant::now() < until, "{seen:?}");
+        seen.push(rig.say(BOB, "np").await.body);
+        seen.dedup();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_users_cannot_take_over_the_session() {
     let rig = Rig::new().await;
