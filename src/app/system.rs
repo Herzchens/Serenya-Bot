@@ -23,7 +23,7 @@ impl App {
             "about" => Reply::info(tr!(
                 "system.about",
                 name = escape(&self.platform.account_name()),
-                version = env!("CARGO_PKG_VERSION")
+                version = crate::build::IDENTITY
             ))
             .footer("GPL-3.0"),
             _ => {
