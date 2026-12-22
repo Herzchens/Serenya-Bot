@@ -23,7 +23,6 @@ pub struct GuildSettings {
     pub empty_hold_seconds: Option<u64>,
     pub default_quality: Option<Quality>,
     pub default_autoplay: bool,
-    pub stay_247: bool,
 }
 
 impl Default for GuildSettings {
@@ -38,7 +37,6 @@ impl Default for GuildSettings {
             empty_hold_seconds: None,
             default_quality: None,
             default_autoplay: false,
-            stay_247: false,
         }
     }
 }
@@ -122,7 +120,7 @@ pub struct GuildStats {
 
 const COLUMNS: &str = "prefix, announce, vote_ratio_percent, \
     allowed_text_channels, queue_limit, idle_timeout_seconds, empty_hold_seconds, \
-    default_quality, default_autoplay, stay_247";
+    default_quality, default_autoplay";
 
 fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
     let channels: String = row.get(3)?;
@@ -148,7 +146,6 @@ fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
             })
             .transpose()?,
         default_autoplay: row.get(8)?,
-        stay_247: row.get(9)?,
     })
 }
 
@@ -174,12 +171,11 @@ pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Re
     tx.execute(
         &format!(
             "INSERT INTO guild_settings (guild_id, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (guild_id) DO UPDATE SET
                  prefix = ?2, announce = ?3, vote_ratio_percent = ?4,
                  allowed_text_channels = ?5, queue_limit = ?6, idle_timeout_seconds = ?7,
-                 empty_hold_seconds = ?8, default_quality = ?9, default_autoplay = ?10,
-                 stay_247 = ?11"
+                 empty_hold_seconds = ?8, default_quality = ?9, default_autoplay = ?10"
         ),
         params![
             db_id(guild_id),
@@ -192,9 +188,30 @@ pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Re
             hold,
             s.default_quality.map(Quality::key),
             s.default_autoplay,
-            s.stay_247,
         ],
     )?;
+    Ok(())
+}
+
+/// Whether 24/7 mode is on from when it was a setting of the whole server, and
+/// no account has taken it over.
+fn is_unclaimed(tx: &Transaction<'_>, guild: i64) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM guild_settings WHERE guild_id = ?1 AND stay_247 = 1)";
+    Ok(tx.query_row(sql, [guild], |row| row.get(0))?)
+}
+
+/// `key` is the account and the server.
+fn save_stay_mode(tx: &Transaction<'_>, key: (i64, i64), on: bool) -> Result<()> {
+    tx.execute(
+        "UPDATE guild_settings SET stay_247 = 0 WHERE guild_id = ?1 AND stay_247 = 1",
+        [key.1],
+    )?;
+    let sql = if on {
+        "INSERT OR IGNORE INTO stay_modes (application_id, guild_id) VALUES (?1, ?2)"
+    } else {
+        "DELETE FROM stay_modes WHERE application_id = ?1 AND guild_id = ?2"
+    };
+    tx.execute(sql, key)?;
     Ok(())
 }
 
@@ -238,6 +255,38 @@ impl Store {
             .await
     }
 
+    /// Whether the account `application` has 24/7 mode in `guild`.
+    pub async fn stay_mode(&self, application: u64, guild: u64) -> Result<bool> {
+        let key = (db_id(application), db_id(guild));
+        let (own, unclaimed) = self
+            .read(move |tx| {
+                let own = "SELECT EXISTS (SELECT 1 FROM stay_modes
+                           WHERE application_id = ?1 AND guild_id = ?2)";
+                Ok((
+                    tx.query_row(own, key, |row| row.get(0))?,
+                    is_unclaimed(tx, key.1)?,
+                ))
+            })
+            .await?;
+        if own || !unclaimed {
+            return Ok(own);
+        }
+        self.write(move |tx| {
+            // Another account may have been faster.
+            let unclaimed = is_unclaimed(tx, key.1)?;
+            if unclaimed {
+                save_stay_mode(tx, key, true)?;
+            }
+            Ok(unclaimed)
+        })
+        .await
+    }
+
+    pub async fn set_stay_mode(&self, application: u64, guild: u64, on: bool) -> Result<()> {
+        self.write(move |tx| save_stay_mode(tx, (db_id(application), db_id(guild)), on))
+            .await
+    }
+
     /// Remembers where the account `application` stays. Without a text channel
     /// only a place it already has changes.
     pub async fn set_stay(
@@ -278,13 +327,13 @@ impl Store {
         .await
     }
 
-    /// Where `application` stays, in the guilds with 24/7 mode enabled.
+    /// Where `application` stays, in the guilds where it has 24/7 mode.
     pub async fn stays(&self, application: u64) -> Result<Vec<Stay>> {
         self.read(move |tx| {
             let mut statement = tx.prepare(
                 "SELECT guild_id, channel_id, text_channel_id
-                 FROM stays JOIN guild_settings USING (guild_id)
-                 WHERE application_id = ?1 AND stay_247 = 1",
+                 FROM stays JOIN stay_modes USING (application_id, guild_id)
+                 WHERE application_id = ?1",
             )?;
             let id = |row: &rusqlite::Row<'_>, at| row.get::<_, i64>(at).map(i64::cast_unsigned);
             let stays = statement
@@ -338,5 +387,29 @@ impl Store {
             Ok(())
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::StoreLimits;
+
+    #[tokio::test]
+    async fn the_first_account_that_looks_takes_over_the_mode_of_a_server() {
+        let store = Store::open_in_memory(StoreLimits::default()).await.unwrap();
+        store
+            .write(|tx| {
+                let sql = "INSERT INTO guild_settings (guild_id, stay_247) VALUES (1, 1), (2, 1)";
+                Ok(tx.execute(sql, [])?)
+            })
+            .await
+            .unwrap();
+        assert!(store.stay_mode(7, 1).await.unwrap());
+        assert!(!store.stay_mode(8, 1).await.unwrap());
+        assert!(store.stay_mode(7, 1).await.unwrap());
+        // Switched off before anybody looked, it is off for all.
+        store.set_stay_mode(8, 2, false).await.unwrap();
+        assert!(!store.stay_mode(7, 2).await.unwrap());
     }
 }

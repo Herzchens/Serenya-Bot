@@ -448,6 +448,7 @@ impl App {
         // Read before the lock, which every server shares.
         let guild = self.services.store.guild_settings(id).await?;
         let settings = self.session_settings(&guild);
+        let stay = self.stays_in(id).await?;
         // The one who starts the session decides, if they have a preference.
         let preference = match user {
             Some(user) => self.services.store.user_settings(user).await?.autoplay,
@@ -469,7 +470,6 @@ impl App {
         );
         let autoplay =
             self.config().features.autoplay && preference.unwrap_or(guild.default_autoplay);
-        let stay = guild.stay_247;
         let (session, _) = SessionHandle::spawn(settings, player, move |state| {
             state.autoplay = autoplay;
             state.stay_247 = stay;

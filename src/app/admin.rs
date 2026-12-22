@@ -206,7 +206,6 @@ impl App {
             Some(session) => session.run(|s, _| s.queue.len()).await?,
             None => 0,
         };
-        let guild = self.services.store.guild_settings(caller.guild).await?;
         let database = match self.services.store.health_check().await {
             Ok(()) => "ok".to_owned(),
             Err(error) => error.to_string(),
@@ -217,7 +216,7 @@ impl App {
             .field(tr!("admin.queued"), queued.to_string())
             .field(
                 "24/7",
-                if guild.stay_247 {
+                if self.stays_in(caller.guild).await? {
                     tr!("on")
                 } else {
                     tr!("off")

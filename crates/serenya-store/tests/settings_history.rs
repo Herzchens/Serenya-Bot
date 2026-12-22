@@ -33,7 +33,6 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
             s.empty_hold_seconds = Some(600);
             s.default_quality = Some(Quality::Balanced);
             s.default_autoplay = true;
-            s.stay_247 = true;
         })
         .await
         .unwrap();
@@ -41,7 +40,12 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
     assert_eq!(store.guild_settings(1).await.unwrap(), saved);
     store.set_stay(7, 1, 100, Some(2)).await.unwrap();
     store.set_stay(7, 1, 101, None).await.unwrap();
-    // Guild 5 does not have 24/7 mode.
+    // Neither account 8 nor guild 5 has 24/7 mode.
+    store.set_stay_mode(7, 1, true).await.unwrap();
+    assert!(store.stay_mode(7, 1).await.unwrap());
+    assert!(!store.stay_mode(8, 1).await.unwrap());
+    assert!(!store.stay_mode(7, 5).await.unwrap());
+    store.set_stay(8, 1, 100, Some(2)).await.unwrap();
     store.set_stay(7, 5, 100, Some(2)).await.unwrap();
     let stays = store.stays(7).await.unwrap();
     assert_eq!(
