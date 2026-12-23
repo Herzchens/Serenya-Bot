@@ -2,7 +2,7 @@
 //! the unchanged source.
 
 use crate::dsp::Frame;
-use crate::speed::wsola::TimeStretch;
+use crate::speed::stretch::TimeStretch;
 use crate::speed::{MAX_PUSH, Stretch};
 
 /// Crossfade from the stretched to the plain signal.

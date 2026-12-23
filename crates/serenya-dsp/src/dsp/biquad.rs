@@ -175,23 +175,11 @@ impl FirstOrder {
         Self::new(1.0, -1.0, -rho)
     }
 
-    /// Replaces `H(z)` by `H(z / r)`: coefficient `i` is multiplied by `r^i`.
-    pub(crate) fn windowed(mut self, r: f64) -> Self {
-        self.b1 *= r;
-        self.a1 *= r;
-        self
-    }
-
     #[inline]
     pub(crate) fn tick(&mut self, x: f64) -> f64 {
         let y = self.b0 * x + self.z;
         self.z = flush(self.b1 * x - self.a1 * y);
         y
-    }
-
-    #[cfg(test)]
-    pub(crate) fn state(&self) -> f64 {
-        self.z
     }
 
     #[cfg(test)]

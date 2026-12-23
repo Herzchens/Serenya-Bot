@@ -94,50 +94,50 @@ macro_rules! effects {
 }
 
 effects! {
-    ThreeD, Spatial, "3d", "3D Audio", [Spatial], 4;
-    EightD, Spatial, "8d", "8D Audio", [Spatial, Pan, Reverb], 4;
-    Surround, Spatial, "surround", "Virtual Surround", [Spatial, Stereo], 20;
-    AutoPan, Spatial, "autopan", "Auto Panner", [Spatial, Pan], 4;
-    BassBoost, Enhanced, "bassboost", "Bass Boost", [Enhanced], 3;
-    TrebleBoost, Enhanced, "trebleboost", "Treble Boost", [Enhanced], 4;
-    VocalBoost, Enhanced, "vocalboost", "Vocal Boost", [Enhanced], 12;
-    Clarity, Enhanced, "clarity", "Clarity", [Enhanced], 5;
-    Lofi, Enhanced, "lofi", "Lo-fi", [Enhanced], 42;
-    SmallRoom, Reverb, "small", "Small Room", [Reverb], 10;
-    MediumRoom, Reverb, "medium", "Medium Room", [Reverb], 10;
-    LargeRoom, Reverb, "large", "Large Room", [Reverb], 10;
-    Bathroom, Reverb, "bathroom", "Bathroom", [Reverb], 13;
-    Chamber, Reverb, "chamber", "Chamber", [Reverb], 10;
-    ConcertHall, Reverb, "concert", "Concert Hall", [Reverb], 14;
-    ChurchHall, Reverb, "church", "Church Hall", [Reverb], 12;
-    Cathedral, Reverb, "cathedral", "Cathedral", [Reverb], 12;
-    Arena, Reverb, "arena", "Arena", [Reverb], 10;
+    ThreeD, Spatial, "3d", "3D Audio", [Spatial], 2;
+    EightD, Spatial, "8d", "8D Audio", [Spatial, Pan, Reverb], 2;
+    Surround, Spatial, "surround", "Virtual Surround", [Spatial, Stereo], 3;
+    AutoPan, Spatial, "autopan", "Auto Panner", [Spatial, Pan], 2;
+    BassBoost, Enhanced, "bassboost", "Bass Boost", [Enhanced], 2;
+    TrebleBoost, Enhanced, "trebleboost", "Treble Boost", [Enhanced], 3;
+    VocalBoost, Enhanced, "vocalboost", "Vocal Boost", [Enhanced], 2;
+    Clarity, Enhanced, "clarity", "Clarity", [Enhanced], 2;
+    Lofi, Enhanced, "lofi", "Lo-fi", [Enhanced], 17;
+    SmallRoom, Reverb, "small", "Small Room", [Reverb], 8;
+    MediumRoom, Reverb, "medium", "Medium Room", [Reverb], 8;
+    LargeRoom, Reverb, "large", "Large Room", [Reverb], 8;
+    Bathroom, Reverb, "bathroom", "Bathroom", [Reverb], 8;
+    Chamber, Reverb, "chamber", "Chamber", [Reverb], 8;
+    ConcertHall, Reverb, "concert", "Concert Hall", [Reverb], 9;
+    ChurchHall, Reverb, "church", "Church Hall", [Reverb], 9;
+    Cathedral, Reverb, "cathedral", "Cathedral", [Reverb], 9;
+    Arena, Reverb, "arena", "Arena", [Reverb], 9;
     Cave, Reverb, "cave", "Cave", [Reverb], 10;
-    Plate, Reverb, "plate", "Plate", [Reverb], 6;
+    Plate, Reverb, "plate", "Plate", [Reverb], 5;
     Spring, Reverb, "spring", "Spring", [Reverb], 12;
     Gated, Reverb, "gated", "Gated Reverb", [Reverb], 6;
-    Reverse, Reverb, "reverse", "Reverse Reverb", [Reverb], 15;
-    Shimmer, Reverb, "shimmer", "Shimmer", [Reverb], 54;
-    Ambient, Reverb, "ambient", "Ambient", [Reverb], 20;
-    Modulated, Reverb, "modulated", "Modulated Reverb", [Reverb], 19;
+    Reverse, Reverb, "reverse", "Reverse Reverb", [Reverb], 10;
+    Shimmer, Reverb, "shimmer", "Shimmer", [Reverb], 30;
+    Ambient, Reverb, "ambient", "Ambient", [Reverb], 11;
+    Modulated, Reverb, "modulated", "Modulated Reverb", [Reverb], 11;
     Infinite, Reverb, "infinite", "Infinite Reverb", [Reverb], 8;
-    VocalReverb, Reverb, "vocal", "Vocal Reverb", [Reverb], 10;
-    Widener, Stereo, "widener", "Stereo Widener", [Stereo], 3;
-    Narrower, Stereo, "narrower", "Stereo Narrower", [Stereo], 3;
-    Enhancer, Stereo, "enhancer", "Stereo Enhancer", [Stereo], 4;
-    Swap, Stereo, "swap", "Channel Swap", [Stereo], 3;
-    Mono, Stereo, "mono", "Mono", [Stereo, Spatial], 3;
-    LeftPan, Stereo, "left", "Left Panner", [Stereo, Pan], 3;
-    RightPan, Stereo, "right", "Right Panner", [Stereo, Pan], 3;
-    Nightcore, Speed, "nightcore", "Nightcore", [Speed], 6;
-    Daycore, Speed, "daycore", "Daycore", [Speed], 6;
-    Slowed, Speed, "slowed", "Slowed", [Speed], 60;
-    SuperSlowed, Speed, "super-slowed", "Super Slowed", [Speed], 70;
-    SpedUp, Speed, "sped-up", "Sped Up", [Speed], 51;
-    Tempo, Speed, "tempo", "Tempo Changer", [Speed], 55;
-    Pitch, Speed, "pitch", "Pitch Shifter", [Speed], 15;
-    SlowedReverb, Speed, "slowed-reverb", "Slowed & Reverb", [Speed, Reverb], 70;
-    FadeIn, Transition, "fade-in", "Fade In", [FadeIn], 1;
+    VocalReverb, Reverb, "vocal", "Vocal Reverb", [Reverb], 9;
+    Widener, Stereo, "widener", "Stereo Widener", [Stereo], 2;
+    Narrower, Stereo, "narrower", "Stereo Narrower", [Stereo], 2;
+    Enhancer, Stereo, "enhancer", "Stereo Enhancer", [Stereo], 2;
+    Swap, Stereo, "swap", "Channel Swap", [Stereo], 2;
+    Mono, Stereo, "mono", "Mono", [Stereo, Spatial], 2;
+    LeftPan, Stereo, "left", "Left Panner", [Stereo, Pan], 2;
+    RightPan, Stereo, "right", "Right Panner", [Stereo, Pan], 2;
+    Nightcore, Speed, "nightcore", "Nightcore", [Speed], 5;
+    Daycore, Speed, "daycore", "Daycore", [Speed], 4;
+    Slowed, Speed, "slowed", "Slowed", [Speed], 8;
+    SuperSlowed, Speed, "super-slowed", "Super Slowed", [Speed], 9;
+    SpedUp, Speed, "sped-up", "Sped Up", [Speed], 9;
+    Tempo, Speed, "tempo", "Tempo Changer", [Speed], 9;
+    Pitch, Speed, "pitch", "Pitch Shifter", [Speed], 14;
+    SlowedReverb, Speed, "slowed-reverb", "Slowed & Reverb", [Speed, Reverb], 17;
+    FadeIn, Transition, "fade-in", "Fade In", [FadeIn], 2;
     FadeOut, Transition, "fade-out", "Fade Out", [FadeOut], 2;
     Smooth, Transition, "smooth", "Smooth Transition", [FadeIn, FadeOut, Mix], 2;
     Crossfade, Transition, "crossfade", "Crossfade", [FadeIn, FadeOut, Mix], 2;
@@ -145,7 +145,7 @@ effects! {
 }
 
 /// Extra budget units while [`BeatStretch`](crate::BeatStretch) runs.
-pub const BEAT_STRETCH_UNITS: u32 = 51;
+pub const BEAT_STRETCH_UNITS: u32 = 9;
 
 impl Effect {
     /// Looks up an effect by command key (case-insensitive).

@@ -1,9 +1,9 @@
-//! Pitch shifter: phase-vocoder stretch by `p`, then read `p` times faster.
+//! Pitch shifter: stretch by `p`, then read `p` times faster.
 
 use std::collections::VecDeque;
 
 use super::resample::Resampler;
-use super::vocoder::Vocoder;
+use super::stretch::TimeStretch;
 use crate::calibration::speed as cal;
 use crate::dsp::Frame;
 use crate::nodes::Node;
@@ -12,7 +12,7 @@ const CHUNK: usize = 256;
 
 /// 1:1 stream with the fixed latency `PITCH_LATENCY`.
 pub(crate) struct PitchShifter {
-    vocoder: Vocoder,
+    stretch: TimeStretch,
     resampler: Resampler,
     input: Vec<Frame>,
     stretched: Vec<Frame>,
@@ -28,11 +28,11 @@ impl PitchShifter {
         let mut ready = VecDeque::with_capacity(4 * cal::PITCH_LATENCY);
         ready.resize(cal::PITCH_LATENCY, [0.0; 2]);
         Self {
-            vocoder: Vocoder::new(p),
+            stretch: TimeStretch::new(1.0 / p),
             resampler: Resampler::new(p, 1.0),
             input: Vec::with_capacity(CHUNK),
-            stretched: Vec::with_capacity(8 * cal::VOCODER_HOP),
-            shifted: Vec::with_capacity(8 * cal::VOCODER_HOP),
+            stretched: Vec::with_capacity(4 * cal::STRETCH_BANDS[0].0),
+            shifted: Vec::with_capacity(4 * cal::STRETCH_BANDS[0].0),
             ready,
             #[cfg(test)]
             underruns: 0,
@@ -45,7 +45,7 @@ impl PitchShifter {
         if self.input.len() == CHUNK {
             self.stretched.clear();
             self.shifted.clear();
-            self.vocoder.push(&self.input, &mut self.stretched);
+            self.stretch.process(&self.input, &mut self.stretched);
             self.resampler.process(&self.stretched, &mut self.shifted);
             self.ready.extend(self.shifted.iter().copied());
             self.input.clear();
@@ -76,7 +76,7 @@ impl Node for PitchShifter {
     }
 
     fn tail(&self) -> usize {
-        cal::VOCODER_FFT
+        cal::STRETCH_BANDS[0].0
     }
 }
 

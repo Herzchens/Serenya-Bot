@@ -3,10 +3,9 @@
 
 pub(crate) mod pitch;
 pub(crate) mod resample;
+pub(crate) mod stretch;
 #[cfg(test)]
 mod tests;
-pub(crate) mod vocoder;
-pub(crate) mod wsola;
 
 use crate::dsp::Frame;
 

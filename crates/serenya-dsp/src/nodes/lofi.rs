@@ -1,7 +1,7 @@
 //! EN04 tape-style lo-fi.
 //!
 //! wow/flutter -> band limit -> oversampled saturation -> DC blocker ->
-//! 24 kHz band-limited rate reduction -> 12-bit TPDF quantiser -> noise.
+//! 12-bit TPDF quantiser -> noise.
 
 use std::f64::consts::{SQRT_2, TAU};
 
@@ -12,11 +12,9 @@ use crate::dsp::delay::Delay;
 use crate::dsp::fir::{Fir, lowpass};
 use crate::dsp::{FS, Frame, Lfo, Rng};
 
-/// Odd FIR length of the 4x up/down filters; the round trip delays 16 samples.
+/// Odd FIR length of the up and down filters; the round trip delays 16 samples.
 const OVERSAMPLE_TAPS: usize = 16 * cal::OVERSAMPLE + 1;
-/// FIR length of the rate reduction filters; the round trip delays 64 samples.
-const DECIMATE_TAPS: usize = 65;
-const FIR_DELAY: usize = (OVERSAMPLE_TAPS - 1) / cal::OVERSAMPLE + (DECIMATE_TAPS - 1);
+const FIR_DELAY: usize = (OVERSAMPLE_TAPS - 1) / cal::OVERSAMPLE;
 const BUTTERWORTH_Q: f64 = SQRT_2 / 2.0;
 
 /// `f(x) = (tanh(d (x + b)) - tanh(d b)) / (d sech^2(d b))`.
@@ -35,13 +33,11 @@ pub(crate) fn quantise(x: f64, bits: u32, dither: f64) -> f64 {
 
 struct Channel {
     wow: Delay,
-    lpf: Biquad,
+    lpf: [Biquad; 2],
     hpf: Biquad,
     up: Fir,
     down: Fir,
     dc: FirstOrder,
-    decimate: Fir,
-    interpolate: Fir,
     noise: Biquad,
     rng: Rng,
 }
@@ -51,7 +47,6 @@ pub(crate) struct Lofi {
     channels: [Channel; 2],
     wow: Lfo,
     flutter: Lfo,
-    phase: usize,
     noise_gain: f64,
 }
 
@@ -70,17 +65,14 @@ impl Lofi {
     pub(crate) fn new() -> Self {
         let os = cal::OVERSAMPLE as f64;
         let up = lowpass(OVERSAMPLE_TAPS, 0.45 / os, 7.0);
-        let cutoff = cal::LOFI_LPF_HZ.min(0.45 * FS / cal::DECIMATION as f64);
-        let reduce = lowpass(DECIMATE_TAPS, cutoff / FS, 7.0);
         let channel = |seed: u64| Channel {
             wow: Delay::new(2 * cal::WOW_BASE_DELAY + 4),
-            lpf: Biquad::new(Coeffs::lowpass(cal::LOFI_LPF_HZ, BUTTERWORTH_Q)),
+            // Fourth order Butterworth.
+            lpf: [0.541, 1.307].map(|q| Biquad::new(Coeffs::lowpass(cal::LOFI_LPF_HZ, q))),
             hpf: Biquad::new(Coeffs::highpass(cal::LOFI_HPF_HZ, BUTTERWORTH_Q)),
             up: Fir::new(up.clone()),
             down: Fir::new(up.clone()),
             dc: FirstOrder::dc_blocker(cal::DC_BLOCK_HZ),
-            decimate: Fir::new(reduce.clone()),
-            interpolate: Fir::new(reduce.clone()),
             noise: Biquad::new(Coeffs::bandpass_edges(cal::NOISE_BAND.0, cal::NOISE_BAND.1)),
             rng: Rng::new(seed),
         };
@@ -91,7 +83,6 @@ impl Lofi {
             ],
             wow: Lfo::new(cal::WOW_HZ, 0.0),
             flutter: Lfo::new(cal::FLUTTER_HZ, 0.0),
-            phase: 0,
             noise_gain: 10.0_f64.powf(cal::NOISE_DB / 20.0) / noise_rms(),
         }
     }
@@ -104,12 +95,11 @@ impl Node for Lofi {
             let delay = cal::WOW_BASE_DELAY as f64
                 + FS * cal::WOW_S * (TAU * self.wow.tick()).sin()
                 + FS * cal::FLUTTER_S * (TAU * self.flutter.tick()).sin();
-            let keep = self.phase == 0;
-            self.phase = (self.phase + 1) % cal::DECIMATION;
             for (sample, c) in f.iter_mut().zip(&mut self.channels) {
                 c.wow.push(*sample as f64);
                 let x = c.wow.read_frac(delay);
-                let x = c.lpf.tick(c.hpf.tick(x));
+                let x = c.hpf.tick(x);
+                let x = c.lpf.iter_mut().fold(x, |x, f| f.tick(x));
 
                 let mut y = 0.0;
                 for i in 0..os {
@@ -125,16 +115,8 @@ impl Node for Lofi {
                 }
                 let y = c.dc.tick(y);
 
-                c.decimate.push(y);
-                let held = if keep {
-                    c.decimate.output() * cal::DECIMATION as f64
-                } else {
-                    0.0
-                };
-                let y = c.interpolate.tick(held);
-
                 let dither = c.rng.uniform() - c.rng.uniform();
-                let y = quantise(y, cal::BITS, dither);
+                let y = quantise(cal::LOFI_MAKEUP * y, cal::BITS, dither);
                 // Uniform noise on [-sqrt 3, sqrt 3] has unit variance.
                 let white = (2.0 * c.rng.uniform() - 1.0) * 3.0_f64.sqrt();
                 let noise = c.noise.tick(white) * self.noise_gain;

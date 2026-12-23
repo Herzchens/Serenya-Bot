@@ -65,13 +65,12 @@ pub(crate) fn lagrange3(mu: f64) -> [f64; 4] {
 }
 
 /// All-pass `(z^-d - a) / (1 - a z^-d)`: `v = w[n-d]`, `y = v - a x`,
-/// `w = x + a y`. With `gain = r^d` it realises `H(z / r)`.
+/// `w = x + a y`.
 #[derive(Clone)]
 pub(crate) struct AllPass {
     line: Delay,
     d: usize,
     a: f64,
-    gain: f64,
 }
 
 impl AllPass {
@@ -85,19 +84,13 @@ impl AllPass {
             line: Delay::new(d + extra),
             d,
             a,
-            gain: 1.0,
         }
-    }
-
-    pub(crate) fn windowed(mut self, r: f64) -> Self {
-        self.gain = r.powi(self.d as i32);
-        self
     }
 
     #[inline]
     pub(crate) fn tick(&mut self, x: f64) -> f64 {
         // Before the push, `read(0)` is `w[n-1]`.
-        let v = self.gain * self.line.read(self.d - 1);
+        let v = self.line.read(self.d - 1);
         let y = v - self.a * x;
         self.line.push(x + self.a * y);
         y
