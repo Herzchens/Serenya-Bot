@@ -1,4 +1,4 @@
-//! The 49 effects and their declarative metadata.
+//! The 50 effects and their declarative metadata.
 
 /// Effect category, matching the `/filter <category>` subcommands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,7 +64,7 @@ macro_rules! effects {
         }
 
         impl Effect {
-            pub const ALL: [Effect; 49] = [$(Effect::$variant,)+];
+            pub const ALL: [Effect; 50] = [$(Effect::$variant,)+];
 
             pub const fn category(self) -> Category {
                 match self { $(Effect::$variant => Category::$cat,)+ }
@@ -96,6 +96,7 @@ macro_rules! effects {
 effects! {
     ThreeD, Spatial, "3d", "3D Audio", [Spatial], 2;
     EightD, Spatial, "8d", "8D Audio", [Spatial, Pan, Reverb], 2;
+    SixteenD, Spatial, "16d", "16D Audio", [Spatial, Pan, Reverb], 14;
     Surround, Spatial, "surround", "Virtual Surround", [Spatial, Stereo], 3;
     AutoPan, Spatial, "autopan", "Auto Panner", [Spatial, Pan], 2;
     BassBoost, Enhanced, "bassboost", "Bass Boost", [Enhanced], 2;
