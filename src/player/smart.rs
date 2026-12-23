@@ -60,17 +60,26 @@ pub(super) struct Alignment {
     pub gain: f64,
 }
 
+/// When an overlap is over: its middle, where both tracks are as loud, belongs
+/// where the music ends, as far as the track lasts.
+pub(super) fn over_s(music_ends_s: Option<f64>, overlap_s: f64, duration_s: f64) -> f64 {
+    music_ends_s.map_or(duration_s, |end| (end + overlap_s / 2.0).min(duration_s))
+}
+
 /// `outgoing.downbeat_s` is in track time, `now_s` a position of that track on
-/// the reader's 20 ms grid. `None` when the tracks cannot be beat matched.
+/// the reader's 20 ms grid, and `music_ends_s` where the music is over before
+/// the track is. `None` when the tracks cannot be beat matched.
 pub(super) fn align(
     outgoing: &Analysis,
     incoming: &Analysis,
+    music_ends_s: Option<f64>,
     duration_s: f64,
     now_s: f64,
 ) -> Option<Alignment> {
     let plan = smart_plan(outgoing, incoming)?;
     let bar = 4.0 * outgoing.beat_s();
-    let latest = duration_s - plan.overlap_s - 0.2;
+    let end_s = over_s(music_ends_s, plan.overlap_s, duration_s);
+    let latest = end_s - plan.overlap_s - 0.2;
     let first = outgoing.downbeat_s + plan.outgoing_beat as f64 * outgoing.beat_s();
     let downbeat = first + ((latest - first) / bar).floor() * bar;
     if downbeat < now_s + NOTICE_S {
@@ -193,24 +202,26 @@ pub(super) struct Planned {
     pub mixer: Box<dyn Mixer>,
 }
 
-/// Cues `pipeline` for a mix that is over by one of `ends`, the first that can
-/// still be met. `None` leaves it untouched at its start, or
+/// Cues `pipeline` for the mix where the music ends, or at the end of the track when
+/// that is too near by now. `None` leaves it untouched at its start, or
 /// rewound to it.
 pub(super) async fn plan(
     heard: Option<Heard>,
-    incoming: Option<Analysis>,
+    around: Around,
     pipeline: &Prepared,
     control: &FilterControl,
     budget: &Budget,
-    ends: [Duration; 2],
+    duration: Duration,
     now: impl Fn() -> Duration,
 ) -> Option<Planned> {
-    let (outgoing, incoming) = (heard?.analysis, incoming?);
+    let (outgoing, incoming) = (heard?.analysis, around.incoming?);
     // The end of the file when that of the music is too near by now.
-    let alignment = ends.into_iter().find_map(|end| {
-        let (end_s, now_s) = (end.as_secs_f64(), now().as_secs_f64());
-        align(&outgoing, &incoming, end_s, now_s)
-    })?;
+    let (ends_s, duration_s) = (
+        around.ends.map(|end| end.as_secs_f64()),
+        duration.as_secs_f64(),
+    );
+    let at = |end_s| align(&outgoing, &incoming, end_s, duration_s, now().as_secs_f64());
+    let alignment = at(ends_s).or_else(|| at(None))?;
     let rate = f64::from(SAMPLE_RATE);
     if (alignment.stretch - 1.0).abs() > SAME_TEMPO {
         let reservation = budget.try_reserve(BEAT_STRETCH_UNITS).ok()?;
@@ -250,7 +261,7 @@ mod tests {
     fn the_overlap_starts_on_a_downbeat_of_both_tracks() {
         let outgoing = analysis(120.0, 150.5, -14.0);
         let incoming = analysis(125.0, 4.4, -14.0);
-        let a = align(&outgoing, &incoming, 200.0, 178.0).unwrap();
+        let a = align(&outgoing, &incoming, None, 200.0, 178.0).unwrap();
         // 16 beats at 120 BPM; the last outgoing bar line that still fits.
         assert!((a.overlap_s - 8.0).abs() < 1e-9);
         assert!((a.at_s - 190.5).abs() < 0.011, "{}", a.at_s);
@@ -260,6 +271,23 @@ mod tests {
         let off = (a.start_s - 4.4).rem_euclid(bar);
         assert!(off.min(bar - off) < 0.011, "{off}");
         assert!(a.start_s >= 0.0 && a.start_s < bar + 0.011);
+    }
+
+    /// Regression: the overlap was over where the music ends, so the next track
+    /// was as loud as one that does not fade out while that still played on.
+    #[test]
+    fn the_music_ends_in_the_middle_of_the_overlap() {
+        let (outgoing, incoming) = (analysis(120.0, 0.0, -14.0), analysis(120.0, 0.0, -14.0));
+        let middle = |ends_s, duration_s| {
+            let a = align(&outgoing, &incoming, ends_s, duration_s, 100.0).unwrap();
+            assert!(a.at_s + a.overlap_s < duration_s);
+            a.at_s + a.overlap_s / 2.0
+        };
+        // To the bar, which lasts two seconds.
+        assert!((184.0 - middle(Some(184.0), 200.0)).abs() <= 2.3);
+        assert!(middle(Some(184.0), 200.0) > 181.9);
+        // Hardly anything is left after the music: as late as possible.
+        assert!((middle(Some(198.0), 200.0) - middle(None, 200.0)).abs() < 1e-9);
     }
 
     /// `level` gives the amplitude at a second of the ending.
@@ -299,7 +327,7 @@ mod tests {
     fn a_rounding_error_does_not_skip_a_bar_of_the_incoming_track() {
         let outgoing = analysis(120.0, 48.000_02, -14.0);
         let incoming = analysis(120.0, 0.0, -14.0);
-        let a = align(&outgoing, &incoming, 70.0, 48.06).unwrap();
+        let a = align(&outgoing, &incoming, None, 70.0, 48.06).unwrap();
         assert!(a.start_s < CHUNK_S, "{}", a.start_s);
     }
 
@@ -307,11 +335,11 @@ mod tests {
     fn there_is_no_plan_without_notice_or_matching_tempo() {
         let outgoing = analysis(120.0, 150.5, -14.0);
         assert_eq!(
-            align(&outgoing, &analysis(120.0, 0.0, -14.0), 200.0, 190.0),
+            align(&outgoing, &analysis(120.0, 0.0, -14.0), None, 200.0, 190.0),
             None
         );
         assert_eq!(
-            align(&outgoing, &analysis(140.0, 0.0, -14.0), 200.0, 100.0),
+            align(&outgoing, &analysis(140.0, 0.0, -14.0), None, 200.0, 100.0),
             None
         );
     }

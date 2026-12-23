@@ -636,14 +636,17 @@ async fn smart_mix_overlaps_two_tracks_with_a_beat() {
 async fn smart_mix_comes_before_a_fade_out() {
     let rig = Rig::new().await;
     transition_for(&rig, USER, r#"["smart-mix"]"#).await;
-    rig.heard.lock().unwrap().unhurried = Some(18 * SECOND_BYTES..36 * SECOND_BYTES);
+    // As above: opened from 8 s on, lined up from 32 s, mixed from 50 s. Both
+    // need time, and opening waits a second for its source.
+    rig.heard.lock().unwrap().unhurried = Some(20 * SECOND_BYTES..44 * SECOND_BYTES);
     rig.play(&["beats-faded", "beats-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
     assert_eq!(played, ["beats-faded", "beats-two"]);
     let heard = rig.heard.lock().unwrap().inputs.clone();
     assert_eq!(heard.len(), 1, "{heard:?}");
-    // The music is over after about 55 s, the file after 70.
+    // The music is over after about 55 s, in the middle of the overlap, and
+    // the file after 70.
     let seconds = heard[0] as f64 / SECOND_BYTES as f64;
     assert!((110.0..121.0).contains(&seconds), "{seconds}");
 }
