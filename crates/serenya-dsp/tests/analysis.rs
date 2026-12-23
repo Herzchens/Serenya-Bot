@@ -1,7 +1,7 @@
 //! Tempo, downbeat, loudness and the Smart Mix plan against signals whose
 //! answers are known. How well real music is analysed is not covered.
 
-use serenya_dsp::{Analysis, TrackAnalyzer, smart_plan};
+use serenya_dsp::{Analysis, Bar, TrackAnalyzer, smart_plan};
 use serenya_testkit::dsp::{FS, noise_value, sine, stereo};
 
 /// A 4/4 beat: a click on every beat and a kick on the first of each bar,
@@ -71,7 +71,7 @@ fn long_input_keeps_the_latest_window_and_absolute_time() {
 #[test]
 fn noise_silence_and_short_input_give_no_usable_tempo() {
     let noise = stereo(24 * 48_000, noise_value);
-    assert!(analyse(&noise).is_none_or(|a| a.confidence < 0.35));
+    assert!(analyse(&noise).is_none_or(|a| a.confidence < 0.1));
     assert!(analyse(&vec![0.0; 2 * 24 * 48_000]).is_none());
     assert!(analyse(&drums(3.0, 120.0, 0.0)).is_none());
 }
@@ -100,6 +100,7 @@ fn track(bpm: f64, confidence: f64, lufs: f64) -> Analysis {
         bpm,
         confidence,
         downbeat_s: 0.0,
+        bar: Bar::default(),
         lufs,
     }
 }
@@ -117,6 +118,80 @@ fn plan_folds_octaves_bounds_stretch_and_matches_loudness() {
     assert!((plan.gain_incoming - 10.0_f64.powf(-6.0 / 20.0)).abs() < 1e-12);
 
     assert!(smart_plan(&track(120.0, 0.9, -10.0), &track(140.0, 0.9, -10.0)).is_none());
-    assert!(smart_plan(&track(120.0, 0.2, -10.0), &track(120.0, 0.9, -10.0)).is_none());
+    assert!(smart_plan(&track(120.0, 0.19, -10.0), &track(120.0, 0.9, -10.0)).is_none());
     assert!(smart_plan(&track(120.0, 0.9, -10.0), &track(0.0, 0.9, -10.0)).is_none());
+}
+
+/// A soft kick on every beat, the third of the bar the loudest, a snare on two
+/// and four, bells after every third sixteenth of the bar, and another chord
+/// with every bar.
+fn syncopated(seconds: f64, bpm: f64, first: f64, drums: f32, bells: f32) -> Vec<f32> {
+    let beat = 60.0 / bpm;
+    stereo((seconds * FS) as usize, |n| {
+        let t = n as f64 / FS - first;
+        if t < 0.0 {
+            return 0.0;
+        }
+        let tone = |hz: f64, t: f64| (std::f64::consts::TAU * hz * t).sin() as f32;
+        let fade = |since: f64, seconds: f64| (-since / seconds).exp() as f32;
+        let index = (t / beat).floor() as u64;
+        let since = t.rem_euclid(beat);
+        let kick = if index % 4 == 2 { 0.3 } else { 0.15 };
+        let snare = if index.is_multiple_of(2) { 0.0 } else { 0.1 };
+        let bar = t.rem_euclid(4.0 * beat);
+        let bell = (0..5)
+            .map(|k| bar - f64::from(k) * 0.75 * beat)
+            .filter(|since| *since >= 0.0)
+            .fold(f64::MAX, f64::min);
+        let chord = [220.0, 330.0, 1_900.0, 440.0][(index / 4 % 4) as usize];
+        drums * kick * tone(55.0, since) * fade(since, 0.06)
+            + drums * snare * noise_value(n) * fade(since, 0.03)
+            + bells * noise_value(n) * fade(bell, 0.01)
+            + 0.05 * tone(chord, t)
+    })
+}
+
+#[test]
+fn a_dotted_rhythm_is_not_taken_for_the_beat() {
+    for bpm in [90.0, 96.0, 104.0] {
+        let found = analyse(&syncopated(30.0, bpm, 0.0, 0.1, 0.6)).unwrap();
+        let octaves = (found.bpm / bpm).log2();
+        assert!((octaves - octaves.round()).abs() < 0.01, "{bpm}: {found:?}");
+        assert!(found.confidence > 0.2, "{bpm}: {found:?}");
+    }
+}
+
+#[test]
+fn a_bar_starts_where_the_sound_changes_and_not_on_the_loudest_kick() {
+    let (bpm, first) = (112.0, 0.6);
+    let found = analyse(&syncopated(45.0, bpm, first, 1.0, 0.0)).unwrap();
+    assert!((found.bpm / bpm - 1.0).abs() < 0.005, "{found:?}");
+    let error = off_grid(found.downbeat_s, first, 240.0 / bpm);
+    assert!(error < 0.04, "off by {error}, {found:?}");
+}
+
+#[test]
+fn the_plan_puts_the_drums_of_both_tracks_together() {
+    let kick = [0.5, -0.5, 0.5, -0.5];
+    let snare = [-0.5, 0.5, -0.5, 0.5];
+    let outgoing = Analysis {
+        bar: Bar {
+            low: kick,
+            high: snare,
+            change: [0.2, 0.0, -0.1, -0.1],
+        },
+        ..track(120.0, 0.9, -10.0)
+    };
+    // The bars of this one were counted from a snare.
+    let incoming = Analysis {
+        bar: Bar {
+            low: snare,
+            high: kick,
+            change: [0.1, 0.0, -0.1, 0.0],
+        },
+        ..track(120.0, 0.9, -10.0)
+    };
+    let plan = smart_plan(&outgoing, &incoming).unwrap();
+    assert_eq!(plan.outgoing_beat, 0);
+    assert_eq!(plan.incoming_beat % 2, 1, "{plan:?}");
 }

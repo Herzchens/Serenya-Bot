@@ -16,8 +16,10 @@ use super::filters::{FilterControl, Heard};
 pub(super) const ROOM: Duration = Duration::from_secs(22);
 /// Shorter tracks would hardly be heard alone.
 pub(super) const MIN_DURATION: Duration = Duration::from_secs(60);
-/// How much of the incoming track is analysed.
-const AHEAD: usize = 15 * SAMPLE_RATE as usize;
+/// How much of the incoming track is analysed, and how long that may take: a
+/// slow source is judged by less rather than missing its cue.
+const AHEAD: usize = 30 * SAMPLE_RATE as usize;
+const LISTEN_LIMIT: Duration = Duration::from_secs(5);
 /// Least time between planning and the first mixed frame, in seconds.
 const NOTICE_S: f64 = 1.5;
 /// Tempo differences below this are left as they are.
@@ -48,8 +50,8 @@ pub(super) fn align(
     let plan = smart_plan(outgoing, incoming)?;
     let bar = 4.0 * outgoing.beat_s();
     let latest = duration_s - plan.overlap_s - 0.2;
-    let bars = ((latest - outgoing.downbeat_s) / bar).floor();
-    let downbeat = outgoing.downbeat_s + bars * bar;
+    let first = outgoing.downbeat_s + plan.outgoing_beat as f64 * outgoing.beat_s();
+    let downbeat = first + ((latest - first) / bar).floor() * bar;
     if downbeat < now_s + NOTICE_S {
         return None;
     }
@@ -57,8 +59,8 @@ pub(super) fn align(
     // The overlap starts on the grid, so the incoming track is offset by the
     // same amount, in its own time.
     let incoming_bar = 4.0 * incoming.beat_s();
-    let mut start_s =
-        incoming.downbeat_s.rem_euclid(incoming_bar) + (at_s - downbeat) * plan.stretch;
+    let first = incoming.downbeat_s + plan.incoming_beat as f64 * incoming.beat_s();
+    let mut start_s = first.rem_euclid(incoming_bar) + (at_s - downbeat) * plan.stretch;
     // Within half a chunk of the start counts as the start itself.
     if start_s < -CHUNK_S / 2.0 {
         start_s += incoming_bar;
@@ -78,10 +80,9 @@ pub(super) async fn listen(pipeline: &Prepared) -> Option<Analysis> {
     if !pipeline.seekable() {
         return None;
     }
-    let mut analyzer = TrackAnalyzer::new();
-    pipeline
-        .read_ahead(AHEAD, |samples| analyzer.push(samples))
-        .await;
+    let mut analyzer = TrackAnalyzer::from_start();
+    let read = pipeline.read_ahead(AHEAD, |samples| analyzer.push(samples));
+    let _ = tokio::time::timeout(LISTEN_LIMIT, read).await;
     pipeline.seek(Duration::ZERO).await.ok()?;
     analyzer.finish()
 }
@@ -142,6 +143,8 @@ pub(super) async fn plan(
 
 #[cfg(test)]
 mod tests {
+    use serenya_dsp::Bar;
+
     use super::*;
 
     fn analysis(bpm: f64, downbeat_s: f64, lufs: f64) -> Analysis {
@@ -149,6 +152,7 @@ mod tests {
             bpm,
             confidence: 0.9,
             downbeat_s,
+            bar: Bar::default(),
             lufs,
         }
     }
