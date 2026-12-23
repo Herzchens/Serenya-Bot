@@ -1,0 +1,9 @@
+[package]
+name = "rayon"
+version = "1.12.0"
+edition = "2021"
+license = "MIT"
+description = "The three calls openmls makes to rayon, done in order on the calling thread"
+
+[lints.rust]
+unsafe_code = "forbid"

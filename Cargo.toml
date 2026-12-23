@@ -101,6 +101,7 @@ opt-level = 2
 serenity = { path = "vendor/serenity" }
 davey = { path = "vendor/davey" }
 songbird = { path = "vendor/songbird" }
+rayon = { path = "vendor/rayon" }
 reqwest = { path = "vendor/reqwest" }
 symphonia-codec-aac = { path = "vendor/symphonia-codec-aac" }
 symphonia-core = { path = "vendor/symphonia-core" }
