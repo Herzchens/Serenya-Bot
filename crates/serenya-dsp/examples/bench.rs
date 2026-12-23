@@ -62,7 +62,7 @@ fn main() {
     let budget = Budget::new(u32::MAX);
     let mut output = Vec::with_capacity(Processor::output_capacity(BLOCK));
     let mut times = Vec::new();
-    for effect in Effect::ALL.into_iter().filter(|e| e.validated()) {
+    for effect in Effect::ALL {
         times.clear();
         if let Some(mut mixer) = TransitionMixer::new(effect) {
             let cost = load(|| {
