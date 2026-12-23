@@ -1,51 +1,160 @@
 //! Streaming conversion of interleaved stereo to 48 kHz.
+//!
+//! Each block is filtered and given its new rate in the frequency domain, left
+//! and right together as the real and imaginary part of one signal. The parts
+//! by which neighbouring blocks overlap are added.
 
-use audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Resampler};
+use std::sync::Arc;
+
+use rustfft::num_complex::Complex;
+use rustfft::{Fft, FftPlanner};
 
 use crate::demux::OUTPUT_RATE;
 use crate::error::AudioError;
 
-const CHUNK_FRAMES: usize = 1_024;
+type Frame = Complex<f32>;
 
-fn internal(error: impl std::fmt::Display) -> AudioError {
-    AudioError::Internal(format!("resampler: {error}"))
-}
+/// Blocks have at least this many frames, and so has the filter.
+const MIN_BLOCK: usize = 256;
+
+/// The shape of the filter's window. It keeps what the filter rejects more than
+/// 100 dB down.
+const KAISER_BETA: f64 = 10.5;
+
+/// Half the width of the filter's slope, in cycles per block.
+const HALF_SLOPE: f64 = 3.4;
 
 struct Fixed {
-    fft: Fft<f32>,
-    input: Vec<f32>,
-    output: Vec<f32>,
+    forward: Arc<dyn Fft<f32>>,
+    inverse: Arc<dyn Fft<f32>>,
+    /// The filter's spectrum below the lower of the two Nyquist frequencies.
+    filter: Vec<Frame>,
+    /// Frames that wait for a full block.
+    pending: Vec<Frame>,
+    spectrum: Vec<Frame>,
+    output: Vec<Frame>,
+    /// What the last block adds to the next one.
+    overlap: Vec<Frame>,
+    scratch: Vec<Frame>,
     /// Leading output frames still to drop (filter delay).
     delay: usize,
     fed: u64,
     produced: u64,
 }
 
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// The modified Bessel function of the first kind and order zero.
+fn bessel_i0(x: f64) -> f64 {
+    let mut term = 1.0;
+    let mut sum = 1.0;
+    for k in 1..60 {
+        term *= (x / 2.0 / f64::from(k)).powi(2);
+        sum += term;
+    }
+    sum
+}
+
 impl Fixed {
-    /// Processes one chunk; `partial` marks how many input frames are real.
-    fn run(
-        &mut self,
-        partial: Option<usize>,
-        limit: u64,
-        out: &mut Vec<f32>,
-    ) -> Result<(), AudioError> {
-        let needed = self.fft.input_frames_next();
-        let input = InterleavedSlice::new(&self.input[..], 2, needed).map_err(internal)?;
-        let capacity = self.output.len() / 2;
-        let mut output =
-            InterleavedSlice::new_mut(&mut self.output[..], 2, capacity).map_err(internal)?;
-        let indexing = partial.map(|frames| rubato::Indexing::new().partial_len(frames));
-        let (_, frames) = self
-            .fft
-            .process_into_buffer(&input, &mut output, indexing.as_ref())
-            .map_err(internal)?;
-        let skip = self.delay.min(frames);
+    fn new(rate: usize) -> Self {
+        let to = OUTPUT_RATE as usize;
+        let common = gcd(rate, to);
+        let (step_in, step_out) = (rate / common, to / common);
+        // An even count puts the middle of the filter on a frame of both sides.
+        let steps = MIN_BLOCK.div_ceil(step_in).next_multiple_of(2);
+        let (block_in, block_out) = (step_in * steps, step_out * steps);
+
+        let mut planner = FftPlanner::new();
+        let forward = planner.plan_fft_forward(2 * block_in);
+        let inverse = planner.plan_fft_inverse(2 * block_out);
+
+        // A windowed sinc whose slope ends at the lower Nyquist frequency.
+        let passed = block_in.min(block_out);
+        let cutoff = (passed as f64 - 2.0 * HALF_SLOPE) / block_in as f64;
+        let middle = block_in as f64 / 2.0;
+        let taps: Vec<f64> = (0..=block_in)
+            .map(|n| {
+                let at = n as f64 - middle;
+                let x = std::f64::consts::PI * at * cutoff;
+                let sinc = if at == 0.0 { 1.0 } else { x.sin() / x };
+                let edge = (1.0 - (at / middle).powi(2)).max(0.0).sqrt();
+                sinc * bessel_i0(KAISER_BETA * edge)
+            })
+            .collect();
+        let scale = 1.0 / (taps.iter().sum::<f64>() * (2 * block_in) as f64);
+        let mut spectrum = vec![Frame::default(); 2 * block_in];
+        for (to, tap) in spectrum.iter_mut().zip(&taps) {
+            to.re = (tap * scale) as f32;
+        }
+        let scratch = forward
+            .get_inplace_scratch_len()
+            .max(inverse.get_inplace_scratch_len());
+        let mut scratch = vec![Frame::default(); scratch];
+        forward.process_with_scratch(&mut spectrum, &mut scratch);
+
+        Self {
+            forward,
+            inverse,
+            filter: spectrum[..passed].to_vec(),
+            pending: Vec::with_capacity(block_in),
+            spectrum,
+            output: vec![Frame::default(); 2 * block_out],
+            overlap: vec![Frame::default(); block_out],
+            scratch,
+            delay: block_out / 2,
+            fed: 0,
+            produced: 0,
+        }
+    }
+
+    fn block(&self) -> usize {
+        self.spectrum.len() / 2
+    }
+
+    /// Converts the pending block, at most up to `limit` output frames in total.
+    fn run(&mut self, limit: u64, out: &mut Vec<f32>) {
+        let block = self.block();
+        self.spectrum[..block].copy_from_slice(&self.pending);
+        self.spectrum[block..].fill(Frame::default());
+        self.pending.clear();
+        self.forward
+            .process_with_scratch(&mut self.spectrum, &mut self.scratch);
+
+        // The filter is real, so negative frequencies take its conjugate.
+        let passed = self.filter.len();
+        self.output.fill(Frame::default());
+        for (to, (from, by)) in self
+            .output
+            .iter_mut()
+            .zip(self.spectrum.iter().zip(&self.filter))
+        {
+            *to = from * by;
+        }
+        for (to, (from, by)) in self
+            .output
+            .iter_mut()
+            .rev()
+            .zip(self.spectrum.iter().rev().zip(&self.filter[1..passed]))
+        {
+            *to = from * by.conj();
+        }
+        self.inverse
+            .process_with_scratch(&mut self.output, &mut self.scratch);
+
+        let half = self.overlap.len();
+        let skip = self.delay.min(half);
         self.delay -= skip;
-        let take = ((frames - skip) as u64).min(limit.saturating_sub(self.produced)) as usize;
-        out.extend_from_slice(&self.output[skip * 2..(skip + take) * 2]);
+        let take = ((half - skip) as u64).min(limit.saturating_sub(self.produced)) as usize;
+        out.extend(
+            self.output[skip..skip + take]
+                .iter()
+                .zip(&self.overlap[skip..])
+                .flat_map(|(new, last)| [new.re + last.re, new.im + last.im]),
+        );
+        self.overlap.copy_from_slice(&self.output[half..]);
         self.produced += take as u64;
-        Ok(())
     }
 }
 
@@ -62,25 +171,9 @@ impl To48k {
         if !(4_000..=384_000).contains(&rate) {
             return Err(AudioError::Unsupported(format!("sample rate {rate}")));
         }
-        let fft = Fft::<f32>::new(
-            rate as usize,
-            OUTPUT_RATE as usize,
-            CHUNK_FRAMES,
-            2,
-            FixedSync::Input,
-        )
-        .map_err(internal)?;
-        let fixed = Fixed {
-            output: vec![0.0; fft.output_frames_max() * 2],
-            input: Vec::with_capacity(fft.input_frames_max() * 4),
-            delay: fft.output_delay(),
-            fed: 0,
-            produced: 0,
-            fft,
-        };
         Ok(Self {
             rate,
-            fixed: Some(fixed),
+            fixed: Some(Fixed::new(rate as usize)),
         })
     }
 
@@ -88,42 +181,37 @@ impl To48k {
         self.rate
     }
 
-    pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) -> Result<(), AudioError> {
+    pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
         let Some(fixed) = &mut self.fixed else {
             out.extend_from_slice(input);
-            return Ok(());
+            return;
         };
-        fixed.input.extend_from_slice(input);
         fixed.fed += input.len() as u64 / 2;
+        let mut frames = input
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&[left, right]| Frame::new(left, right));
         loop {
-            let needed = fixed.fft.input_frames_next() * 2;
-            if fixed.input.len() < needed {
-                return Ok(());
+            let room = fixed.block() - fixed.pending.len();
+            fixed.pending.extend(frames.by_ref().take(room));
+            if fixed.pending.len() < fixed.block() {
+                return;
             }
-            fixed.run(None, u64::MAX, out)?;
-            fixed.input.drain(..needed);
+            fixed.run(u64::MAX, out);
         }
     }
 
     /// Drains the filter so the output length matches the input duration.
-    pub fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), AudioError> {
-        let rate = u64::from(self.rate);
+    pub fn finish(&mut self, out: &mut Vec<f32>) {
         let Some(fixed) = &mut self.fixed else {
-            return Ok(());
+            return;
         };
-        let expected = (fixed.fed * u64::from(OUTPUT_RATE)).div_ceil(rate);
-        let mut remaining = fixed.input.len() / 2;
-        for _ in 0..16 {
-            if fixed.produced >= expected {
-                break;
-            }
-            let needed = fixed.fft.input_frames_next();
-            fixed.input.resize(needed * 2, 0.0);
-            fixed.run(Some(remaining.min(needed)), expected, out)?;
-            fixed.input.clear();
-            remaining = 0;
+        let expected = (fixed.fed * u64::from(OUTPUT_RATE)).div_ceil(u64::from(self.rate));
+        while fixed.produced < expected {
+            fixed.pending.resize(fixed.block(), Frame::default());
+            fixed.run(expected, out);
         }
-        Ok(())
     }
 }
 
@@ -131,21 +219,87 @@ impl To48k {
 mod tests {
     use super::*;
 
+    fn convert(rate: u32, input: &[f32], step: usize) -> Vec<f32> {
+        let mut resampler = To48k::new(rate).unwrap();
+        let mut out = Vec::new();
+        for block in input.chunks(step * 2) {
+            resampler.push(block, &mut out);
+        }
+        resampler.finish(&mut out);
+        out
+    }
+
+    fn tone(rate: u32, hertz: f64) -> Vec<f32> {
+        (0..rate)
+            .flat_map(|n| {
+                let at = std::f64::consts::TAU * hertz * f64::from(n) / f64::from(rate);
+                [at.sin() as f32, at.cos() as f32]
+            })
+            .collect()
+    }
+
+    /// The loudness of the middle of `sound`, where a full tone has 0 dB.
+    fn level(sound: &[f32]) -> f64 {
+        let middle = &sound[9_600..sound.len() - 9_600];
+        let power: f64 = middle.iter().map(|&s| f64::from(s).powi(2)).sum();
+        10.0 * (2.0 * power / middle.len() as f64).log10()
+    }
+
     #[test]
     fn preserves_duration_and_alignment() {
-        let mut resampler = To48k::new(44_100).unwrap();
-        // One second with an impulse half way through.
-        let mut input = vec![0.0f32; 44_100 * 2];
-        input[22_050 * 2] = 1.0;
-        let mut out = Vec::new();
-        for block in input.chunks(1_000) {
-            resampler.push(block, &mut out).unwrap();
+        for rate in [11_025, 22_050, 32_000, 44_100, 88_200, 96_000] {
+            // One second with an impulse half way through.
+            let frames = rate as usize;
+            let mut input = vec![0.0f32; frames * 2];
+            input[frames / 2 * 2] = 1.0;
+            let out = convert(rate, &input, 1_000);
+            assert_eq!(out.len(), 48_000 * 2, "{rate} Hz");
+            let peak = (0..48_000)
+                .max_by(|&a, &b| out[a * 2].abs().total_cmp(&out[b * 2].abs()))
+                .unwrap();
+            assert!(peak.abs_diff(24_000) <= 3, "{rate} Hz: impulse at {peak}");
         }
-        resampler.finish(&mut out).unwrap();
-        assert_eq!(out.len(), 48_000 * 2);
-        let peak = (0..48_000)
-            .max_by(|&a, &b| out[a * 2].abs().total_cmp(&out[b * 2].abs()))
-            .unwrap();
-        assert!(peak.abs_diff(24_000) <= 2, "impulse at {peak}");
+    }
+
+    #[test]
+    fn keeps_every_tone_that_can_be_heard() {
+        for rate in [44_100, 88_200, 96_000, 192_000] {
+            for hertz in [50.0, 1_000.0, 10_000.0, 16_000.0, 19_000.0] {
+                let input = tone(rate, hertz);
+                let out = convert(rate, &input, 1_152);
+                let error: Vec<f32> = out
+                    .iter()
+                    .zip(tone(48_000, hertz))
+                    .map(|(a, b)| a - b)
+                    .collect();
+                let error = level(&error);
+                assert!(error < -65.0, "{rate} Hz, {hertz} Hz tone: {error:.1} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_nothing_of_what_48_khz_cannot_hold() {
+        for hertz in [25_000.0, 30_000.0, 40_000.0] {
+            let left = level(&convert(96_000, &tone(96_000, hertz), 1_152));
+            assert!(left < -100.0, "{hertz} Hz tone: {left:.1} dB");
+        }
+    }
+
+    #[test]
+    fn the_size_of_the_pieces_does_not_matter() {
+        let input = tone(44_100, 440.0);
+        let whole = convert(44_100, &input, 44_100);
+        for step in [1, 7, 294, 295, 4_096] {
+            assert_eq!(convert(44_100, &input, step), whole, "{step} frames");
+        }
+    }
+
+    #[test]
+    fn short_input_keeps_its_length() {
+        for frames in [0, 1, 100, 293, 294, 600] {
+            let out = convert(44_100, &vec![0.5; frames * 2], 64);
+            assert_eq!(out.len() / 2, (frames * 48_000).div_ceil(44_100));
+        }
     }
 }
