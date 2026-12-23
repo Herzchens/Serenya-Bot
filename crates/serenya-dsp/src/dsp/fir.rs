@@ -100,10 +100,4 @@ impl Fir {
             .map(|(x, h)| x * h)
             .sum()
     }
-
-    #[inline]
-    pub(crate) fn tick(&mut self, x: f64) -> f64 {
-        self.push(x);
-        self.output()
-    }
 }

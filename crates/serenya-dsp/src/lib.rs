@@ -19,45 +19,32 @@
 //!
 //! # Conventions
 //!
-//! Formulas follow the DSP Formula Specification v1.0; preset constants are in
-//! the `calibration` module. Presets are fixed, so every node runs at intensity
-//! `I = 1`; `I = 0` means the node is removed from the graph after a crossfade.
-//! An empty graph is a bit-exact bypass for finite input. A non-empty graph
-//! ends in a lookahead limiter, which is part of the presentation latency.
+//! Preset constants are in the `calibration` module. An empty graph is a
+//! bit-exact bypass for finite input. A non-empty graph ends in a lookahead
+//! limiter, which is part of the presentation latency.
 //!
-//! # Deviations from the specification
+//! # How the effects work
 //!
-//! The specification has no formula for the following, which use textbook
-//! processing with fixed presets:
-//!
-//! * `8d`: a native port of the legacy production chain
+//! * Speed and pitch: `nightcore` and `daycore` resample. `slowed`,
+//!   `super-slowed`, `sped-up`, `tempo` (0.1x to 3x, 1.10x where no speed is
+//!   given) and `pitch` (+2 semitones) use a phase vocoder in three bands that
+//!   turns both channels alike and starts anew at every attack.
+//! * Reverbs, except `plate`, `spring`, `gated` and `reverse`: three steps of
+//!   diffusion over sixteen channels into a feedback delay network whose lines
+//!   drift. Bass does not go in. A preset names the level of the wet signal, and
+//!   the sum is as loud as the input.
+//! * `3d` and `surround` treat only what differs between the channels, so what
+//!   is in the middle keeps its colour. `surround` uses the MIT KEMAR responses
+//!   (see `data/NOTICE`), equalised to the near ear of the front speaker.
+//! * `autopan`, `left` and `right` move the far channel over instead of turning
+//!   it down.
+//! * `8d` is a native port of
 //!   `apulsator=hz=0.08:amount=0.85,aecho=0.8:0.88:40:0.4`.
-//! * `autopan`, `left`, `right`: constant-power balance.
-//! * `bassboost`: low shelf. `widener`, `narrower`: mid/side width.
-//!   `swap`, `mono`: matrices.
-//! * `small`, `medium`, `large`, `bathroom`, `church`, `cathedral`, `vocal`:
-//!   image-source reflections, diffusion and the shared FDN-16.
-//! * `tempo` (0.1x to 3x, 1.10x where no speed is given, SD05 engine), `pitch` (+2 semitones, RV09 pitch shifter),
-//!   `slowed-reverb` (SD03 followed by an FDN reverb).
-//! * `fade-in`, `fade-out`: raised-cosine gains on source time.
-//!   `crossfade`: equal power. `smooth`: equal power with the specification's
-//!   Smart Mix gain `c`, without tempo, band or loudness matching.
-//!
-//! Choices where the specification is silent or differs:
-//!
-//! * SoXR is replaced by a Kaiser-windowed sinc resampler.
-//! * The FDN output matrix is scaled by `sqrt(1 - mean(g_M^2))` and early
-//!   reflections are energy-normalised, so loudness does not depend on RT60.
-//! * Image-source reflections are panned by direction in every room, with a
-//!   first-order shelf per reflection for `g_j(f)`.
+//! * `vocalboost` clears room for the voice only while something sounds in the
+//!   middle.
 //! * `infinite` has no user control, so it cycles capture, freeze, release.
-//! * SD03-SD05 use plain WSOLA (20 ms segments, 15 ms search) instead of
-//!   HPSS with a phase vocoder, which audibly coloured music. The owner asked
-//!   for the sound of a media player's speed control.
-//! * The phase vocoder locks each channel independently.
-//! * `surround` embeds MIT KEMAR responses (see `data/NOTICE`).
-//!
-//! # Smart Mix
+//! * `fade-in`, `fade-out`: raised-cosine gains on source time. `crossfade`:
+//!   equal power. `smooth`: equal power compensated for correlation.
 //!
 //! `smart-mix` overlaps two tracks on their beats. The host drives it with
 //! [`TrackAnalyzer`], [`smart_plan`], [`BeatStretch`] and [`SmartMixer`].
