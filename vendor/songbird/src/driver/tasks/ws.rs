@@ -276,8 +276,8 @@ impl AuxNetwork {
             GatewayEvent::Speaking(ev) => {
                 #[cfg(feature = "receive")]
                 if let Some(user_id) = &ev.user_id {
-                    self.ssrc_signalling.user_ssrc_map.insert(*user_id, ev.ssrc);
-                    self.ssrc_signalling.ssrc_user_map.insert(ev.ssrc, *user_id);
+                    self.ssrc_signalling.user_ssrc_map.lock().insert(*user_id, ev.ssrc);
+                    self.ssrc_signalling.ssrc_user_map.lock().insert(ev.ssrc, *user_id);
                 }
 
                 drop(interconnect.events.send(EventMessage::FireCoreEvent(
@@ -290,7 +290,7 @@ impl AuxNetwork {
             GatewayEvent::ClientDisconnect(ev) => {
                 #[cfg(feature = "receive")]
                 {
-                    self.ssrc_signalling.disconnected_users.insert(ev.user_id);
+                    self.ssrc_signalling.disconnected_users.lock().insert(ev.user_id);
                 }
 
                 self.recognized_user_ids.remove(&ev.user_id);

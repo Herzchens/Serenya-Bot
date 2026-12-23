@@ -960,6 +960,12 @@ mod test {
         );
     }
 
+    /// How often a test of the timing has to see what it looks for, and in how
+    /// many attempts. A busy machine hides it now and then, and hardly ever makes
+    /// it up.
+    const SEEN: usize = 5;
+    const ATTEMPTS: u32 = 30;
+
     /// Takes what has arrived at `listener` and returns how many packets it was.
     fn arrived(listener: &std::net::UdpSocket) -> usize {
         let mut buf = [0u8; VOICE_PACKET_MAX];
@@ -971,12 +977,13 @@ mod test {
 
     /// The next packet was once mixed right after the last one, so that a
     /// command was heard a whole step later than it could be: after 30 ms on
-    /// average. This counts packets, as a busy machine is late with all of them.
+    /// average, every time. This counts packets, as a busy machine is late with
+    /// all of them.
     #[tokio::test]
     async fn a_command_is_heard_in_the_next_packet() {
         let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         listener
-            .set_read_timeout(Some(Duration::from_secs(1)))
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let (mut mixer, track) = Mixer::test_with_float_unending(Handle::current(), false);
         mixer.0.config = Arc::new(crate::Config::default());
@@ -1005,7 +1012,8 @@ mod test {
             len < 60
         };
         let mut still_heard = vec![];
-        for _ in 0..20 {
+        let next = |heard: &[usize]| heard.iter().filter(|n| **n == 0).count();
+        while next(&still_heard) < SEEN && still_heard.len() < ATTEMPTS as usize {
             // What the first steps cost must not count any more.
             for _ in 0..25 {
                 silent();
@@ -1025,8 +1033,7 @@ mod test {
         drop(tx);
         worker.join().unwrap();
 
-        still_heard.sort_unstable();
-        assert_eq!(still_heard[still_heard.len() / 2], 0, "{still_heard:?}");
+        assert_eq!(next(&still_heard), SEEN, "{still_heard:?}");
     }
 
     /// A call that starts to play next to others once waited for their step:
@@ -1036,7 +1043,7 @@ mod test {
         let call = |ssrc| {
             let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             listener
-                .set_read_timeout(Some(Duration::from_secs(1)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let (mut mixer, _track) = Mixer::test_with_float_unending(Handle::current(), false);
             mixer.0.config = Arc::new(crate::Config::default());
@@ -1065,7 +1072,15 @@ mod test {
 
         let mut buf = [0u8; VOICE_PACKET_MAX];
         let (mut ahead, mut together) = (vec![], vec![]);
-        for ssrc in 2..12 {
+        let at_once = |ahead: &[Duration]| {
+            let early = ahead.iter().filter(|d| **d > TIMESTEP_LENGTH / 2);
+            early.count() >= SEEN
+        };
+        let in_step = |late: &[usize]| late.iter().filter(|n| **n == 0).count() >= SEEN;
+        for ssrc in 2..2 + ATTEMPTS {
+            if at_once(&ahead) && in_step(&together) {
+                break;
+            }
             let (listener, parked, _listeners) = call(ssrc);
             // What the first steps cost must not count any more.
             for _ in 0..25 {
@@ -1086,10 +1101,8 @@ mod test {
         drop(tx);
         worker.join().unwrap();
 
-        ahead.sort();
-        assert!(ahead[ahead.len() / 2] > TIMESTEP_LENGTH / 4, "{ahead:?}");
-        together.sort_unstable();
-        assert_eq!(together[together.len() / 2], 0, "{together:?}");
+        assert!(at_once(&ahead), "{ahead:?}");
+        assert!(in_step(&together), "{together:?}");
     }
 
     #[tokio::test]

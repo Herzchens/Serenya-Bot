@@ -1,6 +1,9 @@
+#[cfg(feature = "fingerprint")]
 use scrypt::{Params, scrypt};
 
-use crate::errors::{GenerateKeyFingerprintError, GeneratePairwiseFingerprintError};
+use crate::errors::GenerateKeyFingerprintError;
+#[cfg(feature = "fingerprint")]
+use crate::errors::GeneratePairwiseFingerprintError;
 
 pub const FINGERPRINT_SALT: [u8; 16] = [
   0x24, 0xca, 0xb1, 0x7a, 0x7a, 0xf8, 0xec, 0x2b, 0x82, 0xb4, 0x12, 0xb9, 0x2d, 0xab, 0x19, 0x2e,
@@ -28,6 +31,7 @@ pub fn generate_key_fingerprint(
 }
 
 /// Generate a [pairwise fingerprint](https://daveprotocol.com/#verification-fingerprint).
+#[cfg(feature = "fingerprint")]
 pub fn generate_pairwise_fingerprint(
   version: u16,
   local_key: &[u8],
@@ -43,6 +47,7 @@ pub fn generate_pairwise_fingerprint(
   pairwise_fingerprints_internal(fingerprints)
 }
 
+#[cfg(feature = "fingerprint")]
 pub fn pairwise_fingerprints_internal(
   mut fingerprints: [Vec<u8>; 2],
 ) -> Result<Vec<u8>, GeneratePairwiseFingerprintError> {
@@ -72,7 +77,7 @@ pub fn pairwise_fingerprints_internal(
   Ok(output)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fingerprint"))]
 mod tests {
   use super::*;
 
