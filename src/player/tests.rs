@@ -636,8 +636,9 @@ async fn smart_mix_overlaps_two_tracks_with_a_beat() {
 async fn smart_mix_comes_before_a_fade_out() {
     let rig = Rig::new().await;
     transition_for(&rig, USER, r#"["smart-mix"]"#).await;
-    // As above: opened from 8 s on, lined up from 32 s, mixed from 50 s.
-    rig.heard.lock().unwrap().unhurried = Some(32 * SECOND_BYTES..50 * SECOND_BYTES);
+    // As above: opened from 8 s on, lined up from 32 s, mixed from 50 s. Both
+    // need time, and opening waits a second for its source.
+    rig.heard.lock().unwrap().unhurried = Some(20 * SECOND_BYTES..44 * SECOND_BYTES);
     rig.play(&["beats-faded", "beats-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
