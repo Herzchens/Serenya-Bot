@@ -27,8 +27,7 @@ symphonia = { version = "0.5.5", default-features = false, features = [
     "mp3", "ogg", "pcm", "vorbis", "wav",
 ] }
 opus2 = "0.4"
-rubato = "5"
-audioadapter-buffers = "5"
+rustfft = "6.4"
 
 [dev-dependencies]
 serenya-testkit = { path = "../serenya-testkit" }

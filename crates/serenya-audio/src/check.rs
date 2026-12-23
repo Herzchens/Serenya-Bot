@@ -59,11 +59,11 @@ fn decode_fixture(data: &'static [u8], extension: &str) -> Result<Vec<f32>, Audi
             resampler = Some(To48k::new(rate)?);
         }
         if let Some(resampler) = &mut resampler {
-            resampler.push(&block, &mut audio)?;
+            resampler.push(&block, &mut audio);
         }
     }
     if let Some(resampler) = &mut resampler {
-        resampler.finish(&mut audio)?;
+        resampler.finish(&mut audio);
     }
     if !audio.iter().any(|s| s.abs() > 0.01) {
         return Err(AudioError::Decode(format!(

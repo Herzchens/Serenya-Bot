@@ -423,7 +423,7 @@ impl Worker {
         self.resampled.clear();
         if self.resampler.as_ref().is_none_or(|r| r.rate() != rate) {
             if let Some(mut old) = self.resampler.take() {
-                old.finish(&mut self.resampled)?;
+                old.finish(&mut self.resampled);
                 self.emit_resampled();
                 self.resampled.clear();
                 self.anchor = self
@@ -436,7 +436,7 @@ impl Worker {
         self.anchor
             .get_or_insert(self.base48 + timestamp - pre_skip);
         if let Some(resampler) = &mut self.resampler {
-            resampler.push(&self.decoded, &mut self.resampled)?;
+            resampler.push(&self.decoded, &mut self.resampled);
         }
         self.emit_resampled();
         Ok(())
@@ -445,7 +445,7 @@ impl Worker {
     fn drain(&mut self) -> Result<(), AudioError> {
         self.resampled.clear();
         if let Some(mut resampler) = self.resampler.take() {
-            resampler.finish(&mut self.resampled)?;
+            resampler.finish(&mut self.resampled);
             self.emit_resampled();
         }
         if let Some(dsp) = &mut self.dsp {
