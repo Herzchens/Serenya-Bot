@@ -88,7 +88,7 @@ pub fn instance_env(slot: u8) -> String {
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// Effect keys of `/filter`, as listed in the command specification.
-pub const EFFECT_KEYS: [&str; 48] = [
+pub const EFFECT_KEYS: [&str; 49] = [
     "3d",
     "8d",
     "surround",
@@ -97,6 +97,7 @@ pub const EFFECT_KEYS: [&str; 48] = [
     "trebleboost",
     "vocalboost",
     "clarity",
+    "denoise",
     "lofi",
     "small",
     "medium",

@@ -1,5 +1,6 @@
 //! 1:1 processing nodes (output length equals input length).
 
+pub(crate) mod denoise;
 pub(crate) mod enhanced;
 pub(crate) mod lofi;
 pub(crate) mod spatial;
