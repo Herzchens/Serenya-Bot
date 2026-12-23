@@ -227,6 +227,7 @@ async fn one_personal_setting_goes_back_to_automatic() {
     assert_eq!((now.vocal_language, now.provider), (None, None));
     assert_eq!((now.quality, now.autoplay), (None, None));
     assert_eq!(now.match_mode, MatchMode::Best);
+    assert_eq!(shown.fields[2].1, crate::tr!("mode.best"));
     // Only a preference has something to fall back to.
     let mut play = Invocation::new(find("play").unwrap());
     let automatic = Value::Text("auto".into());
