@@ -217,6 +217,9 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
 /// of this same binary (see [`preflight::in_child`]).
 async fn prepare(config: &Config, path: &Path) -> Result<Services, StartError> {
     let services = services(config).await?;
+    let resolver = services.resolver.clone();
+    // What the checks look up stays in the child.
+    crate::logging::spawn(async move { resolver.warm_up().await });
     let program = std::env::current_exe()
         .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
     let report = preflight::in_child(&program, path)
