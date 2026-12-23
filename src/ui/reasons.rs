@@ -1,9 +1,74 @@
 //! Failures of the resolver and of the audio engine in the words of the
 //! language in use. What they say themselves is English and for the log.
 
+use std::fmt::Write;
+
+use resonare::{MatchMode, TrackInfo};
 use serenya_audio::AudioError;
 
+use super::reply::{Button, ButtonStyle, Choice, Row, truncate};
+use super::views::linked_line;
 use crate::tr;
+
+/// Why a track cannot be played, and what its listener can do about it.
+#[derive(Debug, Clone, Default)]
+pub struct Why {
+    pub text: String,
+    pub rows: Vec<Row>,
+}
+
+impl<T: Into<String>> From<T> for Why {
+    fn from(text: T) -> Self {
+        Self {
+            text: text.into(),
+            rows: Vec::new(),
+        }
+    }
+}
+
+/// Discord's limit for the value of a choice and the action of a button.
+const LONGEST_ACTION: usize = 100;
+
+/// `asked` is the track nothing was found for, and how strictly it was to be
+/// matched. Which song it is stands in the controls themselves, as nothing
+/// else outlives the entry in the queue.
+pub fn unplayable(error: &resonare::Error, asked: Option<(&TrackInfo, MatchMode)>) -> Why {
+    let item = |track: &TrackInfo| format!("{}:{}", track.provider.key(), track.id);
+    match (error, asked) {
+        (resonare::Error::OnlySimilar { candidates }, _) => {
+            let mut text = resolver(error);
+            let mut choices = Vec::new();
+            for (n, track) in (1..).zip(candidates) {
+                let (line, source) = (linked_line(track), track.provider.display_name());
+                let _ = write!(text, "\n`{n}.` {line} · {source}");
+                choices.push(Choice {
+                    value: item(track),
+                    label: truncate(&format!("{n}. {}", track.title), 100),
+                    selected: false,
+                    emoji: None,
+                });
+            }
+            choices.retain(|choice| choice.value.len() <= LONGEST_ACTION);
+            let menu = (!choices.is_empty()).then(|| Row::Select {
+                action: "exact:similar".into(),
+                placeholder: tr!("playback.pick_one"),
+                choices,
+            });
+            let rows = menu.into_iter().collect();
+            Why { text, rows }
+        }
+        // Its own source only describes it, and the mode allows no other.
+        (resonare::Error::Unsupported(_), Some((track, MatchMode::Strict))) => {
+            let action = format!("exact:{}", item(track));
+            let button = Button::new(action, tr!("playback.other_sources"), ButtonStyle::Success);
+            Why {
+                text: tr!("reason.strict"),
+                rows: vec![Row::Buttons(vec![button])],
+            }
+        }
+        _ => resolver(error).into(),
+    }
+}
 
 pub fn resolver(error: &resonare::Error) -> String {
     use resonare::Error;
@@ -28,6 +93,7 @@ pub fn resolver(error: &resonare::Error) -> String {
         Error::LimitExceeded(_) => tr!("reason.too_large"),
         Error::Timeout => tr!("reason.timeout"),
         Error::NoVerifiedMatch => tr!("reason.no_match"),
+        Error::OnlySimilar { .. } => tr!("reason.only_similar"),
         Error::Disabled(provider) => {
             tr!("reason.disabled", provider = provider.display_name())
         }

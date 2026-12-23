@@ -14,7 +14,7 @@ use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::perms::Presence;
 use crate::domain::queue::SteerPosition;
-use crate::player::tests::{FakeVoice, serve, services};
+use crate::player::tests::{FakeVoice, Stale, serve, services};
 use crate::player::{Announce, Voice};
 use crate::ui::reply::{Button, Reply, Row, Tone};
 
@@ -293,6 +293,38 @@ async fn a_playlist_that_is_not_found_may_be_private() {
     refused(&rig.say(ALICE, &format!("play {playlist}")).await, &private);
     let track = rig.say(ALICE, "play https://open.spotify.com/track/abc");
     refused(&track.await, &crate::tr!("reason.not_found"));
+}
+
+/// The entry it was offered for has left the queue by then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_similar_recording_plays_once_it_is_picked() {
+    let mut services = services().await;
+    let mut config = resonare::ResonareConfig::default();
+    config.allow_private_networks = true;
+    let audio = format!("{}/long.wav", serve());
+    let provider = Stale(ProviderId::SoundCloud, Arc::default(), audio, None);
+    Arc::get_mut(&mut services).unwrap().resolver =
+        resonare::Resonare::with_providers(config, vec![Arc::new(provider)]).unwrap();
+    let rig = Rig::with(services).await;
+    let press = async |action: &str, values: &[String]| {
+        let reply = rig.app.component(caller(ALICE), action, values).await;
+        match &reply.then {
+            Some(settling) => settling.wait().await.unwrap_or(reply),
+            None => reply,
+        }
+    };
+    let reply = press("exact:similar", &["soundcloud:near".into()]).await;
+    assert!(reply.body.contains("Quiet Harbour"), "{reply:?}");
+    let now = rig.say(BOB, "np").await;
+    assert_eq!(now.title.as_deref(), Some("Quiet Harbour"));
+    // One from an older version, or for a source that is not there any more.
+    for item in ["exact:nothing", "exact:spotify:asked"] {
+        let reply = press(item, &[]).await;
+        assert!(
+            matches!(reply.tone, Tone::Warning | Tone::Error),
+            "{reply:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
