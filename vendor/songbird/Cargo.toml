@@ -72,11 +72,9 @@ driver = [
     "dep:davey",
     "dep:discortp",
     "dep:flume",
-    "dep:nohash-hasher",
     "dep:parking_lot",
     "dep:rand",
     "dep:ringbuf",
-    "dep:rusty_pool",
     "dep:serenity-voice-model",
     "dep:socket2",
     "dep:symphonia",
@@ -107,7 +105,6 @@ full-doc = [
 ]
 gateway = [
     "dep:async-trait",
-    "dep:dashmap",
     "dep:flume",
     "dep:parking_lot",
     "dep:tokio",
@@ -176,13 +173,10 @@ version = "0.11.0"
 optional = true
 default-features = false
 
-[dependencies.dashmap]
-version = "6.1.0"
-optional = true
-
 [dependencies.davey]
 version = "0.2.0"
 optional = true
+default-features = false
 
 [dependencies.discortp]
 version = "0.6"
@@ -194,9 +188,6 @@ features = [
 optional = true
 default-features = false
 
-[dependencies.enum-map]
-version = "2.7.3"
-
 [dependencies.flume]
 version = "0.11"
 features = ["async"]
@@ -205,10 +196,11 @@ default-features = false
 
 [dependencies.futures]
 version = "0.3"
-
-[dependencies.nohash-hasher]
-version = "0.2.0"
-optional = true
+features = [
+    "async-await",
+    "std",
+]
+default-features = false
 
 [dependencies.nonmax]
 version = "0.5.5"
@@ -240,10 +232,6 @@ optional = true
 
 [dependencies.rubato]
 version = "0.16"
-optional = true
-
-[dependencies.rusty_pool]
-version = "0.7"
 optional = true
 
 [dependencies.serde]

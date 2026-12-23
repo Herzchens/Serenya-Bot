@@ -4,7 +4,6 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
-use nohash_hasher::IsEnabled;
 use rand::random;
 use tokio::runtime::Handle;
 
@@ -39,8 +38,6 @@ pub struct TaskMarker;
 #[allow(missing_docs)]
 #[derive(Copy, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WorkerMarker;
-
-impl<T> IsEnabled for ResId<T> {}
 
 #[allow(missing_docs)]
 impl<T: Copy> ResId<T> {

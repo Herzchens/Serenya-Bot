@@ -3,7 +3,6 @@ use crate::{
     constants::*,
     tracks::{ReadyState, TrackHandle, TrackState},
 };
-use enum_map::EnumMap;
 use std::collections::{BinaryHeap, HashMap};
 use tracing::info;
 
@@ -16,7 +15,8 @@ use tracing::info;
 /// [`EventData`]: EventData
 pub struct EventStore {
     timed: BinaryHeap<EventData>,
-    untimed: Box<EnumMap<UntimedEvent, Vec<EventData>>>,
+    /// Indexed by [`UntimedEvent::index`].
+    untimed: Box<[Vec<EventData>; UntimedEvent::COUNT]>,
     local_only: bool,
 }
 
@@ -55,10 +55,10 @@ impl EventStore {
 
         match evt.event {
             Event::Core(c) => {
-                self.untimed[c.into()].push(evt);
+                self.untimed[UntimedEvent::Core(c).index()].push(evt);
             },
             Event::Track(t) => {
-                self.untimed[t.into()].push(evt);
+                self.untimed[UntimedEvent::Track(t).index()].push(evt);
             },
             Event::Delayed(_) | Event::Periodic(_, _) => {
                 self.timed.push(evt);
@@ -123,7 +123,7 @@ impl EventStore {
         // another necessitates that they be different event types, thus entries,
         // convincing the compiler of this is non-trivial without making them dedicated
         // fields.
-        let mut events = std::mem::take(&mut self.untimed[untimed_event]);
+        let mut events = std::mem::take(&mut self.untimed[untimed_event.index()]);
         if !events.is_empty() {
             // TODO: Possibly use tombstones to prevent realloc/memcpys?
             // i.e., never shrink array, replace ended tracks with <DEAD>,
@@ -145,7 +145,7 @@ impl EventStore {
                     i += 1;
                 };
             }
-            self.untimed[untimed_event] = events;
+            self.untimed[untimed_event.index()] = events;
         }
     }
 }
@@ -212,7 +212,7 @@ impl GlobalEvents {
         }
 
         for (evt, indices) in &self.awaiting_tick {
-            let untimed = (*evt).into();
+            let untimed = UntimedEvent::from(*evt);
 
             if !indices.is_empty() {
                 info!("Firing {:?} for {:?}", evt, indices);
@@ -240,7 +240,7 @@ impl GlobalEvents {
             }
 
             // Global untimed track events.
-            if !self.store.untimed[untimed].is_empty() && !indices.is_empty() {
+            if !self.store.untimed[untimed.index()].is_empty() && !indices.is_empty() {
                 let global_ctx: Vec<(&TrackState, &TrackHandle)> = indices
                     .iter()
                     .map(|i| {

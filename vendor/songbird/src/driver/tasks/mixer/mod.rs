@@ -78,6 +78,8 @@ pub struct Mixer {
 
     pub tracks: Vec<InternalTrack>,
     track_handles: Vec<TrackHandle>,
+    /// Whether a track may have a command that was not applied yet.
+    commanded: bool,
 
     /// Built, like the encoder, for the first frame that is mixed.
     buffers: Option<Box<MixBuffers>>,
@@ -164,6 +166,7 @@ impl Mixer {
 
             tracks,
             track_handles,
+            commanded: false,
 
             buffers: None,
 
@@ -334,8 +337,10 @@ impl Mixer {
 
                 Ok(())
             },
-            // It is awake by now.
-            MixerMessage::Wake => Ok(()),
+            MixerMessage::Wake => {
+                self.commanded = true;
+                Ok(())
+            },
             MixerMessage::RebuildEncoder => {
                 self.encoder = None;
                 Ok(())
@@ -403,7 +408,9 @@ impl Mixer {
     pub fn add_track(&mut self, track: TrackContext) -> Result<()> {
         let (track, evts, state, handle) = InternalTrack::decompose_track(track);
         self.tracks.push(track);
+        // A command from before this woke no one.
         handle.wakes(&self.interconnect.mixer);
+        self.commanded = true;
         self.track_handles.push(handle.clone());
         self.interconnect
             .events
@@ -443,14 +450,14 @@ impl Mixer {
     #[inline]
     pub(crate) fn is_quiet(&self) -> bool {
         self.silence_frames == 0
-            && self
-                .tracks
-                .iter()
-                .all(|track| !track.should_check_input() && track.commands.is_empty())
+            && !self.commanded
+            && self.tracks.iter().all(|track| !track.should_check_input())
     }
 
     /// Applies what was asked of the tracks, and lets go of those that are over.
     pub(crate) fn apply_commands(&mut self) -> Result<()> {
+        self.commanded = false;
+
         // Apply user commands.
         for (i, track) in self.tracks.iter_mut().enumerate() {
             // This causes fallible event system changes,
