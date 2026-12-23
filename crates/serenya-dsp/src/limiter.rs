@@ -4,6 +4,8 @@ use crate::calibration::limiter as cal;
 use crate::dsp::{Frame, smoothing};
 
 const L: usize = cal::LOOKAHEAD;
+/// Within 0.0001 dB of no reduction.
+const RELEASED: f32 = 0.999_99;
 pub(crate) const LATENCY: usize = L - 1;
 
 /// The gain applied to a sample is the moving average of a sliding minimum, so
@@ -16,6 +18,19 @@ pub(crate) struct Limiter {
     held: f32,
     release: f32,
     index: usize,
+    /// Samples since one was too loud.
+    calm: usize,
+}
+
+/// Smallest value; written so that it is computed eight at a time.
+fn smallest(values: &[f32; L]) -> f32 {
+    let mut lanes = [1.0_f32; 8];
+    for chunk in values.as_chunks::<8>().0 {
+        for (lane, &v) in lanes.iter_mut().zip(chunk) {
+            *lane = if v < *lane { v } else { *lane };
+        }
+    }
+    lanes.into_iter().fold(1.0, f32::min)
 }
 
 impl Limiter {
@@ -28,6 +43,7 @@ impl Limiter {
             held: 1.0,
             release: smoothing(cal::RELEASE_S) as f32,
             index: 0,
+            calm: 2 * L,
         }
     }
 
@@ -37,21 +53,38 @@ impl Limiter {
             let i = self.index;
             self.index = (i + 1) % L;
             let peak = x[0].abs().max(x[1].abs());
-            self.required[i] = if peak > cal::CEILING {
-                cal::CEILING / peak
+            self.delay[i] = x;
+            if peak > cal::CEILING {
+                self.required[i] = cal::CEILING / peak;
+                self.calm = 0;
+            } else {
+                self.required[i] = 1.0;
+                // All gains are 1 again: nothing to compute.
+                if self.calm >= 2 * L {
+                    *f = self.delay[self.index];
+                    continue;
+                }
+            }
+            let floor = if self.calm < L {
+                smallest(&self.required)
             } else {
                 1.0
             };
-            let floor = self.required.iter().copied().fold(1.0_f32, f32::min);
             self.held = if floor < self.held {
                 floor
             } else {
                 floor + (self.held - floor) * self.release
             };
+            // The release only ends when it is close enough to 1.
+            if self.held > RELEASED {
+                self.held = 1.0;
+                self.calm += 1;
+            } else if self.calm < L {
+                self.calm += 1;
+            }
             self.sum += self.held as f64 - self.averaged[i] as f64;
             self.averaged[i] = self.held;
             let gain = (self.sum / L as f64) as f32;
-            self.delay[i] = x;
             let delayed = self.delay[self.index];
             *f = delayed.map(|v| (v * gain).clamp(-cal::CEILING, cal::CEILING));
         }
