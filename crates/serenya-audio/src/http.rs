@@ -32,8 +32,9 @@ pub(crate) fn piece(provider: ProviderId) -> Option<u64> {
     matches!(provider, ProviderId::YouTube | ProviderId::YouTubeMusic).then_some(YOUTUBE_PIECE)
 }
 
-/// Response chunks buffered ahead of the demuxer.
-const READ_AHEAD_CHUNKS: usize = 32;
+/// Response chunks buffered ahead of the demuxer. Each takes at least 1 KiB of
+/// the budget, so that alone is the limit, however small they arrive.
+const READ_AHEAD_CHUNKS: usize = READ_AHEAD_MAX_KIB as usize;
 /// Seconds of audio buffered ahead of the demuxer when the bitrate is known.
 /// The pipeline queues more audio after the demuxer, and a reconnect takes well
 /// under a second, so this rides out network hiccups with room to spare.
@@ -539,6 +540,9 @@ impl Transfer {
             if chunk.is_empty() {
                 continue;
             }
+            // As it is, even a small one keeps the whole block that hyper read
+            // it into. Copied before waiting, or the wait would keep it too.
+            let chunk = Bytes::copy_from_slice(&chunk);
             if !self.broadcast || since.elapsed() >= BROADCAST_STEADY {
                 self.failures = 0;
             }
@@ -1048,8 +1052,10 @@ mod tests {
     fn queued_ahead(budget_kib: u32, chunk_kib: usize, then: Option<u32>) -> usize {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            let chunks =
-                (0..64).map(move |_| Ok::<_, io::Error>(Bytes::from(vec![7u8; chunk_kib * 1024])));
+            // Each is a slice of a larger block, as hyper reads them.
+            let size = chunk_kib * 1024;
+            let chunk = move |_| Bytes::from(vec![7u8; size.max(32 * 1024)]).slice(..size);
+            let chunks = (0..256).map(move |n| Ok::<_, io::Error>(chunk(n)));
             let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
             let response = reqwest::Response::from(http::Response::new(body));
             let (tx, mut rx) = mpsc::channel(READ_AHEAD_CHUNKS);
@@ -1096,7 +1102,13 @@ mod tests {
                 held.push(item.unwrap());
             }
             task.abort();
-            held.iter().map(|(chunk, _)| chunk.len()).sum()
+            let mut queued = 0;
+            for (chunk, _) in held {
+                queued += chunk.len();
+                let block = chunk.try_into_mut().unwrap().capacity();
+                assert_eq!(block, size, "a chunk keeps the block it came in");
+            }
+            queued
         })
     }
 
@@ -1112,6 +1124,9 @@ mod tests {
         assert!(queued <= 400 * 1024, "{queued} bytes queued ahead");
         // Chunks the size of TLS records fill the budget and no more.
         let queued = queued_ahead(READ_AHEAD_MIN_KIB, 16, None);
+        assert_eq!(queued, READ_AHEAD_MIN_KIB as usize * 1024);
+        // So do those the size of a segment. 32 chunks were once the most.
+        let queued = queued_ahead(READ_AHEAD_MIN_KIB, 1, None);
         assert_eq!(queued, READ_AHEAD_MIN_KIB as usize * 1024);
     }
 
