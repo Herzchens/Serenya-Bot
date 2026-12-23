@@ -1,6 +1,7 @@
 //! Personal and server preferences.
 
 use crate::tr;
+use resonare::MatchMode;
 use serenya_store::{GuildSettings, LyricsFormat, Quality, UserSettings};
 
 use super::playback::match_mode;
@@ -9,6 +10,7 @@ use crate::commands::invocation::Invocation;
 use crate::commands::registry::AUTO;
 use crate::domain::perms::Denied;
 use crate::ui::reply::Reply;
+use crate::ui::views;
 
 fn on(flag: bool) -> String {
     if flag { tr!("on") } else { tr!("off") }
@@ -38,7 +40,12 @@ fn user_reply(settings: &UserSettings) -> Reply {
         )
         .field(
             tr!("settings.matching"),
-            format!("{:?}", settings.match_mode).to_lowercase(),
+            views::match_mode(match settings.match_mode {
+                MatchMode::Strict => "strict",
+                MatchMode::Exact => "exact",
+                MatchMode::Best => "best",
+            })
+            .unwrap_or_default(),
         )
         .field(tr!("settings.history"), on(settings.history_enabled))
         .field(tr!("settings.lyrics"), lyrics_key(settings.lyrics_format))

@@ -128,6 +128,16 @@ pub fn linked_line(track: &TrackInfo) -> String {
     }
 }
 
+/// A match mode and what it does. `None` for a word that is not one.
+pub fn match_mode(key: &str) -> Option<String> {
+    match key {
+        "strict" => Some(crate::tr!("mode.strict")),
+        "exact" => Some(crate::tr!("mode.exact")),
+        "best" => Some(crate::tr!("mode.best")),
+        _ => None,
+    }
+}
+
 /// Clamps a requested 1-based page to the available range.
 pub fn page_bounds(len: usize, page: usize) -> (usize, usize, usize) {
     let pages = len.div_ceil(PAGE_SIZE).max(1);
