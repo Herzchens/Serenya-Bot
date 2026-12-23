@@ -234,6 +234,28 @@ async fn one_personal_setting_goes_back_to_automatic() {
     assert!(play.set("language", automatic).is_err());
 }
 
+/// What everyone in the channel sees must not depend on who asked for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bot_answers_each_person_in_the_language_they_chose() {
+    let vietnamese = crate::language::named("vi");
+    let vi = |key: &str| vietnamese.render(key, &[]);
+    let rig = Rig::new().await;
+    let set = rig.say(ALICE, "settings user --display vi").await;
+    assert_eq!(set.title, Some(vi("settings.your")));
+    refused(&rig.say(ALICE, "skip").await, &vi("body.nothing_playing"));
+    let nothing = crate::tr!("body.nothing_playing");
+    refused(&rig.say(BOB, "skip").await, &nothing);
+    // Buttons answer who pressed them.
+    let press = rig.app.component(caller(ALICE), "control:skip", &[]).await;
+    refused(&press, &vi("body.nothing_playing"));
+    rig.queue_paused(ALICE, &["one"]).await;
+    let (hers, his) = (rig.say(ALICE, "np").await, rig.say(BOB, "np").await);
+    assert!(hers.panel);
+    assert_eq!((&hers.fields, &hers.rows), (&his.fields, &his.rows));
+    let undone = rig.say(ALICE, "settings user --display auto").await;
+    assert_eq!(undone.title, Some(crate::tr!("settings.your")));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_refuses_new_requests_from_all_but_the_owner() {
     let rig = Rig::new().await;

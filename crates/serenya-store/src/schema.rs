@@ -121,8 +121,11 @@ const V5: &str = "CREATE TABLE stay_modes (
      UPDATE guild_settings SET stay_247 = 0
          WHERE guild_id IN (SELECT guild_id FROM stay_modes);";
 
+/// Everyone chooses what language the bot answers them in.
+const V6: &str = "ALTER TABLE user_settings ADD COLUMN display_language TEXT;";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;

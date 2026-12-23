@@ -20,6 +20,7 @@ mod voice;
 
 use crate::domain::perms::Denied;
 use crate::domain::queue::QueueError;
+use crate::language;
 use crate::logging::requests::{RequestLog, public_link};
 use crate::tr;
 use crate::ui::events::Event;
@@ -507,8 +508,29 @@ impl App {
         Ok(result?)
     }
 
+    /// Runs `work` with its messages in the language `user` chose.
+    pub async fn answering<T>(&self, user: u64, work: impl Future<Output = T>) -> T {
+        if language::spoken().is_some() {
+            return work.await;
+        }
+        let chosen = match self.services.store.user_settings(user).await {
+            Ok(settings) => settings.display_language,
+            Err(error) => {
+                tracing::warn!(%error, "cannot read what language to answer in");
+                None
+            }
+        };
+        let catalog = chosen.as_deref().map(language::named);
+        language::speaking(catalog, work).await
+    }
+
     /// Runs one validated command.
     pub async fn dispatch(&self, caller: Caller, invocation: Invocation) -> Reply {
+        self.answering(caller.user, self.run(caller, invocation))
+            .await
+    }
+
+    async fn run(&self, caller: Caller, invocation: Invocation) -> Reply {
         let command = invocation.command.path;
         let reply = match self.route(caller, &invocation).await {
             Ok(reply) => reply,
@@ -522,6 +544,11 @@ impl App {
 
     /// A button or menu on an earlier reply.
     pub async fn component(&self, caller: Caller, action: &str, values: &[String]) -> Reply {
+        self.answering(caller.user, self.used(caller, action, values))
+            .await
+    }
+
+    async fn used(&self, caller: Caller, action: &str, values: &[String]) -> Reply {
         let result = match self.allowed(caller).await {
             Ok(()) => match action.split_once(':') {
                 Some(("pick", id)) => self.pick(caller, id, values).await,
