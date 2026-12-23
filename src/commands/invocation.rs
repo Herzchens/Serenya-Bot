@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use super::registry::{self, Command, Kind, Positional, Word};
+use super::registry::{self, Command, Kind, OWN_SWITCH, Positional, Word};
 use crate::domain::input::{self, Unit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,15 +253,19 @@ fn typed(command: &Command, name: &str, raw: &str) -> Result<Value, ParseError> 
         .ok_or_else(|| ParseError::UnknownFlag(name.to_owned()))?;
     Ok(match option.kind {
         Kind::Integer => Value::Integer(raw.parse().map_err(|_| invalid())?),
-        Kind::Boolean => Value::Boolean(match raw.to_ascii_lowercase().as_str() {
-            "true" | "yes" | "on" | "1" => true,
-            "false" | "no" | "off" | "0" => false,
-            _ => return Err(invalid()),
-        }),
+        Kind::Boolean => Value::Boolean(switch(&raw.to_ascii_lowercase()).ok_or_else(invalid)?),
         Kind::User => Value::User(parse_user(raw).ok_or_else(invalid)?),
         Kind::Attachment => return Err(invalid()),
         Kind::Text => Value::Text(canonical_alias(command.path, name, raw)),
     })
+}
+
+fn switch(word: &str) -> Option<bool> {
+    match word {
+        "true" | "yes" | "on" | "1" => Some(true),
+        "false" | "no" | "off" | "0" => Some(false),
+        _ => None,
+    }
 }
 
 /// Prefix-only argument aliases.
@@ -279,6 +283,7 @@ fn canonical_alias(path: &str, option: &str, raw: &str) -> String {
             "bal" => Some("balanced"),
             _ => None,
         },
+        ("settings user", "autoplay") => switch(&lower).map(|on| if on { "on" } else { "off" }),
         ("sleep set", "unit") => Unit::parse(&lower).map(|u| match u {
             Unit::Second => "second",
             Unit::Minute => "minute",
@@ -388,7 +393,9 @@ pub fn parse_prefix(
             }
             None => iter
                 .next_if(|(t, q)| *q || !t.starts_with("--"))
-                .map(|(t, _)| t),
+                .map(|(t, _)| t)
+                // Bare, it means on like any other switch.
+                .or_else(|| (option.choices == OWN_SWITCH).then(|| "on".to_owned())),
         };
         let value = value.ok_or_else(|| ParseError::MissingValue(name.clone()))?;
         invocation.set(&name, typed(command, &name, &value)?)?;
