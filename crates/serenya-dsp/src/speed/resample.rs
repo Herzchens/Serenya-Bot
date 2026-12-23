@@ -3,7 +3,7 @@
 use super::{MAX_PUSH, Stretch, Window};
 use crate::calibration::speed as cal;
 use crate::dsp::Frame;
-use crate::dsp::fir::{kaiser, sinc};
+use crate::dsp::fir::{Kaiser, sinc};
 
 const TAPS: usize = 2 * cal::SINC_HALF;
 /// Pass band edge relative to the lower Nyquist frequency.
@@ -23,13 +23,14 @@ impl Resampler {
     pub(crate) fn new(num: f64, den: f64) -> Self {
         let cutoff = (den / num).min(1.0) * ROLLOFF;
         let half = cal::SINC_HALF;
+        let window = Kaiser::new(BETA);
         let mut table = Vec::with_capacity((cal::SINC_PHASES + 1) * TAPS);
         for p in 0..=cal::SINC_PHASES {
             let frac = p as f64 / cal::SINC_PHASES as f64;
             let row: Vec<f64> = (0..TAPS)
                 .map(|j| {
                     let d = frac + half as f64 - 1.0 - j as f64;
-                    cutoff * sinc(cutoff * d) * kaiser(d / half as f64, BETA)
+                    cutoff * sinc(cutoff * d) * window.at(d / half as f64)
                 })
                 .collect();
             let sum: f64 = row.iter().sum();

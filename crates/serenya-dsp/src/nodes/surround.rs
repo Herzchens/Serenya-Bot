@@ -9,7 +9,7 @@ use crate::calibration::spatial as cal;
 use crate::dsp::biquad::{Biquad, Coeffs};
 use crate::dsp::convolver::Convolver;
 use crate::dsp::delay::{AllPass, Delay};
-use crate::dsp::fir::{kaiser, sinc};
+use crate::dsp::fir::{Kaiser, sinc};
 use crate::dsp::stft::{Spectrum, Stft};
 use crate::dsp::{Frame, hop_smoothing};
 
@@ -18,37 +18,55 @@ static KEMAR: &[u8] = include_bytes!("../../data/kemar_5ch_44k1_i16le.bin");
 const KEMAR_TAPS: usize = 512;
 const KEMAR_RATE: f64 = 44100.0;
 
-/// Loads one response and resamples it to 48 kHz, preserving its gain.
-pub(crate) fn hrir(speaker: usize, ear: usize) -> Vec<f32> {
-    let start = (speaker * 2 + ear) * KEMAR_TAPS * 2;
-    let source: Vec<f64> = KEMAR[start..start + KEMAR_TAPS * 2]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
-        .collect();
+const HALF: isize = 32;
+
+/// `[speaker][ear]`
+pub(crate) type Responses = [[Vec<f32>; 2]; 5];
+
+/// Loads every response and resamples it to 48 kHz, preserving its gain. The
+/// filter for a point in time is the same for all of them.
+pub(crate) fn hrirs() -> Responses {
+    let source = |speaker: usize, ear: usize| -> Vec<f64> {
+        let start = (speaker * 2 + ear) * KEMAR_TAPS * 2;
+        KEMAR[start..start + KEMAR_TAPS * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
+            .collect()
+    };
+    let sources: [[Vec<f64>; 2]; 5] =
+        std::array::from_fn(|speaker| std::array::from_fn(|ear| source(speaker, ear)));
     let step = KEMAR_RATE / crate::dsp::FS;
     let len = (KEMAR_TAPS as f64 / step).ceil() as usize;
-    const HALF: isize = 32;
-    (0..len)
-        .map(|n| {
-            let t = n as f64 * step;
-            let base = t.floor() as isize;
-            let sum: f64 = (base - HALF + 1..=base + HALF)
-                .filter(|&i| i >= 0 && (i as usize) < KEMAR_TAPS)
-                .map(|i| {
-                    let d = t - i as f64;
-                    source[i as usize] * sinc(d) * kaiser(d / HALF as f64, 8.0)
-                })
+    let window = Kaiser::new(8.0);
+    let mut out: Responses = Default::default();
+    for n in 0..len {
+        let t = n as f64 * step;
+        let base = t.floor() as isize;
+        let first = (base - HALF + 1).max(0) as usize;
+        let last = ((base + HALF) as usize).min(KEMAR_TAPS - 1);
+        let filter: Vec<(f64, f64)> = (first..=last)
+            .map(|i| {
+                let d = t - i as f64;
+                (sinc(d), window.at(d / HALF as f64))
+            })
+            .collect();
+        for (source, out) in sources.iter().flatten().zip(out.iter_mut().flatten()) {
+            let sum: f64 = source[first..=last]
+                .iter()
+                .zip(&filter)
+                .map(|(sample, (sinc, window))| sample * sinc * window)
                 .sum();
-            (sum * step) as f32
-        })
-        .collect()
+            out.push((sum * step) as f32);
+        }
+    }
+    out
 }
 
 /// First sample above 10 % of the peak in the centre response.
-fn onset() -> usize {
-    let h = hrir(2, 0);
+fn onset(responses: &Responses) -> usize {
+    let h = &responses[2][0];
     let peak = h.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
     h.iter().position(|v| v.abs() > 0.1 * peak).unwrap_or(0)
 }
@@ -94,8 +112,11 @@ impl Surround {
         let stft = Stft::new(cal::SURROUND_FFT, cal::SURROUND_HOP);
         let bins = cal::SURROUND_FFT / 2 + 1;
         let cascade = |table: [(usize, f64); 3]| table.map(|(m, a)| AllPass::new(m, -a));
-        let binaural = Convolver::new(cal::SURROUND_PARTITION, hrir);
-        let latency = stft.latency() + cal::SURROUND_PARTITION + onset();
+        let responses = hrirs();
+        let latency = stft.latency() + cal::SURROUND_PARTITION + onset(&responses);
+        let binaural = Convolver::new(cal::SURROUND_PARTITION, |speaker, ear| {
+            responses[speaker][ear].clone()
+        });
         Self {
             upmix: Upmix {
                 p_ll: vec![0.0; bins],
@@ -146,6 +167,46 @@ impl Node for Surround {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hrir(speaker: usize, ear: usize) -> Vec<f32> {
+        std::mem::take(&mut hrirs()[speaker][ear])
+    }
+
+    /// One response by the plain formula.
+    fn by_definition(speaker: usize, ear: usize) -> Vec<f32> {
+        let start = (speaker * 2 + ear) * KEMAR_TAPS * 2;
+        let source: Vec<f64> = KEMAR[start..start + KEMAR_TAPS * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
+            .collect();
+        let step = KEMAR_RATE / crate::dsp::FS;
+        let len = (KEMAR_TAPS as f64 / step).ceil() as usize;
+        (0..len)
+            .map(|n| {
+                let t = n as f64 * step;
+                let base = t.floor() as isize;
+                let sum: f64 = (base - HALF + 1..=base + HALF)
+                    .filter(|&i| i >= 0 && (i as usize) < KEMAR_TAPS)
+                    .map(|i| {
+                        let d = t - i as f64;
+                        source[i as usize] * sinc(d) * Kaiser::new(8.0).at(d / HALF as f64)
+                    })
+                    .sum();
+                (sum * step) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sharing_the_filter_changes_no_bit_of_a_response() {
+        for (speaker, ears) in hrirs().iter().enumerate() {
+            for (ear, response) in ears.iter().enumerate() {
+                assert_eq!(*response, by_definition(speaker, ear), "{speaker} {ear}");
+            }
+        }
+    }
 
     #[test]
     fn measured_responses_keep_the_interaural_cues() {
