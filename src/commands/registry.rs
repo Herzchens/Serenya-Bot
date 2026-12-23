@@ -251,7 +251,7 @@ pub const VISIBILITY: &[&str] = &["private", "unlisted", "public"];
 
 /// Filter categories and their effect keys (COMMAND_SPEC section 6).
 pub const FILTERS: &[(&str, &[&str])] = &[
-    ("spatial", &["3d", "8d", "surround", "autopan"]),
+    ("spatial", &["3d", "8d", "16d", "surround", "autopan"]),
     (
         "enhanced",
         &[

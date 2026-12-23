@@ -67,6 +67,37 @@ pub mod spatial {
     pub const SURROUND_TRIM_DB: f64 = -1.0;
 }
 
+/// 16D.
+pub mod orbit {
+    use super::reverb::{SMALL, Space};
+
+    /// Turns per second of the middle, and of the rest the other way round.
+    pub const MIDDLE_HZ: f64 = 0.07;
+    pub const REST_HZ: f64 = 0.045;
+    /// Below this everything stays in the middle of the head.
+    pub const BASS_HZ: f64 = 130.0;
+    pub const MIDDLE: f64 = 0.95;
+    pub const REST: f64 = 1.1;
+    /// Part of the middle that goes with the rest.
+    pub const SPILL: f64 = 0.28;
+    /// Samples before the first ear hears anything.
+    pub const LEAD: f64 = 2.0;
+    /// Treble above this is lost behind the head, and behind the ears.
+    pub const SHADOW_HZ: f64 = 1400.0;
+    pub const BEHIND_HZ: f64 = 3500.0;
+    /// How much of it, and the change of level at either ear.
+    pub const FAR_HIGH: f64 = 0.8;
+    pub const FAR_LOW: f64 = 0.35;
+    pub const NEAR_LOW: f64 = 0.2;
+    pub const NEAR_HIGH: f64 = 0.5;
+    pub const BEHIND: f64 = 0.5;
+    pub const ROOM: Space = Space {
+        wet_db: -8.0,
+        ..SMALL
+    };
+    pub const TRIM_DB: f64 = -1.0;
+}
+
 /// Reduction of background noise.
 pub mod denoise {
     pub const FFT: usize = 2048;
