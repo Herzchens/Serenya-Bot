@@ -68,12 +68,9 @@ libc = "0.2.191"
 [dev-dependencies]
 serenya-testkit = { path = "crates/serenya-testkit" }
 async-trait = "0.1.92"
-# tests/dave_group.rs; the versions are those of vendor/davey.
+# tests/dave_group.rs; the version is that of vendor/davey.
 davey = "0.2.0"
 openmls = "=0.10.0-rc.1"
-openmls_basic_credential = "=0.7.0-rc.1"
-openmls_rust_crypto = "=0.7.0-rc.1"
-openmls_traits = "=0.7.0-rc.1"
 proptest = "1.12"
 tokio = { workspace = true, features = ["full", "test-util"] }
 
@@ -103,7 +100,6 @@ opt-level = 2
 [patch.crates-io]
 serenity = { path = "vendor/serenity" }
 davey = { path = "vendor/davey" }
-hax-lib-macros = { path = "vendor/hax-lib-macros" }
 songbird = { path = "vendor/songbird" }
 reqwest = { path = "vendor/reqwest" }
 symphonia-codec-aac = { path = "vendor/symphonia-codec-aac" }

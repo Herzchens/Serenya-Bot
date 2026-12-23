@@ -10,7 +10,6 @@ use crate::{
 };
 #[cfg(feature = "serenity")]
 use async_trait::async_trait;
-use dashmap::DashMap;
 #[cfg(feature = "serenity")]
 use futures::channel::mpsc::UnboundedSender as Sender;
 use parking_lot::RwLock as PRwLock;
@@ -22,7 +21,10 @@ use serenity::{
         voice::VoiceState,
     },
 };
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 use tokio::sync::Mutex;
 #[cfg(feature = "serenity")]
 use tracing::debug;
@@ -44,7 +46,7 @@ struct ClientData {
 #[derive(Debug)]
 pub struct Songbird {
     client_data: OnceLock<ClientData>,
-    calls: DashMap<GuildId, Arc<Mutex<Call>>>,
+    calls: PRwLock<HashMap<GuildId, Arc<Mutex<Call>>>>,
     sharder: Sharder,
     config: PRwLock<Config>,
 }
@@ -71,7 +73,7 @@ impl Songbird {
     pub fn serenity_from_config(config: Config) -> Arc<Self> {
         Arc::new(Self {
             client_data: OnceLock::new(),
-            calls: DashMap::new(),
+            calls: PRwLock::default(),
             sharder: Sharder::Serenity(SerenitySharder::default()),
             config: config.initialise_disposer().into(),
         })
@@ -113,7 +115,7 @@ impl Songbird {
                 shard_count: sender_map.shard_count(),
                 user_id: user_id.into(),
             }),
-            calls: DashMap::new(),
+            calls: PRwLock::default(),
             sharder: Sharder::Twilight(sender_map),
             config: config.initialise_disposer().into(),
         }
@@ -138,9 +140,7 @@ impl Songbird {
     ///
     /// [`Call`]: Call
     pub fn get<G: Into<GuildId>>(&self, guild_id: G) -> Option<Arc<Mutex<Call>>> {
-        self.calls
-            .get(&guild_id.into())
-            .map(|mapref| Arc::clone(&mapref))
+        self.calls.read().get(&guild_id.into()).map(Arc::clone)
     }
 
     /// Retrieves a [`Call`] for the given guild, creating a new one if
@@ -159,6 +159,7 @@ impl Songbird {
 
     fn get_or_insert_inner(&self, guild_id: GuildId) -> Arc<Mutex<Call>> {
         self.calls
+            .write()
             .entry(guild_id)
             .or_insert_with(|| {
                 let info = self
@@ -184,10 +185,12 @@ impl Songbird {
             .clone()
     }
 
-    /// Creates an iterator for all [`Call`]s currently managed.
-    pub fn iter(&self) -> Iter<'_> {
+    /// Creates an iterator for all [`Call`]s managed at this moment.
+    pub fn iter(&self) -> Iter {
+        let calls = self.calls.read();
+        let calls: Vec<_> = calls.iter().map(|(id, call)| (*id, Arc::clone(call))).collect();
         Iter {
-            inner: self.calls.iter().map(|x| (*x.key(), Arc::clone(x.value()))),
+            inner: calls.into_iter(),
         }
     }
 
@@ -345,15 +348,15 @@ impl Songbird {
 
     async fn remove_inner(&self, guild_id: GuildId) -> JoinResult<()> {
         self.leave(guild_id).await?;
-        self.calls.remove(&guild_id);
+        self.calls.write().remove(&guild_id);
         Ok(())
     }
 }
 
-impl<'a> IntoIterator for &'a Songbird {
-    type Item = <Iter<'a> as Iterator>::Item;
+impl IntoIterator for &Songbird {
+    type Item = <Iter as Iterator>::Item;
 
-    type IntoIter = Iter<'a>;
+    type IntoIter = Iter;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -464,18 +467,12 @@ impl VoiceGatewayManager for Songbird {
     }
 }
 
-type DashMapIter<'a> = dashmap::iter::Iter<'a, GuildId, Arc<Mutex<Call>>>;
-type InnerIter<'a> = std::iter::Map<
-    DashMapIter<'a>,
-    fn(<DashMapIter<'a> as Iterator>::Item) -> (GuildId, Arc<Mutex<Call>>),
->;
-
 /// An iterator over all [`Call`]s currently stored in the manager instance.
-pub struct Iter<'a> {
-    inner: InnerIter<'a>,
+pub struct Iter {
+    inner: std::vec::IntoIter<(GuildId, Arc<Mutex<Call>>)>,
 }
 
-impl Iterator for Iter<'_> {
+impl Iterator for Iter {
     type Item = (GuildId, Arc<Mutex<Call>>);
 
     fn next(&mut self) -> Option<Self::Item> {

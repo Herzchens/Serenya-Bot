@@ -6,6 +6,7 @@ mod cryptor;
 mod displayable_code;
 pub mod errors;
 mod fingerprint;
+pub mod provider;
 mod session;
 mod signing_key_pair;
 

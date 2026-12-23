@@ -115,21 +115,11 @@ impl UdpRx {
                     let now = Instant::now();
 
                     // check ssrc map to see if the WS task has informed us of any disconnects.
-                    loop {
-                        // This is structured in an odd way to prevent deadlocks.
-                        // while-let seemed to keep the dashmap iter() alive for block scope, rather than
-                        // just the initialiser.
-                        let id = {
-                            if let Some(id) = self.ssrc_signalling.disconnected_users.iter().next().map(|v| *v.key()) {
-                                id
-                            } else {
-                                break;
-                            }
-                        };
-
-                        _ = self.ssrc_signalling.disconnected_users.remove(&id);
-                        if let Some((_, ssrc)) = self.ssrc_signalling.user_ssrc_map.remove(&id) {
-                            let _ = self.ssrc_signalling.ssrc_user_map.remove(&ssrc);
+                    let gone = std::mem::take(&mut *self.ssrc_signalling.disconnected_users.lock());
+                    for id in gone {
+                        let ssrc = self.ssrc_signalling.user_ssrc_map.lock().remove(&id);
+                        if let Some(ssrc) = ssrc {
+                            self.ssrc_signalling.ssrc_user_map.lock().remove(&ssrc);
 
                             if let Some(state) = self.decoder_map.get_mut(&ssrc) {
                                 // don't cleanup immediately: leave for later cycle
@@ -211,7 +201,8 @@ impl UdpRx {
                         // Silently drop encrypted packets if it's not possible to decrypt them for
                         // one reason or another; otherwise there'd be error logs for trying to decode
                         // Opus
-                        let Some(user_id) = self.ssrc_signalling.ssrc_user_map.get(&ssrc) else {
+                        let user_id = self.ssrc_signalling.ssrc_user_map.lock().get(&ssrc).copied();
+                        let Some(user_id) = user_id else {
                             return;
                         };
                         let Ok(mut session) = self.dave_session.write() else {

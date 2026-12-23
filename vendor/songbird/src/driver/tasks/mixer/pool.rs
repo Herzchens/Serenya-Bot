@@ -6,8 +6,7 @@ use crate::{
     Config,
 };
 use flume::Sender;
-use rusty_pool::ThreadPool;
-use std::{result::Result as StdResult, sync::Arc, time::Duration};
+use std::{result::Result as StdResult, sync::Arc};
 use symphonia_core::{
     formats::{SeekMode, SeekTo},
     io::MediaSource,
@@ -16,16 +15,12 @@ use tokio::runtime::Handle;
 
 #[derive(Clone)]
 pub struct BlockyTaskPool {
-    pool: ThreadPool,
     handle: Handle,
 }
 
 impl BlockyTaskPool {
     pub fn new(handle: Handle) -> Self {
-        Self {
-            pool: ThreadPool::new(0, 64, Duration::from_secs(5)),
-            handle,
-        }
+        Self { handle }
     }
 
     pub fn create(
@@ -36,7 +31,7 @@ impl BlockyTaskPool {
         config: Arc<Config>,
     ) {
         // Moves an Input from Lazy -> Live.
-        // We either do this on this pool, or move it to the tokio executor as the source requires.
+        // We either do this on tokio's blocking threads, or as a task as the source requires.
         // This takes a seek_time to pass on and execute *after* parsing (i.e., back-seek on
         // read-only stream).
         match input {
@@ -48,7 +43,7 @@ impl BlockyTaskPool {
                         far_pool.send_to_parse(out, lazy, callback, seek_time, config);
                     });
                 } else {
-                    self.pool.execute(move || {
+                    self.handle.spawn_blocking(move || {
                         let out = lazy.create();
                         far_pool.send_to_parse(out, lazy, callback, seek_time, config);
                     });
@@ -87,7 +82,7 @@ impl BlockyTaskPool {
     ) {
         let pool_clone = self.clone();
 
-        self.pool.execute(move || {
+        self.handle.spawn_blocking(move || {
             match input.promote(config.codec_registry, config.format_registry) {
                 Ok(LiveInput::Parsed(parsed)) => match seek_time {
                     // If seek time is zero, then wipe it out.
@@ -121,7 +116,7 @@ impl BlockyTaskPool {
     ) {
         let pool_clone = self.clone();
 
-        self.pool.execute(move || match rec {
+        self.handle.spawn_blocking(move || match rec {
             Some(rec) if (!input.supports_backseek) && backseek_needed => {
                 pool_clone.create(callback, Input::Lazy(rec), Some(seek_time), config);
             },

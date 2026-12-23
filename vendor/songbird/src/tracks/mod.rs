@@ -41,7 +41,11 @@ pub use self::{
 pub(crate) use command::*;
 
 use crate::{constants::*, driver::tasks::message::*, events::EventStore, input::Input};
-use std::{any::Any, sync::Arc, time::Duration};
+use std::{
+    any::Any,
+    sync::{mpsc, Arc},
+    time::Duration,
+};
 use uuid::Uuid;
 
 /// Initial state for audio playback.
@@ -197,7 +201,7 @@ impl Track {
     }
 
     pub(crate) fn into_context(self) -> (TrackHandle, TrackContext) {
-        let (tx, receiver) = flume::unbounded();
+        let (tx, receiver) = mpsc::channel();
         let handle = TrackHandle::new(tx, self.uuid, self.user_data.clone());
 
         let context = TrackContext {

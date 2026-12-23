@@ -3,8 +3,6 @@
 use crate::{error::JoinResult, id::*};
 use async_trait::async_trait;
 #[cfg(feature = "serenity")]
-use dashmap::DashMap;
-#[cfg(feature = "serenity")]
 use futures::channel::mpsc::{TrySendError, UnboundedSender as Sender};
 #[cfg(feature = "serenity")]
 use parking_lot::{lock_api::RwLockWriteGuard, Mutex as PMutex, RwLock as PRwLock};
@@ -13,7 +11,7 @@ use serde_json::json;
 #[cfg(feature = "serenity")]
 use serenity::gateway::ShardRunnerMessage;
 #[cfg(feature = "serenity")]
-use std::result::Result as StdResult;
+use std::{collections::HashMap, result::Result as StdResult};
 use std::sync::Arc;
 #[cfg(feature = "serenity")]
 use tracing::{debug, error};
@@ -133,12 +131,15 @@ impl Sharder {
 ///
 /// This is updated and maintained by the library, and is designed to prevent
 /// message loss during rebalances and reconnects.
-pub struct SerenitySharder(DashMap<u32, Arc<SerenityShardHandle>>);
+pub struct SerenitySharder(PRwLock<HashMap<u32, Arc<SerenityShardHandle>>>);
 
 #[cfg(feature = "serenity")]
 impl SerenitySharder {
     fn get_or_insert_shard_handle(&self, shard_id: u32) -> Arc<SerenityShardHandle> {
-        self.0.entry(shard_id).or_default().clone()
+        if let Some(handle) = self.0.read().get(&shard_id) {
+            return Arc::clone(handle);
+        }
+        Arc::clone(self.0.write().entry(shard_id).or_default())
     }
 
     fn register_shard_handle(&self, shard_id: u32, sender: Sender<ShardRunnerMessage>) {

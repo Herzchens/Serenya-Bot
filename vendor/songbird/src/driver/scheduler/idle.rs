@@ -1,6 +1,5 @@
 use std::{collections::HashMap, time::Duration};
 
-use nohash_hasher::{BuildNoHashHasher, IntMap};
 use tokio::time::Instant as TokInstant;
 use tracing::info;
 
@@ -13,7 +12,7 @@ const THREAD_CULL_TIMER: Duration = Duration::from_secs(60);
 pub(crate) struct Idle {
     config: Config,
     cull_timer: Duration,
-    tasks: IntMap<TaskId, ParkedMixer>,
+    tasks: HashMap<TaskId, ParkedMixer>,
     // track taskids which are live to prevent their realloc? unlikely w u64 but still
     pub(crate) stats: Arc<StatBlock>,
     rx: Receiver<SchedulerMessage>,
@@ -31,7 +30,7 @@ impl Idle {
         let (tx, rx) = flume::unbounded();
 
         let stats = Arc::default();
-        let tasks = HashMap::with_capacity_and_hasher(128, BuildNoHashHasher::default());
+        let tasks = HashMap::with_capacity(128);
 
         let out = Self {
             config,

@@ -4,32 +4,29 @@
 
 use std::num::NonZeroU16;
 
-use davey::{DaveSession, MediaType, ProposalsOperationType};
+use davey::provider::{Provider, SessionKey};
+use davey::{DaveSession, MediaType, ProposalsOperationType, SigningKeyPair};
 use openmls::prelude::tls_codec::DeserializeBytes;
 use openmls::prelude::tls_codec::{Serialize, VLBytes};
 use openmls::prelude::{
-    BasicCredential, Ciphersuite, ExternalProposal, ExternalSender, GroupEpoch, GroupId,
-    KeyPackageIn, ProtocolVersion, SenderExtensionIndex,
+    BasicCredential, ExternalProposal, ExternalSender, GroupEpoch, GroupId, KeyPackageIn,
+    OpenMlsProvider, ProtocolVersion, SenderExtensionIndex,
 };
-use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
-use openmls_traits::OpenMlsProvider;
 
 const CHANNEL: u64 = 42;
-const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256;
 /// An Opus frame is opaque to the encryption; any bytes of its size do.
 const FRAME: &[u8] = &[0x78, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 struct Server {
-    provider: OpenMlsRustCrypto,
-    signer: SignatureKeyPair,
+    provider: Provider,
+    signer: SessionKey,
 }
 
 impl Server {
     fn new() -> Self {
         Self {
-            provider: OpenMlsRustCrypto::default(),
-            signer: SignatureKeyPair::new(SUITE.signature_algorithm()).unwrap(),
+            provider: Provider::default(),
+            signer: SigningKeyPair::generate().into(),
         }
     }
 
@@ -49,7 +46,7 @@ impl Server {
             .unwrap()
             .validate(self.provider.crypto(), ProtocolVersion::Mls10)
             .unwrap();
-        let message = ExternalProposal::new_add::<OpenMlsRustCrypto>(
+        let message = ExternalProposal::new_add::<Provider>(
             key_package,
             GroupId::from_slice(&CHANNEL.to_be_bytes()),
             GroupEpoch::from(epoch),

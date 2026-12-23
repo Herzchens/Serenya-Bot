@@ -6,7 +6,8 @@ use crate::{
     tracks::{Track, TrackCommand, TrackHandle},
     ConnectionInfo,
 };
-use flume::{Receiver, Sender};
+use flume::Sender;
+use std::sync::mpsc;
 
 pub enum CoreMessage {
     ConnectWithResult(ConnectionInfo, Sender<Result<(), Error>>),
@@ -29,5 +30,5 @@ pub enum CoreMessage {
 pub struct TrackContext {
     pub track: Track,
     pub handle: TrackHandle,
-    pub receiver: Receiver<TrackCommand>,
+    pub receiver: mpsc::Receiver<TrackCommand>,
 }
