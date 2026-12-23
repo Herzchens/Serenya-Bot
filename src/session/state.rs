@@ -182,6 +182,8 @@ pub struct SessionState {
     seeking: Option<Duration>,
     /// Told whether the audio that was being prepared started.
     settled: Vec<tokio::sync::oneshot::Sender<bool>>,
+    /// Counts [`Self::choice_changed`].
+    choices: u64,
 }
 
 impl SessionState {
@@ -215,6 +217,7 @@ impl SessionState {
             outbox: Vec::new(),
             seeking: None,
             settled: Vec::new(),
+            choices: 0,
         }
     }
 
@@ -309,6 +312,7 @@ impl SessionState {
                 self.stay_247,
                 self.sleeping,
                 self.votes.len(),
+                self.choices,
             ),
         )
     }
@@ -982,7 +986,16 @@ impl SessionState {
         if applies {
             self.emit(Effect::Refilter);
         }
+        self.choice_changed(user);
         applies
+    }
+
+    /// `user` chose other filters or another quality, which the panel shows for
+    /// the owner of the track.
+    pub fn choice_changed(&mut self, user: UserId) {
+        if self.queue.current().is_some_and(|e| e.owner == user) {
+            self.choices += 1;
+        }
     }
 
     // ---------------------------------------------------------------- voice

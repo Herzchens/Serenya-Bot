@@ -874,6 +874,35 @@ async fn the_panel_follows_changes_made_elsewhere() {
     }
 }
 
+/// Neither is part of the session, and nothing else happens while paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_follows_the_choices_of_the_listener() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .await;
+    for (said, field, value) in [
+        ("filter spatial 16d on", "Active Filters", "16d"),
+        (
+            "filter transition smart-mix on",
+            "Active Filters",
+            "smart-mix",
+        ),
+        ("quality max", "Audio Quality", "Max"),
+    ] {
+        rig.say(ALICE, said).await;
+        loop {
+            let card = drawn(&mut panel).await.unwrap();
+            let fields = &card.fields;
+            if fields.iter().any(|(n, v)| n == field && v.contains(value)) {
+                break;
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_panel_uses_icons_and_the_segment_bar() {
     let rig = Rig::new().await;
