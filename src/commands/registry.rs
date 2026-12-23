@@ -233,6 +233,23 @@ const LANGUAGE_CODES: &[&str] = &{
     }
     codes
 };
+/// The value of a preference that leaves it to the bot or to the server.
+pub const AUTO: &str = "auto";
+const fn or_auto<const N: usize>(choices: &[&'static str]) -> [&'static str; N] {
+    assert!(choices.len() + 1 == N);
+    let mut all = [AUTO; N];
+    let mut i = 0;
+    while i < choices.len() {
+        all[i + 1] = choices[i];
+        i += 1;
+    }
+    all
+}
+const OWN_LANGUAGES: &[&str] = &or_auto::<{ LANGUAGE_CODES.len() + 1 }>(LANGUAGE_CODES);
+const OWN_PROVIDERS: &[&str] = &or_auto::<{ PROVIDERS.len() + 1 }>(PROVIDERS);
+const OWN_QUALITIES: &[&str] = &or_auto::<{ QUALITIES.len() + 1 }>(QUALITIES);
+/// A preference that is on, off or left to the server.
+pub const OWN_SWITCH: &[&str] = &[AUTO, "on", "off"];
 pub const MODES: &[&str] = &["strict", "exact", "best"];
 pub const SELECTS: &[&str] = &["auto", "manual"];
 pub const UNITS: &[&str] = &["second", "minute", "hour"];
@@ -499,7 +516,7 @@ commands! {
     "autoplay", Automation, "Continue with related tracks", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Session owner, admin";
     "sleep set", Automation, "Stop after a timer", &[opt("amount", "Duration", Kind::Integer).required(), opt("unit", "Unit", Kind::Text).choices(UNITS)], Positional::Time, "Session owner, admin";
     "sleep cancel", Automation, "Cancel the sleep timer", &[], named(&[]), "Session owner, admin";
-    "settings user", Settings, "Your preferences", &[opt("language", "Preferred vocal language", Kind::Text).choices(LANGUAGE_CODES), PROVIDER, MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(QUALITIES), opt("autoplay", "Autoplay preference", Kind::Boolean)], named(&[]), "Everyone";
+    "settings user", Settings, "Your preferences", &[opt("language", "Preferred vocal language", Kind::Text).choices(OWN_LANGUAGES), opt("provider", "Source provider", Kind::Text).choices(OWN_PROVIDERS), MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(OWN_QUALITIES), opt("autoplay", "Autoplay preference", Kind::Text).choices(OWN_SWITCH)], named(&[]), "Everyone";
     "settings guild", Settings, "Server settings", &[opt("prefix", "Command prefix", Kind::Text), opt("announce", "Announce tracks", Kind::Boolean), opt("vote_percent", "Votes needed, percent", Kind::Integer), opt("allowed_channels", "Text channel IDs, or `all`", Kind::Text), opt("queue_limit", "Maximum queue length", Kind::Integer), opt("voice_timeout", "Idle seconds before leaving", Kind::Integer), opt("quality", "Default quality", Kind::Text).choices(QUALITIES), opt("autoplay", "Default autoplay", Kind::Boolean)], named(&[]), "Admin";
     "settings reset", Settings, "Reset settings", &[opt("scope", "user or guild", Kind::Text).choices(&["user", "guild"])], named(&["scope"]), "Own, or admin for guild";
     "provider list", Provider, "Enabled providers", &[], named(&[]), "Everyone";

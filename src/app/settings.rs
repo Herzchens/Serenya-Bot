@@ -6,6 +6,7 @@ use serenya_store::{GuildSettings, LyricsFormat, Quality, UserSettings};
 use super::playback::match_mode;
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
+use crate::commands::registry::AUTO;
 use crate::domain::perms::Denied;
 use crate::ui::reply::Reply;
 
@@ -26,7 +27,7 @@ fn user_reply(settings: &UserSettings) -> Reply {
         .title(tr!("settings.your"))
         .field(
             tr!("settings.vocal_language"),
-            settings.vocal_language.clone().unwrap_or_default(),
+            (settings.vocal_language.clone()).unwrap_or_else(|| tr!("settings.automatic")),
         )
         .field(
             tr!("settings.provider"),
@@ -119,32 +120,34 @@ impl App {
         if invocation.is_empty() {
             return Ok(user_reply(&store.user_settings(caller.user).await?));
         }
-        let language = invocation.text("language").map(str::to_owned);
-        let provider = match invocation.text("provider") {
-            Some(name) => Some(super::provider_id(name)?),
-            None => None,
+        // `None` leaves a preference as it is, `Some(None)` takes it back.
+        let chosen = |name| invocation.text(name).map(|v| (v != AUTO).then_some(v));
+        let language = chosen("language").map(|code| code.map(str::to_owned));
+        let provider = match chosen("provider") {
+            Some(Some(name)) => Some(Some(super::provider_id(name)?)),
+            left => left.map(|_| None),
         };
         let mode = invocation.text("mode").and_then(match_mode);
         let history = invocation.boolean("history");
-        let autoplay = invocation.boolean("autoplay");
+        let autoplay = chosen("autoplay").map(|state| state.map(|s| s == "on"));
         let lyrics = invocation.text("lyrics").map(|f| match f {
             "synced" => LyricsFormat::Synced,
             "plain" => LyricsFormat::Plain,
             _ => LyricsFormat::Auto,
         });
-        let quality = match invocation.text("quality") {
-            Some(preset) => Some(preset.parse::<Quality>()?),
-            None => None,
+        let quality = match chosen("quality") {
+            Some(Some(preset)) => Some(Some(preset.parse::<Quality>()?)),
+            left => left.map(|_| None),
         };
         let updated = store
             .update_user_settings(caller.user, move |s| {
-                s.vocal_language = language.or(s.vocal_language.take());
-                s.provider = provider.or(s.provider);
+                s.vocal_language = language.unwrap_or_else(|| s.vocal_language.take());
+                s.provider = provider.unwrap_or(s.provider);
                 s.match_mode = mode.unwrap_or(s.match_mode);
                 s.history_enabled = history.unwrap_or(s.history_enabled);
-                s.autoplay = autoplay.or(s.autoplay);
+                s.autoplay = autoplay.unwrap_or(s.autoplay);
                 s.lyrics_format = lyrics.unwrap_or(s.lyrics_format);
-                s.quality = quality.or(s.quality);
+                s.quality = quality.unwrap_or(s.quality);
             })
             .await?;
         Ok(user_reply(&updated))
