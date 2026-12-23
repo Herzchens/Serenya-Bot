@@ -47,10 +47,13 @@ fn option(command: &Command, option: &Opt) -> CreateCommandOption {
     let mut built = CreateCommandOption::new(kind, option.name, described(option.description))
         .required(option.required);
     for choice in choices(command, option) {
-        let shown = LANGUAGES
-            .iter()
-            .find(|(code, _)| option.name == "language" && code == choice)
-            .map_or(*choice, |(_, name)| *name);
+        let shown = match option.name {
+            "language" => (LANGUAGES.iter().find(|(code, _)| code == choice))
+                .map(|(_, name)| (*name).to_owned()),
+            "mode" => crate::ui::views::match_mode(choice),
+            _ => None,
+        };
+        let shown = shown.unwrap_or_else(|| (*choice).to_owned());
         built = built.add_string_choice(shown, *choice);
     }
     built.set_autocomplete(suggested(command, option))
@@ -282,6 +285,25 @@ mod tests {
     }
 
     /// Discord rejects the whole registration if any limit is broken.
+    #[test]
+    fn each_match_mode_says_what_it_does() {
+        let mode = |command: &Command| {
+            let mode = command.options.iter().find(|o| o.name == "mode").unwrap();
+            serde_json::to_value(option(command, mode)).unwrap()["choices"].clone()
+        };
+        let play = mode(find("play").unwrap());
+        let shown: Vec<(&str, &str)> = (play.as_array().unwrap().iter())
+            .map(|c| (c["value"].as_str().unwrap(), c["name"].as_str().unwrap()))
+            .collect();
+        assert_eq!(shown.len(), 3);
+        for (value, name) in shown {
+            assert!(name.starts_with(&format!("{value}: ")), "{name}");
+            assert!(name.chars().count() <= 100, "{name}");
+        }
+        // Other options are called that too.
+        assert_eq!(mode(find("247").unwrap())[0]["name"], "on");
+    }
+
     #[test]
     fn registration_stays_within_discord_limits() {
         fn check(node: &Json) {
