@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use discortp::rtp::{MutableRtpPacket, RtpPacket};
-use flume::{SendError, TryRecvError};
+use flume::{RecvTimeoutError, SendError, TryRecvError};
 use tokio::time::Instant as TokInstant;
 
 use crate::{
@@ -219,7 +219,9 @@ impl Live {
     pub fn run_once(&mut self) -> bool {
         // What is commanded until then is heard in the packet mixed now, and
         // not in the one after it.
-        self.wait_to_mix();
+        if self.wait_to_mix().is_err() {
+            return false;
+        }
 
         if self.start_of_work.is_some() {
             for (i, mixer) in self.tasks.iter_mut().enumerate() {
@@ -352,34 +354,66 @@ impl Live {
         self.deadline += TIMESTEP_LENGTH;
     }
 
-    /// Sleeps for as long as the next packets need not be mixed yet. An
-    /// overloaded thread does not sleep.
+    /// Sleeps for as long as the next packets need not be mixed yet, except to
+    /// let calls in that start to play. An overloaded thread does not sleep.
     #[inline]
-    fn wait_to_mix(&mut self) {
+    fn wait_to_mix(&mut self) -> Result<(), ()> {
         #[cfg(test)]
         if !self
             .tasks
             .iter()
             .all(|m| matches!(m.config.tick_style, TickStyle::Timed))
         {
-            return;
+            return Ok(());
         }
         // Benchmarks drive the ticks themselves.
         if cfg!(feature = "internals") {
-            return;
+            return Ok(());
         }
-        let lead = self.mix_cost * 4 + MIX_MARGIN;
-        let now = Instant::now();
-        let spare = self
-            .deadline
-            .saturating_duration_since(now)
-            .saturating_sub(lead);
-        if !spare.is_zero() {
-            std::thread::sleep(spare);
+        loop {
+            let lead = self.mix_cost * 4 + MIX_MARGIN;
+            let now = Instant::now();
+            let spare = self
+                .deadline
+                .saturating_duration_since(now)
+                .saturating_sub(lead);
+            if spare.is_zero() {
+                return Ok(());
+            }
+            let arrived = self.rx.recv_timeout(spare);
             // Not a part of the work.
             let slept = now.elapsed();
             self.start_of_work = self.start_of_work.map(|start| start + slept);
+            match arrived {
+                Ok((id, task)) => self.let_in(task, id),
+                Err(RecvTimeoutError::Timeout) => return Ok(()),
+                Err(RecvTimeoutError::Disconnected) => return Err(()),
+            }
         }
+    }
+
+    /// Takes a call in between two steps. If it was silent until now, there is
+    /// no packet that its first one could come too close to, so that one is
+    /// sent at once. The second keeps to the step of the other calls.
+    fn let_in(&mut self, task: ParkedMixer, id: TaskId) {
+        // From another worker: this one is in the middle of its sound.
+        let playing = task.last_cost.is_some();
+        self.add_task(task, id, Instant::now());
+        if playing {
+            return;
+        }
+        let i = self.tasks.len() - 1;
+        let (block, inner) = get_memory_indices(i);
+        let packet = &mut self.packets[block][inner..][..VOICE_PACKET_MAX];
+        let mixer = &mut self.tasks[i];
+        let sent = mixer.mix_and_build_packet(packet).and_then(|len| {
+            if len > 0 {
+                mixer.send_packet(&packet[..len])?;
+            }
+            Ok(())
+        });
+        rebuild_if_err(mixer, sent, &mut self.to_cull, i);
+        advance_rtp_counters(packet);
     }
 
     #[inline]
@@ -1014,6 +1048,75 @@ mod test {
         worker.join().unwrap();
 
         assert_eq!(next(&still_heard), SEEN, "{still_heard:?}");
+    }
+
+    /// A call that starts to play next to others once waited for their step:
+    /// 10 ms on average, though nobody hears it any earlier.
+    #[tokio::test]
+    async fn a_call_that_starts_is_heard_at_once() {
+        let call = |ssrc| {
+            let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            listener
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let (mut mixer, _track) = Mixer::test_with_float_unending(Handle::current(), false);
+            mixer.0.config = Arc::new(crate::Config::default());
+            let conn = mixer.0.conn_active.as_ref().unwrap();
+            conn.udp_tx.connect(listener.local_addr().unwrap()).unwrap();
+            conn.dave_protocol_version
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            let parked = ParkedMixer {
+                mixer: Box::new(mixer.0),
+                ssrc,
+                rtp_sequence: 41,
+                rtp_timestamp: 9600,
+                park_time: Instant::now(),
+                last_cost: None,
+                cull_handle: None,
+            };
+            (listener, parked, mixer.1)
+        };
+
+        let MockScheduler { mut core, tx, .. } = MockScheduler::new(None);
+        // There is no other worker that could take a call from a busy one.
+        core.config.move_expensive_tasks = false;
+        let worker = running(core);
+        let (first, parked, _first_listeners) = call(1);
+        assert!(tx.send((TaskId::new(), parked)).is_ok());
+
+        let mut buf = [0u8; VOICE_PACKET_MAX];
+        let (mut ahead, mut together) = (vec![], vec![]);
+        let at_once = |ahead: &[Duration]| {
+            let early = ahead.iter().filter(|d| **d > TIMESTEP_LENGTH / 2);
+            early.count() >= SEEN
+        };
+        let in_step = |late: &[usize]| late.iter().filter(|n| **n == 0).count() >= SEEN;
+        for ssrc in 2..2 + ATTEMPTS {
+            if at_once(&ahead) && in_step(&together) {
+                break;
+            }
+            let (listener, parked, _listeners) = call(ssrc);
+            // What the first steps cost must not count any more.
+            for _ in 0..25 {
+                first.recv(&mut buf).unwrap();
+            }
+            arrived(&first);
+            assert!(tx.send((TaskId::new(), parked)).is_ok());
+            listener.recv(&mut buf).unwrap();
+            // The step of the others comes later, the later the busier the
+            // machine is.
+            let heard = Instant::now();
+            first.recv(&mut buf).unwrap();
+            ahead.push(heard.elapsed());
+            // It keeps to that step from then on.
+            listener.recv(&mut buf).unwrap();
+            together.push(arrived(&first));
+        }
+        drop(tx);
+        worker.join().unwrap();
+
+        assert!(at_once(&ahead), "{ahead:?}");
+        assert!(in_step(&together), "{together:?}");
     }
 
     #[tokio::test]
