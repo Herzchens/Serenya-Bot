@@ -213,12 +213,7 @@ impl App {
                 .collect()
         };
         Ok(
-            match self
-                .services
-                .resolver
-                .resolve(&request.query, &request.options)
-                .await?
-            {
+            match self.look_up(&request.query, &request.options).await? {
                 Resolution::Track(track) => Ok(entries(vec![*track])),
                 Resolution::Collection(collection) => Ok(entries(collection.tracks)),
                 Resolution::Choices(tracks) => Err(self.offer(caller, tracks, mode, purpose)),
@@ -540,11 +535,7 @@ impl App {
             if !link.starts_with("https://") && !link.starts_with("http://") {
                 return refuse(tr!("library.give_a_playlist_link"));
             }
-            let Resolution::Collection(found) = self
-                .services
-                .resolver
-                .resolve(link, &Default::default())
-                .await?
+            let Resolution::Collection(found) = self.look_up(link, &Default::default()).await?
             else {
                 return refuse(tr!("library.that_link_is_not_a"));
             };
