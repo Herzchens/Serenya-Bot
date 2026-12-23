@@ -22,6 +22,8 @@ const REMEMBERED: usize = 64;
 /// Discord's message limit.
 const MESSAGE: usize = 2000;
 const LONGEST_LINK: usize = 512;
+/// Discord's message flag for one without a push or desktop notification.
+const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
@@ -96,31 +98,27 @@ impl RequestLog {
     }
 }
 
-/// Joins lines into messages. Only the requesters can be mentioned.
+/// Joins lines into messages. They show who asked, and notify nobody.
 fn messages(requests: &[Request]) -> Vec<serde_json::Value> {
     let mut messages = Vec::new();
     let mut content = String::new();
-    let mut users: Vec<String> = Vec::new();
-    let mut finish = |content: &mut String, users: &mut Vec<String>| {
+    let mut finish = |content: &mut String| {
         if !content.is_empty() {
             messages.push(serde_json::json!({
                 "content": std::mem::take(content),
-                "allowed_mentions": { "parse": [], "users": std::mem::take(users) },
+                "allowed_mentions": { "parse": [], "replied_user": false },
+                "flags": SUPPRESS_NOTIFICATIONS,
             }));
         }
     };
     for request in requests {
         let line = format!("<@{}> {}\n", request.user, request.link);
         if content.len() + line.len() > MESSAGE {
-            finish(&mut content, &mut users);
+            finish(&mut content);
         }
         content.push_str(&line);
-        let user = request.user.to_string();
-        if !users.contains(&user) {
-            users.push(user);
-        }
     }
-    finish(&mut content, &mut users);
+    finish(&mut content);
     messages
 }
 
@@ -191,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn only_requesters_are_mentioned_and_messages_stay_in_bounds() {
+    fn names_are_shown_without_a_ping_and_messages_stay_in_bounds() {
         let requests: Vec<Request> = (0..100)
             .map(|n| Request {
                 user: 7 + n % 2,
@@ -202,9 +200,10 @@ mod tests {
         assert!(sent.len() > 1);
         for message in &sent {
             assert!(message["content"].as_str().unwrap().len() <= MESSAGE);
-            assert_eq!(message["allowed_mentions"]["parse"], serde_json::json!([]));
-            let users = message["allowed_mentions"]["users"].as_array().unwrap();
-            assert!(users.len() <= 2);
+            assert!(message["content"].as_str().unwrap().contains("<@7> "));
+            let nobody = serde_json::json!({"parse": [], "replied_user": false});
+            assert_eq!(message["allowed_mentions"], nobody);
+            assert_eq!(message["flags"], 4096);
         }
     }
 
