@@ -34,7 +34,7 @@ pub use platform::{Discord, Handles};
 use render::Rendered;
 
 use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
-use crate::commands::invocation::{Attachment, Invocation, parse_prefix};
+use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
 use serenity::futures::future::{BoxFuture, OptionFuture};
@@ -312,7 +312,8 @@ impl Surface<'_> {
             tracing::error!(%error, "command task failed");
             Reply::error(tr!("gateway.command_failed"))
         };
-        let mut task = crate::logging::spawn(work);
+        let spoken = crate::language::spoken().flatten();
+        let mut task = crate::logging::spawn(crate::language::speaking(spoken, work));
         let quick = tokio::time::timeout(ANSWER_WINDOW, &mut task).await;
         let deferred = quick.is_err();
         let reply = match quick {
@@ -949,6 +950,17 @@ impl Handler {
         let Some(_permit) = self.admission.enter(caller.user).await else {
             return;
         };
+        let answer = self.respond(ctx, message, caller, parsed);
+        self.app.answering(caller.user, answer).await;
+    }
+
+    async fn respond(
+        &self,
+        ctx: Context,
+        message: Message,
+        caller: Caller,
+        parsed: Result<Option<Invocation>, ParseError>,
+    ) {
         let roles = message.member.as_ref().map(|m| m.roles.as_slice());
         let reply = match parsed {
             Ok(Some(invocation)) if self.barred(caller, roles.unwrap_or_default(), &invocation) => {
@@ -1068,13 +1080,18 @@ impl EventHandler for Handler {
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
         let span = self.span.clone();
         async move {
-            match interaction {
-                Interaction::Command(command) => self.command(ctx, command).await,
-                Interaction::Component(component) => self.press(ctx, component).await,
-                Interaction::Autocomplete(typed) => self.complete(ctx, typed).await,
-                Interaction::Modal(modal) => self.submit(ctx, modal).await,
-                _ => {}
-            }
+            let (user, answer): (_, BoxFuture<'_, ()>) = match interaction {
+                Interaction::Command(command) => {
+                    (command.user.id, Box::pin(self.command(ctx, command)))
+                }
+                Interaction::Component(component) => {
+                    (component.user.id, Box::pin(self.press(ctx, component)))
+                }
+                Interaction::Modal(modal) => (modal.user.id, Box::pin(self.submit(ctx, modal))),
+                Interaction::Autocomplete(typed) => return self.complete(ctx, typed).await,
+                _ => return,
+            };
+            self.app.answering(user.get(), answer).await;
         }
         .instrument(span)
         .await

@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
-use std::sync::{Arc, LazyLock, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use toml_edit::{DocumentMut, Item};
 
@@ -201,8 +201,26 @@ impl Catalog {
     }
 }
 
-static ACTIVE: LazyLock<RwLock<Arc<Catalog>>> =
-    LazyLock::new(|| RwLock::new(Arc::new(Catalog::english())));
+struct InUse {
+    /// What everyone sees, and those who chose nothing.
+    common: Arc<Catalog>,
+    dir: PathBuf,
+    /// Those people chose, once somebody was answered in them.
+    chosen: BTreeMap<String, Arc<Catalog>>,
+}
+
+static ACTIVE: LazyLock<RwLock<InUse>> = LazyLock::new(|| {
+    RwLock::new(InUse {
+        common: Arc::new(Catalog::english()),
+        dir: PathBuf::from("language"),
+        chosen: BTreeMap::new(),
+    })
+});
+
+tokio::task_local! {
+    /// The language of whoever is being answered. `None` is the common one.
+    static SPOKEN: Option<Arc<Catalog>>;
+}
 
 /// Loads and installs the language the configuration asks for.
 pub fn use_configured(bot: &serenya_store::config::BotConfig) -> Result<(), LanguageError> {
@@ -212,22 +230,59 @@ pub fn use_configured(bot: &serenya_store::config::BotConfig) -> Result<(), Lang
             tracing::warn!(keys = ?file.unknown, "language file has keys the bot does not use");
         }
     }
-    install(catalog);
+    let common = Arc::new(catalog);
+    let mut active = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
+    *active = InUse {
+        chosen: BTreeMap::from([(bot.language.clone(), common.clone())]),
+        common,
+        dir: PathBuf::from(&bot.language_dir),
+    };
     Ok(())
 }
 
-/// Makes a catalog the one every message comes from.
-pub fn install(catalog: Catalog) {
-    *ACTIVE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(catalog);
+fn common() -> Arc<Catalog> {
+    let active = ACTIVE.read().unwrap_or_else(PoisonError::into_inner);
+    active.common.clone()
+}
+
+/// The catalog of a language people can choose. One that cannot be read is
+/// the common one until the configuration is read again.
+pub fn named(code: &str) -> Arc<Catalog> {
+    let active = ACTIVE.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = active.chosen.get(code) {
+        return known.clone();
+    }
+    drop(active);
+    let mut active = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
+    let catalog = match Catalog::load(&active.dir, code) {
+        Ok((catalog, _)) => Arc::new(catalog),
+        Err(error) => {
+            tracing::warn!(%error, language = code, "cannot use a language somebody chose");
+            active.common.clone()
+        }
+    };
+    active.chosen.insert(code.to_owned(), catalog.clone());
+    catalog
+}
+
+/// Runs `work` with its messages in `catalog`, or in the common language.
+/// Tasks it spawns speak the common one.
+pub async fn speaking<T>(catalog: Option<Arc<Catalog>>, work: impl Future<Output = T>) -> T {
+    SPOKEN.scope(catalog, work).await
+}
+
+/// [`speaking`] for work that does not wait.
+pub fn spoken_in<T>(catalog: Option<Arc<Catalog>>, work: impl FnOnce() -> T) -> T {
+    SPOKEN.sync_scope(catalog, work)
+}
+
+/// The language of whoever is being answered, if this is an answer.
+pub fn spoken() -> Option<Option<Arc<Catalog>>> {
+    SPOKEN.try_with(Clone::clone).ok()
 }
 
 pub fn text(key: &str, args: &[(&str, String)]) -> String {
-    let catalog = ACTIVE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let catalog = spoken().flatten().unwrap_or_else(common);
     catalog.render(key, args)
 }
 
