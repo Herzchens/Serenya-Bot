@@ -14,6 +14,8 @@ These directories are copies of `crates/` in [Arsenal](https://github.com/Herzch
 | symphonia-format-isomp4 0.5.5+1 | 0.5.5 | MPL-2.0, notice in each source file |
 | tungstenite 0.26.2+1 | 0.26.2 | MIT or Apache-2.0, `tungstenite/LICENSE-MIT`, `tungstenite/LICENSE-APACHE` |
 
+`rayon` is the exception: it is written here and stands in for the published crate. `openmls` is its only user and calls it for work that grows with the members of a voice channel. With 2 to 100 of them, threads did not make that measurably faster, so it runs in order on the thread that asked and the bot has no pool of `rayon` threads. A dependency that needs more of `rayon` stops the build.
+
 After changing `serenity`, also run the live handshake check:
 
 ```powershell
