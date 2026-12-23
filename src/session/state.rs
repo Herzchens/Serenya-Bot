@@ -4,7 +4,9 @@
 //! events are ignored.
 
 use crate::ui::events::Event;
+use crate::ui::reasons::Why;
 use crate::ui::reply::Reply;
+use crate::ui::views::name;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -227,8 +229,12 @@ impl SessionState {
 
     /// A message the session posts on its own, and its trace in the log.
     fn tell(&mut self, kind: &'static str, event: Event, text: String) {
+        self.post(kind, event.card(text));
+    }
+
+    fn post(&mut self, kind: &'static str, card: Reply) {
         tracing::info!(event = kind, channel = self.channel, "session notice");
-        self.emit(Effect::Notice(Box::new(event.card(text))));
+        self.emit(Effect::Notice(Box::new(card)));
     }
 
     /// Resolves when the audio being prepared has started or failed.
@@ -575,7 +581,7 @@ impl SessionState {
         kind: FailureKind,
         provider: Option<ProviderId>,
         position: Duration,
-        reason: &str,
+        why: impl Into<Why>,
     ) {
         if generation != self.generation || self.queue.current().is_none() {
             return;
@@ -589,14 +595,15 @@ impl SessionState {
             self.checkpoint = position;
             self.paused = true;
             self.settle(false);
-            let title = self.queue.current().map(|e| e.track.title.clone());
+            let title = self.queue.current().map(|e| name(&e.track).to_owned());
+            let why = why.into();
             self.tell(
                 "play_failed",
                 Event::PlaybackFailed,
                 crate::tr!(
                     "notice.play_failed",
                     title = title.unwrap_or_default(),
-                    reason = reason
+                    reason = why.text
                 ),
             );
             return;
@@ -625,14 +632,13 @@ impl SessionState {
         let title = self
             .queue
             .current()
-            .map(|e| e.track.title.clone())
+            .map(|e| name(&e.track).to_owned())
             .unwrap_or_default();
         self.settle(false);
-        self.tell(
-            "play_failed",
-            Event::PlaybackFailed,
-            crate::tr!("notice.play_failed", title = title, reason = reason),
-        );
+        let why = why.into();
+        let text = crate::tr!("notice.play_failed", title = title, reason = why.text);
+        let card = Event::PlaybackFailed.card(text);
+        self.post("play_failed", why.rows.into_iter().fold(card, Reply::row));
         // Only this song is dropped; a failed entry is never requeued, so a
         // looping queue of broken songs still drains.
         if self.queue.advance(Ending::Failed).is_some() {

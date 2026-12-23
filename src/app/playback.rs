@@ -418,6 +418,18 @@ impl App {
         result.map(Reply::spending)
     }
 
+    /// Plays what was offered in place of a song that could not be played, or
+    /// that song from any source that has the same recording.
+    pub(super) async fn play_exact(&self, caller: Caller, item: &str) -> Outcome {
+        let Some((provider, id)) = item.split_once(':') else {
+            return super::warn(Event::Expired, tr!("body.expired"));
+        };
+        let resolver = &self.services.resolver;
+        let track = resolver.track(super::provider_id(provider)?, id).await?;
+        let reply = self.play_found(caller, track, MatchMode::Exact).await?;
+        Ok(reply.spending())
+    }
+
     async fn play_found(&self, caller: Caller, track: TrackInfo, mode: MatchMode) -> Outcome {
         // The menu may predate maintenance.
         self.accepting(caller)?;

@@ -525,6 +525,10 @@ impl App {
         let result = match self.allowed(caller).await {
             Ok(()) => match action.split_once(':') {
                 Some(("pick", id)) => self.pick(caller, id, values).await,
+                Some(("exact", item)) => {
+                    let item = values.first().map_or(item, String::as_str);
+                    self.play_exact(caller, item).await
+                }
                 Some(("delete", id)) => self.confirm_delete(caller, id).await,
                 Some(("found", rest)) => self.found_action(caller, rest).await,
                 Some(("save", rest)) => self.save_found(caller, rest, values).await,
