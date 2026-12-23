@@ -45,14 +45,12 @@ impl Connection {
         config: &Config,
         idx: usize,
     ) -> Result<Connection> {
+        // Boxed, or the task of a call would hold room for this all along.
+        let connecting = Box::pin(Connection::new_inner(info, interconnect, config, idx));
         if let Some(t) = config.driver_timeout {
-            timeout(
-                t.into(),
-                Connection::new_inner(info, interconnect, config, idx),
-            )
-            .await?
+            timeout(t.into(), connecting).await?
         } else {
-            Connection::new_inner(info, interconnect, config, idx).await
+            connecting.await
         }
     }
 
@@ -285,10 +283,11 @@ impl Connection {
 
     #[instrument(skip(self))]
     pub async fn reconnect(&mut self, config: &Config) -> Result<()> {
+        let connecting = Box::pin(self.reconnect_inner());
         if let Some(t) = config.driver_timeout {
-            timeout(t.into(), self.reconnect_inner()).await?
+            timeout(t.into(), connecting).await?
         } else {
-            self.reconnect_inner().await
+            connecting.await
         }
     }
 

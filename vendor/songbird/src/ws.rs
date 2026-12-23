@@ -37,7 +37,7 @@ use url::Url;
 /// few hundred bytes; a larger frame, such as a DAVE commit, still reserves its
 /// whole length.
 #[cfg(feature = "tungstenite")]
-const VOICE_WS_READ_BUFFER: usize = 8 * 1024;
+const VOICE_WS_READ_BUFFER: usize = 1024;
 
 pub struct WsStream(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
