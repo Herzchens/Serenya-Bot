@@ -6,7 +6,7 @@ use nonmax::NonMaxU32;
 use std::{
     any::Any,
     fmt,
-    sync::{Arc, OnceLock},
+    sync::{mpsc, Arc, OnceLock},
     time::Duration,
 };
 use uuid::Uuid;
@@ -25,7 +25,9 @@ pub struct TrackHandle {
 }
 
 struct InnerHandle {
-    command_channel: Sender<TrackCommand>,
+    /// Its queue goes with the receiver, and with it whoever waits for an answer.
+    /// That of `flume` stays for as long as there is a handle.
+    command_channel: mpsc::Sender<TrackCommand>,
     /// The mixer that has the track, which may be asleep. The mixer has this
     /// handle too, so it must not be kept by it.
     mixer: OnceLock<WeakSender<MixerMessage>>,
@@ -49,7 +51,7 @@ impl TrackHandle {
     /// [`Input`]: crate::input::Input
     #[must_use]
     pub(crate) fn new(
-        command_channel: Sender<TrackCommand>,
+        command_channel: mpsc::Sender<TrackCommand>,
         uuid: Uuid,
         data: Arc<dyn Any + Send + Sync + 'static>,
     ) -> Self {
@@ -294,6 +296,20 @@ impl<T> TrackCallback<T> {
 mod tests {
     use super::*;
     use crate::{constants::test_data::FILE_WAV_TARGET, driver::Driver, input::File, Config};
+
+    /// The mixer lets go of a track that ended, together with what it was asked
+    /// in the meantime.
+    #[test]
+    fn a_question_to_a_track_that_is_gone_is_not_waited_for() {
+        let (handle, context) = Track::from(vec![]).into_context();
+        let (tx, rx) = flume::bounded(1);
+        assert!(handle.send(TrackCommand::Request(tx)).is_ok());
+        drop(context);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap_err(),
+            flume::RecvTimeoutError::Disconnected
+        );
+    }
 
     #[tokio::test]
     #[ntest::timeout(10_000)]

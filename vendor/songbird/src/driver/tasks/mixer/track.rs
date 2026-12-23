@@ -1,5 +1,5 @@
 use crate::tracks::{ReadyState, SeekRequest};
-use std::result::Result as StdResult;
+use std::{result::Result as StdResult, sync::mpsc};
 use symphonia_core::errors::Error as SymphError;
 
 use super::*;
@@ -11,7 +11,7 @@ pub struct InternalTrack {
     pub(crate) mix_state: DecodeState,
     pub(crate) position: Duration,
     pub(crate) play_time: Duration,
-    pub(crate) commands: Receiver<TrackCommand>,
+    pub(crate) commands: mpsc::Receiver<TrackCommand>,
     pub(crate) loops: LoopState,
     pub(crate) callbacks: Callbacks,
 }
