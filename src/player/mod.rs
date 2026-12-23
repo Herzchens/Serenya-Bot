@@ -244,7 +244,7 @@ impl Player {
             announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
-        crate::logging::spawn(worker.run(messages));
+        crate::logging::spawn(Box::new(worker).run(messages));
         Arc::new(Self { inbox, position })
     }
 }
@@ -394,31 +394,36 @@ struct Worker {
 }
 
 impl Worker {
-    async fn run(mut self, mut messages: mpsc::UnboundedReceiver<Message>) {
+    async fn run(mut self: Box<Self>, mut messages: mpsc::UnboundedReceiver<Message>) {
         while let Some(message) = messages.recv().await {
-            match message {
-                Message::Effect(session, effect) => self.effect(session, effect).await,
-                Message::Opened(id, result) => self.opened(id, *result).await,
-                Message::Cue(generation) => self.cue(generation).await,
-                Message::Prepared(generation, plan, result, incoming) => {
-                    if plan == self.plan {
-                        self.prepared(generation, *result, incoming);
-                    }
-                }
-                Message::Aligned(generation, plan, next, loaded, planned) => {
-                    if plan == self.plan {
-                        self.aligned(generation, next, *loaded, planned);
-                    }
-                }
-                Message::Rearm(generation) => {
-                    if self.playing(generation) {
-                        self.arm().await;
-                    }
-                }
-            }
+            // Boxed, or this task would hold room for it all along.
+            Box::pin(self.handle(message)).await;
         }
         self.release();
         self.forget_source();
+    }
+
+    async fn handle(&mut self, message: Message) {
+        match message {
+            Message::Effect(session, effect) => self.effect(session, effect).await,
+            Message::Opened(id, result) => self.opened(id, *result).await,
+            Message::Cue(generation) => self.cue(generation).await,
+            Message::Prepared(generation, plan, result, incoming) => {
+                if plan == self.plan {
+                    self.prepared(generation, *result, incoming);
+                }
+            }
+            Message::Aligned(generation, plan, next, loaded, planned) => {
+                if plan == self.plan {
+                    self.aligned(generation, next, *loaded, planned);
+                }
+            }
+            Message::Rearm(generation) => {
+                if self.playing(generation) {
+                    self.arm().await;
+                }
+            }
+        }
     }
 
     fn forget_source(&self) {
