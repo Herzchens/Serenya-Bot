@@ -51,7 +51,7 @@ impl Default for EngineConfig {
             max_retries: 5,
             retry_backoff: Duration::from_millis(200),
             buffer: Duration::from_secs(1),
-            passthrough_buffer: Duration::from_secs(4),
+            passthrough_buffer: Duration::from_secs(2),
         }
     }
 }
