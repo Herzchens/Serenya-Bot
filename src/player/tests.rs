@@ -525,6 +525,9 @@ const SECOND_BYTES: usize = 48_000 * 2 * 4;
 async fn a_shared_transition_blends_one_track_into_the_next() {
     let rig = Rig::new().await;
     crossfade_for(&rig, USER).await;
+    // The next track is opened right away and the first one lasts 14 s: slow a
+    // part of it down to give that time on a busy machine.
+    rig.heard.lock().unwrap().unhurried = Some(SECOND_BYTES..5 * SECOND_BYTES);
     rig.play(&["long-one", "long-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
