@@ -820,11 +820,11 @@ async fn leaving_forgets_where_the_audio_came_from() {
 
 /// SoundCloud finds the recording and hands out an address for it, which may
 /// live for a while only; Spotify only describes it.
-struct Stale(
-    ProviderId,
-    Arc<std::sync::atomic::AtomicUsize>,
-    String,
-    Option<Duration>,
+pub(crate) struct Stale(
+    pub(crate) ProviderId,
+    pub(crate) Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) String,
+    pub(crate) Option<Duration>,
 );
 
 #[async_trait::async_trait]
@@ -891,6 +891,77 @@ async fn a_dead_substitute_stream_is_not_served_again() {
         assert!(super::open(&services, 1, &request, None).await.is_err());
     }
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// Spotify names the song; what SoundCloud has lasts a little longer.
+struct Near;
+
+#[async_trait::async_trait]
+impl resonare::Provider for Near {
+    fn id(&self) -> ProviderId {
+        ProviderId::SoundCloud
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        let mut can = resonare::Capabilities::default();
+        can.search = true;
+        can.audio = true;
+        can
+    }
+    fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
+        None
+    }
+    async fn search(
+        &self,
+        _: &resonare::provider::SearchRequest,
+    ) -> resonare::Result<Vec<resonare::provider::SearchHit>> {
+        let mut near = recording(self.id(), "near");
+        near.duration = Some(Duration::from_secs(211));
+        Ok(vec![resonare::provider::SearchHit::track(near)])
+    }
+    async fn track(&self, id: &str) -> resonare::Result<TrackInfo> {
+        Ok(recording(self.id(), id))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_song_without_its_recording_says_what_can_be_done() {
+    use crate::ui::reply::Row;
+    let spotify = Stale(ProviderId::Spotify, Arc::default(), String::new(), None);
+    let providers: Vec<Arc<dyn resonare::Provider>> = vec![Arc::new(spotify), Arc::new(Near)];
+    let mut config = ResonareConfig::default();
+    config.audio_order = vec![ProviderId::SoundCloud];
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, providers).unwrap();
+    let refused = async |mode| {
+        let request = start_request(recording(ProviderId::Spotify, "asked"), mode);
+        let failure = super::open(&services, 1, &request, None).await.err();
+        failure.unwrap().why
+    };
+    // The nearest one is offered, never played unasked.
+    let exact = refused(MatchMode::Exact).await;
+    assert!(exact.text.starts_with(&crate::tr!("reason.only_similar")));
+    assert!(exact.text.contains("Quiet Harbour") && exact.text.contains("3:31"));
+    let [
+        Row::Select {
+            action, choices, ..
+        },
+    ] = exact.rows.as_slice()
+    else {
+        panic!("{exact:?}");
+    };
+    assert_eq!(action, "exact:similar");
+    assert_eq!(choices[0].value, "soundcloud:near");
+    // The mode is what stands in the way here.
+    let strict = refused(MatchMode::Strict).await;
+    assert_eq!(strict.text, crate::tr!("reason.strict"));
+    let [Row::Buttons(buttons)] = strict.rows.as_slice() else {
+        panic!("{strict:?}");
+    };
+    assert_eq!(buttons[0].action, "exact:spotify:asked");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
