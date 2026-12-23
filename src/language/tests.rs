@@ -175,3 +175,12 @@ fn a_catalog_file_in_the_folder_changes_the_messages() {
     assert_eq!(catalog.render("queue.empty", &[]), "The queue is empty.");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_chosen_language_that_is_gone_is_the_common_one() {
+    let shown = |code| named(code).render("settings.automatic", &[]);
+    assert_eq!(shown("no-such-language"), crate::tr!("settings.automatic"));
+    assert_ne!(shown("vi"), shown("en"));
+    let inside = spoken_in(Some(named("vi")), || crate::tr!("settings.automatic"));
+    assert_eq!(inside, shown("vi"));
+}

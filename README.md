@@ -471,7 +471,7 @@ bot:
   language: "vi"
 ```
 
-To customize messages, copy [language/en.toml](language/en.toml) to `language/<code>.toml` and set `bot.language` to that code. Missing keys fall back to English; preserve every placeholder and use doubled braces for literal braces. A malformed override or missing custom language file is an error. Message translations do not localize slash command names.
+To customize messages, copy [language/en.toml](language/en.toml) to `language/<code>.toml` and set `bot.language` to that code. Missing keys fall back to English; preserve every placeholder and use doubled braces for literal braces. A malformed override or missing custom language file is an error. Message translations do not localize slash command names. Each person can choose English or Vietnamese for the answers they get with `settings user display`; what the whole channel shares, such as the player panel, stays in `bot.language`.
 
 The built-in emoji artwork is embedded and the bot provisions missing application emojis for each account. Existing emojis are reused, not deleted. For custom artwork, use `serenya sync-emojis <folder>` with the names in [assets/emoji](assets/emoji).
 
