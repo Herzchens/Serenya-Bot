@@ -14,6 +14,7 @@ use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 
+use super::timings::Stage;
 use super::{Player, Playing, Services, Voice};
 use crate::domain::perms::{Actor, Presence};
 use crate::domain::queue::NewEntry;
@@ -782,7 +783,7 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
         opens.spawn(async move {
             let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
             let request = start_request(track, MatchMode::Exact);
-            super::open(&services, guild, &request, None).await
+            super::open(&services, guild, &request, &Default::default(), None).await
         });
     }
     // The pipelines stay alive until all of them have been decided.
@@ -889,7 +890,11 @@ async fn a_dead_substitute_stream_is_not_served_again() {
         Resonare::with_providers(config, providers).unwrap();
     let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
     for _ in 0..2 {
-        assert!(super::open(&services, 1, &request, None).await.is_err());
+        assert!(
+            super::open(&services, 1, &request, &Default::default(), None)
+                .await
+                .is_err()
+        );
     }
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
@@ -939,7 +944,9 @@ async fn a_song_without_its_recording_says_what_can_be_done() {
         Resonare::with_providers(config, providers).unwrap();
     let refused = async |mode| {
         let request = start_request(recording(ProviderId::Spotify, "asked"), mode);
-        let failure = super::open(&services, 1, &request, None).await.err();
+        let failure = super::open(&services, 1, &request, &Default::default(), None)
+            .await
+            .err();
         failure.unwrap().why
     };
     // The nearest one is offered, never played unasked.
@@ -1143,7 +1150,7 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
     let url = format!("{}/long.wav", serve());
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
     let request = start_request(track, MatchMode::Exact);
-    let Ok(loaded) = super::open(&services, 1, &request, None).await else {
+    let Ok(loaded) = super::open(&services, 1, &request, &Default::default(), None).await else {
         panic!("the track should open");
     };
     let pipeline = loaded.pipeline.into_pipeline();
@@ -1183,6 +1190,82 @@ async fn a_looped_track_without_audio_is_given_up() {
     tokio::time::timeout(Duration::from_secs(10), rig.history_once_idle())
         .await
         .expect("it is not tried for ever");
+}
+
+/// What a skip used to wait for was the whole search for the next song.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_skip_early_in_a_song_needs_no_new_search() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut rig = Rig::new().await;
+    let url = format!("{}/beats.wav", rig.base);
+    let providers: Vec<Arc<dyn resonare::Provider>> = vec![
+        Arc::new(Stale(ProviderId::SoundCloud, asked.clone(), url, None)),
+        Arc::new(Stale(
+            ProviderId::Spotify,
+            Arc::default(),
+            String::new(),
+            None,
+        )),
+    ];
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
+    config.audio_order = vec![ProviderId::SoundCloud];
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, providers).unwrap();
+    rig.replace(services).await;
+    rig.heard.lock().unwrap().realtime = true;
+
+    let mut nowhere = recording(ProviderId::Spotify, "nowhere");
+    nowhere.title = "Something Else Entirely".into();
+    let first = recording(ProviderId::SoundCloud, "a");
+    let last = recording(ProviderId::SoundCloud, "b");
+    let entries = [first, nowhere, last].map(|t| NewEntry::by(USER, t, MatchMode::Exact));
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.play(actor, entries.into()))
+        .await
+        .unwrap()
+        .unwrap();
+    // The song after the one that is nowhere is known within seconds.
+    let began = Instant::now();
+    while asked.load(Ordering::SeqCst) < 2 && began.elapsed() < Duration::from_secs(8) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // `/benchmark` tells how long the searches took, not how long the wait.
+    let searched = rig.services.timings.summary(Stage::Resolve);
+    assert_eq!(searched.unwrap().count, 2);
+    // From here on nothing is found any more.
+    rig.services
+        .resolver
+        .take_offline(ProviderId::SoundCloud, "test");
+    rig.services.resolver.clear_caches();
+    let skipped = Instant::now();
+    rig.session
+        .run(move |state, _| state.skip(actor, 1, false))
+        .await
+        .unwrap()
+        .unwrap();
+    let playing = || async {
+        let now = rig.session.run(|s, _| {
+            let id = s.queue.current().map(|e| e.track.id.clone());
+            (s.status() == Status::Playing).then_some(id).flatten()
+        });
+        now.await.unwrap()
+    };
+    while playing().await.as_deref() != Some("b") && skipped.elapsed() < Duration::from_secs(8) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(playing().await.as_deref(), Some("b"));
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    let searched = rig.services.timings.summary(Stage::Resolve);
+    assert_eq!(searched.unwrap().count, 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

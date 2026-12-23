@@ -81,7 +81,11 @@ pub enum Effect {
         seed: Box<TrackInfo>,
         exclude: Vec<TrackInfo>,
         token: u64,
+        /// The seed still plays.
+        early: bool,
     },
+    /// Something else follows the entry of this generation than before.
+    LookAhead(u64),
     /// A requested track actually started playing.
     Played(Box<Entry>),
     Notice(Box<Reply>),
@@ -106,6 +110,8 @@ pub enum FailureKind {
     Expired,
     /// The media cannot be played from this source.
     Source,
+    /// Every source was asked and none has the recording.
+    Unmatched,
     /// This host cannot play now (stream limit, no voice connection). The
     /// track is not at fault.
     Host,
@@ -178,6 +184,10 @@ pub struct SessionState {
     idle_token: u64,
     sleep_token: u64,
     autoplay_token: u64,
+    /// What autoplay suggested last, so that a removed one does not return.
+    suggested: Option<Box<TrackInfo>>,
+    /// The generation and the entry after it that was last looked ahead for.
+    foreseen: Option<(u64, Option<EntryId>)>,
     sleeping: bool,
     outbox: Vec<Effect>,
     /// Where a seek that has not finished is heading.
@@ -215,6 +225,8 @@ impl SessionState {
             idle_token: 0,
             sleep_token: 0,
             autoplay_token: 0,
+            suggested: None,
+            foreseen: None,
             sleeping: false,
             outbox: Vec::new(),
             seeking: None,
@@ -224,7 +236,38 @@ impl SessionState {
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.look_ahead();
         std::mem::take(&mut self.outbox)
+    }
+
+    /// Has the next entry prepared, or one suggested, while this one plays.
+    fn look_ahead(&mut self) {
+        let next = self.queue.upcoming().map(|e| e.id);
+        let seen = Some((self.generation, next));
+        if !self.active || self.loading || self.foreseen == seen {
+            return;
+        }
+        self.foreseen = seen;
+        if next.is_some() {
+            self.emit(Effect::LookAhead(self.generation));
+        } else if let Some(entry) = self.queue.current()
+            && self.autoplay
+            && !entry.track.live
+        {
+            self.suggest(entry.track.clone(), true);
+        }
+    }
+
+    fn suggest(&mut self, seed: TrackInfo, early: bool) {
+        self.autoplay_token += 1;
+        let played = self.queue.history().map(|e| &e.track);
+        let exclude = played.chain(self.suggested.as_deref()).cloned().collect();
+        self.emit(Effect::Autoplay {
+            seed: Box::new(seed),
+            exclude,
+            token: self.autoplay_token,
+            early,
+        });
     }
 
     /// A message the session posts on its own, and its trace in the log.
@@ -485,6 +528,14 @@ impl SessionState {
         audible.then(|| self.queue.upcoming()).flatten()
     }
 
+    /// The entries after that of `generation`, for as long as it plays.
+    pub fn following(&self, generation: u64, count: usize) -> Vec<Entry> {
+        if generation != self.generation || !self.active {
+            return Vec::new();
+        }
+        self.queue.following(count)
+    }
+
     /// Moves on while the playing entry still sounds. The caller blends the
     /// audio, so nothing is emitted. `None` if the queue changed meanwhile.
     pub fn cross_over(&mut self, generation: u64, next: EntryId) -> Option<StartRequest> {
@@ -536,13 +587,7 @@ impl SessionState {
             && !self.held
             && self.channel.is_some()
         {
-            self.autoplay_token += 1;
-            let exclude = self.queue.history().map(|e| e.track.clone()).collect();
-            self.emit(Effect::Autoplay {
-                seed: Box::new(seed),
-                exclude,
-                token: self.autoplay_token,
-            });
+            self.suggest(seed, false);
         } else if self.channel.is_some() {
             self.tell(
                 "queue_ended",
@@ -554,10 +599,14 @@ impl SessionState {
 
     /// A candidate from the autoplay request, or none.
     pub fn on_autoplay(&mut self, token: u64, entry: Option<NewEntry>) {
-        if token != self.autoplay_token || !self.autoplay || !self.queue.is_empty() {
+        if token != self.autoplay_token || !self.autoplay || self.queue.upcoming().is_some() {
             return;
         }
+        let ended = self.queue.current().is_none();
         let Some(entry) = entry else {
+            if !ended {
+                return;
+            }
             self.tell(
                 "autoplay_none",
                 Event::QueueEnded,
@@ -565,11 +614,9 @@ impl SessionState {
             );
             return;
         };
-        if self
-            .queue
-            .push(vec![entry], self.settings.queue_limit)
-            .is_ok()
-        {
+        self.suggested = Some(Box::new(entry.track.clone()));
+        let added = self.queue.push(vec![entry], self.settings.queue_limit);
+        if added.is_ok() && ended {
             self.queue.start();
             self.play_fresh();
         }
@@ -611,7 +658,8 @@ impl SessionState {
         // One that was never good is a failure like any other.
         let outlived = kind == FailureKind::Expired && !self.loading;
         self.attempts += u8::from(!outlived);
-        if outlived || self.attempts < ATTEMPTS_PER_ENTRY {
+        let nowhere = kind == FailureKind::Unmatched;
+        if outlived || (self.attempts < ATTEMPTS_PER_ENTRY && !nowhere) {
             // First retry refreshes the address; afterwards another source.
             let switch_source = !outlived && (kind == FailureKind::Source || self.attempts > 1);
             if switch_source
@@ -939,6 +987,9 @@ impl SessionState {
     pub fn set_loop(&mut self, actor: Actor, mode: LoopMode) -> Result<(), SessionError> {
         self.gate(actor).manage_session()?;
         self.queue.loop_mode = mode;
+        if mode != LoopMode::Off {
+            self.queue.drop_suggestions();
+        }
         Ok(())
     }
 
@@ -950,8 +1001,10 @@ impl SessionState {
     pub fn set_autoplay(&mut self, actor: Actor, on: bool) -> Result<(), SessionError> {
         self.gate(actor).manage_session()?;
         self.autoplay = on;
+        self.foreseen = None;
         if !on {
             self.autoplay_token += 1;
+            self.queue.drop_suggestions();
         }
         Ok(())
     }
