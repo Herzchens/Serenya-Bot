@@ -2354,6 +2354,7 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "futures-util",
+ "granit-parser",
  "graviola",
  "hmac",
  "md-5",
@@ -2371,7 +2372,6 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -4513,16 +4513,6 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "yaml-rust2"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a8af4469040402b7fe43c26575bab9a3069f0717c4a2931ecf4fb8728ee4cec"
-dependencies = [
- "arraydeque",
- "hashlink",
-]
 
 [[package]]
 name = "yoke"
