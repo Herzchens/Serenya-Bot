@@ -246,6 +246,55 @@ async fn a_link_that_cannot_play_is_explained_in_plain_words() {
     }
 }
 
+/// A service whose playlists nobody else can see.
+struct Hidden;
+
+#[async_trait::async_trait]
+impl resonare::Provider for Hidden {
+    fn id(&self) -> ProviderId {
+        ProviderId::Spotify
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        resonare::Capabilities::default()
+    }
+    fn parse_url(&self, url: &reqwest::Url) -> Option<resonare::provider::Link> {
+        use resonare::{EntityKind, provider::Link};
+        let (kind, id) = url.path().trim_start_matches('/').split_once('/')?;
+        let kind = match kind {
+            "playlist" => EntityKind::Playlist,
+            _ => EntityKind::Track,
+        };
+        Some(Link::new(kind, id))
+    }
+    async fn collection(
+        &self,
+        _: &resonare::provider::Link,
+        _: usize,
+    ) -> resonare::Result<resonare::Collection> {
+        Err(resonare::Error::NotFound("Spotify: HTTP 404".into()))
+    }
+    async fn track(&self, _: &str) -> resonare::Result<resonare::TrackInfo> {
+        Err(resonare::Error::NotFound("Spotify: HTTP 404".into()))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+/// The services say the same of a private playlist and of none at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_playlist_that_is_not_found_may_be_private() {
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        resonare::Resonare::with_providers(Default::default(), vec![Arc::new(Hidden)]).unwrap();
+    let rig = Rig::with(services).await;
+    let playlist = "https://open.spotify.com/playlist/abc";
+    let private = crate::tr!("reason.playlist_hidden");
+    refused(&rig.say(ALICE, &format!("play {playlist}")).await, &private);
+    let track = rig.say(ALICE, "play https://open.spotify.com/track/abc");
+    refused(&track.await, &crate::tr!("reason.not_found"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_users_cannot_take_over_the_session() {
     let rig = Rig::new().await;
