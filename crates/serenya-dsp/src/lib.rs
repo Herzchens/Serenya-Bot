@@ -38,7 +38,8 @@
 //!   (see `data/NOTICE`), equalised to the near ear of the front speaker.
 //! * `autopan`, `left` and `right` move the far channel over instead of turning
 //!   it down.
-//! * `8d` is a native port of
+//! * `16d` keeps the bass where it is and lets the middle and the sides circle
+//!   the listener on paths of their own. `8d` is a native port of
 //!   `apulsator=hz=0.08:amount=0.85,aecho=0.8:0.88:40:0.4`.
 //! * `vocalboost` clears room for the voice only while something sounds in the
 //!   middle. `denoise` follows the noise floor and takes away what stays near it.

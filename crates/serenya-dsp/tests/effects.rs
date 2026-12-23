@@ -147,6 +147,7 @@ fn reported_latency_matches_the_direct_path() {
             Lofi => 40,
             Surround => 4,
             // The way around the head.
+            SixteenD => 6,
             _ => 3,
         };
         assert!(
@@ -673,4 +674,31 @@ fn noise_reduction_takes_the_hiss_and_leaves_the_music() {
     let playing = |n: usize| (4_000..20_000).contains(&n);
     let during = 20.0 * (error(&out, &playing) / hiss).log10();
     assert!(during < -6.0, "{during:.1} dB");
+}
+
+#[test]
+fn sixteen_d_moves_the_middle_and_the_rest_apart() {
+    let balance = |out: &[f32], from: usize| {
+        let part = &out[2 * from..2 * (from + 24_000)];
+        let ear = |c: usize| {
+            let x: Vec<f32> = part.iter().skip(c).step_by(2).copied().collect();
+            rms(&x)
+        };
+        20.0 * (ear(1) / ear(0)).log10()
+    };
+    let turn = (FS / 0.07) as usize;
+    let middle = stereo(turn, |n| 0.3 * noise_value(n));
+    let sides: Vec<f32> = middle
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|f| [f[0], 0.0])
+        .collect();
+    let quarter = turn / 4 - 12_000;
+    let middle = run(&mut processor(&[SixteenD]), &middle, 960, false);
+    assert!(balance(&middle, quarter) > 3.0, "to the right first");
+    assert!(balance(&middle, 3 * turn / 4 - 12_000) < -3.0, "then left");
+    // A sound of the left channel starts there.
+    let sides = run(&mut processor(&[SixteenD]), &sides, 960, false);
+    assert!(balance(&sides, 0) < -1.0, "{}", balance(&sides, 0));
 }

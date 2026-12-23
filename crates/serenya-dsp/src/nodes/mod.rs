@@ -3,6 +3,7 @@
 pub(crate) mod denoise;
 pub(crate) mod enhanced;
 pub(crate) mod lofi;
+pub(crate) mod orbit;
 pub(crate) mod spatial;
 pub(crate) mod stereo;
 pub(crate) mod surround;

@@ -7,6 +7,7 @@ use crate::nodes::Node;
 use crate::nodes::denoise::Denoise;
 use crate::nodes::enhanced::{BassBoost, Clarity, TrebleBoost, VocalBoost};
 use crate::nodes::lofi::Lofi;
+use crate::nodes::orbit::Orbit;
 use crate::nodes::spatial::{AutoPan, EightD, ThreeD};
 use crate::nodes::stereo::{Enhancer, Matrix, Widener};
 use crate::nodes::surround::Surround;
@@ -52,6 +53,7 @@ fn node(effect: Effect) -> Option<Box<dyn Node>> {
     Some(match effect {
         Effect::ThreeD => Box::new(ThreeD::new()),
         Effect::EightD => Box::new(EightD::new()),
+        Effect::SixteenD => Box::new(Orbit::new()),
         Effect::Surround => Box::new(Surround::new()),
         Effect::AutoPan => Box::new(AutoPan::new()),
         Effect::BassBoost => Box::new(BassBoost::new()),

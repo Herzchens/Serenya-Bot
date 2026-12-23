@@ -10,7 +10,10 @@ use Effect::*;
 #[test]
 fn keys_match_the_command_specification() {
     let expected: [(Category, &[&str]); 6] = [
-        (Category::Spatial, &["3d", "8d", "surround", "autopan"]),
+        (
+            Category::Spatial,
+            &["3d", "8d", "16d", "surround", "autopan"],
+        ),
         (
             Category::Enhanced,
             &[
@@ -80,9 +83,9 @@ fn keys_match_the_command_specification() {
             index += 1;
         }
     }
-    assert_eq!(index, 49);
+    assert_eq!(index, 50);
     let unique: HashSet<_> = Effect::ALL.iter().map(|e| e.key()).collect();
-    assert_eq!(unique.len(), 49);
+    assert_eq!(unique.len(), 50);
     for e in Effect::ALL {
         assert!(!e.display_name().is_empty());
         assert!(!e.claims().is_empty());
@@ -103,8 +106,10 @@ fn spec_conflict(a: Effect, b: Effect) -> bool {
         let spatial = y.category() == Category::Spatial;
         let panner = matches!(y, LeftPan | RightPan);
         match x {
-            // 8D consumes spatial, pan and reverb.
-            EightD => panner || y == Mono || y.category() == Category::Reverb || y == SlowedReverb,
+            // 8D and 16D consume spatial, pan and reverb.
+            EightD | SixteenD => {
+                panner || y == Mono || y.category() == Category::Reverb || y == SlowedReverb
+            }
             SlowedReverb => y.category() == Category::Reverb,
             Mono => spatial,
             Surround => y.category() == Category::Stereo,
