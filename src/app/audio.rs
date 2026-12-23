@@ -232,6 +232,11 @@ impl App {
             .store
             .update_user_settings(caller.user, move |s| s.quality = Some(quality))
             .await?;
+        if let Some(session) = self.session(caller.guild).await {
+            session
+                .run(move |state, _| state.choice_changed(caller.user))
+                .await?;
+        }
         Ok(Reply::ok(tr!(
             "quality.set",
             preset = quality.key(),
