@@ -33,7 +33,7 @@ fn registry_has_every_group_and_command_count() {
     assert_eq!(count(Group::System), 6);
     // The 10 of COMMAND_SPEC and `benchmark`, added at the owner's request.
     assert_eq!(count(Group::Administration), 11);
-    assert_eq!(FILTERS.iter().map(|(_, e)| e.len()).sum::<usize>(), 49);
+    assert_eq!(FILTERS.iter().map(|(_, e)| e.len()).sum::<usize>(), 50);
 }
 
 #[test]
