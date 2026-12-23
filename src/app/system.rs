@@ -12,6 +12,28 @@ const REASON_LENGTH: usize = 80;
 /// What Discord allows.
 const BUTTONS_PER_ROW: usize = 5;
 
+const AUTHOR: &str = "Herzchens";
+const PROFILE: &str = "https://github.com/Herzchens";
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const BENCHMARKS: &str = "https://herzchens.github.io/Serenya-Bot/";
+/// What the bot is built on.
+const PARTS: [(&str, &str); 5] = [
+    ("Resonare", "https://github.com/Herzchens/resonare"),
+    ("Serenity", "https://github.com/serenity-rs/serenity"),
+    ("Songbird", "https://github.com/serenity-rs/songbird"),
+    ("Symphonia", "https://github.com/pdeljanov/Symphonia"),
+    ("libopus", "https://opus-codec.org"),
+];
+
+/// The commit of a build, linking to it if it is one that was published as is.
+fn commit_link(commit: &str) -> String {
+    if commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("[`{commit}`](<{REPOSITORY}/commit/{commit}>)")
+    } else {
+        format!("`{commit}`")
+    }
+}
+
 impl App {
     pub(super) async fn about(&self, caller: Caller, invocation: &Invocation) -> Reply {
         let config = self.config();
@@ -28,12 +50,25 @@ impl App {
             "invite" => link(&bot.invite_url, &tr!("system.invite")),
             "support" => link(&bot.support_url, &tr!("system.support")),
             "about" => {
+                let name = truncate(&self.platform.account_name(), 80);
+                let to = |label: String, url: &str| Button::new(url, label, ButtonStyle::Link);
                 let reply = Reply::info(tr!(
-                    "system.about",
-                    name = escape(&self.platform.account_name()),
-                    version = crate::build::IDENTITY
+                    "about.text",
+                    author = format!("[{AUTHOR}](<{PROFILE}>)"),
+                    version = crate::build::VERSION,
+                    commit = commit_link(crate::build::COMMIT),
+                    parts = PARTS
+                        .map(|(name, url)| format!("[{name}](<{url}>)"))
+                        .join(" · ")
                 ))
-                .footer("GPL-3.0");
+                .title(format!("🎵 {}", escape(&name)))
+                .thumbnail(self.platform.account_picture())
+                .footer("GPL-3.0")
+                .row(Row::Buttons(vec![
+                    to(format!("👤 {AUTHOR}"), PROFILE),
+                    to(format!("📦 {}", tr!("about.source")), REPOSITORY),
+                    to(format!("📊 {}", tr!("about.benchmarks")), BENCHMARKS),
+                ]));
                 self.invites(|_| true).into_iter().fold(reply, Reply::row)
             }
             _ => {

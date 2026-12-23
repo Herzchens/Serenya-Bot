@@ -188,6 +188,10 @@ impl Platform for Discord {
         }
     }
 
+    fn account_picture(&self) -> Option<String> {
+        Some(self.handles()?.cache.current_user().face())
+    }
+
     fn announce(&self, _: u64, text_channel: u64) -> Announce {
         let http = self.handles().map(|h| h.http.clone());
         Arc::new(move |card: Reply| {
