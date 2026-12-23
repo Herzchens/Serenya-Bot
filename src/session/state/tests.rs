@@ -368,6 +368,99 @@ fn autoplay_only_when_empty_and_enabled() {
     assert_eq!((current(&s), s.queue.len()), ("mine", 0));
 }
 
+/// The token of the suggestion asked for.
+fn asked(effects: &[Effect]) -> Option<u64> {
+    effects.iter().find_map(|e| match e {
+        Effect::Autoplay { token, .. } => Some(*token),
+        _ => None,
+    })
+}
+
+#[test]
+fn autoplay_has_its_song_before_the_last_one_ends() {
+    let mut s = session(&[ALICE]);
+    s.autoplay = true;
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    assert_eq!(asked(&s.take_effects()), None, "nothing plays yet");
+    s.on_started(s.generation(), true);
+    let token = asked(&s.take_effects()).unwrap();
+    // Without one there is still time to ask again.
+    s.on_autoplay(token, None);
+    assert!(notices(&s.take_effects()).is_empty());
+
+    let mut auto = entry("related", ALICE);
+    auto.autoplay = true;
+    s.on_autoplay(token, Some(auto.clone()));
+    assert_eq!((current(&s), s.queue.len()), ("a", 1));
+    s.take_effects();
+    // One that is not wanted is not suggested again.
+    s.remove(actor(ALICE), &[1]).unwrap();
+    let effects = s.take_effects();
+    let Some(Effect::Autoplay { exclude, token, .. }) = effects
+        .iter()
+        .find(|e| matches!(e, Effect::Autoplay { .. }))
+    else {
+        panic!("{effects:?}");
+    };
+    assert!(exclude.iter().any(|t| t.title == "related"));
+    s.on_autoplay(*token, Some(auto));
+    // It goes first when autoplay does, and gives way to any other song.
+    s.set_autoplay(actor(ALICE), false).unwrap();
+    assert_eq!(s.queue.len(), 0);
+    s.on_finished(s.generation());
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
+#[test]
+fn a_loop_repeats_no_suggestion() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    let token = asked(&s.take_effects()).unwrap();
+    let mut auto = entry("related", ALICE);
+    auto.autoplay = true;
+    s.on_autoplay(token, Some(auto));
+    s.set_loop(actor(ALICE), LoopMode::Queue).unwrap();
+    assert_eq!(s.queue.len(), 0);
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
+#[test]
+fn what_plays_next_is_looked_at_once_for_each_change() {
+    let ahead = |s: &mut SessionState| {
+        let effects = s.take_effects();
+        let looks = effects.iter().filter(|e| matches!(e, Effect::LookAhead(_)));
+        looks.count()
+    };
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    assert_eq!(ahead(&mut s), 0, "nothing plays yet");
+    s.on_started(s.generation(), true);
+    assert_eq!(ahead(&mut s), 0, "nothing follows");
+    let more = ["b", "c", "d"].map(|title| entry(title, ALICE));
+    s.play(actor(ALICE), more.into()).unwrap();
+    assert_eq!(ahead(&mut s), 1);
+    s.play(actor(ALICE), vec![entry("e", ALICE)]).unwrap();
+    assert_eq!(ahead(&mut s), 0, "the next one is the same");
+    s.move_entry(actor(ALICE), 2, 1).unwrap();
+    assert_eq!(ahead(&mut s), 1);
+    let next = s.following(s.generation(), 2);
+    let next: Vec<&str> = next.iter().map(|e| e.track.title.as_str()).collect();
+    assert_eq!(next, ["c", "b"]);
+}
+
+#[test]
+fn a_song_that_is_nowhere_is_not_asked_for_again() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    s.on_failed(
+        s.generation(),
+        FailureKind::Unmatched,
+        Some(ProviderId::Spotify),
+        Duration::ZERO,
+        "none",
+    );
+    assert_eq!(starts(&s.take_effects()), [("b", Duration::ZERO)]);
+}
+
 #[test]
 fn sleep_stops_and_cancel_invalidates() {
     let mut s = playing(&[ALICE], &[("a", ALICE)]);

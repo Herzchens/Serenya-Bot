@@ -2,6 +2,7 @@
 //! the voice connection. One task per guild owns the playing pipeline, so
 //! effects apply in order and slow loads never block the session.
 
+mod ahead;
 pub mod filters;
 mod load;
 mod smart;
@@ -239,6 +240,8 @@ impl Player {
             loads: 0,
             plan: 0,
             planning: None,
+            ahead: None,
+            foreseen: ahead::Foreseen::default(),
             announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
@@ -334,6 +337,7 @@ fn failure_kind(error: &AudioError) -> FailureKind {
     }
 }
 
+#[derive(Clone)]
 struct Failure {
     kind: FailureKind,
     provider: ProviderId,
@@ -391,6 +395,9 @@ struct Worker {
     plan: u64,
     /// The work of the current plan, which a new plan cancels.
     planning: Option<JoinHandle<()>>,
+    /// Finds out about the next entries, or for one to suggest.
+    ahead: Option<JoinHandle<()>>,
+    foreseen: ahead::Foreseen,
     /// Link of the track last announced, so repeats stay quiet.
     announced: Option<String>,
     /// Generation last reported as started, so a reopen is not a new play.
@@ -447,6 +454,7 @@ impl Worker {
     /// Stops loading and tears down the pipeline.
     fn release(&mut self) {
         self.replan();
+        self.forget_ahead();
         if let Some(loading) = self.loading.take() {
             loading.task.abort();
         }
@@ -495,7 +503,19 @@ impl Worker {
                 seed,
                 exclude,
                 token,
-            } => self.autoplay(session, *seed, exclude, token),
+                early,
+            } => {
+                let after = if early { ahead::SETTLE } else { Duration::ZERO };
+                self.autoplay(session, *seed, exclude, token, after);
+            }
+            Effect::LookAhead(generation) => {
+                let after = match &self.current {
+                    // The end is near, or not known.
+                    Some(current) if matches!(current.overlap, Overlap::Off) => Duration::ZERO,
+                    _ => ahead::SETTLE,
+                };
+                self.look_ahead(session, generation, after);
+            }
             Effect::Played(entry) => {
                 let stored = serenya_store::Entry::from_track(&entry.track, entry.mode);
                 if self.services.history
@@ -538,12 +558,12 @@ impl Worker {
         let id = self.loads;
         let services = self.services.clone();
         let guild = self.guild;
-        let wanted = request.clone();
+        let (wanted, foreseen) = (request.clone(), self.foreseen.clone());
         // What is reopened while it plays stays one stream: the new decoder
         // takes over as soon as it is ready.
         let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
         let task = crate::logging::spawn(async move {
-            let result = open(&services, guild, &wanted, held).await;
+            let result = open(&services, guild, &wanted, &foreseen, held).await;
             // The worker is gone only when the session ended.
             let _ = inbox.send(Message::Opened(id, Box::new(result)));
         });
@@ -857,14 +877,17 @@ impl Worker {
     }
 
     fn autoplay(
-        &self,
+        &mut self,
         session: SessionHandle,
         seed: TrackInfo,
         exclude: Vec<TrackInfo>,
         token: u64,
+        after: Duration,
     ) {
+        self.forget_ahead();
         let resolver = self.services.resolver.clone();
-        crate::logging::spawn(async move {
+        self.ahead = Some(crate::logging::spawn(async move {
+            tokio::time::sleep(after).await;
             // Nothing follows from the name of a station.
             let related = match seed.live {
                 true => Ok(Vec::new()),
@@ -893,7 +916,7 @@ impl Worker {
                     state.on_autoplay(token, entry);
                 })
                 .await;
-        });
+        }));
     }
 }
 
@@ -908,6 +931,7 @@ async fn open(
     services: &Services,
     guild: u64,
     request: &StartRequest,
+    foreseen: &ahead::Foreseen,
     held: Option<Arc<Admission>>,
 ) -> Result<Loaded, Failure> {
     let entry = &request.entry;
@@ -938,30 +962,19 @@ async fn open(
     };
     let admission = Arc::downgrade(&permit);
     let asked = Instant::now();
-    let source_failed = |e: resonare::Error| {
-        let (kind, provider) = (FailureKind::Source, entry.track.provider);
-        failed(kind, provider, reasons::unplayable(&e, None), e.to_string())
-    };
-    let named = if entry.track.title.is_empty() {
-        let known = &entry.track;
-        let found = services.resolver.track(known.provider, &known.id).await;
-        Some(found.map_err(source_failed)?)
-    } else {
+    let known = if request.refresh {
+        services.resolver.invalidate_audio(&entry.track);
+        foreseen.forget(entry.id);
         None
+    } else {
+        foreseen.of(entry.id).filter(|_| request.exclude.is_empty())
     };
+    let answer = match known {
+        Some(answer) => answer,
+        None => ahead::find(services, entry, &request.exclude).await,
+    };
+    let ahead::Found { named, resolution } = *answer?;
     let track = named.as_ref().unwrap_or(&entry.track);
-    if request.refresh {
-        services.resolver.invalidate_audio(track);
-    }
-    let resolution = services
-        .resolver
-        .resolve_audio(track, entry.mode, &request.exclude)
-        .await
-        .map_err(|e| {
-            let (kind, provider) = (FailureKind::Source, entry.track.provider);
-            let why = reasons::unplayable(&e, Some((track, entry.mode)));
-            failed(kind, provider, why, e.to_string())
-        })?;
     let source = resolution.source;
     let recording = resolution.track;
     let provider = source.provider;
@@ -1046,7 +1059,6 @@ async fn open(
         "stream ready"
     );
     let millis = |ms: u128| Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX));
-    services.timings.record(Stage::Resolve, millis(resolve_ms));
     services.timings.record(Stage::Open, millis(open_ms));
     Ok(Loaded {
         named,

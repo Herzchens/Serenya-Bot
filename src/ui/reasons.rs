@@ -35,7 +35,7 @@ const LONGEST_ACTION: usize = 100;
 pub fn unplayable(error: &resonare::Error, asked: Option<(&TrackInfo, MatchMode)>) -> Why {
     let item = |track: &TrackInfo| format!("{}:{}", track.provider.key(), track.id);
     match (error, asked) {
-        (resonare::Error::OnlySimilar { candidates }, _) => {
+        (resonare::Error::OnlySimilar { candidates, .. }, _) => {
             let mut text = resolver(error);
             let mut choices = Vec::new();
             for (n, track) in (1..).zip(candidates) {
