@@ -495,13 +495,22 @@ pub mod smart_mix {
     pub const HIGH_BAND_HZ: f64 = 4_000.0;
     /// Fade between the plain and the band-split mix at either end.
     pub const EDGE_S: f64 = 0.02;
-    pub const WINDOW_S: f64 = 30.0;
+    /// Tempo and loudness are taken from this much audio, bars from more.
+    pub const TEMPO_S: f64 = 30.0;
+    pub const BARS_S: f64 = 60.0;
     pub const MIN_SECONDS: f64 = 8.0;
     pub const MIN_BPM: f64 = 60.0;
     pub const MAX_BPM: f64 = 200.0;
     pub const PREFERRED_BPM: f64 = 120.0;
-    /// `c_min`: below this the tempo is not trusted.
-    pub const MIN_CONFIDENCE: f64 = 0.35;
+    /// `c_min`: below this the tempo is not trusted. Of 229 stretches of 29
+    /// known songs, the wrong ones stay below 0.16.
+    pub const MIN_CONFIDENCE: f64 = 0.2;
+    /// What the snare and a change of the sound count next to the kick drum
+    /// when looking for the first beat of a bar, and drums that fall together
+    /// when two tracks are lined up.
+    pub const BACKBEAT: f64 = 0.25;
+    pub const CHANGE: f64 = 3.0;
+    pub const DRUMS: f64 = 4.0;
     /// `s_max`.
     pub const MAX_STRETCH: f64 = 0.06;
     /// `N_beats`.

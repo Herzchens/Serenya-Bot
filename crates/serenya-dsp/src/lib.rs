@@ -81,7 +81,7 @@ mod speed;
 mod transition;
 
 pub use admission::{AdmissionError, Budget, Reservation};
-pub use analysis::{Analysis, SmartPlan, TrackAnalyzer, smart_plan};
+pub use analysis::{Analysis, Bar, SmartPlan, TrackAnalyzer, smart_plan};
 pub use effect::{BEAT_STRETCH_UNITS, Category, Claim, Effect};
 pub use handover::BeatStretch;
 pub use processor::Processor;
