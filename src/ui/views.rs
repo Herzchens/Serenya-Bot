@@ -21,11 +21,61 @@ pub fn name(track: &TrackInfo) -> &str {
     }
 }
 
+/// What Discord takes for an emoji, besides everything from U+1F000 on. A few of
+/// them are only one with U+FE0F behind them, or next to other symbols.
+const EMOJIS: &str = "©®‼⁉™ℹ↔↕↖↗↘↙↩↪⌚⌛⌨⏏⏩⏪⏫⏬⏭⏮⏯⏰⏱⏲⏳⏸⏹⏺Ⓜ▪▫▶◀◻◼◽◾☀☁☂☃☄☎☑☔☕☘☝☠☢☣☦☪☮☯☸☹☺♀♂♈♉♊♋♌♍♎♏♐♑♒♓♟♠♣♥♦♨♻♾♿⚒⚓⚔⚕⚖⚗⚙⚛⚜⚠⚡⚧⚪⚫⚰⚱⚽⚾⛄⛅⛈⛎⛏⛑⛓⛔⛩⛪⛰⛱⛲⛳⛴⛵⛷⛸⛹⛺⛽✂✅✈✉✊✋✌✍✏✒✔✖✝✡✨✳✴❄❇❌❎❓❔❕❗❣❤➕➖➗➡➰➿⤴⤵⬅⬆⬇⬛⬜⭐⭕〰〽㊗㊙";
+
+fn is_emoji(c: char) -> bool {
+    match c {
+        '\0'..='\u{a8}' => false,
+        // Joins emojis, makes one of a digit, or chooses how one looks.
+        '\u{200d}' | '\u{20e3}' | '\u{fe0e}' | '\u{fe0f}' => true,
+        '\u{1f000}'..='\u{1faff}' | '\u{e0020}'..='\u{e007f}' => true,
+        c => EMOJIS.contains(c),
+    }
+}
+
+/// `text` without what may not be in the label of a link. In a usual message
+/// Discord then shows the whole link as raw text: for an emoji, for an address
+/// and for a mention, escaped or not.
+fn linkable(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !is_emoji(*c)).collect();
+    let words = text.split_whitespace().map(|word| {
+        let mut word = word.to_owned();
+        for (refused, instead) in [
+            ("//", "/"),
+            ("www.", ""),
+            ("discord.", "discord ."),
+            ("@everyone", "everyone"),
+            ("@here", "here"),
+        ] {
+            while let Some(at) = word.to_ascii_lowercase().find(refused) {
+                word.replace_range(at..at + refused.len(), instead);
+            }
+        }
+        // `:heart:` is an emoji too.
+        let names = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+');
+        let named = word.char_indices().find_map(|(at, c)| {
+            let rest = word[at..].strip_prefix(':').filter(|_| c == ':')?;
+            let end = rest.find(|c| !names(c))?;
+            let is_name = rest[end..].starts_with(':')
+                && rest[..end].contains(|c: char| c.is_ascii_alphabetic());
+            is_name.then_some(at + 1 + end)
+        });
+        if let Some(at) = named {
+            word.insert(at, ' ');
+        }
+        word
+    });
+    let text = words.collect::<Vec<_>>().join(" ");
+    if text.is_empty() { "…".into() } else { text }
+}
+
 /// At most `max` characters of `text` for the label of a link. Discord leaves a
 /// link as raw text if a bracket in its label, even an escaped one, has no
-/// partner or stands inside another pair.
+/// partner or stands inside another pair, or for what [`linkable`] takes out.
 pub fn link_label(text: &str, max: usize) -> String {
-    let text = truncate(text, max);
+    let text = truncate(&linkable(text), max);
     let (mut label, mut depth) = (String::with_capacity(text.len() + 2), 0usize);
     for c in text.chars() {
         match c {
@@ -181,6 +231,30 @@ mod tests {
             ("bài hát 夜に駆ける", "bài hát 夜に駆ける"),
         ] {
             assert_eq!(link_label(text, 16), label.replace("(…)", "()"), "{text}");
+        }
+    }
+
+    /// Taken from Discord's own client, which shows the raw text of a link in
+    /// a usual message whose label has an emoji, an address or a mention.
+    #[test]
+    fn labels_have_nothing_that_discord_refuses() {
+        for (text, label) in [
+            ("Hot TikTok 🎶 Remix ❤️", "Hot TikTok Remix"),
+            ("👨‍👩‍👧 1️⃣ 🇻🇳 Song™ ☕", "1 Song"),
+            ("★ Lo-fi ♪ 𝗕𝗼𝗹𝗱 夜に駆ける", "★ Lo-fi ♪ 𝗕𝗼𝗹𝗱 夜に駆ける"),
+            (
+                "https://a.example/b www.c.example",
+                "https:/a.example/b c.example",
+            ),
+            ("Join discord.gg/abc ///x", "Join discord .gg/abc /x"),
+            (
+                "@everyone @here @Tomorrowland",
+                "everyone here @\u{200b}Tomorrowland",
+            ),
+            ("my :heart: at 1:02:03 :D", "my :heart : at 1:02:03 :D"),
+            ("🎶🎶", "…"),
+        ] {
+            assert_eq!(link_label(text, 60), label, "{text}");
         }
     }
 
