@@ -190,7 +190,7 @@ impl AuxNetwork {
                             }
                         },
                         Ok(WsMessage::Deliver(msg)) => {
-                            ws_error |= match self.process_ws(interconnect, msg).await {
+                            ws_error |= match Box::pin(self.process_ws(interconnect, msg)).await {
                                 Err(e) => {
                                     should_reconnect = ws_error_is_not_final(&e);
                                     ws_reason = Some((&e).into());
@@ -212,7 +212,7 @@ impl AuxNetwork {
                             true
                         },
                         Ok(Some(msg)) => {
-                            match self.process_ws(interconnect, msg).await {
+                            match Box::pin(self.process_ws(interconnect, msg)).await {
                                 Err(e) => {
                                     should_reconnect = ws_error_is_not_final(&e);
                                     ws_reason = Some((&e).into());

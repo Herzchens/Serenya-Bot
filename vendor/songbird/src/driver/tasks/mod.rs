@@ -354,3 +354,21 @@ enum ConnectionFlavour {
     Connect(Sender<Result<(), ConnectionError>>),
     Reconnect,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size<A, B, F>(_: impl Fn(A, B) -> F) -> usize {
+        size_of::<F>()
+    }
+
+    /// A call keeps both tasks for as long as it lasts. Connecting and handling
+    /// a message take a moment, so their state has no place in them.
+    #[test]
+    fn the_tasks_of_a_call_are_small() {
+        let core = size(|config, (rx, tx)| runner(config, rx, tx));
+        let gateway = size(ws::runner);
+        assert!(core <= 2048 && gateway <= 4096, "{core} {gateway}");
+    }
+}
