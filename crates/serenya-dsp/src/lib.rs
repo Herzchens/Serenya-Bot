@@ -41,7 +41,7 @@
 //! * `8d` is a native port of
 //!   `apulsator=hz=0.08:amount=0.85,aecho=0.8:0.88:40:0.4`.
 //! * `vocalboost` clears room for the voice only while something sounds in the
-//!   middle.
+//!   middle. `denoise` follows the noise floor and takes away what stays near it.
 //! * `infinite` has no user control, so it cycles capture, freeze, release.
 //! * `fade-in`, `fade-out`: raised-cosine gains on source time. `crossfade`:
 //!   equal power. `smooth`: equal power compensated for correlation.

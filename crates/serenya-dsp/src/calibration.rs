@@ -67,6 +67,33 @@ pub mod spatial {
     pub const SURROUND_TRIM_DB: f64 = -1.0;
 }
 
+/// Reduction of background noise.
+pub mod denoise {
+    pub const FFT: usize = 2048;
+    pub const HOP: usize = 512;
+    pub const POWER_S: f64 = 0.08;
+    /// The noise is the least of `PARTS` times `PART_FRAMES` frames, 8 s.
+    pub const PARTS: usize = 8;
+    pub const PART_FRAMES: usize = 94;
+    pub const SETTLE_FRAMES: usize = 30;
+    /// The minimum of a fluctuating power is below its mean by this factor.
+    pub const BIAS: f32 = 2.2;
+    pub const BAND_RATIO: f64 = 1.26;
+    pub const BAND_BINS: usize = 8;
+    /// Noise is at least this far below the loudest the band has been, which
+    /// is forgotten slowly, unless it is as quiet as `ALWAYS_DB` (full scale).
+    pub const LIMIT_DB: f64 = -17.0;
+    pub const LOUDEST_S: f64 = 20.0;
+    pub const ALWAYS_DB: f64 = -42.0;
+    /// Bins below this hold no sound at all.
+    pub const SILENCE: f32 = 1.0e-9;
+    /// Weight of the last frame in the ratio of signal to noise.
+    pub const DIRECTED: f32 = 0.96;
+    pub const PRIOR_MIN: f32 = 0.003;
+    /// What is left of the noise, so that the background does not pump.
+    pub const FLOOR_DB: f64 = -18.0;
+}
+
 pub mod enhanced {
     pub const BASS_HZ: f64 = 110.0;
     pub const BASS_DB: f64 = 9.0;

@@ -25,7 +25,7 @@ Search across music catalogs, manage queues and personal libraries, customize th
 - **One process, no Lavalink.** Media resolution, decoding and Discord voice run inside the bot. No FFmpeg, yt-dlp or separate audio server.
 - **Light on resources.** In our full-bot benchmark (25 concurrent players, development build, simulated Discord), Serenya used about 0.04 CPU cores and 28 MiB of memory. [Methodology and limits →](#-performance)
 - **Up to 10 bot accounts** in one process, with separate voice sessions and queues.
-- **48 audio effects** with per-user profiles, plus tempo and pitch control.
+- **49 audio effects** with per-user profiles, plus tempo and pitch control.
 - **English and Vietnamese** built in.
 
 ## 📦 Installation
@@ -236,16 +236,16 @@ Serenya combines playback, discovery, library management and administration in o
 
 - **Native audio pipeline:** compatible streams encoded in Opus (Discord’s voice audio codec) can be forwarded without re-encoding (passthrough); other inputs are decoded, resampled and encoded in-process. Buffered streaming, shared decoding workers and prefetch help manage playback workloads.
 - **Format coverage:** WebM, Ogg, MP3, AAC, MP4/M4A, FLAC, WAV, MKA, MP2, AIFF, CAF and HLS are represented in the audio format test suite. Support depends on the actual codec/container combination.
-- **Personal effect profiles:** digital signal processing (DSP) provides 48 effects across six categories. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
+- **Personal effect profiles:** digital signal processing (DSP) provides 49 effects across six categories. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
 - **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix lines up the beats and the drums of both tracks, matches their tempo and loudness, and falls back to a smooth transition when they do not fit.
 - **Output quality:** six presets from Performance to Max. The user's preference takes precedence over the guild default. Target bitrate does not guarantee delivered bitrate or restore detail missing from the source.
 
-#### Audio effects (48)
+#### Audio effects (49)
 
 | Category | Effects |
 | --- | --- |
 | Spatial | `3d`, `8d`, `surround`, `autopan` |
-| Enhanced | `bassboost`, `trebleboost`, `vocalboost`, `clarity`, `lofi` |
+| Enhanced | `bassboost`, `trebleboost`, `vocalboost`, `clarity`, `denoise`, `lofi` |
 | Reverb | `small`, `medium`, `large`, `bathroom`, `chamber`, `concert`, `church`, `cathedral`, `arena`, `cave`, `plate`, `spring`, `gated`, `reverse`, `shimmer`, `ambient`, `modulated`, `infinite`, `vocal` |
 | Stereo | `widener`, `narrower`, `enhancer`, `swap`, `mono`, `left`, `right` |
 | Speed | `nightcore`, `daycore`, `slowed`, `super-slowed`, `sped-up`, `tempo`, `pitch`, `slowed-reverb` |
