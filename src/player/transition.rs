@@ -5,11 +5,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serenya_audio::{Mixer, Mode};
+use resonare::{MatchMode, TrackInfo};
+use serenya_audio::{Mixer, Mode, OpenOptions};
 use serenya_dsp::{Analysis, Effect, Profile, SAMPLE_RATE, TransitionMixer};
 
 use super::smart::{self, Planned};
-use super::{Current, Failure, Loaded, Message, Position, Worker, lock, open};
+use super::{Current, Failure, Loaded, Message, Position, Services, Worker, lock, open};
 use crate::domain::queue::{Entry, EntryId};
 use crate::session::state::StartRequest;
 
@@ -85,6 +86,31 @@ fn length(effect: Effect) -> Option<Duration> {
     ))
 }
 
+/// Listens to the end of the recording that plays on a pipeline of its own.
+async fn ending(
+    services: &Services,
+    playing: &TrackInfo,
+    mode: MatchMode,
+    duration: Duration,
+) -> Option<Duration> {
+    // Never at the cost of somebody else's track.
+    let place = services.streams.clone().try_acquire_owned().ok()?;
+    let found = services.resolver.resolve_audio(playing, mode, &[]);
+    let source = found.await.ok()?.source;
+    let options = OpenOptions {
+        mode: Mode::Transcode,
+        ..OpenOptions::default()
+    };
+    let opened = services
+        .engine
+        .prepare_holding(source, options, Arc::new(place));
+    let pipeline = opened
+        .await
+        .inspect_err(|error| tracing::debug!(%error, "cannot listen to the end of a track"))
+        .ok()?;
+    smart::ending(&pipeline, duration).await
+}
+
 impl Worker {
     pub(super) fn playing(&self, generation: u64) -> bool {
         self.current
@@ -103,6 +129,7 @@ impl Worker {
         };
         current.pipeline.set_cue(None);
         current.overlap = Overlap::Off;
+        current.ends = None;
         self.replan();
         let Some(current) = &self.current else {
             return;
@@ -129,7 +156,11 @@ impl Worker {
             let (overlap, cue) = match room {
                 Some((effect, overlap)) => {
                     let at = duration - overlap;
-                    let cue = at.saturating_sub(PREPARE_LEAD);
+                    let lead = match effect {
+                        Effect::SmartMix => PREPARE_LEAD + smart::EARLIER,
+                        _ => PREPARE_LEAD,
+                    };
+                    let cue = at.saturating_sub(lead);
                     (Overlap::Waiting { effect, at }, cue)
                 }
                 None => (Overlap::Alone, duration.saturating_sub(LOOKUP_LEAD)),
@@ -228,6 +259,8 @@ impl Worker {
             next: entry.id,
         };
         current.pipeline.set_cue(Some(at));
+        let duration = current.duration().filter(|_| effect == Effect::SmartMix);
+        let (playing, mode) = (current.recording.clone(), current.request.entry.mode);
         let services = self.services.clone();
         let guild = self.guild;
         let plan = self.plan;
@@ -241,16 +274,23 @@ impl Worker {
         };
         // A result nobody waits for is dropped, which stops its pipeline.
         self.planning = Some(crate::logging::spawn(async move {
-            let result = open(&services, guild, &request, None).await;
-            let incoming = match &result {
-                Ok(loaded) if effect == Effect::SmartMix => smart::listen(&loaded.pipeline).await,
-                _ => None,
+            let next = async {
+                let result = open(&services, guild, &request, None).await;
+                let incoming = match &result {
+                    Ok(loaded) if effect == Effect::SmartMix => {
+                        smart::listen(&loaded.pipeline).await
+                    }
+                    _ => None,
+                };
+                (result, incoming)
             };
+            let ends = async { ending(&services, &playing, mode, duration?).await };
+            let ((result, incoming), ends) = tokio::join!(next, ends);
             let _ = inbox.send(Message::Prepared(
                 generation,
                 plan,
                 Box::new(result),
-                incoming,
+                smart::Around { incoming, ends },
             ));
         }));
     }
@@ -259,7 +299,7 @@ impl Worker {
         &mut self,
         generation: u64,
         result: Result<Loaded, Failure>,
-        incoming: Option<Analysis>,
+        around: smart::Around,
     ) {
         if !self.playing(generation) {
             return;
@@ -270,13 +310,18 @@ impl Worker {
         let Overlap::Opening { effect, next } = current.overlap else {
             return;
         };
+        if let Some(ends) = around.ends {
+            current.ends = Some(ends);
+            let at = ends.saturating_sub(smart::ROOM);
+            current.pipeline.set_cue(Some(at));
+        }
         current.overlap = match result {
             // Without its filters the entry could not be blended.
             Ok(loaded) if loaded.filters.is_some() => Overlap::Ready {
                 effect,
                 next,
                 loaded: Box::new(loaded),
-                incoming,
+                incoming: around.incoming,
             },
             // A normal start will report whatever is wrong with it.
             Err(failure) => {
@@ -302,9 +347,12 @@ impl Worker {
             return;
         };
         let pipeline = current.pipeline.clone();
-        let info = pipeline.info();
-        let Some(duration) = info.duration.or(current.request.entry.track.duration) else {
+        let Some(duration) = current.duration() else {
             return;
+        };
+        let around = smart::Around {
+            incoming,
+            ends: current.ends,
         };
         let heard = current.filters.as_ref().map(|filters| filters.analyse());
         let budget = self.services.budget.clone();
@@ -322,7 +370,7 @@ impl Worker {
                 Some(control) => {
                     smart::plan(
                         heard,
-                        incoming,
+                        around,
                         &loaded.pipeline,
                         control,
                         &budget,
@@ -360,11 +408,6 @@ impl Worker {
         if !matches!(current.overlap, Overlap::Off) {
             return;
         }
-        let duration = current
-            .pipeline
-            .info()
-            .duration
-            .or(current.request.entry.track.duration);
         match planned {
             Some(planned) => {
                 let at = planned.at.saturating_sub(SPLICE_LEAD);
@@ -376,18 +419,20 @@ impl Worker {
                 current.pipeline.set_cue(Some(at));
             }
             None => {
-                let Some((duration, smooth)) = duration.zip(length(Effect::Smooth)) else {
+                let Some((duration, smooth)) = current.duration().zip(length(Effect::Smooth))
+                else {
                     return;
                 };
+                let ends_s = current.ends.map(|end| end.as_secs_f64());
+                let over = smart::over_s(ends_s, smooth.as_secs_f64(), duration.as_secs_f64());
+                let at = Duration::from_secs_f64(over).saturating_sub(smooth);
                 current.overlap = Overlap::Ready {
                     effect: Effect::Smooth,
                     next,
                     loaded: Box::new(loaded),
                     incoming: None,
                 };
-                current
-                    .pipeline
-                    .set_cue(Some(duration.saturating_sub(smooth)));
+                current.pipeline.set_cue(Some(at));
             }
         }
     }
@@ -481,6 +526,7 @@ impl Worker {
                     bitrate: old.bitrate,
                     watcher,
                     overlap: Overlap::Off,
+                    ends: None,
                     admission,
                     provider,
                     recording,
