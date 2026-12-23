@@ -13,7 +13,14 @@ fn keys_match_the_command_specification() {
         (Category::Spatial, &["3d", "8d", "surround", "autopan"]),
         (
             Category::Enhanced,
-            &["bassboost", "trebleboost", "vocalboost", "clarity", "lofi"],
+            &[
+                "bassboost",
+                "trebleboost",
+                "vocalboost",
+                "clarity",
+                "denoise",
+                "lofi",
+            ],
         ),
         (
             Category::Reverb,
@@ -73,9 +80,9 @@ fn keys_match_the_command_specification() {
             index += 1;
         }
     }
-    assert_eq!(index, 48);
+    assert_eq!(index, 49);
     let unique: HashSet<_> = Effect::ALL.iter().map(|e| e.key()).collect();
-    assert_eq!(unique.len(), 48);
+    assert_eq!(unique.len(), 49);
     for e in Effect::ALL {
         assert!(!e.display_name().is_empty());
         assert!(!e.claims().is_empty());

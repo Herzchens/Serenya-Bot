@@ -254,7 +254,14 @@ pub const FILTERS: &[(&str, &[&str])] = &[
     ("spatial", &["3d", "8d", "surround", "autopan"]),
     (
         "enhanced",
-        &["bassboost", "trebleboost", "vocalboost", "clarity", "lofi"],
+        &[
+            "bassboost",
+            "trebleboost",
+            "vocalboost",
+            "clarity",
+            "denoise",
+            "lofi",
+        ],
     ),
     (
         "reverb",
