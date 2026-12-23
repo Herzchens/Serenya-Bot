@@ -2,7 +2,7 @@
 //! frequencies of the input.
 
 use super::Stretch;
-use super::wsola::TimeStretch;
+use super::stretch::TimeStretch;
 use crate::calibration::speed as cal;
 use crate::dsp::Frame;
 use std::f64::consts::TAU;
@@ -59,13 +59,67 @@ fn residual_db(speed: f64, right: f32) -> f64 {
     10.0 * ((total - explained).max(1e-12) / total).log10()
 }
 
-const SPEEDS: [f64; 4] = [cal::SPED_UP, cal::SLOWED, cal::SUPER_SLOWED, cal::TEMPO];
+const SPEEDS: [f64; 6] = [
+    0.5,
+    cal::SUPER_SLOWED,
+    cal::SLOWED,
+    cal::TEMPO,
+    cal::SPED_UP,
+    1.8,
+];
 
 #[test]
 fn speed_changes_add_little_besides_the_input() {
     for speed in SPEEDS {
         let db = residual_db(speed, 1.0);
-        assert!(db < -14.0, "speed {speed}: residual {db:.1} dB");
+        assert!(db < -30.0, "speed {speed}: residual {db:.1} dB");
+    }
+}
+
+#[test]
+fn the_slowest_and_the_fastest_tempo_work() {
+    let input = vec![[0.3_f32; 2]; 96_000];
+    for speed in [0.1, 0.3, 2.0, 3.0] {
+        let mut out = Vec::new();
+        let mut engine = TimeStretch::new(speed);
+        for block in input.chunks(960) {
+            engine.push(block, &mut out);
+        }
+        let expected = 96_000.0 / speed;
+        assert!(out.len() as f64 <= expected, "{speed}");
+        assert!(
+            out.len() as f64 > expected - 5_120.0 / speed - 4_096.0,
+            "{speed}"
+        );
+        let middle = &out[out.len() / 4..out.len() / 2];
+        assert!(middle.iter().all(|f| (f[0] - 0.3).abs() < 0.01), "{speed}");
+    }
+}
+
+/// A drum keeps its shape: most of the energy of a click stays together.
+#[test]
+fn attacks_stay_short_and_single() {
+    const GAP: usize = 12_000;
+    let input: Vec<Frame> = (0..10 * GAP)
+        .map(|n| {
+            let k = (n % GAP) as f64;
+            let noise = ((n as f64 * 12.9898).sin() * 43758.5453).fract();
+            [(0.5 * noise * (-k / 60.0).exp()) as f32; 2]
+        })
+        .collect();
+    for speed in [cal::SUPER_SLOWED, cal::SLOWED, cal::TEMPO, cal::SPED_UP] {
+        let mut out = Vec::new();
+        let mut engine = TimeStretch::new(speed);
+        for block in input.chunks(960) {
+            engine.push(block, &mut out);
+        }
+        for click in 3..8 {
+            let at = (click as f64 * GAP as f64 / speed) as usize;
+            let energy =
+                |from: usize, to: usize| -> f32 { out[from..to].iter().map(|f| f[0] * f[0]).sum() };
+            let share = energy(at - 240, at + 480) / energy(at - 4000, at + 4000);
+            assert!(share > 0.85, "speed {speed}: {share}");
+        }
     }
 }
 
@@ -73,6 +127,6 @@ fn speed_changes_add_little_besides_the_input() {
 fn opposite_phase_stereo_is_aligned_too() {
     for speed in SPEEDS {
         let db = residual_db(speed, -1.0);
-        assert!(db < -14.0, "speed {speed}: residual {db:.1} dB");
+        assert!(db < -30.0, "speed {speed}: residual {db:.1} dB");
     }
 }

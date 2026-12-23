@@ -1,9 +1,9 @@
-//! RV07 gated, RV08 reverse, RV09 shimmer, RV10 ambient and RV12 freeze.
+//! RV07 gated, RV08 reverse, RV09 shimmer and RV12 freeze.
 
 use std::f64::consts::PI;
 
 use super::plate::Plate;
-use super::{Diffuser, Fdn, Kind, RoomReverb, mix, tail_frames};
+use super::{RoomReverb, balance, mix, tail_frames};
 use crate::calibration::reverb as cal;
 use crate::dsp::biquad::FirstOrder;
 use crate::dsp::convolver::Convolver;
@@ -108,7 +108,7 @@ pub(crate) fn reversed_response(channel: usize) -> Vec<f32> {
     h.iter().map(|v| (v * norm) as f32).collect()
 }
 
-/// `y = (1 - mu) x[n - (N-1) - B] + mu (x * h_r)[n - B]`.
+/// `y = g_d x[n - (N-1) - B] + g_w (x * h_r)[n - B]`.
 pub(crate) struct Reverse {
     convolver: Convolver<2, 2>,
     dry: [Delay; 2],
@@ -133,12 +133,12 @@ impl Reverse {
 
 impl Node for Reverse {
     fn process(&mut self, frames: &mut [Frame]) {
-        let mu = cal::REVERSE_MIX;
+        let [dry_gain, wet_gain] = balance(cal::REVERSE_WET_DB);
         for f in frames {
             let wet = self.convolver.tick(*f);
             for ((sample, line), w) in f.iter_mut().zip(&mut self.dry).zip(wet) {
                 let dry = line.process(*sample as f64, REVERSE_LATENCY) as f32;
-                *sample = (1.0 - mu) * dry + mu * w;
+                *sample = dry_gain * dry + wet_gain * w;
             }
         }
     }
@@ -148,122 +148,43 @@ impl Node for Reverse {
     }
 }
 
-fn shimmer_reverb() -> RoomReverb {
-    RoomReverb::new(
-        cal::Preset {
-            scale: 1.0,
-            t60: cal::SHIMMER_T60,
-            early: 0.0,
-            late: 1.0,
-            ..crate::calibration::reverb::MODULATED
-        },
-        Kind::Room,
-    )
-}
-
-/// RV09: `r0 + beta r1 + beta^2 r2` with `r_j = R(P(r_{j-1}))`.
+/// RV09: the tail goes back into the reverb an octave higher. Every round
+/// moves the sound up, out of the range the reverb takes in, so it ends.
 pub(crate) struct Shimmer {
-    reverbs: [RoomReverb; 3],
-    shifters: [PitchShifter; 2],
+    reverb: RoomReverb,
+    shifter: PitchShifter,
+    last: [f64; 2],
 }
 
 impl Shimmer {
     pub(crate) fn new() -> Self {
         Self {
-            reverbs: [shimmer_reverb(), shimmer_reverb(), shimmer_reverb()],
-            shifters: [
-                PitchShifter::new(cal::SHIMMER_SEMITONES),
-                PitchShifter::new(cal::SHIMMER_SEMITONES),
-            ],
+            reverb: RoomReverb::new(cal::SHIMMER),
+            shifter: PitchShifter::new(cal::SHIMMER_SEMITONES),
+            last: [0.0; 2],
         }
     }
 
     #[inline]
     pub(crate) fn wet(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let mut stage = self.reverbs[0].wet(x);
-        let mut sum = stage;
-        let mut weight = 1.0;
-        for (shifter, reverb) in self.shifters.iter_mut().zip(&mut self.reverbs[1..]) {
-            let shifted = shifter.tick([stage[0] as f32, stage[1] as f32]);
-            stage = reverb.wet([shifted[0] as f64, shifted[1] as f64]);
-            weight *= cal::SHIMMER_BETA as f64;
-            sum[0] += weight * stage[0];
-            sum[1] += weight * stage[1];
-        }
-        sum
+        let risen = self.shifter.tick(self.last.map(|v| v as f32));
+        let input = std::array::from_fn(|c| x[c] + cal::SHIMMER_FEEDBACK * f64::from(risen[c]));
+        self.last = self.reverb.wet(input);
+        self.last
     }
 }
 
 impl Node for Shimmer {
     fn process(&mut self, frames: &mut [Frame]) {
+        let [dry, wet] = balance(cal::SHIMMER.wet_db);
         for f in frames {
-            let wet = self.wet([f[0] as f64, f[1] as f64]);
-            mix(f, wet, cal::SHIMMER_DRY, cal::SHIMMER_WET);
+            let w = self.wet([f[0] as f64, f[1] as f64]);
+            mix(f, w, dry, wet);
         }
     }
 
     fn tail(&self) -> usize {
-        tail_frames(cal::SHIMMER_T60[0] * 2.0)
-    }
-}
-
-/// Six diffusers into FDN-16, optionally exponentially windowed.
-struct Hall {
-    diffusers: [Diffuser; 2],
-    fdn: Fdn,
-}
-
-impl Hall {
-    fn new(r: f64) -> Self {
-        Self {
-            diffusers: [Diffuser::new(6, 0, r), Diffuser::new(6, 23, r)],
-            fdn: Fdn::windowed(cal::AMBIENT_SCALE, cal::AMBIENT_T60, r),
-        }
-    }
-
-    #[inline]
-    fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let d = [self.diffusers[0].tick(x[0]), self.diffusers[1].tick(x[1])];
-        self.fdn.tick(d)
-    }
-}
-
-/// RV10: `H{x} - H_r{x}`, whose impulse response is `(1 - r^n) h_H[n]`.
-pub(crate) struct Ambient {
-    full: Hall,
-    windowed: Hall,
-}
-
-pub(crate) fn ambient_ratio() -> f64 {
-    smoothing(cal::AMBIENT_BUILDUP_S)
-}
-
-impl Ambient {
-    pub(crate) fn new() -> Self {
-        Self {
-            full: Hall::new(1.0),
-            windowed: Hall::new(ambient_ratio()),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn wet(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let a = self.full.tick(x);
-        let b = self.windowed.tick(x);
-        [a[0] - b[0], a[1] - b[1]]
-    }
-}
-
-impl Node for Ambient {
-    fn process(&mut self, frames: &mut [Frame]) {
-        for f in frames {
-            let wet = self.wet([f[0] as f64, f[1] as f64]);
-            mix(f, wet, cal::AMBIENT_DRY, cal::AMBIENT_WET);
-        }
-    }
-
-    fn tail(&self) -> usize {
-        tail_frames(cal::AMBIENT_T60[0])
+        tail_frames(cal::SHIMMER.t60[0] * 2.0)
     }
 }
 
@@ -320,8 +241,7 @@ impl FreezeCycle {
 
 /// RV12.
 pub(crate) struct Infinite {
-    diffusers: [Diffuser; 2],
-    fdn: Fdn,
+    reverb: RoomReverb,
     cycle: FreezeCycle,
     position: usize,
     /// Remaining release ramp once the input has ended; the cycle stops.
@@ -331,8 +251,7 @@ pub(crate) struct Infinite {
 impl Infinite {
     pub(crate) fn new() -> Self {
         Self {
-            diffusers: [Diffuser::new(4, 0, 1.0), Diffuser::new(4, 23, 1.0)],
-            fdn: Fdn::new(1.0, cal::FREEZE_T60),
+            reverb: RoomReverb::new(cal::INFINITE),
             cycle: FreezeCycle::preset(),
             position: 0,
             releasing: None,
@@ -353,9 +272,7 @@ impl Infinite {
                 q
             }
         };
-        let d = [self.diffusers[0].tick(x[0]), self.diffusers[1].tick(x[1])];
-        self.fdn
-            .tick_frozen([(1.0 - q) * d[0], (1.0 - q) * d[1]], q)
+        self.reverb.wet_frozen(x, q)
     }
 
     /// Leaves the cycle so the tail decays (used when the track ends).
@@ -369,14 +286,15 @@ impl Infinite {
 
 impl Node for Infinite {
     fn process(&mut self, frames: &mut [Frame]) {
+        let [dry, wet] = balance(cal::INFINITE.wet_db);
         for f in frames {
-            let wet = self.wet([f[0] as f64, f[1] as f64]);
-            mix(f, wet, cal::FREEZE_DRY, cal::FREEZE_WET);
+            let w = self.wet([f[0] as f64, f[1] as f64]);
+            mix(f, w, dry, wet);
         }
     }
 
     fn tail(&self) -> usize {
-        tail_frames(cal::FREEZE_T60[0] + cal::FREEZE_TRANSITION_S)
+        tail_frames(cal::INFINITE.t60[0] + cal::FREEZE_TRANSITION_S)
     }
 
     fn end_of_input(&mut self) {

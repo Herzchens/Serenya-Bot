@@ -1,13 +1,12 @@
 //! Bass boost, EN01 treble boost, EN02 vocal boost and EN03 clarity.
 
-use realfft::num_complex::Complex;
+use std::f64::consts::FRAC_1_SQRT_2;
 
 use super::Node;
 use crate::calibration::enhanced as cal;
 use crate::dsp::biquad::{Biquad, Coeffs};
-use crate::dsp::delay::Delay;
 use crate::dsp::stft::{Spectrum, Stft};
-use crate::dsp::{FS, Frame, db_to_gain, hop_smoothing, smoothing};
+use crate::dsp::{FS, Frame, db_to_gain, flush, hop_smoothing, smoothing};
 
 const EPS: f64 = 1.0e-12;
 
@@ -40,7 +39,7 @@ impl StereoCascade {
     }
 }
 
-/// Low shelf with headroom trim (textbook; not in the formula spec).
+/// Low shelf with a cut above it and headroom trim.
 pub(crate) struct BassBoost {
     eq: StereoCascade,
     trim: f64,
@@ -49,11 +48,11 @@ pub(crate) struct BassBoost {
 impl BassBoost {
     pub(crate) fn new() -> Self {
         Self {
-            eq: StereoCascade::new(&[Coeffs::low_shelf(
-                cal::BASS_HZ,
-                cal::BASS_DB,
-                cal::BASS_SLOPE,
-            )]),
+            eq: StereoCascade::new(&[
+                Coeffs::highpass(cal::BASS_RUMBLE_HZ, FRAC_1_SQRT_2),
+                Coeffs::low_shelf(cal::BASS_HZ, cal::BASS_DB, cal::BASS_SLOPE),
+                Coeffs::peaking(cal::BASS_MUD.0, cal::BASS_MUD.1, cal::BASS_MUD.2),
+            ]),
             trim: db_to_gain(cal::BASS_TRIM_DB),
         }
     }
@@ -124,6 +123,7 @@ impl TrebleBoost {
 
 impl Node for TrebleBoost {
     fn process(&mut self, frames: &mut [Frame]) {
+        let trim = db_to_gain(cal::TREBLE_TRIM_DB);
         for f in frames {
             let x = [f[0] as f64, f[1] as f64];
             let b = [self.band[0].tick(x[0]), self.band[1].tick(x[1])];
@@ -143,7 +143,7 @@ impl Node for TrebleBoost {
                 self.dynamic[1].c = c;
             }
             self.counter = (self.counter + 1) % cal::CONTROL_BLOCK;
-            let y = self.eq.tick(x);
+            let y = self.eq.tick(x).map(|v| v * trim);
             *f = [
                 self.dynamic[0].tick(y[0]) as f32,
                 self.dynamic[1].tick(y[1]) as f32,
@@ -156,109 +156,124 @@ impl Node for TrebleBoost {
     }
 }
 
-/// EN02 frequency weighting `V(f)`.
-pub(crate) fn vocal_weight(f: f64) -> f64 {
-    if f <= 0.0 {
-        return 0.0;
-    }
-    cal::VOCAL_WEIGHTS
-        .iter()
-        .map(|&(fi, w, sigma)| {
-            let d = (f / fi).log2();
-            w * (-(d * d) / (2.0 * sigma * sigma)).exp()
-        })
-        .sum()
+/// Level of a signal in dB with separate times for rising and falling.
+struct Follower {
+    power: f64,
+    attack: f64,
+    release: f64,
 }
 
-struct Coherence {
-    weight: Vec<f32>,
-    p_ll: Vec<f32>,
-    p_rr: Vec<f32>,
-    p_lr: Vec<f32>,
-    lambda: f32,
-}
-
-impl Coherence {
-    /// Applies `10^(G_V / 20)` to the Mid spectrum.
-    fn apply(&mut self, input: &[Spectrum; 3], output: &mut [Spectrum; 1]) {
-        let l = self.lambda;
-        for (k, out) in output[0].iter_mut().enumerate() {
-            let (a, b, m): (Complex<f32>, Complex<f32>, Complex<f32>) =
-                (input[0][k], input[1][k], input[2][k]);
-            self.p_ll[k] = l * self.p_ll[k] + (1.0 - l) * a.norm_sqr();
-            self.p_rr[k] = l * self.p_rr[k] + (1.0 - l) * b.norm_sqr();
-            self.p_lr[k] = l * self.p_lr[k] + (1.0 - l) * (a * b.conj()).re;
-            let c = (2.0 * self.p_lr[k] / (self.p_ll[k] + self.p_rr[k] + 1.0e-12)).clamp(0.0, 1.0);
-            let gain_db = cal::VOCAL_MAX_DB as f32
-                * c.powf(cal::VOCAL_COHERENCE_POWER as f32)
-                * self.weight[k];
-            *out = m * 10.0_f32.powf(gain_db / 20.0);
+impl Follower {
+    fn new(attack_s: f64, release_s: f64) -> Self {
+        Self {
+            power: 0.0,
+            attack: smoothing(attack_s),
+            release: smoothing(release_s),
         }
     }
+
+    #[inline]
+    fn tick(&mut self, x: f64) {
+        let p = x * x;
+        let a = if p > self.power {
+            self.attack
+        } else {
+            self.release
+        };
+        self.power = flush(a * self.power + (1.0 - a) * p);
+    }
+
+    fn db(&self) -> f64 {
+        10.0 * (self.power + 1.0e-12).log10()
+    }
 }
 
-/// EN02.
+/// EN02: makes a voice easier to follow without separating it. The middle,
+/// where voices are, gets less boxiness and more presence; its quiet syllables
+/// come up; and while it carries the range of the voice, the sides give way in
+/// that range only.
 pub(crate) struct VocalBoost {
-    mid_eq: [Biquad; 3],
-    side_eq: [Biquad; 3],
-    stft: Stft<3, 1>,
-    side_delay: Delay,
-    coherence: Coherence,
+    eq: [Biquad; 3],
+    /// The range of the voice, in the middle and at the sides.
+    voice: [Biquad; 2],
+    short: Follower,
+    long: Follower,
+    around: Follower,
+    count: usize,
+    target: [f64; 2],
+    gain: [f64; 2],
+    glide: f64,
+    trim: f64,
 }
+
+/// Steps between two looks at the levels.
+const LOOK: usize = 64;
 
 impl VocalBoost {
     pub(crate) fn new() -> Self {
-        let eq = |ratio: f64| {
-            cal::VOCAL_MID_EQ.map(|(f, g, q)| Biquad::new(Coeffs::peaking(f, g * ratio, q)))
-        };
-        let stft = Stft::new(cal::VOCAL_FFT, cal::VOCAL_HOP);
-        let bins = cal::VOCAL_FFT / 2 + 1;
+        let (low, high) = cal::VOICE_BAND;
         Self {
-            mid_eq: eq(1.0),
-            side_eq: eq(cal::VOCAL_SIDE_RATIO),
-            side_delay: Delay::new(stft.latency()),
-            stft,
-            coherence: Coherence {
-                weight: (0..bins)
-                    .map(|k| vocal_weight(k as f64 * FS / cal::VOCAL_FFT as f64) as f32)
-                    .collect(),
-                p_ll: vec![0.0; bins],
-                p_rr: vec![0.0; bins],
-                p_lr: vec![0.0; bins],
-                lambda: hop_smoothing(cal::VOCAL_HOP, cal::VOCAL_COHERENCE_S) as f32,
-            },
+            eq: cal::VOCAL_EQ.map(|(f, g, q)| Biquad::new(Coeffs::peaking(f, g, q))),
+            voice: [Biquad::new(Coeffs::bandpass_edges(low, high)); 2],
+            short: Follower::new(0.005, 0.08),
+            long: Follower::new(0.4, 3.0),
+            around: Follower::new(0.02, 0.2),
+            count: 0,
+            target: [0.0; 2],
+            gain: [0.0; 2],
+            glide: smoothing(cal::VOCAL_GLIDE_S),
+            trim: db_to_gain(cal::VOCAL_TRIM_DB),
         }
+    }
+
+    /// Boost of the middle and cut of the sides in dB from the levels in the
+    /// range of the voice: now, on average, and at the sides.
+    fn law(short: f64, long: f64, around: f64) -> [f64; 2] {
+        if short < cal::VOICE_SILENCE_DB {
+            return [0.0; 2];
+        }
+        let below = long - short;
+        // Quiet syllables, but not the pauses between them.
+        let fade = ((cal::VOICE_PAUSE_DB - below) / 6.0).clamp(0.0, 1.0);
+        let lift = (0.5 * below).clamp(0.0, cal::VOICE_LIFT_DB) * fade;
+        let leads = ((short - around + 6.0) / 12.0).clamp(0.0, 1.0);
+        [lift, -cal::VOICE_ROOM_DB * leads * fade]
     }
 }
 
 impl Node for VocalBoost {
     fn process(&mut self, frames: &mut [Frame]) {
-        let latency = self.stft.latency();
         for f in frames {
-            let (l, r) = (f[0], f[1]);
-            let mut m = 0.5 * (l as f64 + r as f64);
-            let mut s = 0.5 * (l as f64 - r as f64);
-            for b in &mut self.mid_eq {
-                m = b.tick(m);
+            let (l, r) = (f64::from(f[0]), f64::from(f[1]));
+            let (mid, side) = (0.5 * (l + r), 0.5 * (l - r));
+            let voice = self.voice[0].tick(mid);
+            let around = self.voice[1].tick(side);
+            self.short.tick(voice);
+            self.long.tick(voice);
+            self.around.tick(around);
+            if self.count == 0 {
+                self.count = LOOK;
+                let law = Self::law(self.short.db(), self.long.db(), self.around.db());
+                self.target = law.map(|db| db_to_gain(db) - 1.0);
             }
-            for b in &mut self.side_eq {
-                s = b.tick(s);
+            self.count -= 1;
+            for (g, t) in self.gain.iter_mut().zip(self.target) {
+                *g = t + (*g - t) * self.glide;
             }
-            let coherence = &mut self.coherence;
-            let [mid] = self
-                .stft
-                .tick([l, r, m as f32], |i, o| coherence.apply(i, o));
-            let side = self.side_delay.process(s, latency) as f32;
-            *f = [mid + side, mid - side];
+            let mid = self
+                .eq
+                .iter_mut()
+                .fold(mid + self.gain[0] * voice, |x, b| b.tick(x));
+            let side = side + self.gain[1] * around;
+            *f = [
+                (self.trim * (mid + side)) as f32,
+                (self.trim * (mid - side)) as f32,
+            ];
         }
     }
 
-    fn latency(&self) -> usize {
-        self.stft.latency()
-    }
-
     fn tail(&self) -> usize {
-        cal::VOCAL_FFT + 4800
+        4800
     }
 }
 
@@ -381,11 +396,11 @@ mod tests {
     fn treble_static_response_matches_the_filter_table() {
         let c = treble_static_coeffs();
         // A shelf has half its gain at the corner and all of it far above.
-        assert!((20.0 * c[0].magnitude(3500.0).log10() - 1.75).abs() < 0.01);
+        assert!((20.0 * c[0].magnitude(3500.0).log10() - 2.25).abs() < 0.01);
         assert!((20.0 * c[1].magnitude(6500.0).log10() + 1.0).abs() < 0.01);
-        assert!((20.0 * c[2].magnitude(10500.0).log10() - 0.75).abs() < 0.01);
+        assert!((20.0 * c[2].magnitude(10500.0).log10() - 1.5).abs() < 0.01);
         assert!(chain_db(&c, 100.0).abs() < 0.01);
-        assert!((chain_db(&c, 23900.0) - 5.0).abs() < 0.05);
+        assert!((chain_db(&c, 23900.0) - 7.5).abs() < 0.05);
     }
 
     #[test]
@@ -398,13 +413,16 @@ mod tests {
     }
 
     #[test]
-    fn vocal_weight_peak_matches_the_spec() {
-        let (best_f, best_v) = (20..20000)
-            .map(|f| (f as f64, vocal_weight(f as f64)))
-            .fold((0.0, 0.0), |acc, v| if v.1 > acc.1 { v } else { acc });
-        assert!((best_v - 0.669).abs() < 0.001, "peak {best_v}");
-        assert!((best_f - 2055.0).abs() < 10.0, "at {best_f}");
-        assert!(cal::VOCAL_MAX_DB * best_v < 2.69);
+    fn the_voice_law_lifts_syllables_and_leaves_pauses_alone() {
+        let law = VocalBoost::law;
+        // At its usual level, louder than the sides: only they give way.
+        assert_eq!(law(-20.0, -20.0, -40.0), [0.0, -cal::VOICE_ROOM_DB]);
+        assert_eq!(law(-26.0, -20.0, -40.0), [3.0, -cal::VOICE_ROOM_DB]);
+        assert_eq!(law(-28.0, -20.0, -40.0)[0], cal::VOICE_LIFT_DB);
+        // In a pause, and where the sides lead, nothing happens.
+        assert_eq!(law(-50.0, -20.0, -60.0), [0.0, 0.0]);
+        assert_eq!(law(-30.0, -30.0, -20.0), [0.0, 0.0]);
+        assert_eq!(law(-90.0, -90.0, -90.0), [0.0, 0.0]);
     }
 
     #[test]
@@ -413,7 +431,7 @@ mod tests {
         for (i, &(f, g, _)) in cal::CLARITY_PEAKS.iter().enumerate() {
             assert!((20.0 * c[i].magnitude(f).log10() - g).abs() < 0.01);
         }
-        assert!((20.0 * c[3].magnitude(23900.0).log10() - 1.8).abs() < 0.02);
+        assert!((20.0 * c[3].magnitude(23900.0).log10() - 3.5).abs() < 0.02);
         let (f0, q) = clarity_dynamic_band();
         assert!((f0 - 300.0).abs() < 0.001);
         assert!((q - 0.94).abs() < 0.005);

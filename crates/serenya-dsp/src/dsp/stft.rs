@@ -111,10 +111,6 @@ impl<const IN: usize, const OUT: usize> Stft<IN, OUT> {
         }
     }
 
-    pub(crate) fn latency(&self) -> usize {
-        self.n
-    }
-
     /// Feeds one sample per input channel; `modify` runs once per hop.
     #[inline]
     pub(crate) fn tick(

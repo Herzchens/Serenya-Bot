@@ -93,22 +93,28 @@ impl Crossover {
 }
 
 struct Spring {
+    send: Biquad,
     crossover: Crossover,
     low: Branch,
     high: Branch,
 }
 
 impl Spring {
-    fn new() -> Self {
+    fn new(length: f64) -> Self {
+        let scaled = |mut spec: (f64, usize, usize, f64, f64)| {
+            spec.0 *= length;
+            spec
+        };
         Self {
+            send: Biquad::new(Coeffs::highpass(cal::SPRING_SEND_HZ, SQRT_2 / 2.0)),
             crossover: Crossover::new(cal::SPRING_CROSSOVER_HZ),
             low: Branch::new(
-                cal::SPRING_LOW,
+                scaled(cal::SPRING_LOW),
                 cal::SPRING_LOW_LOOP_HZ,
                 cal::SPRING_LOW_REF_HZ,
             ),
             high: Branch::new(
-                cal::SPRING_HIGH,
+                scaled(cal::SPRING_HIGH),
                 cal::SPRING_HIGH_LOOP_HZ,
                 cal::SPRING_HIGH_REF_HZ,
             ),
@@ -117,6 +123,7 @@ impl Spring {
 
     #[inline]
     fn tick(&mut self, x: f64) -> f64 {
+        let x = self.send.tick(x);
         let (low, high) = self.crossover.tick(x);
         self.low.tick(low) + self.high.tick(high)
     }
@@ -130,7 +137,7 @@ pub(crate) struct SpringReverb {
 impl SpringReverb {
     pub(crate) fn new() -> Self {
         Self {
-            springs: [Spring::new(), Spring::new()],
+            springs: cal::SPRING_LENGTHS.map(Spring::new),
         }
     }
 }
