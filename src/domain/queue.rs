@@ -282,6 +282,25 @@ impl Queue {
         }
     }
 
+    /// The first `count` entries that would play after a natural end.
+    pub fn following(&self, count: usize) -> Vec<Entry> {
+        match self.loop_mode {
+            LoopMode::Off | LoopMode::Queue if !self.waiting.is_empty() => {
+                self.waiting.iter().take(count).cloned().collect()
+            }
+            _ => self.upcoming().into_iter().cloned().collect(),
+        }
+    }
+
+    /// Drops what autoplay added and has not played.
+    pub fn drop_suggestions(&mut self) {
+        let before = self.waiting.len();
+        self.waiting.retain(|e| !e.autoplay);
+        if self.waiting.len() != before {
+            self.touch();
+        }
+    }
+
     /// Ends the current entry and returns the one to play next, which is the
     /// same entry when it loops.
     pub fn advance(&mut self, ending: Ending) -> Option<&Entry> {
