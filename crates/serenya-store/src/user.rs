@@ -23,6 +23,8 @@ pub struct UserSettings {
     pub lyrics_format: LyricsFormat,
     pub quality: Option<Quality>,
     pub autoplay: Option<bool>,
+    /// The language the bot answers in, by the name of its file.
+    pub display_language: Option<String>,
 }
 
 impl Default for UserSettings {
@@ -36,19 +38,22 @@ impl Default for UserSettings {
             lyrics_format: LyricsFormat::default(),
             quality: None,
             autoplay: None,
+            display_language: None,
         }
     }
 }
 
 impl UserSettings {
     fn validate(&self) -> Result<()> {
-        if let Some(language) = &self.vocal_language
-            && (!(2..=35).contains(&language.len())
-                || !language
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-        {
-            return Err(Error::invalid("language must be a language code"));
+        for language in [&self.vocal_language, &self.display_language] {
+            if let Some(language) = language
+                && (!(2..=35).contains(&language.len())
+                    || !language
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            {
+                return Err(Error::invalid("language must be a language code"));
+            }
         }
         if let Some(profile) = &self.filter_profile {
             if profile.len() > MAX_PROFILE_BYTES {
@@ -62,7 +67,7 @@ impl UserSettings {
 }
 
 const COLUMNS: &str = "vocal_language, provider, match_mode, filter_profile, \
-    history_enabled, lyrics_format, quality, autoplay";
+    history_enabled, lyrics_format, quality, autoplay, display_language";
 
 fn from_row(row: &Row<'_>) -> Result<UserSettings> {
     let provider: Option<String> = row.get(1)?;
@@ -81,6 +86,7 @@ fn from_row(row: &Row<'_>) -> Result<UserSettings> {
             })
             .transpose()?,
         autoplay: row.get(7)?,
+        display_language: row.get(8)?,
     })
 }
 
@@ -95,7 +101,7 @@ pub(crate) fn save(tx: &Transaction<'_>, user_id: u64, s: &UserSettings) -> Resu
     tx.execute(
         &format!(
             "INSERT OR REPLACE INTO user_settings (user_id, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         ),
         params![
             db_id(user_id),
@@ -107,6 +113,7 @@ pub(crate) fn save(tx: &Transaction<'_>, user_id: u64, s: &UserSettings) -> Resu
             s.lyrics_format.key(),
             s.quality.map(Quality::key),
             s.autoplay,
+            s.display_language,
         ],
     )?;
     Ok(())

@@ -355,6 +355,11 @@ impl App {
         let Some(now) = self.snapshot(caller).await? else {
             return Ok(Event::NothingPlaying.card(tr!("body.nothing_playing")));
         };
+        // Everyone in the channel has this one before them.
+        crate::language::speaking(None, self.playing_card(caller, now)).await
+    }
+
+    async fn playing_card(&self, caller: Caller, now: Snapshot) -> Outcome {
         let track = &now.entry.track;
         let source = self
             .services

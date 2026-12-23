@@ -7,8 +7,9 @@ use serenya_store::{GuildSettings, LyricsFormat, Quality, UserSettings};
 use super::playback::match_mode;
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
-use crate::commands::registry::AUTO;
+use crate::commands::registry::{AUTO, LANGUAGES};
 use crate::domain::perms::Denied;
+use crate::language;
 use crate::ui::reply::Reply;
 use crate::ui::views;
 
@@ -60,6 +61,14 @@ fn user_reply(settings: &UserSettings) -> Reply {
             settings
                 .quality
                 .map_or_else(|| tr!("settings.server_default"), |q| q.key().to_owned()),
+        )
+        .field(
+            tr!("settings.display"),
+            match settings.display_language.as_deref() {
+                Some(code) => (LANGUAGES.iter().find(|(known, _)| *known == code))
+                    .map_or_else(|| code.to_owned(), |(_, name)| (*name).to_owned()),
+                None => tr!("settings.automatic"),
+            },
         )
         .private()
 }
@@ -129,6 +138,7 @@ impl App {
         }
         // `None` leaves a preference as it is, `Some(None)` takes it back.
         let chosen = |name| invocation.text(name).map(|v| (v != AUTO).then_some(v));
+        let display = chosen("display").map(|code| code.map(str::to_owned));
         let language = chosen("language").map(|code| code.map(str::to_owned));
         let provider = match chosen("provider") {
             Some(Some(name)) => Some(Some(super::provider_id(name)?)),
@@ -148,6 +158,7 @@ impl App {
         };
         let updated = store
             .update_user_settings(caller.user, move |s| {
+                s.display_language = display.unwrap_or_else(|| s.display_language.take());
                 s.vocal_language = language.unwrap_or_else(|| s.vocal_language.take());
                 s.provider = provider.unwrap_or(s.provider);
                 s.match_mode = mode.unwrap_or(s.match_mode);
@@ -157,7 +168,9 @@ impl App {
                 s.quality = quality.unwrap_or(s.quality);
             })
             .await?;
-        Ok(user_reply(&updated))
+        // Said in the language just chosen.
+        let catalog = updated.display_language.as_deref().map(language::named);
+        Ok(language::spoken_in(catalog, || user_reply(&updated)))
     }
 
     fn require_admin(&self, caller: Caller) -> Result<(), super::Failed> {

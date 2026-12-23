@@ -48,7 +48,7 @@ fn option(command: &Command, option: &Opt) -> CreateCommandOption {
         .required(option.required);
     for choice in choices(command, option) {
         let shown = match option.name {
-            "language" => (LANGUAGES.iter().find(|(code, _)| code == choice))
+            "language" | "display" => (LANGUAGES.iter().find(|(code, _)| code == choice))
                 .map(|(_, name)| (*name).to_owned()),
             "mode" => crate::ui::views::match_mode(choice),
             _ => None,
