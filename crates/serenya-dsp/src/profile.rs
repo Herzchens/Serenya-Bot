@@ -12,7 +12,7 @@ pub const TEMPO_RANGE: std::ops::RangeInclusive<u16> = 10..=300;
 /// Set of active effects. Serialises as a sequence of command keys, where
 /// `tempo` carries its speed as `tempo=125`.
 ///
-/// Invariants: every member is validated and no two members conflict.
+/// Invariant: no two members conflict.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Profile {
     bits: u64,
@@ -22,8 +22,8 @@ pub struct Profile {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileError {
-    /// The effect is not available.
-    Unvalidated(Effect),
+    /// A speed outside [`TEMPO_RANGE`].
+    Tempo(u16),
     /// Enabling `effect` would require disabling `replaces`. Nothing changed;
     /// call [`Profile::replace`] after the user confirms.
     Conflict {
@@ -35,7 +35,7 @@ pub enum ProfileError {
 impl fmt::Display for ProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ProfileError::Unvalidated(e) => write!(f, "effect `{}` is not available", e.key()),
+            ProfileError::Tempo(hundredths) => write!(f, "tempo {hundredths} % is out of range"),
             ProfileError::Conflict { effect, replaces } => {
                 write!(f, "effect `{}` conflicts with", effect.key())?;
                 for e in replaces {
@@ -58,10 +58,6 @@ pub enum Toggle {
 
 const fn bit(e: Effect) -> u64 {
     1 << (e as u32)
-}
-
-fn admitted(effect: Effect, experimental: bool) -> bool {
-    effect.validated() || (experimental && effect.experimental())
 }
 
 impl Profile {
@@ -91,7 +87,7 @@ impl Profile {
     /// like [`on`](Self::on), also for a speed outside the range.
     pub fn set_tempo(&mut self, hundredths: u16) -> Result<(), ProfileError> {
         if !TEMPO_RANGE.contains(&hundredths) {
-            return Err(ProfileError::Unvalidated(Effect::Tempo));
+            return Err(ProfileError::Tempo(hundredths));
         }
         if hundredths == 100 {
             self.off(Effect::Tempo);
@@ -125,15 +121,6 @@ impl Profile {
     /// Enables an effect. Returns `false` if it was already active. Fails
     /// without changing anything on conflicts.
     pub fn on(&mut self, effect: Effect) -> Result<bool, ProfileError> {
-        self.enable(effect, false)
-    }
-
-    /// Like [`on`](Self::on); with `experimental` the host also admits effects
-    /// that are [experimental](Effect::experimental).
-    pub fn enable(&mut self, effect: Effect, experimental: bool) -> Result<bool, ProfileError> {
-        if !admitted(effect, experimental) {
-            return Err(ProfileError::Unvalidated(effect));
-        }
         if self.is_active(effect) {
             return Ok(false);
         }
@@ -166,19 +153,7 @@ impl Profile {
 
     /// Enables an effect, removing the effects it conflicts with, and returns
     /// them. Use only after explicit user confirmation.
-    pub fn replace(&mut self, effect: Effect) -> Result<Vec<Effect>, ProfileError> {
-        self.replace_with(effect, false)
-    }
-
-    /// [`replace`](Self::replace) with the choice of [`enable`](Self::enable).
-    pub fn replace_with(
-        &mut self,
-        effect: Effect,
-        experimental: bool,
-    ) -> Result<Vec<Effect>, ProfileError> {
-        if !admitted(effect, experimental) {
-            return Err(ProfileError::Unvalidated(effect));
-        }
+    pub fn replace(&mut self, effect: Effect) -> Vec<Effect> {
         let removed = self.conflicts(effect);
         for &e in &removed {
             self.off(e);
@@ -186,7 +161,7 @@ impl Profile {
         if !self.is_active(effect) {
             self.insert(effect);
         }
-        Ok(removed)
+        removed
     }
 
     fn insert(&mut self, effect: Effect) {
@@ -196,9 +171,9 @@ impl Profile {
         }
     }
 
-    /// Reads stored keys. Unknown and unavailable ones are ignored; of two
+    /// Reads stored keys. Unknown ones are ignored; of two
     /// conflicting effects the earlier one wins.
-    pub fn from_keys<S: AsRef<str>>(keys: &[S], experimental: bool) -> Profile {
+    pub fn from_keys<S: AsRef<str>>(keys: &[S]) -> Profile {
         let mut profile = Profile::new();
         for key in keys.iter().map(AsRef::as_ref) {
             let (name, value) = match key.split_once('=') {
@@ -211,7 +186,7 @@ impl Profile {
             // Rejected entries are intentionally left out; see above.
             match value {
                 None => {
-                    let _ = profile.enable(effect, experimental);
+                    let _ = profile.on(effect);
                 }
                 Some(value) => {
                     if effect == Effect::Tempo
@@ -259,6 +234,6 @@ impl<'de> Deserialize<'de> for Profile {
     /// conflicting effects, the earlier entry wins and later ones are skipped.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let keys = Vec::<String>::deserialize(deserializer)?;
-        Ok(Profile::from_keys(&keys, false))
+        Ok(Profile::from_keys(&keys))
     }
 }

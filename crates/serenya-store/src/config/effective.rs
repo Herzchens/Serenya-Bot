@@ -117,7 +117,6 @@ impl Config {
                 "autoplay": features.autoplay,
                 "dsp": features.dsp,
                 "dsp-effects": features.dsp_effects,
-                "smart-mix-experimental": features.smart_mix_experimental,
                 "history": features.history,
                 "playlists": features.playlists,
                 "import": features.import,

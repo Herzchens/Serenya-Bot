@@ -1,4 +1,4 @@
-//! Numerical behaviour of every validated effect through the public API.
+//! Numerical behaviour of every effect through the public API.
 
 use serenya_dsp::{Category, Effect, TransitionMixer};
 use serenya_testkit::dsp::*;
@@ -8,7 +8,7 @@ use Effect::*;
 fn processed() -> impl Iterator<Item = Effect> {
     Effect::ALL
         .into_iter()
-        .filter(|e| e.validated() && e.category() != Category::Transition)
+        .filter(|e| e.category() != Category::Transition)
 }
 
 #[test]

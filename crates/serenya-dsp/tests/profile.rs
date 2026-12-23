@@ -80,7 +80,6 @@ fn keys_match_the_command_specification() {
         assert!(!e.display_name().is_empty());
         assert!(!e.claims().is_empty());
         assert!(e.cost_units() > 0);
-        assert_eq!(e.validated(), e != SmartMix);
     }
 }
 
@@ -138,7 +137,7 @@ fn conflicts_report_and_never_remove_silently() {
     );
     assert!(p.toggle(TrebleBoost).is_err());
     assert_eq!(p, before);
-    assert_eq!(p.replace(EightD), Ok(vec![Chamber, LeftPan]));
+    assert_eq!(p.replace(EightD), [Chamber, LeftPan]);
     assert_eq!(p.effects().collect::<Vec<_>>(), vec![EightD, BassBoost]);
 }
 
@@ -162,14 +161,16 @@ fn toggle_on_off_and_reset() {
 }
 
 #[test]
-fn unvalidated_effects_cannot_be_enabled() {
+fn smart_mix_is_an_effect_like_any_other() {
     let mut p = Profile::new();
-    assert_eq!(p.on(SmartMix), Err(ProfileError::Unvalidated(SmartMix)));
-    assert_eq!(
-        p.replace(SmartMix),
-        Err(ProfileError::Unvalidated(SmartMix))
-    );
-    assert!(p.is_empty());
+    assert_eq!(p.on(SmartMix), Ok(true));
+    assert!(matches!(
+        p.on(Crossfade),
+        Err(ProfileError::Conflict { .. })
+    ));
+    assert_eq!(p.replace(Crossfade), [SmartMix]);
+    let keys = ["smart-mix", "crossfade", "bassboost"];
+    assert_eq!(Profile::from_keys(&keys), profile(&[SmartMix, BassBoost]));
 }
 
 #[test]
@@ -179,8 +180,7 @@ fn serde_uses_keys_and_ignores_unknown_entries() {
     assert_eq!(json, r#"["8d","bassboost","fade-in"]"#);
     assert_eq!(serde_json::from_str::<Profile>(&json).unwrap(), p);
     let loaded: Profile =
-        serde_json::from_str(r#"["future-effect","smart-mix","8d","chamber","bassboost"]"#)
-            .unwrap();
+        serde_json::from_str(r#"["future-effect","8d","chamber","bassboost"]"#).unwrap();
     // chamber conflicts with the earlier 8d.
     assert_eq!(loaded, profile(&[EightD, BassBoost]));
 }
@@ -240,22 +240,4 @@ fn reservation_follows_the_profile_after_a_swap() {
     p.process(&vec![0.0; 2 * 48000], &mut out);
     assert!(!p.is_swapping());
     assert_eq!(budget.used(), BassBoost.cost_units());
-}
-
-#[test]
-fn experimental_effects_need_the_host_to_opt_in() {
-    let mut p = Profile::new();
-    assert_eq!(
-        p.enable(SmartMix, false),
-        Err(ProfileError::Unvalidated(SmartMix))
-    );
-    assert_eq!(p.enable(SmartMix, true), Ok(true));
-    let keys = ["smart-mix", "8d"];
-    assert!(Profile::from_keys(&keys, true).is_active(SmartMix));
-    assert!(!Profile::from_keys(&keys, false).is_active(SmartMix));
-    // The usual conflicts still apply.
-    assert!(matches!(
-        p.enable(Crossfade, true),
-        Err(ProfileError::Conflict { .. })
-    ));
 }

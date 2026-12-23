@@ -204,7 +204,6 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         emojis: std::sync::RwLock::new(config.application_emojis.clone()),
         owned_emojis: Default::default(),
         dsp: config.features.dsp,
-        smart_mix: config.features.smart_mix_experimental,
         history: config.features.history,
         timings: Default::default(),
         playing_from: Default::default(),
