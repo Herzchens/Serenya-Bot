@@ -20,7 +20,7 @@ use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
     AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter, plan,
 };
-use serenya_dsp::{Analysis, Budget, Profile, SAMPLE_RATE};
+use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
 use songbird::input::Input;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -203,7 +203,7 @@ enum Message {
     /// The playing pipeline of this generation reached its cue.
     Cue(u64),
     /// The overlap for this generation and plan finished opening.
-    Prepared(u64, u64, Box<Result<Loaded, Failure>>, Option<Analysis>),
+    Prepared(u64, u64, Box<Result<Loaded, Failure>>, smart::Around),
     /// Smart Mix planned the overlap, or could not.
     Aligned(u64, u64, EntryId, Box<Loaded>, Option<smart::Planned>),
     /// A jump ended: place the cue again.
@@ -352,6 +352,8 @@ struct Current {
     bitrate: u32,
     watcher: JoinHandle<()>,
     overlap: Overlap,
+    /// Smart Mix: where the music ends, if that is before the track does.
+    ends: Option<Duration>,
     /// Held by its decoder for as long as that runs.
     admission: Weak<Admission>,
     provider: ProviderId,
@@ -363,6 +365,11 @@ struct Current {
 }
 
 impl Current {
+    fn duration(&self) -> Option<Duration> {
+        let known = self.pipeline.info().duration;
+        known.or(self.request.entry.track.duration)
+    }
+
     fn count(&mut self, affected: bool) {
         self.affected = affected;
         let (mode, paused) = (self.pipeline.mode(), self.request.paused);
@@ -406,9 +413,9 @@ impl Worker {
             Message::Effect(session, effect) => self.effect(session, effect).await,
             Message::Opened(id, result) => self.opened(id, *result).await,
             Message::Cue(generation) => self.cue(generation).await,
-            Message::Prepared(generation, plan, result, incoming) => {
+            Message::Prepared(generation, plan, result, around) => {
                 if plan == self.plan {
-                    self.prepared(generation, *result, incoming);
+                    self.prepared(generation, *result, around);
                 }
             }
             Message::Aligned(generation, plan, next, loaded, planned) => {
@@ -701,6 +708,7 @@ impl Worker {
             bitrate: loaded.bitrate,
             watcher,
             overlap: Overlap::Off,
+            ends: None,
             admission: loaded.admission,
             provider: loaded.provider,
             recording,
