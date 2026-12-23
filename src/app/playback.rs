@@ -103,6 +103,28 @@ impl App {
         Ok(Request { query, options })
     }
 
+    /// Finds what a person asked for. The services answer the same for a
+    /// playlist that is private as for one that is not there.
+    pub(super) async fn look_up(
+        &self,
+        query: &str,
+        options: &ResolveOptions,
+    ) -> Result<Resolution, super::Failed> {
+        let resolver = &self.services.resolver;
+        let error = match resolver.resolve(query, options).await {
+            Ok(found) => return Ok(found),
+            Err(error) => error,
+        };
+        if matches!(error, resonare::Error::NotFound(_))
+            && let Ok((_, link)) = resolver.identify(query).await
+            && link.kind == EntityKind::Playlist
+        {
+            tracing::info!(cause = %error, "the resolver refused");
+            return refuse(tr!("reason.playlist_hidden"));
+        }
+        Err(error.into())
+    }
+
     /// Connects to the caller's channel when the session is not in one yet and
     /// checks that the caller may queue.
     pub(super) async fn enter(&self, caller: Caller) -> Result<SessionHandle, super::Failed> {
@@ -217,8 +239,7 @@ impl App {
         let mode = request.options.mode;
         let find = async {
             let asked = Instant::now();
-            let resolver = &self.services.resolver;
-            let resolved = resolver.resolve(&request.query, &request.options).await;
+            let resolved = self.look_up(&request.query, &request.options).await;
             // Neither the query nor the result is logged.
             tracing::info!(ms = asked.elapsed().as_millis(), "query resolved");
             self.services.timings.record(Stage::Query, asked.elapsed());
@@ -591,12 +612,7 @@ impl App {
         })
         .await?;
         let mode = request.options.mode;
-        let track = match self
-            .services
-            .resolver
-            .resolve(&request.query, &request.options)
-            .await?
-        {
+        let track = match self.look_up(&request.query, &request.options).await? {
             Resolution::Track(track) => *track,
             Resolution::Choices(tracks) => {
                 return Ok(self.offer(caller, tracks, mode, Purpose::Steer(position)));
