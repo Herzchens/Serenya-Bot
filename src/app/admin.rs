@@ -379,10 +379,6 @@ impl App {
         let fixed: Vec<&str> = [
             ("lyrics", old.lyrics != new.lyrics),
             ("dsp", old.dsp != new.dsp),
-            (
-                "smart_mix_experimental",
-                old.smart_mix_experimental != new.smart_mix_experimental,
-            ),
             ("history", old.history != new.history),
             // The commands are registered with Discord once, at startup.
             ("autoplay", old.autoplay != new.autoplay),

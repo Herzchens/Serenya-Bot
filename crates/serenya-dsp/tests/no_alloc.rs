@@ -13,7 +13,7 @@ fn steady_state_processing_does_not_allocate() {
     let block = stereo(960, |n| noise_value(n) * 0.8);
     let mut out = Vec::with_capacity(Processor::output_capacity(960));
     let mut failures = Vec::new();
-    for effect in Effect::ALL.into_iter().filter(|e| e.validated()) {
+    for effect in Effect::ALL {
         if let Some(mut mixer) = TransitionMixer::new(effect) {
             let before = dhat::HeapStats::get().total_blocks;
             for _ in 0..100 {

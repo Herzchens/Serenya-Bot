@@ -25,7 +25,7 @@ Search across music catalogs, manage queues and personal libraries, customize th
 - **One process, no Lavalink.** Media resolution, decoding and Discord voice run inside the bot. No FFmpeg, yt-dlp or separate audio server.
 - **Light on resources.** In our full-bot benchmark (25 concurrent players, development build, simulated Discord), Serenya used about 0.04 CPU cores and 28 MiB of memory. [Methodology and limits →](#-performance)
 - **Up to 10 bot accounts** in one process, with separate voice sessions and queues.
-- **47 audio effects** with per-user profiles, plus tempo and pitch control.
+- **48 audio effects** with per-user profiles, plus tempo and pitch control.
 - **English and Vietnamese** built in.
 
 ## 📦 Installation
@@ -205,7 +205,7 @@ Press **Ctrl+C** in the terminal when running in the foreground. On Linux, the b
 | DSP | Digital signal processing, including effects and transitions |
 | DAVE | Discord Audio & Video End-to-End Encryption |
 | Preflight | Readiness checks before the bot starts accepting work |
-| Smart Mix | Experimental beat-matched transitions between tracks |
+| Smart Mix | Beat-matched transitions between tracks |
 
 ## 🎵 Features
 
@@ -236,11 +236,11 @@ Serenya combines playback, discovery, library management and administration in o
 
 - **Native audio pipeline:** compatible streams encoded in Opus (Discord’s voice audio codec) can be forwarded without re-encoding (passthrough); other inputs are decoded, resampled and encoded in-process. Buffered streaming, shared decoding workers and prefetch help manage playback workloads.
 - **Format coverage:** WebM, Ogg, MP3, AAC, MP4/M4A, FLAC, WAV, MKA, MP2, AIFF, CAF and HLS are represented in the audio format test suite. Support depends on the actual codec/container combination.
-- **Personal effect profiles:** digital signal processing (DSP) provides 47 non-experimental effects across six categories, plus experimental Smart Mix. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
-- **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix, an experimental beat-matched transition, is disabled by default and requires explicit opt-in.
+- **Personal effect profiles:** digital signal processing (DSP) provides 48 effects across six categories. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
+- **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix lines up the beats and the drums of both tracks, matches their tempo and loudness, and falls back to a smooth transition when they do not fit.
 - **Output quality:** six presets from Performance to Max. The user's preference takes precedence over the guild default. Target bitrate does not guarantee delivered bitrate or restore detail missing from the source.
 
-#### Audio effects (47 + 1 experimental)
+#### Audio effects (48)
 
 | Category | Effects |
 | --- | --- |
@@ -249,7 +249,7 @@ Serenya combines playback, discovery, library management and administration in o
 | Reverb | `small`, `medium`, `large`, `bathroom`, `chamber`, `concert`, `church`, `cathedral`, `arena`, `cave`, `plate`, `spring`, `gated`, `reverse`, `shimmer`, `ambient`, `modulated`, `infinite`, `vocal` |
 | Stereo | `widener`, `narrower`, `enhancer`, `swap`, `mono`, `left`, `right` |
 | Speed | `nightcore`, `daycore`, `slowed`, `super-slowed`, `sped-up`, `tempo`, `pitch`, `slowed-reverb` |
-| Transition | `fade-in`, `fade-out`, `smooth`, `crossfade`, `smart-mix` (experimental) |
+| Transition | `fade-in`, `fade-out`, `smooth`, `crossfade`, `smart-mix` |
 
 Availability is subject to the host's feature configuration and DSP resource budget. Use `/filter panel` to manage your profile, or `/filter reset` to reset a category or the entire profile.
 
@@ -396,7 +396,7 @@ The commented [configuration template](config.example.yml) is the reference for 
 | Area | Configuration |
 | --- | --- |
 | `bot` | Tokens, additional accounts, owner, prefix, language |
-| `features` | DSP, experimental Smart Mix, lyrics, history, playlists, import and autoplay |
+| `features` | DSP, lyrics, history, playlists, import and autoplay |
 | `resolver` | Providers, search and audio priority, markets, request limits |
 | `providers.credentials` | Optional or required provider credentials |
 | `cache` | TTL, entry counts, memory budgets and stream expiry margin |
@@ -643,9 +643,9 @@ It preserves the voice-channel association for reconnection, not the entire play
 </details>
 
 <details>
-<summary>Why is Smart Mix disabled by default?</summary>
+<summary>Why did Smart Mix use a smooth transition?</summary>
 
-Beat-matched transitions are experimental and have not been validated on real music to the same standard as the other offered effects. Operators can opt in through `features.smart-mix-experimental`.
+Beat-matching needs two tracks of at least a minute with a clear beat and tempi within 6% of each other; half and double time count as the same tempo. Anything else gets the smooth transition.
 
 </details>
 

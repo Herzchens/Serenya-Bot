@@ -43,11 +43,11 @@ pub use load::{Load, Streams};
 const AUTOPLAY_CANDIDATES: usize = 10;
 
 /// A profile as saved in the user settings.
-pub fn stored_profile(json: Option<&str>, experimental: bool) -> Profile {
+pub fn stored_profile(json: Option<&str>) -> Profile {
     let keys: Vec<String> = json
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default();
-    Profile::from_keys(&keys, experimental)
+    Profile::from_keys(&keys)
 }
 
 /// The guild's voice connection.
@@ -96,8 +96,6 @@ pub struct Services {
     /// What each application turned out to own when it connected.
     pub owned_emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     pub dsp: bool,
-    /// Whether the experimental `smart-mix` may be used.
-    pub smart_mix: bool,
     pub history: bool,
     pub timings: timings::Timings,
     pub playing_from: PlayingFrom,
@@ -159,7 +157,7 @@ impl Services {
             return Profile::new();
         }
         match self.store.user_settings(owner).await {
-            Ok(settings) => stored_profile(settings.filter_profile.as_deref(), self.smart_mix),
+            Ok(settings) => stored_profile(settings.filter_profile.as_deref()),
             Err(error) => {
                 tracing::warn!(%error, "cannot read filter profile");
                 Profile::new()

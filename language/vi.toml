@@ -96,7 +96,6 @@ filters.conflict = "`{effect}` không dùng chung được với {others}. Thay 
 filters.replace = "Thay thế"
 filters.off = "Bot này đã tắt bộ lọc."
 filters.unknown_effect = "Không có hiệu ứng `{effect}`."
-filters.not_yet = "Chưa dùng được `{effect}`."
 filters.effect_off = "Bot này đã tắt `{effect}`."
 filters.too_heavy = "Máy chủ không xử lý nổi tổ hợp hiệu ứng này."
 filters.wrong_group = "`{effect}` không phải hiệu ứng nhóm {group}."

@@ -66,11 +66,8 @@ features:
   autoplay: true
   dsp: true
   # Effect keys to offer, for example ["8d", "bassboost", "nightcore"].
-  # Empty means every effect that has been validated.
+  # Empty means every effect.
   dsp-effects: []
-  # Lets users turn on "smart-mix" (beat-matched transitions). Experimental: not
-  # yet validated on real music.
-  smart-mix-experimental: false
   history: true
   playlists: true
   # Playlist import; requires playlists.

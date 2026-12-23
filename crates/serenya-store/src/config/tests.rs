@@ -264,6 +264,15 @@ fn feature_dependencies_and_effect_keys_are_checked() {
     assert!(!config.features.effect_allowed("8d"));
 }
 
+/// Files from when Smart Mix was an experiment must still start the bot.
+#[test]
+fn the_old_smart_mix_switch_is_accepted() {
+    for value in ["true", "false"] {
+        let config = with(&format!("features:\n  smart-mix-experimental: {value}\n"));
+        assert!(config.unwrap().features.effect_allowed("smart-mix"));
+    }
+}
+
 #[test]
 fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     let config = with(

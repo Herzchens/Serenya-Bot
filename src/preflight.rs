@@ -248,7 +248,7 @@ async fn codecs() -> Result<String, String> {
 async fn filters(config: &Config, budget: u32) -> Result<String, String> {
     let effects: Vec<Effect> = Effect::ALL
         .into_iter()
-        .filter(|effect| effect.validated() && config.features.effect_allowed(effect.key()))
+        .filter(|effect| config.features.effect_allowed(effect.key()))
         .collect();
     if effects.is_empty() {
         return Err("no configured effect can run".into());

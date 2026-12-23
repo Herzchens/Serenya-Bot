@@ -391,10 +391,8 @@ pub struct Features {
     pub lyrics: bool,
     pub autoplay: bool,
     pub dsp: bool,
-    /// Empty means every effect the DSP layer has validated.
+    /// Empty means every effect.
     pub dsp_effects: Vec<String>,
-    /// Admits `smart-mix`, which is built but not validated.
-    pub smart_mix_experimental: bool,
     pub history: bool,
     pub playlists: bool,
     /// Requires `playlists`.
@@ -549,7 +547,9 @@ struct RawFeatures {
     autoplay: bool,
     dsp: bool,
     dsp_effects: Vec<String>,
-    smart_mix_experimental: bool,
+    /// Not needed any more, but still in configurations from before.
+    #[serde(rename = "smart-mix-experimental")]
+    _smart_mix_experimental: serde::de::IgnoredAny,
     history: bool,
     playlists: bool,
     import: Option<bool>,
@@ -562,7 +562,7 @@ impl Default for RawFeatures {
             autoplay: true,
             dsp: true,
             dsp_effects: Vec::new(),
-            smart_mix_experimental: false,
+            _smart_mix_experimental: serde::de::IgnoredAny,
             history: true,
             playlists: true,
             import: None,

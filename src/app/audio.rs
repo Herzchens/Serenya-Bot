@@ -20,9 +20,9 @@ pub(super) fn category(name: &str) -> Option<Category> {
     })
 }
 
-fn toggle(profile: &mut Profile, effect: Effect, experimental: bool) -> Result<(), ProfileError> {
+fn toggle(profile: &mut Profile, effect: Effect) -> Result<(), ProfileError> {
     if !profile.off(effect) {
-        profile.enable(effect, experimental)?;
+        profile.on(effect)?;
     }
     Ok(())
 }
@@ -85,10 +85,6 @@ impl App {
         let Some(effect) = Effect::from_key(key) else {
             return refuse(tr!("filters.unknown_effect", effect = key.escape_default()));
         };
-        let experimental = config.features.smart_mix_experimental && effect.experimental();
-        if !effect.validated() && !experimental {
-            return refuse(tr!("filters.not_yet", effect = effect.key()));
-        }
         if !config.features.effect_allowed(effect.key()) {
             return refuse(tr!("filters.effect_off", effect = effect.key()));
         }
@@ -99,7 +95,6 @@ impl App {
         let settings = self.services.store.user_settings(user).await?;
         Ok(crate::player::stored_profile(
             settings.filter_profile.as_deref(),
-            self.services.smart_mix,
         ))
     }
 
@@ -142,14 +137,13 @@ impl App {
             return self.set_tempo(caller, invocation.text("mode")).await;
         }
         let mut profile = self.stored_profile(caller.user).await?;
-        let experimental = self.services.smart_mix;
         let changed = match invocation.text("mode") {
-            Some("on") => profile.enable(effect, experimental).map(|_| ()),
+            Some("on") => profile.on(effect).map(|_| ()),
             Some("off") => {
                 profile.off(effect);
                 Ok(())
             }
-            None | Some("toggle") => toggle(&mut profile, effect, experimental),
+            None | Some("toggle") => toggle(&mut profile, effect),
             Some(_) => return refuse(tr!("filters.bad_mode")),
         };
         match changed {
@@ -198,7 +192,7 @@ impl App {
         };
         let effect = self.effect(name)?;
         let mut profile = self.stored_profile(caller.user).await?;
-        profile.replace_with(effect, self.services.smart_mix)?;
+        profile.replace(effect);
         if effect == Effect::Tempo
             && let Some(hundredths) = value
         {

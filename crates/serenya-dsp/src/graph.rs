@@ -88,7 +88,6 @@ fn node(effect: Effect) -> Option<Box<dyn Node>> {
         Effect::LeftPan => Box::new(Matrix::pan(-stcal::PAN_POSITION)),
         Effect::RightPan => Box::new(Matrix::pan(stcal::PAN_POSITION)),
         Effect::Pitch => Box::new(PitchShifter::new(scal::PITCH_SEMITONES)),
-        // Smart Mix cannot enter a profile.
         Effect::Nightcore
         | Effect::Daycore
         | Effect::Slowed

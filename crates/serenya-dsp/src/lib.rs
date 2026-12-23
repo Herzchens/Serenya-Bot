@@ -57,12 +57,10 @@
 //! * The phase vocoder locks each channel independently.
 //! * `surround` embeds MIT KEMAR responses (see `data/NOTICE`).
 //!
-//! # Not available
+//! # Smart Mix
 //!
-//! `smart-mix` is experimental: [`Profile::on`] refuses it, and a host opts in
-//! with [`Profile::enable`]. Its parts ([`TrackAnalyzer`], [`smart_plan`],
-//! [`BeatStretch`], [`SmartMixer`]) are tested on synthetic signals, not on a
-//! labelled music corpus.
+//! `smart-mix` overlaps two tracks on their beats. The host drives it with
+//! [`TrackAnalyzer`], [`smart_plan`], [`BeatStretch`] and [`SmartMixer`].
 
 mod admission;
 mod analysis;

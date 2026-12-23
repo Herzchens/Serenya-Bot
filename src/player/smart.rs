@@ -1,4 +1,4 @@
-//! The experimental Smart Mix: analyse both tracks, match the tempo of the
+//! Smart Mix: analyse both tracks, match the tempo of the
 //! incoming one, and start it on a downbeat of the playing one.
 
 use std::time::Duration;
