@@ -350,7 +350,10 @@ impl Worker {
         let Some(duration) = current.duration() else {
             return;
         };
-        let ends = [current.ends.unwrap_or(duration), duration];
+        let around = smart::Around {
+            incoming,
+            ends: current.ends,
+        };
         let heard = current.filters.as_ref().map(|filters| filters.analyse());
         let budget = self.services.budget.clone();
         let plan = self.plan;
@@ -367,11 +370,11 @@ impl Worker {
                 Some(control) => {
                     smart::plan(
                         heard,
-                        incoming,
+                        around,
                         &loaded.pipeline,
                         control,
                         &budget,
-                        ends,
+                        duration,
                         || pipeline.position(),
                     )
                     .await
@@ -405,7 +408,6 @@ impl Worker {
         if !matches!(current.overlap, Overlap::Off) {
             return;
         }
-        let duration = current.ends.or(current.duration());
         match planned {
             Some(planned) => {
                 let at = planned.at.saturating_sub(SPLICE_LEAD);
@@ -417,18 +419,20 @@ impl Worker {
                 current.pipeline.set_cue(Some(at));
             }
             None => {
-                let Some((duration, smooth)) = duration.zip(length(Effect::Smooth)) else {
+                let Some((duration, smooth)) = current.duration().zip(length(Effect::Smooth))
+                else {
                     return;
                 };
+                let ends_s = current.ends.map(|end| end.as_secs_f64());
+                let over = smart::over_s(ends_s, smooth.as_secs_f64(), duration.as_secs_f64());
+                let at = Duration::from_secs_f64(over).saturating_sub(smooth);
                 current.overlap = Overlap::Ready {
                     effect: Effect::Smooth,
                     next,
                     loaded: Box::new(loaded),
                     incoming: None,
                 };
-                current
-                    .pipeline
-                    .set_cue(Some(duration.saturating_sub(smooth)));
+                current.pipeline.set_cue(Some(at));
             }
         }
     }
