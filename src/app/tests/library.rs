@@ -206,6 +206,33 @@ async fn personal_settings_are_private_and_reset() {
     assert_eq!(stored().await.vocal_language, None);
 }
 
+/// Undoing one choice must not cost the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_personal_setting_goes_back_to_automatic() {
+    let rig = Rig::new().await;
+    let stored = || async { rig.app.services.store.user_settings(ALICE).await.unwrap() };
+    let set = "settings user --language vi --provider youtube --quality max --autoplay --mode best";
+    ok(&rig.say(ALICE, set).await);
+    let chosen = stored().await;
+    assert_eq!(chosen.vocal_language.as_deref(), Some("vi"));
+    assert_eq!(chosen.autoplay, Some(true));
+    assert!(chosen.provider.is_some() && chosen.quality.is_some());
+    ok(&rig.say(ALICE, "settings user --autoplay=no").await);
+    assert_eq!(stored().await.autoplay, Some(false));
+    let undo = "settings user --language auto --provider auto --quality auto --autoplay auto";
+    let shown = rig.say(ALICE, undo).await;
+    let automatic = crate::tr!("settings.automatic");
+    assert_eq!(shown.fields[0].1, automatic, "{shown:?}");
+    let now = stored().await;
+    assert_eq!((now.vocal_language, now.provider), (None, None));
+    assert_eq!((now.quality, now.autoplay), (None, None));
+    assert_eq!(now.match_mode, MatchMode::Best);
+    // Only a preference has something to fall back to.
+    let mut play = Invocation::new(find("play").unwrap());
+    let automatic = Value::Text("auto".into());
+    assert!(play.set("language", automatic).is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_refuses_new_requests_from_all_but_the_owner() {
     let rig = Rig::new().await;
@@ -369,7 +396,9 @@ async fn configured_emojis_mark_the_source() {
 async fn a_personal_autoplay_preference_applies_to_the_session_one_starts() {
     let rig = Rig::new().await;
     let mut invocation = Invocation::new(find("settings user").unwrap());
-    invocation.set("autoplay", Value::Boolean(true)).unwrap();
+    invocation
+        .set("autoplay", Value::Text("on".into()))
+        .unwrap();
     let set = rig.app.dispatch(caller(ALICE), invocation).await;
     assert!(
         format!("{:?}", set.fields).contains("Autoplay"),
