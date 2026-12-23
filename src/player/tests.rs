@@ -305,7 +305,6 @@ pub(crate) async fn services() -> Arc<Services> {
         emojis: Default::default(),
         owned_emojis: Default::default(),
         dsp: true,
-        smart_mix: true,
         history: true,
         timings: Default::default(),
         playing_from: Default::default(),

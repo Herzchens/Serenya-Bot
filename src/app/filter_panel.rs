@@ -202,7 +202,7 @@ impl App {
                     if effect == Effect::Tempo {
                         return Ok(ask_tempo());
                     }
-                    if let Err(error) = profile.enable(effect, self.services.smart_mix) {
+                    if let Err(error) = profile.on(effect) {
                         return clash(effect.key(), effect, shown, error);
                     }
                 }
@@ -213,7 +213,7 @@ impl App {
                     Some((key, speed)) => (key, Some(speed.parse::<u16>()?)),
                     None => (target, None),
                 };
-                profile.replace_with(self.effect(key)?, self.services.smart_mix)?;
+                profile.replace(self.effect(key)?);
                 if let Some(speed) = speed {
                     profile.set_tempo(speed)?;
                 }

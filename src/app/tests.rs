@@ -268,10 +268,6 @@ async fn filters_are_per_user_and_conflicts_ask_first() {
         &rig.say(ALICE, "filter reverb bassboost on").await,
         "not a reverb",
     );
-    refused(
-        &rig.say(ALICE, "filter transition smart-mix on").await,
-        "not available",
-    );
 
     rig.say(ALICE, "filter speed nightcore on").await;
     let conflict = rig.say(ALICE, "filter speed daycore on").await;
