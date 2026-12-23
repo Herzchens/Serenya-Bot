@@ -28,13 +28,25 @@ const OPUS: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/to
 pub(crate) fn serve() -> String {
     let long = Arc::new(silence(14));
     let beats = Arc::new(drums(70));
+    // From the 50th second on 3 dB less every second.
+    let mut faded = drums(70);
+    for (n, sample) in faded[44 + 50 * 16_000..]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let gain = 10.0_f64.powf(-3.0 * n as f64 / 8_000.0 / 20.0);
+        *sample = ((f64::from(i16::from_le_bytes(*sample)) * gain) as i16).to_le_bytes();
+    }
+    let faded = Arc::new(faded);
     let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().flatten() {
             let long = long.clone();
-            let beats = beats.clone();
+            let (beats, faded) = (beats.clone(), faded.clone());
             let gone = gone.clone();
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
@@ -80,6 +92,8 @@ pub(crate) fn serve() -> String {
                     &silence(0)
                 } else if opus {
                     OPUS
+                } else if request.contains("/beats-faded") {
+                    &faded
                 } else if beats_wanted {
                     &beats
                 } else if long_wanted {
@@ -604,7 +618,7 @@ async fn a_transition_needs_both_owners_to_have_it() {
 async fn smart_mix_overlaps_two_tracks_with_a_beat() {
     let rig = Rig::new().await;
     transition_for(&rig, USER, r#"["smart-mix"]"#).await;
-    // The next track is opened and analysed from 38 s of the first one on, and
+    // The next track is opened and analysed from 8 s of the first one on, and
     // the mix lined up from 48 s: slow that stretch down to give both time.
     rig.heard.lock().unwrap().unhurried = Some(36 * SECOND_BYTES..52 * SECOND_BYTES);
     rig.play(&["beats-one", "beats-two"]).await;
@@ -614,6 +628,24 @@ async fn smart_mix_overlaps_two_tracks_with_a_beat() {
     let heard = rig.heard.lock().unwrap().inputs.clone();
     assert_eq!(heard.len(), 1, "{heard:?}");
     assert_eq!(rig.services.budget.used(), 0);
+}
+
+/// Regression: the overlap was at the end of the file, where nothing was left
+/// of a track that fades out for the next one to be mixed with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_comes_before_a_fade_out() {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, r#"["smart-mix"]"#).await;
+    rig.heard.lock().unwrap().unhurried = Some(18 * SECOND_BYTES..36 * SECOND_BYTES);
+    rig.play(&["beats-faded", "beats-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["beats-faded", "beats-two"]);
+    let heard = rig.heard.lock().unwrap().inputs.clone();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    // The music is over after about 55 s, the file after 70.
+    let seconds = heard[0] as f64 / SECOND_BYTES as f64;
+    assert!((110.0..121.0).contains(&seconds), "{seconds}");
 }
 
 /// Silence has no beat, so the smooth transition is used instead.

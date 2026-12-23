@@ -16,6 +16,18 @@ use super::filters::{FilterControl, Heard};
 pub(super) const ROOM: Duration = Duration::from_secs(22);
 /// Shorter tracks would hardly be heard alone.
 pub(super) const MIN_DURATION: Duration = Duration::from_secs(60);
+/// How much of the end of the playing track is looked at for where its music
+/// ends, and how much of it may be left out for that.
+const ENDING_S: f64 = 40.0;
+const LEFT_OUT_S: f64 = 30.0;
+/// How much earlier than [`ROOM`] requires that has to be known.
+pub(super) const EARLIER: Duration = Duration::from_secs(LEFT_OUT_S as u64);
+/// This far below the loudest part of the ending the music is over, and this
+/// far below nothing is heard at all.
+const FADED_DB: f64 = 12.0;
+const SILENT_DB: f64 = 45.0;
+/// A longer quiet part is not a fade-out but part of the song.
+const FADE_S: f64 = 20.0;
 /// How much of the incoming track is analysed, and how long that may take: a
 /// slow source is judged by less rather than missing its cue.
 const AHEAD: usize = 30 * SAMPLE_RATE as usize;
@@ -26,6 +38,15 @@ const NOTICE_S: f64 = 1.5;
 const SAME_TEMPO: f64 = 0.003;
 /// One reader chunk, in seconds.
 const CHUNK_S: f64 = 0.02;
+
+/// What is heard before the mix is planned.
+#[derive(Default)]
+pub(super) struct Around {
+    /// The start of the incoming track.
+    pub incoming: Option<Analysis>,
+    /// Where the music of the outgoing one ends, if not with the track.
+    pub ends: Option<Duration>,
+}
 
 /// Where and how the incoming track comes in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +108,73 @@ pub(super) async fn listen(pipeline: &Prepared) -> Option<Analysis> {
     analyzer.finish()
 }
 
+/// Levels of the end of a track, half a second each.
+#[derive(Default)]
+struct Ending {
+    levels: Vec<f64>,
+    sum: f64,
+    filled: usize,
+}
+
+impl Ending {
+    const LEVEL_S: f64 = 0.5;
+    const LEVEL: usize = SAMPLE_RATE as usize / 2;
+    /// Levels looked at together, so that a pause between two beats is no end.
+    const TOGETHER: usize = 3;
+
+    fn push(&mut self, interleaved: &[f32]) {
+        for [l, r] in interleaved.as_chunks::<2>().0 {
+            self.sum += f64::from(l * l + r * r);
+            self.filled += 1;
+            if self.filled == Self::LEVEL {
+                self.levels.push(self.sum / Self::LEVEL as f64);
+                (self.sum, self.filled) = (0.0, 0);
+            }
+        }
+    }
+
+    /// Where the music of a track of `duration_s` ends, whose audio was pushed
+    /// from `from_s` on. `None` when that is its end or cannot be told.
+    fn at_s(&self, from_s: f64, duration_s: f64) -> Option<f64> {
+        let heard_s = self.levels.len() as f64 * Self::LEVEL_S;
+        if from_s + heard_s < duration_s - 5.0 {
+            return None;
+        }
+        let parts = self.levels.windows(Self::TOGETHER);
+        let parts: Vec<f64> = parts.map(|part| part.iter().sum()).collect();
+        let loudest = parts.iter().copied().reduce(f64::max)?;
+        let last_above = |db: f64| {
+            let over = loudest * 10.0_f64.powf(-db / 10.0);
+            let last = parts.iter().rposition(|part| *part > over)?;
+            Some(from_s + (last + Self::TOGETHER) as f64 * Self::LEVEL_S)
+        };
+        let end_s = last_above(FADED_DB)?;
+        let quiet_s = last_above(SILENT_DB)? - end_s;
+        let left_out = Self::LEVEL_S..=LEFT_OUT_S;
+        let is_over = quiet_s <= FADE_S && left_out.contains(&(duration_s - end_s));
+        is_over.then_some(end_s)
+    }
+}
+
+/// Where the music of a track ends, if it fades out or falls silent before the
+/// track does. `pipeline` is one of its own, opened for this.
+pub(super) async fn ending(pipeline: &Prepared, duration: Duration) -> Option<Duration> {
+    let duration_s = duration.as_secs_f64();
+    let from_s = (duration_s - ENDING_S).max(0.0);
+    if !pipeline.seekable() {
+        return None;
+    }
+    let mut ending = Ending::default();
+    let listen = async {
+        pipeline.seek(Duration::from_secs_f64(from_s)).await.ok()?;
+        let frames = 2 * ENDING_S as usize * SAMPLE_RATE as usize;
+        pipeline.read_ahead(frames, |s| ending.push(s)).await;
+        Some(())
+    };
+    tokio::time::timeout(LISTEN_LIMIT, listen).await.ok()??;
+    ending.at_s(from_s, duration_s).map(Duration::from_secs_f64)
+}
+
 struct Blend(SmartMixer);
 
 impl Mixer for Blend {
@@ -105,7 +193,8 @@ pub(super) struct Planned {
     pub mixer: Box<dyn Mixer>,
 }
 
-/// Cues `pipeline` for the mix. `None` leaves it untouched at its start, or
+/// Cues `pipeline` for a mix that is over by one of `ends`, the first that can
+/// still be met. `None` leaves it untouched at its start, or
 /// rewound to it.
 pub(super) async fn plan(
     heard: Option<Heard>,
@@ -113,15 +202,15 @@ pub(super) async fn plan(
     pipeline: &Prepared,
     control: &FilterControl,
     budget: &Budget,
-    duration: Duration,
+    ends: [Duration; 2],
     now: impl Fn() -> Duration,
 ) -> Option<Planned> {
-    let alignment = align(
-        &heard?.analysis,
-        &incoming?,
-        duration.as_secs_f64(),
-        now().as_secs_f64(),
-    )?;
+    let (outgoing, incoming) = (heard?.analysis, incoming?);
+    // The end of the file when that of the music is too near by now.
+    let alignment = ends.into_iter().find_map(|end| {
+        let (end_s, now_s) = (end.as_secs_f64(), now().as_secs_f64());
+        align(&outgoing, &incoming, end_s, now_s)
+    })?;
     let rate = f64::from(SAMPLE_RATE);
     if (alignment.stretch - 1.0).abs() > SAME_TEMPO {
         let reservation = budget.try_reserve(BEAT_STRETCH_UNITS).ok()?;
@@ -171,6 +260,39 @@ mod tests {
         let off = (a.start_s - 4.4).rem_euclid(bar);
         assert!(off.min(bar - off) < 0.011, "{off}");
         assert!(a.start_s >= 0.0 && a.start_s < bar + 0.011);
+    }
+
+    /// `level` gives the amplitude at a second of the ending.
+    fn ends_at(level: impl Fn(f64) -> f32) -> Option<f64> {
+        let mut ending = Ending::default();
+        for n in 0..40 * 100 {
+            let v = level(f64::from(n) / 100.0);
+            ending.push(&[v; 2 * SAMPLE_RATE as usize / 100]);
+        }
+        ending.at_s(160.0, 200.0)
+    }
+
+    #[test]
+    fn the_music_ends_where_it_fades_or_falls_silent() {
+        // 3 dB a second from the 20th second on.
+        let faded = ends_at(|t| 0.3 * 10.0_f32.powf(-3.0 * (t as f32 - 20.0).max(0.0) / 20.0));
+        assert!((183.0..186.0).contains(&faded.unwrap()), "{faded:?}");
+        let silent = ends_at(|t| if t < 33.0 { 0.3 } else { 0.0 });
+        assert!((193.0..=194.5).contains(&silent.unwrap()), "{silent:?}");
+        let long = ends_at(|t| if t < 13.0 { 0.3 } else { 0.0 });
+        assert!((173.0..=174.5).contains(&long.unwrap()), "{long:?}");
+        // Pauses, and a track that is as loud as before to its end.
+        assert_eq!(ends_at(|t| if t % 1.0 < 0.3 { 0.3 } else { 0.0 }), None);
+    }
+
+    #[test]
+    fn a_long_quiet_part_belongs_to_the_song() {
+        assert_eq!(ends_at(|t| if t < 15.0 { 0.3 } else { 0.03 }), None);
+        assert_eq!(ends_at(|_| 0.0), None);
+        // Nothing is known of an end that was not heard.
+        let mut ending = Ending::default();
+        ending.push(&[0.3; 20 * SAMPLE_RATE as usize]);
+        assert_eq!(ending.at_s(160.0, 200.0), None);
     }
 
     #[test]
