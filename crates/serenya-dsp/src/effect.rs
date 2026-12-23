@@ -1,4 +1,4 @@
-//! The 48 effects and their declarative metadata.
+//! The 49 effects and their declarative metadata.
 
 /// Effect category, matching the `/filter <category>` subcommands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,7 +64,7 @@ macro_rules! effects {
         }
 
         impl Effect {
-            pub const ALL: [Effect; 48] = [$(Effect::$variant,)+];
+            pub const ALL: [Effect; 49] = [$(Effect::$variant,)+];
 
             pub const fn category(self) -> Category {
                 match self { $(Effect::$variant => Category::$cat,)+ }
@@ -102,6 +102,7 @@ effects! {
     TrebleBoost, Enhanced, "trebleboost", "Treble Boost", [Enhanced], 3;
     VocalBoost, Enhanced, "vocalboost", "Vocal Boost", [Enhanced], 2;
     Clarity, Enhanced, "clarity", "Clarity", [Enhanced], 2;
+    Denoise, Enhanced, "denoise", "Noise Reduction", [Enhanced], 3;
     Lofi, Enhanced, "lofi", "Lo-fi", [Enhanced], 17;
     SmallRoom, Reverb, "small", "Small Room", [Reverb], 8;
     MediumRoom, Reverb, "medium", "Medium Room", [Reverb], 8;

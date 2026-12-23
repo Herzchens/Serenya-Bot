@@ -4,6 +4,7 @@ use crate::calibration::{reverb as rcal, speed as scal, stereo as stcal};
 use crate::dsp::Frame;
 use crate::limiter::{self, Limiter};
 use crate::nodes::Node;
+use crate::nodes::denoise::Denoise;
 use crate::nodes::enhanced::{BassBoost, Clarity, TrebleBoost, VocalBoost};
 use crate::nodes::lofi::Lofi;
 use crate::nodes::spatial::{AutoPan, EightD, ThreeD};
@@ -57,6 +58,7 @@ fn node(effect: Effect) -> Option<Box<dyn Node>> {
         Effect::TrebleBoost => Box::new(TrebleBoost::new()),
         Effect::VocalBoost => Box::new(VocalBoost::new()),
         Effect::Clarity => Box::new(Clarity::new()),
+        Effect::Denoise => Box::new(Denoise::new()),
         Effect::Lofi => Box::new(Lofi::new()),
         Effect::SmallRoom => room(rcal::SMALL),
         Effect::MediumRoom => room(rcal::MEDIUM),

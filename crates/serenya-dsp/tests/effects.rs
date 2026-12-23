@@ -631,3 +631,46 @@ fn vocal_boost_makes_room_for_the_voice() {
     let (voice, guitar) = (gain(1000.0), gain(1400.0));
     assert!(voice - guitar > 4.0, "{voice:.1} {guitar:.1}");
 }
+
+#[test]
+fn noise_reduction_takes_the_hiss_and_leaves_the_music() {
+    let seconds = 14;
+    // Notes of half a second with pauses, as an old recording would have.
+    let music = stereo(seconds * 48000, |n| {
+        let t = n % 36_000;
+        if t >= 24_000 {
+            return 0.0;
+        }
+        let fade = (t.min(24_000 - t) as f32 / 2_400.0).min(1.0);
+        let tone = |hz: f64| (std::f64::consts::TAU * hz * n as f64 / FS).sin() as f32;
+        fade * (0.12 * tone(440.0) + 0.06 * tone(1320.0) + 0.03 * tone(3520.0))
+    });
+    // About -48 dBFS.
+    let noisy: Vec<f32> = music
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v + 0.014 * noise_value(i + 5_000_000))
+        .collect();
+    let mut p = processor(&[Denoise]);
+    let latency = 2 * p.latency();
+    let out = run(&mut p, &noisy, 960, false);
+    let clean = run(&mut processor(&[Denoise]), &music, 960, false);
+    let settled = 10 * 2 * 48_000;
+    let error = |x: &[f32], range: &dyn Fn(usize) -> bool| -> f64 {
+        let kept: Vec<f32> = (settled..x.len() - latency)
+            .filter(|&i| range(i / 2 % 36_000))
+            .map(|i| x[i + latency] - music[i])
+            .collect();
+        rms(&kept)
+    };
+    let hiss = rms(&noisy[2 * 24_500..2 * 35_500]);
+    let pause = |n: usize| (27_000..33_000).contains(&n);
+    let left_over = 20.0 * (error(&out, &pause) / hiss).log10();
+    assert!(left_over < -15.0, "{left_over:.1} dB");
+    let changed = 20.0 * (error(&clean, &|_| true) / rms(&music)).log10();
+    assert!(changed < -35.0, "{changed:.1} dB");
+    // While a note plays the hiss goes down too, and the note does not.
+    let playing = |n: usize| (4_000..20_000).contains(&n);
+    let during = 20.0 * (error(&out, &playing) / hiss).log10();
+    assert!(during < -6.0, "{during:.1} dB");
+}
