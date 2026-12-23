@@ -110,9 +110,14 @@ fn addressed<'a>(content: &'a str, bot: u64, prefix: Option<&str>) -> Option<&'a
         .then(|| content[prefix.len()..].trim())
 }
 
-/// Milliseconds since Discord created the interaction with this id. Zero when
-/// the clocks disagree the other way round.
-fn interaction_age(id: u64, now_ms: u128) -> u128 {
+/// Milliseconds since Discord created the message or interaction with this id.
+fn age(id: u64) -> u128 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    age_at(id, now.unwrap_or_default().as_millis())
+}
+
+/// Zero when the clocks disagree the other way round.
+fn age_at(id: u64, now_ms: u128) -> u128 {
     const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
     now_ms.saturating_sub(u128::from(id >> 22) + DISCORD_EPOCH_MS)
 }
@@ -714,7 +719,11 @@ impl Handler {
             interaction.channel_id.get(),
             rights,
         );
-        tracing::info!(command = %interaction.data.name, "command received");
+        tracing::info!(
+            command = %interaction.data.name,
+            age_ms = age(interaction.id.get()),
+            "command received"
+        );
         let invocation = commands::invocation(&interaction);
         let surface = Surface::Command(&interaction);
         let app = self.app.clone();
@@ -735,10 +744,7 @@ impl Handler {
                     let ping = invocation.command.path == "ping";
                     let mut reply = app.dispatch(caller, invocation).await;
                     if ping {
-                        let now = SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default();
-                        let age = interaction_age(received, now.as_millis());
+                        let age = age(received);
                         reply.body = format!("{} Interaction: {age} ms.", reply.body);
                     }
                     reply
@@ -950,7 +956,8 @@ impl Handler {
             }
             Ok(Some(invocation)) => {
                 let path = invocation.command.path;
-                tracing::info!(command = path, "prefix command received");
+                let age_ms = age(message.id.get());
+                tracing::info!(command = path, age_ms, "prefix command received");
                 let reply = self.app.dispatch(caller, invocation).await;
                 if by_dm(path, &reply) {
                     whisper(&ctx.http, message.author.id, reply).await
@@ -1157,10 +1164,10 @@ impl EventHandler for Handler {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn interaction_age_comes_from_the_snowflake() {
+    fn age_comes_from_the_snowflake() {
         let id = 5_000 << 22;
-        assert_eq!(super::interaction_age(id, 1_420_070_405_250), 250);
-        assert_eq!(super::interaction_age(id, 0), 0);
+        assert_eq!(super::age_at(id, 1_420_070_405_250), 250);
+        assert_eq!(super::age_at(id, 0), 0);
     }
 
     use super::*;
