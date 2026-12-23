@@ -36,23 +36,22 @@ pub(crate) fn piece(provider: ProviderId) -> Option<u64> {
 /// the budget, so that alone is the limit, however small they arrive.
 const READ_AHEAD_CHUNKS: usize = READ_AHEAD_MAX_KIB as usize;
 /// Seconds of audio buffered ahead of the demuxer when the bitrate is known.
-/// The pipeline queues more audio after the demuxer, and a reconnect takes well
-/// under a second, so this rides out network hiccups with room to spare.
-const READ_AHEAD_SECONDS: u64 = 6;
+///
+/// They are for the socket, which is full most of the time. The kernel then
+/// drops what arrives, and the server tries again after 0.2 s and twice as long
+/// each time, which reaches 12.8 s. The pipeline queues one or two seconds more
+/// after the demuxer, and what waits for room here is another one.
+const READ_AHEAD_SECONDS: u64 = 11;
 /// Bounds of the read-ahead, in KiB. A limit in chunks alone let a fast server
 /// park whole tracks in memory; the upper bound is also the budget of a source
 /// of unknown bitrate. A chunk larger than the budget takes all of it.
-///
-/// The lower bound is for the socket, which is full most of the time. The
-/// kernel then drops what arrives, and the server tries again after 0.2 s and
-/// twice as long each time. At 128 kbit/s that reaches 12.8 s.
-const READ_AHEAD_MIN_KIB: u32 = 192;
+const READ_AHEAD_MIN_KIB: u32 = 64;
 const READ_AHEAD_MAX_KIB: u32 = 256;
 
 /// Read-ahead budget in KiB for a source of `bitrate_bps`.
 pub(crate) fn read_ahead_kib(bitrate_bps: Option<u32>) -> u32 {
     bitrate_bps.map_or(READ_AHEAD_MAX_KIB, |bps| {
-        let kib = u64::from(bps) * READ_AHEAD_SECONDS / 8 / 1024;
+        let kib = (u64::from(bps) * READ_AHEAD_SECONDS).div_ceil(8 * 1024);
         u32::try_from(kib)
             .unwrap_or(READ_AHEAD_MAX_KIB)
             .clamp(READ_AHEAD_MIN_KIB, READ_AHEAD_MAX_KIB)
@@ -1144,25 +1143,29 @@ mod tests {
         assert_eq!(kib(), READ_AHEAD_MAX_KIB);
         // 128 kbit/s for a minute, then a claim that would raise it again.
         fetch.measured(960_000, Duration::from_secs(60));
-        assert_eq!(kib(), READ_AHEAD_MIN_KIB);
+        assert_eq!(kib(), 172);
         fetch.measured(9_600_000, Duration::from_secs(60));
-        assert_eq!(kib(), READ_AHEAD_MIN_KIB);
+        assert_eq!(kib(), 172);
     }
 
     #[test]
     fn a_usual_stream_outlasts_a_late_retransmission() {
         // Regression: with 6 s read ahead, one of 1000 streams fell silent for
         // seconds while the server waited 12.8 s to send a segment again.
-        let seconds = u64::from(read_ahead_kib(Some(128_000))) * 1024 * 8 / 128_000;
-        assert!(seconds >= 12, "{seconds} s");
+        // YouTube's Opus is at 128 to 160 kbit/s.
+        let queued = crate::EngineConfig::default().passthrough_buffer.as_secs();
+        for bps in [48_000, 128_000, 160_000] {
+            let bits = u64::from(read_ahead_kib(Some(bps))) * 1024 * 8;
+            let seconds = bits / u64::from(bps);
+            assert!(seconds >= 11 && seconds + queued >= 13, "{seconds} s");
+        }
     }
 
     #[test]
     fn read_ahead_covers_seconds_of_audio_within_bounds() {
-        // Six seconds at 320 kbit/s; YouTube's Opus gets more.
-        assert_eq!(read_ahead_kib(Some(320_000)), 234);
-        assert_eq!(read_ahead_kib(Some(160_000)), READ_AHEAD_MIN_KIB);
-        assert_eq!(read_ahead_kib(Some(1_411_200)), READ_AHEAD_MAX_KIB);
+        assert_eq!(read_ahead_kib(Some(16_000)), READ_AHEAD_MIN_KIB);
+        assert_eq!(read_ahead_kib(Some(96_000)), 129);
+        assert_eq!(read_ahead_kib(Some(320_000)), READ_AHEAD_MAX_KIB);
         assert_eq!(read_ahead_kib(None), READ_AHEAD_MAX_KIB);
     }
 
