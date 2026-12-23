@@ -64,6 +64,8 @@ pub trait Platform: Send + Sync + 'static {
     fn reach(&self) -> Reach;
     /// The name Discord knows this account by.
     fn account_name(&self) -> String;
+    /// Address of its profile picture.
+    fn account_picture(&self) -> Option<String>;
 
     /// The Discord application this account belongs to, 0 before it connects.
     fn application_id(&self) -> u64;
