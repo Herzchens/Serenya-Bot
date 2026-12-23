@@ -37,11 +37,16 @@ pub(crate) fn piece(provider: ProviderId) -> Option<u64> {
 const READ_AHEAD_CHUNKS: usize = READ_AHEAD_MAX_KIB as usize;
 /// Seconds of audio buffered ahead of the demuxer when the bitrate is known.
 ///
-/// They are for the socket, which is full most of the time. The kernel then
-/// drops what arrives, and the server tries again after 0.2 s and twice as long
-/// each time, which reaches 12.8 s. The pipeline queues one or two seconds more
-/// after the demuxer, and what waits for room here is another one.
-const READ_AHEAD_SECONDS: u64 = 11;
+/// The pipeline queues one or two seconds more after the demuxer, and what waits
+/// for room here is another one. All of it covers [`STALL`] twice over.
+const READ_AHEAD_SECONDS: u64 = 5;
+/// Silence of a connection after which the rest is asked for on another one.
+///
+/// The socket is full most of the time. The kernel then drops what arrives, and
+/// the server tries again after 0.2 s and twice as long each time, which reaches
+/// 12.8 s. A new connection has the rest within a fraction of a second. Should
+/// it be silent as well, it gets the whole read timeout.
+const STALL: Duration = Duration::from_secs(3);
 /// Bounds of the read-ahead, in KiB. A limit in chunks alone let a fast server
 /// park whole tracks in memory; the upper bound is also the budget of a source
 /// of unknown bitrate. A chunk larger than the budget takes all of it.
@@ -517,8 +522,16 @@ impl Transfer {
             let wanted = self.fetch.read_ahead_kib.load(Ordering::Relaxed);
             let excess = budget_kib.saturating_sub(wanted);
             *budget_kib -= budget.forget_permits(excess as usize) as u32;
-            let chunk = tokio::time::timeout(self.fetch.read_timeout, reply.response.chunk());
-            let mut chunk = match chunk.await {
+            // Otherwise all that was read would have to be sent again.
+            let replaceable = !self.broadcast
+                && self.failures == 0
+                && self.total.is_some()
+                && self.ranged.load(Ordering::Relaxed);
+            let patience = match replaceable {
+                true => self.fetch.read_timeout.min(STALL),
+                false => self.fetch.read_timeout,
+            };
+            let mut chunk = match tokio::time::timeout(patience, reply.response.chunk()).await {
                 Err(_) => return Err(AudioError::Network("read timed out".into())),
                 Ok(Err(e)) => return Err(network_error(e)),
                 Ok(Ok(None)) => return Ok(true),
@@ -1143,29 +1156,28 @@ mod tests {
         assert_eq!(kib(), READ_AHEAD_MAX_KIB);
         // 128 kbit/s for a minute, then a claim that would raise it again.
         fetch.measured(960_000, Duration::from_secs(60));
-        assert_eq!(kib(), 172);
+        assert_eq!(kib(), 79);
         fetch.measured(9_600_000, Duration::from_secs(60));
-        assert_eq!(kib(), 172);
+        assert_eq!(kib(), 79);
     }
 
     #[test]
-    fn a_usual_stream_outlasts_a_late_retransmission() {
-        // Regression: with 6 s read ahead, one of 1000 streams fell silent for
-        // seconds while the server waited 12.8 s to send a segment again.
+    fn a_usual_stream_outlasts_a_silent_connection_and_a_new_one() {
         // YouTube's Opus is at 128 to 160 kbit/s.
         let queued = crate::EngineConfig::default().passthrough_buffer.as_secs();
         for bps in [48_000, 128_000, 160_000] {
             let bits = u64::from(read_ahead_kib(Some(bps))) * 1024 * 8;
             let seconds = bits / u64::from(bps);
-            assert!(seconds >= 11 && seconds + queued >= 13, "{seconds} s");
+            assert!(seconds + queued >= 2 * STALL.as_secs(), "{seconds} s");
         }
     }
 
     #[test]
     fn read_ahead_covers_seconds_of_audio_within_bounds() {
         assert_eq!(read_ahead_kib(Some(16_000)), READ_AHEAD_MIN_KIB);
-        assert_eq!(read_ahead_kib(Some(96_000)), 129);
-        assert_eq!(read_ahead_kib(Some(320_000)), READ_AHEAD_MAX_KIB);
+        assert_eq!(read_ahead_kib(Some(160_000)), 98);
+        assert_eq!(read_ahead_kib(Some(320_000)), 196);
+        assert_eq!(read_ahead_kib(Some(900_000)), READ_AHEAD_MAX_KIB);
         assert_eq!(read_ahead_kib(None), READ_AHEAD_MAX_KIB);
     }
 
@@ -1199,6 +1211,81 @@ mod tests {
             .recv_timeout(Duration::from_secs(30))
             .expect("the read stalled");
         assert_eq!(read.unwrap(), SIZE);
+    }
+
+    /// Reads a track whose first connection goes silent half way and stays
+    /// open. Returns how long that took and how many requests it needed.
+    fn read_past_a_silence(ranged: bool) -> (Duration, usize) {
+        use std::io::Write;
+        const SIZE: usize = 64 * 1024;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = requests.clone();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut socket in listener.incoming().flatten() {
+                let mut request = [0; 4096];
+                let n = socket.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..n]).to_lowercase();
+                let first = seen.fetch_add(1, Ordering::SeqCst) == 0;
+                let from = request.split("range: bytes=").nth(1);
+                let from = from.and_then(|r| r.split('-').next()?.parse().ok());
+                let from: usize = from.filter(|_| ranged).unwrap_or(0);
+                let head = if ranged {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{SIZE}",
+                        SIZE - 1
+                    )
+                } else {
+                    "HTTP/1.1 200 OK".to_owned()
+                };
+                let length = SIZE - from;
+                let head = format!("{head}\r\nContent-Length: {length}\r\n\r\n");
+                let _ = socket.write_all(head.as_bytes());
+                let sent = if first { SIZE / 2 } else { length };
+                let _ = socket.write_all(&vec![7u8; sent]);
+                if first {
+                    // The rest comes in the end, as after a retransmission.
+                    let mut late = socket.try_clone().unwrap();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(STALL + Duration::from_secs(2));
+                        let _ = late.write_all(&vec![7u8; SIZE - sent]);
+                    });
+                }
+                open.push(socket);
+            }
+        });
+        let url = Url::parse(&format!("http://{address}/track")).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let fetch = Fetcher {
+            read_timeout: Duration::from_secs(15),
+            max_retries: 5,
+            ..fetcher(runtime.handle().clone(), &url)
+        };
+        let start = Instant::now();
+        let mut stream = HttpStream::open(fetch, url, None, true, Fault::default()).unwrap();
+        let mut read = Vec::new();
+        stream.read_to_end(&mut read).unwrap();
+        assert_eq!(read.len(), SIZE);
+        (start.elapsed(), requests.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn a_connection_that_goes_silent_is_replaced_before_the_music_runs_out() {
+        // A server waits up to 12.8 s before it sends a lost segment again,
+        // which is longer than what is read ahead.
+        let (took, requests) = read_past_a_silence(true);
+        assert_eq!(requests, 2);
+        assert!(took < STALL + Duration::from_secs(1), "{took:?}");
+        let ahead = crate::EngineConfig::default().passthrough_buffer;
+        assert!(ahead + Duration::from_secs(READ_AHEAD_SECONDS) >= STALL * 2);
+    }
+
+    #[test]
+    fn a_silent_server_that_cannot_resume_is_waited_for() {
+        // It would send everything from the start again.
+        assert_eq!(read_past_a_silence(false).1, 1);
     }
 
     #[test]
