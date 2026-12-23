@@ -63,6 +63,9 @@ impl Platform for FakePlatform {
         self.1
     }
 
+    fn account_picture(&self) -> Option<String> {
+        None
+    }
     fn account_name(&self) -> String {
         "Test Bot".into()
     }

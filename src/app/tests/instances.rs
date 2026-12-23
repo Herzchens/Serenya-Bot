@@ -10,6 +10,9 @@ const LISTED: &str = "  public-instances:
       invite-url: https://discord.com/oauth2/authorize?client_id=8
 ";
 
+/// Where /about leads besides.
+const ABOUT: [&str; 3] = ["👤 Herzchens", "📦 Source code", "📊 Benchmarks"];
+
 /// The labels of the link buttons of a reply.
 fn offered(reply: &Reply) -> Vec<&str> {
     let buttons = reply.rows.iter().flat_map(|row| match row {
@@ -27,7 +30,9 @@ async fn the_listed_bots_can_be_invited_from_invite_about_and_help() {
     let rig = Rig::configured(services().await, LISTED).await;
     for command in ["invite", "about", "help"] {
         let reply = rig.say(ALICE, command).await;
-        assert_eq!(offered(&reply), ["Here", "Elsewhere"], "{command}");
+        let own: &[&str] = if command == "about" { &ABOUT } else { &[] };
+        let expected = [own, &["Here", "Elsewhere"]].concat();
+        assert_eq!(offered(&reply), expected, "{command}");
         assert_eq!(reply.expires_in(), None, "{command}: links keep working");
     }
     assert!(offered(&rig.say(ALICE, "help play").await).is_empty());
@@ -39,9 +44,10 @@ async fn a_single_invite_link_is_shown_as_before() {
     let rig = Rig::configured(services().await, &format!("  invite-url: {link}\n")).await;
     let reply = rig.say(ALICE, "invite").await;
     assert_eq!(reply.body, format!("<{link}>"));
-    for command in ["invite", "about", "help"] {
+    for command in ["invite", "help"] {
         assert!(offered(&rig.say(ALICE, command).await).is_empty());
     }
+    assert_eq!(offered(&rig.say(ALICE, "about").await), ABOUT);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

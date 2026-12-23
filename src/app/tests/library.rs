@@ -252,7 +252,14 @@ async fn system_commands_check_who_asks() {
         "admin",
     );
     ok(&slash(&rig, admin(ALICE), "diagnostics guild", &[]).await);
-    assert!(rig.say(ALICE, "about").await.body.contains("Herzchens"));
+    let about = rig.say(ALICE, "about").await;
+    for part in [
+        "[Herzchens](<https://github.com/Herzchens>)",
+        crate::build::VERSION,
+        crate::build::COMMIT,
+    ] {
+        assert!(about.body.contains(part), "{part}: {}", about.body);
+    }
     refused(
         &slash(&rig, admin(ALICE), "admin preflight", &[]).await,
         "owner",
