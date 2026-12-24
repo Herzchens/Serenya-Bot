@@ -13,8 +13,7 @@ use songbird::model::CloseCode;
 use songbird::{Call, CoreEvent, Event, EventContext, EventHandler};
 use std::sync::Weak;
 
-use super::render::Rendered;
-use super::{Fleet, addressed};
+use super::{Fleet, addressed, notify};
 use crate::app::{App, Cleaned, LivePanels, Platform, Reach};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
@@ -194,19 +193,14 @@ impl Platform for Discord {
 
     fn announce(&self, _: u64, text_channel: u64) -> Announce {
         let http = self.handles().map(|h| h.http.clone());
+        let app = self.app.get().cloned();
         Arc::new(move |card: Reply| {
             let Some(http) = http.clone() else {
                 return;
             };
-            crate::logging::spawn(async move {
-                let card = Rendered::from(card);
-                if let Err(error) = http
-                    .send_message(ChannelId::new(text_channel), Vec::new(), &card.data(false))
-                    .await
-                {
-                    tracing::warn!(%error, "cannot post a notice");
-                }
-            });
+            let app = app.as_ref().and_then(Weak::upgrade);
+            let channel = ChannelId::new(text_channel);
+            crate::logging::spawn(notify(http, app, channel, card));
         })
     }
 
