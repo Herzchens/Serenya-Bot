@@ -2438,7 +2438,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-tungstenite",
- "toml_edit",
+ "toml_parser",
  "tracing",
  "tracing-subscriber",
 ]
@@ -3099,7 +3099,6 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
- "toml_writer",
  "winnow",
 ]
 
@@ -3110,11 +3109,6 @@ source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81
 dependencies = [
  "winnow",
 ]
-
-[[package]]
-name = "toml_writer"
-version = "1.2.0+spec-1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
 
 [[package]]
 name = "tower"
