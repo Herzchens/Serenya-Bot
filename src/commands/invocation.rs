@@ -47,6 +47,8 @@ pub enum ParseError {
     Quote,
     #[error("{}", crate::tr!("syntax.subcommand", choices = .0))]
     Subcommand(String),
+    #[error("{}", crate::tr!("syntax.bare_channel"))]
+    BareChannel,
     #[error("{0}")]
     Input(#[from] input::InputError),
 }
@@ -449,6 +451,14 @@ pub fn parse_prefix(
         && command.option("attachment").is_some()
     {
         invocation.set("attachment", Value::Attachment(attachment))?;
+    }
+    // A bare number is more likely a song in the queue than a channel: "j 114".
+    let channel = (command.path == "join").then(|| invocation.text("channel"));
+    if channel
+        .flatten()
+        .is_some_and(|c| c.trim().parse::<u64>().is_ok())
+    {
+        return Err(ParseError::BareChannel);
     }
     invocation.validate()?;
     Ok(Some(invocation))

@@ -750,6 +750,10 @@ impl App {
     pub(super) async fn join(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let channel = match invocation.text("channel") {
             Some(text) => match channel_id(text) {
+                // Discord does not answer a request for any other.
+                Some(id) if !self.platform.is_voice_channel(caller.guild, id) => {
+                    return refuse(tr!("playback.no_such_voice_channel"));
+                }
                 Some(id) => id,
                 None => return refuse(tr!("playback.give_a_voice_channel_id")),
             },

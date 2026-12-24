@@ -170,3 +170,27 @@ fn slash_time_pairs_validate_order() {
     inv.set("unit2", Value::Text("hour".into())).unwrap();
     assert!(inv.duration(Unit::Second).is_err(), "units must descend");
 }
+
+/// "j 114" was meant to jump to a song, and took the bot out of its channel.
+#[test]
+fn a_channel_is_picked_with_its_sign_and_not_by_a_number() {
+    let parse = |line: &str| parse_prefix(&prefix_words().unwrap(), line, None);
+    for line in [
+        "j 114",
+        "join 929418213593342036",
+        "join --channel 114",
+        "join \"114\"",
+    ] {
+        assert!(
+            matches!(parse(line), Err(ParseError::BareChannel)),
+            "{line}"
+        );
+    }
+    let link = "https://discord.com/channels/1/929418213593342036";
+    for channel in ["<#929418213593342036>", link] {
+        let line = format!("j {channel}");
+        let found = parse(&line).unwrap().unwrap();
+        assert_eq!(found.text("channel"), Some(channel));
+    }
+    assert_eq!(parse("j").unwrap().unwrap().text("channel"), None);
+}

@@ -42,6 +42,11 @@ impl Platform for FakePlatform {
         })
     }
 
+    fn is_voice_channel(&self, _: u64, channel: u64) -> bool {
+        // Channel 96 is one of text.
+        channel != 96
+    }
+
     fn listeners(&self, _: u64, _: u64) -> Presence {
         Presence([ALICE, BOB, CAROL].into())
     }
@@ -1182,9 +1187,25 @@ async fn a_gateway_reconnect_keeps_the_session_and_joins_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_to_what_is_no_voice_channel_moves_nothing() {
+    let rig = Rig::new().await;
+    rig.say(ALICE, "join").await;
+    let joined = rig.joins.load(Ordering::SeqCst);
+    for user in [ALICE, OWNER] {
+        for line in ["join <#96>", "j https://discord.com/channels/1/96"] {
+            let reply = rig.say(user, line).await;
+            assert_ne!(reply.tone, Tone::Success, "{line}");
+        }
+    }
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined);
+    let session = rig.app.session(1).await.unwrap();
+    assert_eq!(session.run(|s, _| s.channel).await.unwrap(), Some(ROOM));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_in_no_channel_does_not_stay() {
     let rig = Rig::new().await;
-    assert_ne!(rig.say(ALICE, "join 98").await.tone, Tone::Success);
+    assert_ne!(rig.say(ALICE, "join <#98>").await.tone, Tone::Success);
     assert!(rig.app.session(1).await.is_none());
 
     rig.say(ALICE, "join").await;
