@@ -147,7 +147,8 @@ fn silence(seconds: u32) -> Vec<u8> {
     wav
 }
 
-/// [`silence`] with a decaying low thump twice a second, every fourth louder.
+/// A decaying low thump twice a second, every fourth louder, on a level far too
+/// low to hear that tells it from the silence of a pipeline that is behind.
 fn drums(seconds: u32) -> Vec<u8> {
     let mut wav = silence(seconds);
     let samples = &mut wav[44..];
@@ -159,7 +160,7 @@ fn drums(seconds: u32) -> Vec<u8> {
             8_000.0
         };
         let tone = (into * 60.0 * std::f32::consts::TAU).sin();
-        *bytes = ((level * tone * (-into * 25.0).exp()) as i16).to_le_bytes();
+        *bytes = ((level * tone * (-into * 25.0).exp()) as i16 + 1).to_le_bytes();
     }
     wav
 }
@@ -171,6 +172,9 @@ pub(crate) struct Heard {
     stops: usize,
     /// Bytes of an input that are consumed more slowly.
     unhurried: Option<Range<usize>>,
+    /// Wait for a pipeline that is behind, and leave out the silence it gives
+    /// meanwhile. The tracks must have none of their own.
+    patient: bool,
     /// Consume one 20 ms frame every 20 ms, as a voice connection does.
     realtime: bool,
     frames: u64,
@@ -225,6 +229,11 @@ impl Voice for FakeVoice {
             while let Ok(read @ 1..) = stream.read(&mut buffer) {
                 let pause = {
                     let mut heard = heard.lock().unwrap();
+                    if heard.patient && buffer[..read].iter().all(|byte| *byte == 0) {
+                        drop(heard);
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
                     heard.inputs[index] += read;
                     let at = heard.inputs[index];
                     let slow = heard.unhurried.as_ref().is_some_and(|r| r.contains(&at));
@@ -621,6 +630,7 @@ async fn smart_mix_overlaps_two_tracks_with_a_beat() {
     // The next track is opened and analysed from 8 s of the first one on, and
     // the mix lined up from 48 s: slow that stretch down to give both time.
     rig.heard.lock().unwrap().unhurried = Some(36 * SECOND_BYTES..52 * SECOND_BYTES);
+    rig.heard.lock().unwrap().patient = true;
     rig.play(&["beats-one", "beats-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
@@ -639,6 +649,7 @@ async fn smart_mix_comes_before_a_fade_out() {
     // As above: opened from 8 s on, lined up from 32 s, mixed from 50 s. Both
     // need time, and opening waits a second for its source.
     rig.heard.lock().unwrap().unhurried = Some(20 * SECOND_BYTES..44 * SECOND_BYTES);
+    rig.heard.lock().unwrap().patient = true;
     rig.play(&["beats-faded", "beats-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
