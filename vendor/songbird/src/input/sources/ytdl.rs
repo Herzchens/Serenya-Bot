@@ -269,7 +269,7 @@ mod tests {
     #[tokio::test]
     #[ntest::timeout(20_000)]
     async fn ytdl_track_plays() {
-        track_plays_mixed(|| YoutubeDl::new(Client::new(), YTDL_TARGET)).await;
+        track_plays_mixed(|| YoutubeDl::new(Client::new(), served(YTDL_TARGET))).await;
     }
 
     #[tokio::test]
@@ -282,13 +282,13 @@ mod tests {
     #[tokio::test]
     #[ntest::timeout(20_000)]
     async fn ytdl_forward_seek_correct() {
-        forward_seek_correct(|| YoutubeDl::new(Client::new(), YTDL_TARGET)).await;
+        forward_seek_correct(|| YoutubeDl::new(Client::new(), served(YTDL_TARGET))).await;
     }
 
     #[tokio::test]
     #[ntest::timeout(20_000)]
     async fn ytdl_backward_seek_correct() {
-        backward_seek_correct(|| YoutubeDl::new(Client::new(), YTDL_TARGET)).await;
+        backward_seek_correct(|| YoutubeDl::new(Client::new(), served(YTDL_TARGET))).await;
     }
 
     #[tokio::test]

@@ -89,8 +89,83 @@ pub const DAVE_MAGIC_MARKER: [u8; 2] = [0xfa, 0xfa];
 #[cfg(test)]
 #[allow(clippy::doc_markdown, missing_docs)]
 pub mod test_data {
-    /// URL for a source which YTDL must extract. A plain file, because music sites
-    /// answer CI runners with bot challenges.
+    use std::{
+        io::{BufRead, BufReader, Result, Write},
+        net::{SocketAddr, TcpListener, TcpStream},
+        sync::OnceLock,
+        thread,
+    };
+
+    /// URL of a file in `resources`, from a server of our own: a test should not fail
+    /// because a site is busy.
+    pub fn served(name: &str) -> String {
+        static SERVER: OnceLock<SocketAddr> = OnceLock::new();
+        let address = SERVER.get_or_init(|| {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+            let address = listener.local_addr().expect("a bound socket");
+            thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    // A client that hangs up early is no failure of the test.
+                    thread::spawn(move || drop(answer(&stream)));
+                }
+            });
+            address
+        });
+        format!("http://{address}/{}", name.replace(' ', "%20"))
+    }
+
+    fn answer(mut stream: &TcpStream) -> Result<()> {
+        let mut lines = BufReader::new(stream).lines();
+        let request = lines.next().transpose()?.unwrap_or_default();
+        let mut start = None;
+        for line in lines {
+            let line = line?.to_ascii_lowercase();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(range) = line.strip_prefix("range: bytes=") {
+                start = range
+                    .split('-')
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok());
+            }
+        }
+        let mut words = request.split(' ');
+        let method = words.next().unwrap_or_default();
+        let path = words.next().unwrap_or_default().replace("%20", " ");
+        let Ok(file) = std::fs::read(format!("resources{path}")) else {
+            return stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        };
+        let kind = match path.rsplit('.').next() {
+            Some("mp3") => "audio/mpeg",
+            Some("opus") => "audio/ogg",
+            Some("webm") => "audio/webm",
+            _ => "application/octet-stream",
+        };
+        let from = start.unwrap_or(0).min(file.len());
+        let status = match start {
+            Some(_) => format!(
+                "206 Partial Content\r\nContent-Range: bytes {from}-{}/{}",
+                file.len() - 1,
+                file.len()
+            ),
+            None => "200 OK".into(),
+        };
+        let body = &file[from..];
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+             Accept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+            body.len()
+        )?;
+        if method != "HEAD" {
+            stream.write_all(body)?;
+        }
+        Ok(())
+    }
+
+    /// Name of a source which YTDL must extract, for [`served`]. A plain file, because
+    /// music sites answer CI runners with bot challenges.
     ///
     /// Referenced under CC BY-NC-SA 3.0 -- https://creativecommons.org/licenses/by-nc-sa/3.0/
     pub const YTDL_TARGET: &str = HTTP_TARGET;
@@ -102,20 +177,20 @@ pub mod test_data {
     pub const YTDL_PLAYLIST_TARGET: &str =
         "https://www.youtube.com/watch?v=KSgEFfWZ-W0&list=OLAK5uy_l2x81ffbpevMSjUn7NniL_rNLulWM3n6g&index=7";
 
-    /// URL for a source which can be read via an Http Request.
+    /// Name of a source for [`served`], to be read via an Http Request.
     ///
     /// Referenced under CC BY-NC-SA 3.0 -- https://creativecommons.org/licenses/by-nc-sa/3.0/
-    pub const HTTP_TARGET: &str = "https://github.com/FelixMcFelix/songbird/raw/symphonia/resources/Cloudkicker%20-%202011%2007.mp3";
+    pub const HTTP_TARGET: &str = "Cloudkicker - 2011 07.mp3";
 
-    /// URL for an opus/ogg source which can be read via an Http Request.
+    /// Name of an opus/ogg source for [`served`], to be read via an Http Request.
     ///
     /// Referenced under CC BY 3.0 -- https://creativecommons.org/licenses/by/3.0/
-    pub const HTTP_OPUS_TARGET: &str = "https://github.com/FelixMcFelix/songbird/raw/symphonia/resources/Cloudkicker%20-%20Making%20Will%20Mad.opus";
+    pub const HTTP_OPUS_TARGET: &str = "Cloudkicker - Making Will Mad.opus";
 
-    /// URL for an opus/webm source which can be read via an Http Request.
+    /// Name of an opus/webm source for [`served`], to be read via an Http Request.
     ///
     /// Referenced under CC BY 3.0 -- https://creativecommons.org/licenses/by/3.0/
-    pub const HTTP_WEBM_TARGET: &str = "https://github.com/FelixMcFelix/songbird/raw/symphonia/resources/Cloudkicker%20-%20Making%20Will%20Mad.webm";
+    pub const HTTP_WEBM_TARGET: &str = "Cloudkicker - Making Will Mad.webm";
 
     /// Path to a DCA source.
     ///

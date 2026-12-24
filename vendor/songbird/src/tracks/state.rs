@@ -40,7 +40,7 @@ impl TrackState {
 #[cfg(all(test, feature = "http-inputs"))]
 mod tests {
     use super::*;
-    use crate::{constants::test_data::YTDL_TARGET, driver::Driver, input::YoutubeDl, Config};
+    use crate::{constants::test_data::{served, YTDL_TARGET}, driver::Driver, input::YoutubeDl, Config};
     use reqwest::Client;
 
     #[tokio::test]
@@ -49,7 +49,7 @@ mod tests {
         let (t_handle, config) = Config::test_cfg(true);
         let mut driver = Driver::new(config.clone());
 
-        let file = YoutubeDl::new(Client::new(), YTDL_TARGET);
+        let file = YoutubeDl::new(Client::new(), served(YTDL_TARGET));
         let handle = driver.play(Track::from(file));
 
         let state = t_handle

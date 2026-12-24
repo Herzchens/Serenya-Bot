@@ -42,6 +42,10 @@ pub struct Call {
 
     connection: Option<(ConnectionProgress, Return)>,
 
+    /// The connection that a move leaves, until Discord has answered.
+    #[cfg(feature = "driver")]
+    leaving: Option<(ConnectionProgress, Return)>,
+
     #[cfg(feature = "driver")]
     /// The internal controller of the voice connection monitor thread.
     driver: Driver,
@@ -121,6 +125,8 @@ impl Call {
             #[cfg(not(feature = "driver"))]
             config,
             connection: None,
+            #[cfg(feature = "driver")]
+            leaving: None,
             #[cfg(feature = "driver")]
             driver: Driver::new(config),
             guild_id,
@@ -232,7 +238,7 @@ impl Call {
             .await?;
 
         if do_conn {
-            self.connection = Some((
+            self.leaving = self.connection.replace((
                 ConnectionProgress::new(self.guild_id, self.user_id, channel_id),
                 Return::Conn(gw_tx, tx),
             ));
@@ -256,6 +262,19 @@ impl Call {
                 gw_rx.into_recv_async(),
                 None,
             ))
+        }
+    }
+
+    /// Takes back a move to `channel_id` that Discord has not answered, as it
+    /// does when there is no such channel, or no way in. The driver is still
+    /// connected to the channel before.
+    #[cfg(feature = "driver")]
+    pub(crate) fn stay(&mut self, channel_id: ChannelId) {
+        let unanswered = |(progress, _): &(ConnectionProgress, Return)| {
+            progress.in_progress() && progress.channel_id() == channel_id
+        };
+        if self.connection.as_ref().is_some_and(unanswered) && self.leaving.is_some() {
+            self.connection = self.leaving.take();
         }
     }
 
@@ -355,6 +374,11 @@ impl Call {
         self.connection = None;
 
         #[cfg(feature = "driver")]
+        {
+            self.leaving = None;
+        }
+
+        #[cfg(feature = "driver")]
         self.driver.leave();
     }
 
@@ -419,6 +443,16 @@ impl Call {
 
     fn update_state_inner(&mut self, session_id: String, channel_id: Option<ChannelId>) {
         if let Some(channel_id) = channel_id {
+            #[cfg(feature = "driver")]
+            if let Some((mut before, answer)) = self.leaving.take() {
+                if before.channel_id() == channel_id {
+                    // Not the answer to the move, only news of where we are.
+                    before.apply_state_update(session_id, channel_id);
+                    self.leaving = Some((before, answer));
+                    return;
+                }
+            }
+
             let try_conn = if let Some((ref mut progress, _)) = self.connection.as_mut() {
                 progress.apply_state_update(session_id, channel_id)
             } else {
