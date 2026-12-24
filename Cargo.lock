@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "adler2"
 version = "2.0.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "aead"
@@ -54,7 +54,7 @@ dependencies = [
 [[package]]
 name = "aho-corasick"
 version = "1.1.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "memchr",
 ]
@@ -62,12 +62,12 @@ dependencies = [
 [[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "alloc-stdlib"
 version = "0.3.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "alloc-no-stdlib",
 ]
@@ -75,7 +75,7 @@ dependencies = [
 [[package]]
 name = "allocator-api2"
 version = "0.2.22"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "android_system_properties"
@@ -89,7 +89,7 @@ dependencies = [
 [[package]]
 name = "annotate-snippets"
 version = "0.12.18"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "anstyle",
  "memchr",
@@ -99,12 +99,12 @@ dependencies = [
 [[package]]
 name = "anstyle"
 version = "1.0.15"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "arrayvec"
 version = "0.7.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde",
 ]
@@ -112,7 +112,7 @@ dependencies = [
 [[package]]
 name = "async-compression"
 version = "0.4.54"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "compression-codecs",
  "compression-core",
@@ -123,7 +123,7 @@ dependencies = [
 [[package]]
 name = "async-trait"
 version = "0.1.92"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -133,12 +133,12 @@ dependencies = [
 [[package]]
 name = "atomic-waker"
 version = "1.1.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "autocfg"
 version = "1.5.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "aws-lc-rs"
@@ -187,7 +187,7 @@ checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
 [[package]]
 name = "base64"
 version = "0.23.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "base64ct"
@@ -217,7 +217,7 @@ dependencies = [
 [[package]]
 name = "bitflags"
 version = "2.13.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "block-buffer"
@@ -264,7 +264,7 @@ dependencies = [
 [[package]]
 name = "brotli"
 version = "9.1.6"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -274,7 +274,7 @@ dependencies = [
 [[package]]
 name = "brotli-decompressor"
 version = "6.4.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -289,17 +289,17 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bytemuck"
 version = "1.25.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "byteorder"
 version = "1.5.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "bytes"
 version = "1.12.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "cbc"
@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "cc"
 version = "1.15.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -324,7 +324,7 @@ dependencies = [
 [[package]]
 name = "cfg-if"
 version = "1.0.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "cfg_aliases"
@@ -370,7 +370,7 @@ dependencies = [
 [[package]]
 name = "cmake"
 version = "0.1.58"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cc",
 ]
@@ -384,7 +384,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 [[package]]
 name = "compression-codecs"
 version = "0.4.49"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "brotli",
  "compression-core",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "compression-core"
 version = "0.4.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "const-oid"
@@ -406,7 +406,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 [[package]]
 name = "core-foundation"
 version = "0.10.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "core-foundation-sys",
  "libc",
@@ -415,12 +415,12 @@ dependencies = [
 [[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "core_detect"
 version = "1.0.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "cpu-time"
@@ -450,7 +450,7 @@ dependencies = [
 [[package]]
 name = "crc32fast"
 version = "1.5.6"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cfg-if",
 ]
@@ -458,7 +458,7 @@ dependencies = [
 [[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "crypto-bigint"
@@ -509,7 +509,7 @@ dependencies = [
 [[package]]
 name = "dashmap"
 version = "6.2.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cfg-if",
  "crossbeam-utils",
@@ -523,7 +523,7 @@ dependencies = [
 [[package]]
 name = "data-encoding"
 version = "2.11.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "davey"
@@ -559,7 +559,7 @@ dependencies = [
 [[package]]
 name = "deranged"
 version = "0.5.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde_core",
 ]
@@ -595,7 +595,7 @@ dependencies = [
 [[package]]
 name = "discortp"
 version = "0.6.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "pnet_macros",
  "pnet_macros_support",
@@ -604,7 +604,7 @@ dependencies = [
 [[package]]
 name = "displaydoc"
 version = "0.2.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -614,7 +614,7 @@ dependencies = [
 [[package]]
 name = "dunce"
 version = "1.0.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "ecdsa"
@@ -655,12 +655,12 @@ dependencies = [
 [[package]]
 name = "equivalent"
 version = "1.0.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "errno"
 version = "0.3.15"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -669,17 +669,17 @@ dependencies = [
 [[package]]
 name = "extended"
 version = "0.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "fallible-iterator"
 version = "0.3.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "fallible-streaming-iterator"
 version = "0.1.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "fastrand"
@@ -700,12 +700,12 @@ dependencies = [
 [[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "flate2"
 version = "1.1.11"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
@@ -715,7 +715,7 @@ dependencies = [
 [[package]]
 name = "flume"
 version = "0.12.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-core",
  "futures-sink",
@@ -725,17 +725,17 @@ dependencies = [
 [[package]]
 name = "fnv"
 version = "1.0.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "foldhash"
 version = "0.2.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "form_urlencoded"
 version = "1.2.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "percent-encoding",
 ]
@@ -743,12 +743,12 @@ dependencies = [
 [[package]]
 name = "fs_extra"
 version = "1.3.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "futures"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -761,7 +761,7 @@ dependencies = [
 [[package]]
 name = "futures-channel"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-core",
  "futures-sink",
@@ -770,17 +770,17 @@ dependencies = [
 [[package]]
 name = "futures-core"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "futures-io"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "futures-macro"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -790,17 +790,17 @@ dependencies = [
 [[package]]
 name = "futures-sink"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "futures-task"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "futures-util"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -856,7 +856,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 [[package]]
 name = "granit-parser"
 version = "3.1.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "smallvec",
 ]
@@ -885,7 +885,7 @@ dependencies = [
 [[package]]
 name = "h2"
 version = "0.4.21"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -903,12 +903,12 @@ dependencies = [
 [[package]]
 name = "hashbrown"
 version = "0.14.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "hashbrown"
 version = "0.17.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "allocator-api2",
  "equivalent",
@@ -918,7 +918,7 @@ dependencies = [
 [[package]]
 name = "hashlink"
 version = "0.12.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "hashbrown 0.17.2",
 ]
@@ -944,7 +944,7 @@ dependencies = [
 [[package]]
 name = "http"
 version = "1.6.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bytes",
  "itoa",
@@ -953,7 +953,7 @@ dependencies = [
 [[package]]
 name = "http-body"
 version = "1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bytes",
  "http",
@@ -962,7 +962,7 @@ dependencies = [
 [[package]]
 name = "http-body-util"
 version = "0.1.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bytes",
  "futures-core",
@@ -974,7 +974,7 @@ dependencies = [
 [[package]]
 name = "httparse"
 version = "1.10.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "hybrid-array"
@@ -990,7 +990,7 @@ dependencies = [
 [[package]]
 name = "hyper"
 version = "1.13.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1025,7 +1025,7 @@ dependencies = [
 [[package]]
 name = "hyper-util"
 version = "0.1.22"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "base64",
  "bytes",
@@ -1049,7 +1049,7 @@ dependencies = [
 [[package]]
 name = "icu_collections"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "displaydoc",
  "potential_utf",
@@ -1062,7 +1062,7 @@ dependencies = [
 [[package]]
 name = "icu_locale_core"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "displaydoc",
  "litemap",
@@ -1074,7 +1074,7 @@ dependencies = [
 [[package]]
 name = "icu_normalizer"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "icu_collections",
  "icu_normalizer_data",
@@ -1087,12 +1087,12 @@ dependencies = [
 [[package]]
 name = "icu_normalizer_data"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "icu_properties"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "displaydoc",
  "icu_collections",
@@ -1106,12 +1106,12 @@ dependencies = [
 [[package]]
 name = "icu_properties_data"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "icu_provider"
 version = "2.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
@@ -1125,7 +1125,7 @@ dependencies = [
 [[package]]
 name = "idna"
 version = "1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "idna_adapter",
  "smallvec",
@@ -1135,7 +1135,7 @@ dependencies = [
 [[package]]
 name = "idna_adapter"
 version = "1.2.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -1144,7 +1144,7 @@ dependencies = [
 [[package]]
 name = "indexmap"
 version = "2.15.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
@@ -1163,12 +1163,12 @@ dependencies = [
 [[package]]
 name = "ipnet"
 version = "2.12.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "itoa"
 version = "1.0.19"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "jni"
@@ -1221,7 +1221,7 @@ dependencies = [
 [[package]]
 name = "jobserver"
 version = "0.1.36"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -1241,17 +1241,17 @@ dependencies = [
 [[package]]
 name = "lazy_static"
 version = "1.5.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "libc"
 version = "0.2.192"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "libopus_sys"
 version = "0.3.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cmake",
  "log",
@@ -1261,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "libsqlite3-sys"
 version = "0.41.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cc",
  "pkg-config",
@@ -1277,12 +1277,12 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 [[package]]
 name = "litemap"
 version = "0.8.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "lock_api"
 version = "0.4.14"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "scopeguard",
 ]
@@ -1290,12 +1290,12 @@ dependencies = [
 [[package]]
 name = "log"
 version = "0.4.35"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "maybe-async"
 version = "0.2.11"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1315,17 +1315,17 @@ dependencies = [
 [[package]]
 name = "memchr"
 version = "2.8.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "mime"
 version = "0.3.18"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "mime_guess"
 version = "2.0.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "mime",
  "unicase",
@@ -1334,7 +1334,7 @@ dependencies = [
 [[package]]
 name = "miniz_oxide"
 version = "0.9.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "adler2",
  "simd-adler32",
@@ -1349,7 +1349,7 @@ checksum = "c505b3e17ed6b70a7ed2e67fbb2c560ee327353556120d6e72f5232b6880d536"
 [[package]]
 name = "mio"
 version = "1.2.6"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "wasi",
@@ -1359,17 +1359,17 @@ dependencies = [
 [[package]]
 name = "no-std-net"
 version = "0.6.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "nonmax"
 version = "0.5.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "ntapi"
 version = "0.4.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "winapi",
 ]
@@ -1377,7 +1377,7 @@ dependencies = [
 [[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -1385,7 +1385,7 @@ dependencies = [
 [[package]]
 name = "num-complex"
 version = "0.4.6"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "num-traits",
 ]
@@ -1393,12 +1393,12 @@ dependencies = [
 [[package]]
 name = "num-conv"
 version = "0.2.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "num-derive"
 version = "0.4.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1408,7 +1408,7 @@ dependencies = [
 [[package]]
 name = "num-integer"
 version = "0.1.47"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "num-traits",
 ]
@@ -1416,7 +1416,7 @@ dependencies = [
 [[package]]
 name = "num-traits"
 version = "0.2.19"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "autocfg",
 ]
@@ -1424,7 +1424,7 @@ dependencies = [
 [[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bitflags",
 ]
@@ -1432,7 +1432,7 @@ dependencies = [
 [[package]]
 name = "objc2-io-kit"
 version = "0.3.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "objc2-core-foundation",
@@ -1450,7 +1450,7 @@ dependencies = [
 [[package]]
 name = "once_cell"
 version = "1.21.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "openmls"
@@ -1516,7 +1516,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 [[package]]
 name = "opus2"
 version = "0.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libopus_sys",
 ]
@@ -1537,7 +1537,7 @@ dependencies = [
 [[package]]
 name = "parking_lot"
 version = "0.12.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lock_api",
  "parking_lot_core",
@@ -1546,7 +1546,7 @@ dependencies = [
 [[package]]
 name = "parking_lot_core"
 version = "0.9.12"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cfg-if",
  "libc",
@@ -1568,12 +1568,12 @@ dependencies = [
 [[package]]
 name = "percent-encoding"
 version = "2.3.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "pin-project"
 version = "1.2.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "pin-project-internal",
 ]
@@ -1581,7 +1581,7 @@ dependencies = [
 [[package]]
 name = "pin-project-internal"
 version = "1.2.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1591,7 +1591,7 @@ dependencies = [
 [[package]]
 name = "pin-project-lite"
 version = "0.2.19"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "pkcs8"
@@ -1606,12 +1606,12 @@ dependencies = [
 [[package]]
 name = "pkg-config"
 version = "0.3.34"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "pnet_base"
 version = "0.34.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "no-std-net",
 ]
@@ -1619,7 +1619,7 @@ dependencies = [
 [[package]]
 name = "pnet_macros"
 version = "0.34.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1630,7 +1630,7 @@ dependencies = [
 [[package]]
 name = "pnet_macros_support"
 version = "0.34.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "pnet_base",
 ]
@@ -1674,7 +1674,7 @@ dependencies = [
 [[package]]
 name = "potential_utf"
 version = "0.1.6"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "zerovec",
 ]
@@ -1682,12 +1682,12 @@ dependencies = [
 [[package]]
 name = "powerfmt"
 version = "0.2.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "primal-check"
 version = "0.3.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "num-integer",
 ]
@@ -1731,7 +1731,7 @@ dependencies = [
 [[package]]
 name = "proc-macro2"
 version = "1.0.107"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "unicode-ident",
 ]
@@ -1759,7 +1759,7 @@ dependencies = [
 [[package]]
 name = "qrcode"
 version = "0.15.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "quick-error"
@@ -1770,7 +1770,7 @@ checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 [[package]]
 name = "quote"
 version = "1.0.47"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
 ]
@@ -1814,7 +1814,7 @@ version = "1.12.0"
 [[package]]
 name = "realfft"
 version = "3.5.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "rustfft",
 ]
@@ -1831,7 +1831,7 @@ dependencies = [
 [[package]]
 name = "regex"
 version = "1.13.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -1842,7 +1842,7 @@ dependencies = [
 [[package]]
 name = "regex-automata"
 version = "0.4.19"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -1852,12 +1852,12 @@ dependencies = [
 [[package]]
 name = "regex-lite"
 version = "0.1.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "regex-syntax"
 version = "0.8.12"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "relative-path"
@@ -1958,7 +1958,7 @@ dependencies = [
 [[package]]
 name = "ringbuf"
 version = "0.6.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "crossbeam-utils",
  "portable-atomic",
@@ -1968,7 +1968,7 @@ dependencies = [
 [[package]]
 name = "rpassword"
 version = "7.5.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "rtoolbox",
@@ -1978,7 +1978,7 @@ dependencies = [
 [[package]]
 name = "rquickjs"
 version = "0.15.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "rquickjs-core",
 ]
@@ -1986,7 +1986,7 @@ dependencies = [
 [[package]]
 name = "rquickjs-core"
 version = "0.15.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "hashbrown 0.17.2",
  "relative-path",
@@ -1996,7 +1996,7 @@ dependencies = [
 [[package]]
 name = "rquickjs-sys"
 version = "0.15.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cc",
 ]
@@ -2004,7 +2004,7 @@ dependencies = [
 [[package]]
 name = "rtoolbox"
 version = "0.0.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2013,7 +2013,7 @@ dependencies = [
 [[package]]
 name = "rusqlite"
 version = "0.44.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bitflags",
  "fallible-iterator",
@@ -2038,7 +2038,7 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 [[package]]
 name = "rustc-hash"
 version = "2.1.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "rustc_version"
@@ -2052,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "rustfft"
 version = "6.4.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "num-complex",
  "num-integer",
@@ -2162,7 +2162,7 @@ dependencies = [
 [[package]]
 name = "rustversion"
 version = "1.0.23"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "rusty-fork"
@@ -2179,7 +2179,7 @@ dependencies = [
 [[package]]
 name = "ryu"
 version = "1.0.23"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "salsa20"
@@ -2203,7 +2203,7 @@ dependencies = [
 [[package]]
 name = "scopeguard"
 version = "1.2.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "scrypt"
@@ -2273,7 +2273,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 [[package]]
 name = "serde"
 version = "1.0.230"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -2282,7 +2282,7 @@ dependencies = [
 [[package]]
 name = "serde-saphyr"
 version = "3.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "annotate-snippets",
  "granit-parser",
@@ -2294,7 +2294,7 @@ dependencies = [
 [[package]]
 name = "serde_bytes"
 version = "0.11.19"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde",
  "serde_core",
@@ -2303,7 +2303,7 @@ dependencies = [
 [[package]]
 name = "serde_core"
 version = "1.0.230"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde_derive",
 ]
@@ -2311,7 +2311,7 @@ dependencies = [
 [[package]]
 name = "serde_cow"
 version = "0.1.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde",
 ]
@@ -2319,7 +2319,7 @@ dependencies = [
 [[package]]
 name = "serde_derive"
 version = "1.0.230"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2329,7 +2329,7 @@ dependencies = [
 [[package]]
 name = "serde_json"
 version = "1.0.157"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "itoa",
  "memchr",
@@ -2341,7 +2341,7 @@ dependencies = [
 [[package]]
 name = "serde_repr"
 version = "0.1.21"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2351,7 +2351,7 @@ dependencies = [
 [[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "form_urlencoded",
  "itoa",
@@ -2401,7 +2401,7 @@ dependencies = [
 [[package]]
 name = "serenity-voice-model"
 version = "0.3.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bitflags",
  "num-traits",
@@ -2538,7 +2538,7 @@ dependencies = [
 [[package]]
 name = "sharded-slab"
 version = "0.1.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lazy_static",
 ]
@@ -2546,12 +2546,12 @@ dependencies = [
 [[package]]
 name = "shlex"
 version = "2.0.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "errno",
  "libc",
@@ -2570,7 +2570,7 @@ dependencies = [
 [[package]]
 name = "simd-adler32"
 version = "0.3.10"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "simd_cesu8"
@@ -2584,22 +2584,22 @@ dependencies = [
 [[package]]
 name = "simdutf8"
 version = "0.1.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "slab"
 version = "0.4.12"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "smallvec"
 version = "1.16.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "socket2"
 version = "0.6.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2642,7 +2642,7 @@ dependencies = [
 [[package]]
 name = "spin"
 version = "0.9.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lock_api",
 ]
@@ -2660,17 +2660,17 @@ dependencies = [
 [[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "strength_reduce"
 version = "0.2.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "strsim"
 version = "0.11.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "subtle"
@@ -2681,7 +2681,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "symphonia"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-flac",
@@ -2703,7 +2703,7 @@ dependencies = [
 [[package]]
 name = "symphonia-bundle-flac"
 version = "0.6.1+1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-common",
@@ -2714,7 +2714,7 @@ dependencies = [
 [[package]]
 name = "symphonia-bundle-mp3"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lazy_static",
  "log",
@@ -2724,7 +2724,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-aac"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lazy_static",
  "log",
@@ -2735,7 +2735,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-adpcm"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-core",
@@ -2744,7 +2744,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-alac"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-common",
@@ -2754,7 +2754,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-pcm"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-core",
@@ -2763,7 +2763,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-vorbis"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-common",
@@ -2773,7 +2773,7 @@ dependencies = [
 [[package]]
 name = "symphonia-common"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-core",
@@ -2783,7 +2783,7 @@ dependencies = [
 [[package]]
 name = "symphonia-core"
 version = "0.6.1+1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -2796,7 +2796,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-caf"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-common",
@@ -2806,7 +2806,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-isomp4"
 version = "0.6.1+1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-common",
@@ -2817,7 +2817,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-mkv"
 version = "0.6.1+1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lazy_static",
  "log",
@@ -2828,7 +2828,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-ogg"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "symphonia-common",
@@ -2839,7 +2839,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-riff"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "extended",
  "log",
@@ -2850,7 +2850,7 @@ dependencies = [
 [[package]]
 name = "symphonia-metadata"
 version = "0.6.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "lazy_static",
  "log",
@@ -2862,7 +2862,7 @@ dependencies = [
 [[package]]
 name = "syn"
 version = "2.0.119"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2872,7 +2872,7 @@ dependencies = [
 [[package]]
 name = "syn"
 version = "3.0.10"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2882,7 +2882,7 @@ dependencies = [
 [[package]]
 name = "sync_wrapper"
 version = "1.0.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-core",
 ]
@@ -2890,7 +2890,7 @@ dependencies = [
 [[package]]
 name = "synstructure"
 version = "0.14.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2900,7 +2900,7 @@ dependencies = [
 [[package]]
 name = "sysinfo"
 version = "0.40.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "libc",
  "memchr",
@@ -2926,7 +2926,7 @@ dependencies = [
 [[package]]
 name = "thiserror"
 version = "2.0.24"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "thiserror-impl",
 ]
@@ -2934,7 +2934,7 @@ dependencies = [
 [[package]]
 name = "thiserror-impl"
 version = "2.0.24"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2950,7 +2950,7 @@ checksum = "3bf63baf9f5039dadc247375c29eb13706706cfde997d0330d05aa63a77d8820"
 [[package]]
 name = "thread_local"
 version = "1.1.10"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "cfg-if",
 ]
@@ -2958,7 +2958,7 @@ dependencies = [
 [[package]]
 name = "time"
 version = "0.3.55"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "deranged",
  "num-conv",
@@ -2971,7 +2971,7 @@ dependencies = [
 [[package]]
 name = "time-core"
 version = "0.1.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "time-macros"
@@ -2986,7 +2986,7 @@ dependencies = [
 [[package]]
 name = "tinystr"
 version = "0.8.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "displaydoc",
  "zerovec",
@@ -2995,7 +2995,7 @@ dependencies = [
 [[package]]
 name = "tinyvec"
 version = "1.13.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "tls_codec"
@@ -3023,7 +3023,7 @@ dependencies = [
 [[package]]
 name = "tokio"
 version = "1.55.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bytes",
  "libc",
@@ -3038,7 +3038,7 @@ dependencies = [
 [[package]]
 name = "tokio-macros"
 version = "2.7.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3058,7 +3058,7 @@ dependencies = [
 [[package]]
 name = "tokio-tungstenite"
 version = "0.30.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-util",
  "log",
@@ -3073,7 +3073,7 @@ dependencies = [
 [[package]]
 name = "tokio-util"
 version = "0.7.20"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bytes",
  "futures-core",
@@ -3086,7 +3086,7 @@ dependencies = [
 [[package]]
 name = "toml_datetime"
 version = "1.1.3+spec-1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "serde_core",
 ]
@@ -3094,7 +3094,7 @@ dependencies = [
 [[package]]
 name = "toml_edit"
 version = "0.25.22+spec-1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "indexmap",
  "toml_datetime",
@@ -3105,7 +3105,7 @@ dependencies = [
 [[package]]
 name = "toml_parser"
 version = "1.1.7+spec-1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "winnow",
 ]
@@ -3113,7 +3113,7 @@ dependencies = [
 [[package]]
 name = "tower"
 version = "0.5.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -3127,7 +3127,7 @@ dependencies = [
 [[package]]
 name = "tower-http"
 version = "0.7.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "async-compression",
  "bitflags",
@@ -3150,17 +3150,17 @@ dependencies = [
 [[package]]
 name = "tower-layer"
 version = "0.3.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "tower-service"
 version = "0.3.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "tracing"
 version = "0.1.45"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -3171,7 +3171,7 @@ dependencies = [
 [[package]]
 name = "tracing-attributes"
 version = "0.1.32"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3181,7 +3181,7 @@ dependencies = [
 [[package]]
 name = "tracing-core"
 version = "0.1.37"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "valuable",
 ]
@@ -3189,7 +3189,7 @@ dependencies = [
 [[package]]
 name = "tracing-log"
 version = "0.2.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "log",
  "once_cell",
@@ -3199,7 +3199,7 @@ dependencies = [
 [[package]]
 name = "tracing-subscriber"
 version = "0.3.24"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "nu-ansi-term",
  "sharded-slab",
@@ -3212,7 +3212,7 @@ dependencies = [
 [[package]]
 name = "transpose"
 version = "0.2.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "num-integer",
  "strength_reduce",
@@ -3221,12 +3221,12 @@ dependencies = [
 [[package]]
 name = "try-lock"
 version = "0.2.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "tungstenite"
 version = "0.30.0+1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3244,7 +3244,7 @@ dependencies = [
 [[package]]
 name = "typemap_rev"
 version = "0.4.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "typenum"
@@ -3261,17 +3261,17 @@ checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 [[package]]
 name = "unicase"
 version = "2.10.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "unicode-ident"
 version = "1.0.27"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "unicode-normalization"
 version = "0.1.26"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "tinyvec",
 ]
@@ -3279,7 +3279,7 @@ dependencies = [
 [[package]]
 name = "unicode-width"
 version = "0.2.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "universal-hash"
@@ -3300,7 +3300,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 [[package]]
 name = "url"
 version = "2.5.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -3312,7 +3312,7 @@ dependencies = [
 [[package]]
 name = "utf8_iter"
 version = "1.1.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "utf_types",
 ]
@@ -3320,12 +3320,12 @@ dependencies = [
 [[package]]
 name = "utf_types"
 version = "1.0.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "uuid"
 version = "1.30.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -3341,7 +3341,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 [[package]]
 name = "vcpkg"
 version = "0.2.15"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "wait-timeout"
@@ -3355,7 +3355,7 @@ dependencies = [
 [[package]]
 name = "want"
 version = "0.3.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "try-lock",
 ]
@@ -3451,7 +3451,7 @@ dependencies = [
 [[package]]
 name = "winapi"
 version = "0.3.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "winapi-i686-pc-windows-gnu",
  "winapi-x86_64-pc-windows-gnu",
@@ -3472,7 +3472,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 [[package]]
 name = "windows"
 version = "0.62.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-collections",
  "windows-core",
@@ -3483,7 +3483,7 @@ dependencies = [
 [[package]]
 name = "windows-collections"
 version = "0.3.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-core",
 ]
@@ -3491,7 +3491,7 @@ dependencies = [
 [[package]]
 name = "windows-core"
 version = "0.62.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-implement",
  "windows-interface",
@@ -3503,7 +3503,7 @@ dependencies = [
 [[package]]
 name = "windows-future"
 version = "0.3.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-core",
  "windows-link 0.2.1",
@@ -3513,7 +3513,7 @@ dependencies = [
 [[package]]
 name = "windows-implement"
 version = "0.60.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3523,7 +3523,7 @@ dependencies = [
 [[package]]
 name = "windows-interface"
 version = "0.59.3"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3533,7 +3533,7 @@ dependencies = [
 [[package]]
 name = "windows-link"
 version = "0.2.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "windows-link"
@@ -3544,12 +3544,12 @@ checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
 [[package]]
 name = "windows-link"
 version = "0.101.0"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "windows-numerics"
 version = "0.3.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-core",
  "windows-link 0.2.1",
@@ -3558,7 +3558,7 @@ dependencies = [
 [[package]]
 name = "windows-result"
 version = "0.4.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-link 0.2.1",
 ]
@@ -3566,7 +3566,7 @@ dependencies = [
 [[package]]
 name = "windows-strings"
 version = "0.5.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-link 0.2.1",
 ]
@@ -3583,7 +3583,7 @@ dependencies = [
 [[package]]
 name = "windows-sys"
 version = "0.61.2"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-link 0.2.1",
 ]
@@ -3616,7 +3616,7 @@ dependencies = [
 [[package]]
 name = "windows-threading"
 version = "0.2.1"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "windows-link 0.2.1",
 ]
@@ -3672,7 +3672,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winnow"
 version = "1.0.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "memchr",
 ]
@@ -3692,12 +3692,12 @@ dependencies = [
 [[package]]
 name = "writeable"
 version = "0.6.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 
 [[package]]
 name = "yoke"
 version = "0.8.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "stable_deref_trait",
  "yoke-derive",
@@ -3707,7 +3707,7 @@ dependencies = [
 [[package]]
 name = "yoke-derive"
 version = "0.8.4"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3718,7 +3718,7 @@ dependencies = [
 [[package]]
 name = "zerofrom"
 version = "0.1.8"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "zerofrom-derive",
 ]
@@ -3726,7 +3726,7 @@ dependencies = [
 [[package]]
 name = "zerofrom-derive"
 version = "0.1.8"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3743,7 +3743,7 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 [[package]]
 name = "zerotrie"
 version = "0.2.5"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "displaydoc",
  "yoke",
@@ -3753,7 +3753,7 @@ dependencies = [
 [[package]]
 name = "zerovec"
 version = "0.11.9"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "yoke",
  "zerofrom",
@@ -3763,7 +3763,7 @@ dependencies = [
 [[package]]
 name = "zerovec-derive"
 version = "0.11.7"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3779,4 +3779,4 @@ checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 [[package]]
 name = "zmij"
 version = "1.0.23"
-source = "git+https://github.com/Herzchens/Arsenal?rev=b1716130118a8fb1a5ed40b81780dd5f5096e1aa#b1716130118a8fb1a5ed40b81780dd5f5096e1aa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=47c3c471f376d0b6eb6ccc318797870c2d203df6#47c3c471f376d0b6eb6ccc318797870c2d203df6"

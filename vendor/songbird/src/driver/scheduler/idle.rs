@@ -246,7 +246,7 @@ mod test {
     use super::*;
     use crate::{
         constants::test_data::FILE_WEBM_TARGET,
-        driver::{tasks::mixer::Mixer, OutputMessage, OutputMode, TickMessage},
+        driver::{tasks::{message::WsMessage, mixer::Mixer}, OutputMessage, OutputMode, TickMessage},
         events::{Event, EventContext, EventHandler},
         input::File,
         Driver,
@@ -449,6 +449,17 @@ mod test {
             tokio::time::sleep(TIMESTEP_LENGTH).await;
         }
         panic!("the call outlived its driver");
+    }
+
+    /// Otherwise clients go on showing the bot as speaking.
+    #[tokio::test]
+    async fn a_call_that_ends_in_a_track_says_that_it_is_silent() {
+        let ((mut mixer, _listeners), _track) =
+            Mixer::test_with_float_unending(Handle::current(), false);
+        let (gateway, told) = flume::unbounded();
+        mixer.ws = Some(gateway);
+        mixer.handle_message(MixerMessage::DropConn, &mut []);
+        assert!(matches!(told.try_recv(), Ok(WsMessage::Speaking(false))));
     }
 
     #[tokio::test]
