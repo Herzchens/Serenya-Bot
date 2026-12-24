@@ -3,6 +3,7 @@
 //! effects apply in order and slow loads never block the session.
 
 mod ahead;
+mod autoplay;
 pub mod filters;
 mod load;
 mod smart;
@@ -17,8 +18,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
-use resonare::matching::verify;
-use resonare::{MatchMode, ProviderId, Resonare, TrackInfo, Verdict};
+use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
     AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter, plan,
 };
@@ -30,7 +30,7 @@ use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
 use crate::session::actor::{Backend, SessionHandle};
-use crate::session::state::{Effect, FailureKind, StartRequest};
+use crate::session::state::{Effect, FailureKind, StartRequest, Suggestion, Taste};
 use crate::ui::events::Event;
 use crate::ui::reasons::{self, Why};
 use crate::ui::reply::Reply;
@@ -40,11 +40,6 @@ use transition::{Overlap, transition_of};
 
 pub use filters::{FilterControl, Filters};
 pub use load::{Load, Streams};
-
-/// Candidates asked for when continuing a finished queue.
-const AUTOPLAY_CANDIDATES: usize = 10;
-/// How many of the last songs autoplay starts from until one leads on.
-const AUTOPLAY_SEEDS: usize = 3;
 
 /// A profile as saved in the user settings.
 pub fn stored_profile(json: Option<&str>) -> Profile {
@@ -502,14 +497,9 @@ impl Worker {
                 generation,
             } => self.seek(&session, position, generation),
             Effect::Refilter => self.refilter().await,
-            Effect::Autoplay {
-                seed,
-                exclude,
-                token,
-                early,
-            } => {
+            Effect::Autoplay { from, token, early } => {
                 let after = if early { ahead::SETTLE } else { Duration::ZERO };
-                self.autoplay(session, *seed, exclude, token, after);
+                self.autoplay(session, *from, token, after);
             }
             Effect::LookAhead(generation) => {
                 let after = match &self.current {
@@ -879,55 +869,26 @@ impl Worker {
         self.arm().await;
     }
 
-    fn autoplay(
-        &mut self,
-        session: SessionHandle,
-        seed: TrackInfo,
-        exclude: Vec<TrackInfo>,
-        token: u64,
-        after: Duration,
-    ) {
+    fn autoplay(&mut self, session: SessionHandle, taste: Taste, token: u64, after: Duration) {
         self.forget_ahead();
-        let resolver = self.services.resolver.clone();
+        let services = self.services.clone();
         self.ahead = Some(crate::logging::spawn(async move {
             tokio::time::sleep(after).await;
-            // Nothing follows from the name of a station.
-            let mut heard = exclude;
-            heard.push(seed);
-            let seeds = heard.iter().rev().filter(|track| !track.live);
-            let mut found = None;
-            for seed in seeds.take(AUTOPLAY_SEEDS) {
-                match resolver.related(seed, AUTOPLAY_CANDIDATES).await {
-                    Ok(tracks) => found = first_unheard(tracks, &heard),
-                    Err(error) => tracing::warn!(%error, "autoplay lookup failed"),
-                }
-                if found.is_some() {
-                    break;
-                }
-            }
+            let found = services.suggestion(taste).await;
             // A closed session wants no suggestion.
             let _ = session
                 .post(move |state, _| {
-                    let entry = found.zip(state.session_owner).map(|(track, owner)| {
+                    let found = found.zip(state.session_owner);
+                    let found = found.map(|((track, seed), owner)| {
                         let mut entry = NewEntry::by(owner, track, MatchMode::Exact);
                         entry.autoplay = true;
-                        entry
+                        Suggestion { entry, seed }
                     });
-                    state.on_autoplay(token, entry);
+                    state.on_autoplay(token, found);
                 })
                 .await;
         }));
     }
-}
-
-/// The first of `tracks` that is none of `heard`, also under another address.
-fn first_unheard(tracks: Vec<TrackInfo>, heard: &[TrackInfo]) -> Option<TrackInfo> {
-    tracks.into_iter().find(|track| {
-        !heard.iter().any(|old| {
-            (old.provider == track.provider && old.id == track.id)
-                || verify(old, track).verdict == Verdict::Same
-        })
-    })
 }
 
 fn to_frames(time: Duration) -> u64 {
