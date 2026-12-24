@@ -91,8 +91,12 @@ debug = 0
 [profile.test]
 debug = 0
 
-# Unoptimised DSP tests run for minutes.
+# Unoptimised DSP tests run for minutes, and an unoptimised decoder is too slow
+# for the time limits of a transition on a busy machine.
 [profile.dev.package.serenya-dsp]
+opt-level = 2
+
+[profile.dev.package.serenya-audio]
 opt-level = 2
 
 # Everything a build takes in is ours to read and change: the crates under
