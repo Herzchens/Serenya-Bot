@@ -496,6 +496,11 @@ impl Servers {
         })
     }
 
+    /// The user ID of an account, 0 before it has connected.
+    pub fn user(&self, account: usize) -> u64 {
+        self.read().accounts[account].user
+    }
+
     /// How many people are in voice channels with any of the accounts, each
     /// counted once.
     pub fn audience(&self) -> usize {
