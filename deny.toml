@@ -25,7 +25,7 @@ allow = [
 unused-allowed-license = "allow"
 
 [bans]
-# Duplicates come from serenity and songbird pinning older lines.
+# Duplicates come from crates that others pin to an older line.
 multiple-versions = "allow"
 wildcards = "allow"
 # One TLS stack: no OpenSSL, and no FFmpeg bindings.
@@ -34,3 +34,5 @@ deny = ["openssl-sys", "ffmpeg-sys-next", "ffmpeg-sys"]
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Copies of published crates, compared with crates.io and audited there.
+allow-git = ["https://github.com/Herzchens/Arsenal"]

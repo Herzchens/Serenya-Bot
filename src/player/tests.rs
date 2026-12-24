@@ -257,14 +257,13 @@ struct Packets {
 impl Read for Packets {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.cursor == self.pending.len() {
-            let Ok(packet) = self.parsed.format.next_packet() else {
+            let Ok(Some(packet)) = self.parsed.format.next_packet() else {
                 return Ok(0);
             };
             self.pending.clear();
-            let length =
-                i16::try_from(packet.buf().len()).expect("an Opus packet fits a DCA frame");
+            let length = i16::try_from(packet.data.len()).expect("an Opus packet fits a DCA frame");
             self.pending.extend_from_slice(&length.to_le_bytes());
-            self.pending.extend_from_slice(packet.buf());
+            self.pending.extend_from_slice(&packet.data);
             self.cursor = 0;
         }
         let n = buf.len().min(self.pending.len() - self.cursor);
