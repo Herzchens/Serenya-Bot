@@ -122,6 +122,10 @@ impl Platform for Discord {
     fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             let (guild, channel) = (GuildId::new(guild), ChannelId::new(channel));
+            let before = match self.songbird.get(guild) {
+                Some(call) => call.lock().await.current_channel(),
+                None => None,
+            };
             match self.songbird.join(guild, channel).await {
                 Ok(call) => {
                     let mut call = call.lock().await;
@@ -133,6 +137,13 @@ impl Platform for Discord {
                     Ok(())
                 }
                 Err(error) => {
+                    // An unanswered move leaves the bot where it plays.
+                    if let Some(call) = self.songbird.get(guild)
+                        && before.is_some_and(|c| c != channel.into())
+                        && call.lock().await.current_channel() == before
+                    {
+                        return Err(crate::tr!("playback.move_unanswered"));
+                    }
                     // A half-open call would block the next attempt.
                     if let Err(error) = self.songbird.remove(guild).await {
                         tracing::debug!(%error, "nothing to clean up");
@@ -141,6 +152,14 @@ impl Platform for Discord {
                 }
             }
         })
+    }
+
+    fn is_voice_channel(&self, guild: u64, channel: u64) -> bool {
+        let servers = &self.fleet.servers;
+        let known = servers.read_server(self.index, guild, |server| {
+            server.voice_channels().any(|(id, _)| id == channel)
+        });
+        known.unwrap_or(true)
     }
 
     /// Unknown members count as people, so that playback is not held by mistake.
