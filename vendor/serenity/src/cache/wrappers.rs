@@ -14,15 +14,15 @@ use typesize::TypeSize;
 /// A wrapper around Option<DashMap<K, V>> to ease disabling specific cache fields.
 pub(crate) struct MaybeMap<K: Eq + Hash, V>(pub(crate) Option<DashMap<K, V, BuildHasher>>);
 impl<K: Eq + Hash, V> MaybeMap<K, V> {
-    pub fn iter(&self) -> impl Iterator<Item = RefMulti<'_, K, V, BuildHasher>> {
+    pub fn iter(&self) -> impl Iterator<Item = RefMulti<'_, K, V>> {
         Option::iter(&self.0).flat_map(DashMap::iter)
     }
 
-    pub fn get(&self, k: &K) -> Option<Ref<'_, K, V, BuildHasher>> {
+    pub fn get(&self, k: &K) -> Option<Ref<'_, K, V>> {
         self.0.as_ref()?.get(k)
     }
 
-    pub fn get_mut(&self, k: &K) -> Option<RefMut<'_, K, V, BuildHasher>> {
+    pub fn get_mut(&self, k: &K) -> Option<RefMut<'_, K, V>> {
         self.0.as_ref()?.get_mut(k)
     }
 
@@ -53,14 +53,55 @@ impl<K: Eq + Hash, V> MaybeMap<K, V> {
     }
 }
 
+/// A map that is always there. `typesize` only measures maps of older versions of `dashmap`.
+#[derive(Debug)]
+pub(crate) struct Map<K: Eq + Hash, V>(DashMap<K, V, BuildHasher>);
+
+impl<K: Eq + Hash, V> Default for Map<K, V> {
+    fn default() -> Self {
+        Self(DashMap::default())
+    }
+}
+
+impl<K: Eq + Hash, V> std::ops::Deref for Map<K, V> {
+    type Target = DashMap<K, V, BuildHasher>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 #[cfg(feature = "typesize")]
-impl<K: Eq + Hash + TypeSize, V: TypeSize> TypeSize for MaybeMap<K, V> {
+impl<K: Eq + Hash + TypeSize, V: TypeSize> TypeSize for Map<K, V> {
     fn extra_size(&self) -> usize {
-        self.0.as_ref().map(DashMap::extra_size).unwrap_or_default()
+        map_extra_size(&self.0)
     }
 
     fn get_collection_item_count(&self) -> Option<usize> {
-        self.0.as_ref().and_then(DashMap::get_collection_item_count)
+        Some(self.0.len())
+    }
+}
+
+#[cfg(feature = "typesize")]
+fn map_extra_size<K, V>(map: &DashMap<K, V, BuildHasher>) -> usize
+where
+    K: Eq + Hash + TypeSize,
+    V: TypeSize,
+{
+    let entries: usize =
+        map.iter().map(|entry| entry.key().get_size() + entry.value().get_size()).sum();
+    let free = map.capacity().saturating_sub(map.len());
+    entries + free * (std::mem::size_of::<K>() + std::mem::size_of::<V>())
+}
+
+#[cfg(feature = "typesize")]
+impl<K: Eq + Hash + TypeSize, V: TypeSize> TypeSize for MaybeMap<K, V> {
+    fn extra_size(&self) -> usize {
+        self.0.as_ref().map(map_extra_size).unwrap_or_default()
+    }
+
+    fn get_collection_item_count(&self) -> Option<usize> {
+        self.0.as_ref().map(DashMap::len)
     }
 }
 
@@ -69,11 +110,11 @@ impl<K: Eq + Hash + TypeSize, V: TypeSize> TypeSize for MaybeMap<K, V> {
 /// map without allowing mutation of internal cache fields, which could cause issues.
 pub struct ReadOnlyMapRef<'a, K: Eq + Hash, V>(Option<&'a DashMap<K, V, BuildHasher>>);
 impl<K: Eq + Hash, V> ReadOnlyMapRef<'_, K, V> {
-    pub fn iter(&self) -> impl Iterator<Item = RefMulti<'_, K, V, BuildHasher>> {
+    pub fn iter(&self) -> impl Iterator<Item = RefMulti<'_, K, V>> {
         self.0.into_iter().flat_map(DashMap::iter)
     }
 
-    pub fn get(&self, k: &K) -> Option<Ref<'_, K, V, BuildHasher>> {
+    pub fn get(&self, k: &K) -> Option<Ref<'_, K, V>> {
         self.0?.get(k)
     }
 

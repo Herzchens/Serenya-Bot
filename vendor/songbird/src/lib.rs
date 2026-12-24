@@ -1,3 +1,5 @@
+// Channels carry handles of other channels, which nests their types deeply.
+#![recursion_limit = "256"]
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/serenity-rs/songbird/current/songbird.png",
     html_favicon_url = "https://raw.githubusercontent.com/serenity-rs/songbird/current/songbird-ico.png"
