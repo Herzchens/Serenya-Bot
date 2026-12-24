@@ -1,12 +1,16 @@
 use super::{AudioStream, Metadata, MetadataError, Parsed};
 
 use symphonia_core::{
-    codecs::{CodecRegistry, DecoderOptions},
+    codecs::{audio::AudioDecoderOptions, registry::CodecRegistry},
     errors::Error as SymphError,
-    formats::FormatOptions,
+    formats::{
+        probe::{Hint, Probe},
+        FormatOptions,
+        Track,
+        TrackType,
+    },
     io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions},
     meta::MetadataOptions,
-    probe::{Hint, Probe},
 };
 
 /// An initialised audio source.
@@ -19,7 +23,7 @@ pub enum LiveInput {
     /// An unread, raw file stream.
     Raw(AudioStream<Box<dyn MediaSource>>),
     /// An unread file which has been wrapped with a large read-ahead buffer.
-    Wrapped(AudioStream<MediaSourceStream>),
+    Wrapped(AudioStream<MediaSourceStream<'static>>),
     /// An audio file which has had its headers parsed and decoder state built.
     Parsed(Parsed),
 }
@@ -53,34 +57,27 @@ impl LiveInput {
             let input = w.input;
             let supports_backseek = input.is_seekable();
 
-            let probe_data = probe.format(
+            let format = probe.probe(
                 // Hint is ignored
                 &Hint::new(),
                 input,
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
+                FormatOptions::default(),
+                MetadataOptions::default(),
             )?;
-            let format = probe_data.format;
-            let meta = probe_data.metadata;
 
             // if default track exists, try to make a decoder
             // if that fails, linear scan and take first that succeeds
+            let decoder_of = |track: &Track| {
+                let params = track.codec_params.as_ref()?.audio()?;
+                codecs
+                    .make_audio_decoder(params, &AudioDecoderOptions::default())
+                    .ok()
+                    .map(|d| (d, track.id))
+            };
             let decoder = format
-                .default_track()
-                .and_then(|track| {
-                    codecs
-                        .make(&track.codec_params, &DecoderOptions::default())
-                        .ok()
-                        .map(|d| (d, track.id))
-                })
-                .or_else(|| {
-                    format.tracks().iter().find_map(|track| {
-                        codecs
-                            .make(&track.codec_params, &DecoderOptions::default())
-                            .ok()
-                            .map(|d| (d, track.id))
-                    })
-                });
+                .default_track(TrackType::Audio)
+                .and_then(decoder_of)
+                .or_else(|| format.tracks().iter().find_map(decoder_of));
 
             // No tracks is a playout error, a bad default track is also possible.
             // These are probably malformed? We could go best-effort, and fall back to tracks[0]
@@ -92,7 +89,6 @@ impl LiveInput {
                 format,
                 decoder,
                 track_id,
-                meta,
                 supports_backseek,
             };
 

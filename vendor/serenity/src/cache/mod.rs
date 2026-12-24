@@ -50,17 +50,19 @@ pub(crate) mod wrappers;
 
 #[cfg(feature = "temp_cache")]
 pub(crate) use wrappers::MaybeOwnedArc;
-use wrappers::{BuildHasher, MaybeMap, ReadOnlyMapRef};
+#[cfg(feature = "temp_cache")]
+use wrappers::BuildHasher;
+use wrappers::{Map, MaybeMap, ReadOnlyMapRef};
 
-type MessageCache = DashMap<ChannelId, HashMap<MessageId, Message>, BuildHasher>;
+type MessageCache = Map<ChannelId, HashMap<MessageId, Message>>;
 
 struct NotSend;
 
 enum CacheRefInner<'a, K, V, T> {
     #[cfg(feature = "temp_cache")]
     Arc(Arc<V>),
-    DashRef(Ref<'a, K, V, BuildHasher>),
-    DashMappedRef(MappedRef<'a, K, T, V, BuildHasher>),
+    DashRef(Ref<'a, K, V>),
+    DashMappedRef(MappedRef<'a, K, T, V>),
     ReadGuard(parking_lot::RwLockReadGuard<'a, V>),
 }
 
@@ -82,11 +84,11 @@ impl<'a, K, V, T> CacheRef<'a, K, V, T> {
         Self::new(CacheRefInner::Arc(inner.get_inner()))
     }
 
-    fn from_ref(inner: Ref<'a, K, V, BuildHasher>) -> Self {
+    fn from_ref(inner: Ref<'a, K, V>) -> Self {
         Self::new(CacheRefInner::DashRef(inner))
     }
 
-    fn from_mapped_ref(inner: MappedRef<'a, K, T, V, BuildHasher>) -> Self {
+    fn from_mapped_ref(inner: MappedRef<'a, K, T, V>) -> Self {
         Self::new(CacheRefInner::DashMappedRef(inner))
     }
 
@@ -217,7 +219,7 @@ pub struct Cache {
     /// This is simply a vecdeque so we can keep track of the order of messages inserted into the
     /// cache. When a maximum number of messages are in a channel's cache, we can pop the front and
     /// remove that ID from the cache.
-    pub(crate) message_queue: DashMap<ChannelId, VecDeque<MessageId>, BuildHasher>,
+    pub(crate) message_queue: Map<ChannelId, VecDeque<MessageId>>,
 
     // Miscellanous fixed-size data
     // ---
@@ -282,8 +284,8 @@ impl Cache {
 
             users: MaybeMap(settings.cache_users.then(DashMap::default)),
 
-            messages: DashMap::default(),
-            message_queue: DashMap::default(),
+            messages: Map::default(),
+            message_queue: Map::default(),
 
             shard_data: RwLock::new(CachedShardData {
                 total: 1,

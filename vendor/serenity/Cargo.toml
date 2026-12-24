@@ -145,7 +145,7 @@ version = "1.5.0"
 optional = true
 
 [dependencies.dashmap]
-version = "5.5.3"
+version = "6.2.1"
 features = ["serde"]
 optional = true
 
@@ -207,7 +207,7 @@ version = "1.0.108"
 features = ["raw_value"]
 
 [dependencies.serenity-voice-model]
-version = "0.2.1"
+version = "0.3"
 optional = true
 
 [dependencies.simd-json]
@@ -234,7 +234,7 @@ features = [
 ]
 
 [dependencies.tokio-tungstenite]
-version = "0.26.2"
+version = "0.30"
 features = ["url"]
 optional = true
 
@@ -243,7 +243,7 @@ version = "0.1.40"
 features = ["log"]
 
 [dependencies.typemap_rev]
-version = "0.3.0"
+version = "0.4"
 optional = true
 
 [dependencies.typesize]

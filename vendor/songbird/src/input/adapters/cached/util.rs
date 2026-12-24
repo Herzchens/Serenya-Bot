@@ -1,17 +1,22 @@
-use crate::{constants::*, driver::tasks::mixer::mix_logic, input::Parsed};
+use crate::{constants::*, driver::tasks::mixer::mix_logic::{self, ToOutputRate}, input::Parsed};
 
 use byteorder::{LittleEndian, WriteBytesExt};
-use rubato::{FftFixedOut, Resampler};
 use std::{
     io::{ErrorKind as IoErrorKind, Read, Result as IoResult, Seek, Write},
     mem,
     ops::Range,
 };
 use symphonia_core::{
-    audio::{AudioBuffer, AudioBufferRef, Layout, Signal, SignalSpec},
-    conv::IntoSample,
+    audio::{
+        conv::IntoSample,
+        layouts::CHANNEL_LAYOUT_STEREO,
+        sample::Sample,
+        Audio,
+        AudioBuffer,
+        AudioSpec,
+        GenericAudioBufferRef,
+    },
     io::MediaSource,
-    sample::Sample,
 };
 
 const SAMPLE_LEN: usize = mem::size_of::<f32>();
@@ -34,13 +39,11 @@ pub struct ToAudioBytes {
 }
 
 struct ResampleState {
-    /// Used to hold outputs from resampling, *ready to be used*.
-    resampled_data: Vec<Vec<f32>>,
-    /// The actual resampler.
-    resampler: FftFixedOut<f32>,
+    /// The actual resampler, with its outputs, *ready to be used*.
+    resampler: ToOutputRate,
     /// Used to hold inputs to resampler across packet boundaries.
     scratch: AudioBuffer<f32>,
-    /// The range of floats in `resampled_data` which have not yet
+    /// The range of floats in the output of `resampler` which have not yet
     /// been read.
     resample_pos: Range<usize>,
 }
@@ -49,50 +52,17 @@ impl ToAudioBytes {
     pub fn new(parsed: Parsed, chan_limit: Option<usize>) -> Self {
         let track_info = parsed.decoder.codec_params();
         let sample_rate = track_info.sample_rate.unwrap_or(SAMPLE_RATE_RAW as u32);
-        let maybe_layout = track_info.channel_layout;
-        let maybe_chans = track_info.channels;
-
-        let chan_count = if let Some(chans) = maybe_chans {
-            chans.count()
-        } else if let Some(layout) = maybe_layout {
-            match layout {
-                Layout::Mono => 1,
-                Layout::Stereo => 2,
-                Layout::TwoPointOne => 3,
-                Layout::FivePointOne => 6,
-            }
-        } else {
-            2
-        };
+        let chans = track_info.channels.clone().unwrap_or(CHANNEL_LAYOUT_STEREO);
+        let chan_count = chans.count();
 
         let chan_limit = chan_limit.unwrap_or(chan_count);
 
         let resample = (sample_rate != SAMPLE_RATE_RAW as u32).then(|| {
-            let spec = if let Some(chans) = maybe_chans {
-                SignalSpec::new(SAMPLE_RATE_RAW as u32, chans)
-            } else if let Some(layout) = maybe_layout {
-                SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, layout)
-            } else {
-                SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, Layout::Stereo)
-            };
-
-            let scratch = AudioBuffer::<f32>::new(MONO_FRAME_SIZE as u64, spec);
-
-            // TODO: integ. error handling here.
-            let resampler = FftFixedOut::new(
-                sample_rate as usize,
-                SAMPLE_RATE_RAW,
-                RESAMPLE_OUTPUT_FRAME_SIZE,
-                4,
-                chan_count,
-            )
-            .expect("Failed to create resampler.");
-
-            let resampled_data = resampler.output_buffer_allocate(true);
+            let spec = AudioSpec::new(SAMPLE_RATE_RAW as u32, chans);
+            let scratch = AudioBuffer::<f32>::new(spec, MONO_FRAME_SIZE);
 
             ResampleState {
-                resampled_data,
-                resampler,
+                resampler: ToOutputRate::new(sample_rate as usize, chan_count),
                 scratch,
                 resample_pos: 0..0,
             }
@@ -150,7 +120,7 @@ impl Read for ToAudioBytes {
             if let Some(resample) = self.resample.as_mut() {
                 if !buf.is_empty() && !resample.resample_pos.is_empty() {
                     let bytes_advanced = write_resample_buffer(
-                        &resample.resampled_data,
+                        &resample.resampler.output,
                         buf,
                         &mut resample.resample_pos,
                         &mut self.interrupted_samples,
@@ -169,8 +139,8 @@ impl Read for ToAudioBytes {
             // Now work with new packets.
             let source_packet = if !self.inner_pos.is_empty() {
                 Some(self.parsed.decoder.last_decoded())
-            } else if let Ok(pkt) = self.parsed.format.next_packet() {
-                if pkt.track_id() != self.parsed.track_id {
+            } else if let Ok(Some(pkt)) = self.parsed.format.next_packet() {
+                if pkt.track_id != self.parsed.track_id {
                     continue;
                 }
 
@@ -191,27 +161,19 @@ impl Read for ToAudioBytes {
 
                 if let Some(resample) = self.resample.as_mut() {
                     if resample.scratch.frames() != 0 {
-                        let data = &mut resample.resampled_data;
                         let resampler = &mut resample.resampler;
                         let in_len = resample.scratch.frames();
-                        let to_render = resampler.input_frames_next().saturating_sub(in_len);
+                        let to_render = resampler.needed().saturating_sub(in_len);
 
                         if to_render != 0 {
-                            resample.scratch.render_reserved(Some(to_render));
-                            for plane in resample.scratch.planes_mut().planes() {
-                                for val in &mut plane[in_len..] {
-                                    *val = 0.0f32;
-                                }
-                            }
+                            resample.scratch.render_silence(Some(to_render));
                         }
 
                         // Luckily, we make use of the WHOLE input buffer here.
-                        resampler
-                            .process_into_buffer(resample.scratch.planes().planes(), data, None)
-                            .unwrap();
+                        resampler.run(&mix_logic::planes(&resample.scratch, self.chan_count));
 
                         // Calculate true end position using sample rate math
-                        let ratio = (data[0].len() as f32) / (resample.scratch.frames() as f32);
+                        let ratio = (resampler.output[0].len() as f32) / (resample.scratch.frames() as f32);
                         let out_samples = (ratio * (in_len as f32)).round() as usize;
 
                         resample.scratch.clear();
@@ -235,31 +197,26 @@ impl Read for ToAudioBytes {
                     continue;
                 }
 
-                let needed_in_frames = resample.resampler.input_frames_next();
+                let needed_in_frames = resample.resampler.needed();
                 let available_frames = self.inner_pos.len();
 
                 let force_copy =
                     resample.scratch.frames() != 0 || needed_in_frames > available_frames;
 
-                if (!force_copy) && matches!(source_packet, AudioBufferRef::F32(_)) {
+                if (!force_copy) && matches!(source_packet, GenericAudioBufferRef::F32(_)) {
                     // This is the only case where we can pull off a straight resample...
                     // I.e., skip scratch.
 
                     // NOTE: if let needed as if-let && {bool} is nightly only.
-                    if let AudioBufferRef::F32(s_pkt) = source_packet {
+                    if let GenericAudioBufferRef::F32(s_pkt) = source_packet {
                         let refs: Vec<&[f32]> = s_pkt
-                            .planes()
-                            .planes()
-                            .iter()
+                            .iter_planes()
                             .map(|s| &s[self.inner_pos.start..][..needed_in_frames])
                             .collect();
 
                         self.inner_pos.start += needed_in_frames;
 
-                        resample
-                            .resampler
-                            .process_into_buffer(&refs, &mut resample.resampled_data, None)
-                            .unwrap();
+                        resample.resampler.run(&refs);
                     } else {
                         unreachable!()
                     }
@@ -271,7 +228,7 @@ impl Read for ToAudioBytes {
                     let missing_frames = needed_in_frames - old_scratch_len;
                     let frames_to_take = available_frames.min(missing_frames);
 
-                    resample.scratch.render_reserved(Some(frames_to_take));
+                    resample.scratch.render_uninit(Some(frames_to_take));
                     mix_logic::copy_into_resampler(
                         &source_packet,
                         &mut resample.scratch,
@@ -285,19 +242,14 @@ impl Read for ToAudioBytes {
                     if resample.scratch.frames() == needed_in_frames {
                         resample
                             .resampler
-                            .process_into_buffer(
-                                resample.scratch.planes().planes(),
-                                &mut resample.resampled_data,
-                                None,
-                            )
-                            .unwrap();
+                            .run(&mix_logic::planes(&resample.scratch, self.chan_count));
                         resample.scratch.clear();
                     } else {
                         continue;
                     }
                 }
 
-                resample.resample_pos = 0..resample.resampled_data[0].len();
+                resample.resample_pos = 0..resample.resampler.output[0].len();
             } else {
                 // Newest packet may be used straight away: just convert format
                 // to ensure it's f32.
@@ -335,7 +287,7 @@ impl MediaSource for ToAudioBytes {
 
 #[inline]
 fn write_out(
-    source: &AudioBufferRef<'_>,
+    source: &GenericAudioBufferRef<'_>,
     target: &mut [u8],
     source_pos: &mut Range<usize>,
     spillover: &mut Vec<f32>,
@@ -343,25 +295,25 @@ fn write_out(
     num_chans: usize,
 ) -> usize {
     match source {
-        AudioBufferRef::U8(v) =>
+        GenericAudioBufferRef::U8(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::U16(v) =>
+        GenericAudioBufferRef::U16(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::U24(v) =>
+        GenericAudioBufferRef::U24(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::U32(v) =>
+        GenericAudioBufferRef::U32(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::S8(v) =>
+        GenericAudioBufferRef::S8(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::S16(v) =>
+        GenericAudioBufferRef::S16(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::S24(v) =>
+        GenericAudioBufferRef::S24(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::S32(v) =>
+        GenericAudioBufferRef::S32(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::F32(v) =>
+        GenericAudioBufferRef::F32(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
-        AudioBufferRef::F64(v) =>
+        GenericAudioBufferRef::F64(v) =>
             write_symph_buffer(v, target, source_pos, spillover, spill_range, num_chans),
     }
 }
@@ -394,7 +346,7 @@ where
         *spill_range = 0..num_chans * SAMPLE_LEN;
     }
 
-    for (i, plane) in source.planes().planes()[..num_chans].iter().enumerate() {
+    for (i, plane) in source.iter_planes().take(num_chans).enumerate() {
         for (j, sample) in plane[source_pos.start..][..to_write].iter().enumerate() {
             // write this into the correct slot of buf.
             let addr = ((j * num_chans) + i) * SAMPLE_LEN;

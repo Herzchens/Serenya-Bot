@@ -9,7 +9,6 @@ use resonare::{Container, Delivery, MediaSource, ProviderId};
 use serenya_audio::{Engine, EngineConfig, PipelineEvent, PipelineHandle};
 use songbird::input::codecs::{get_codec_registry, get_probe};
 use songbird::input::{Input, LiveInput, Parsed};
-use symphonia::core::audio::SampleBuffer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -263,12 +262,11 @@ impl Consumer {
     /// One packet as the mixer would take it: raw bytes and decoded stereo.
     pub async fn packet(&mut self) -> Option<(Vec<u8>, Vec<f32>)> {
         self.ready().await;
-        let packet = self.parsed.format.next_packet().ok()?;
-        let raw = packet.buf().to_vec();
+        let packet = self.parsed.format.next_packet().ok()??;
         let audio = self.parsed.decoder.decode(&packet).expect("decodable");
-        let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
-        samples.copy_interleaved_ref(audio);
-        Some((raw, samples.samples().to_vec()))
+        let mut samples = Vec::new();
+        audio.copy_to_vec_interleaved(&mut samples);
+        Some((packet.data.into_vec(), samples))
     }
 
     /// At least `seconds` of stereo audio, or less at the end of the stream.

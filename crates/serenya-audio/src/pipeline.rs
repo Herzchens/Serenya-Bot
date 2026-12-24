@@ -8,17 +8,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use resonare::Codec;
-use symphonia::core::codecs::{CODEC_TYPE_OPUS, CodecParameters};
+use symphonia::core::audio::sample::SampleFormat;
+use symphonia::core::codecs::CodecParameters;
+use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::errors::SeekErrorKind;
 use symphonia::core::formats::{
-    Cue, FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo, Track,
+    FORMAT_ID_NULL, FormatInfo, FormatReader, MediaInfo, SeekMode, SeekTo, SeekedTo, Track,
 };
 use symphonia::core::io::{
     MediaSource as SymphoniaSource, MediaSourceStream, MediaSourceStreamOptions,
 };
 use symphonia::core::meta::{Metadata, MetadataLog};
-use symphonia::core::sample::SampleFormat;
-use symphonia::core::units::TimeBase;
+use symphonia::core::packet::Packet;
+use symphonia::core::units::{TimeBase, Timestamp};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -520,41 +523,49 @@ impl SymphoniaSource for Reader {
 pub(crate) struct OpusFeed {
     reader: Reader,
     tracks: [Track; 1],
-    timestamp: u64,
+    media: MediaInfo,
+    timestamp: Timestamp,
     metadata: MetadataLog,
 }
 
 impl OpusFeed {
     /// What songbird's own DCA reader declares, so that the mixer treats the
     /// stream the same way.
-    pub fn codec_params() -> CodecParameters {
-        let mut params = CodecParameters::new();
+    pub fn codec_params() -> AudioCodecParameters {
+        let mut params = AudioCodecParameters::new();
         params
-            .for_codec(CODEC_TYPE_OPUS)
+            .for_codec(CODEC_ID_OPUS)
             .with_max_frames_per_packet(1)
             .with_sample_rate(OUTPUT_RATE)
-            .with_time_base(TimeBase::new(1, OUTPUT_RATE))
             .with_sample_format(SampleFormat::F32);
         params
     }
 
-    pub fn new(reader: Reader, params: CodecParameters) -> Self {
+    pub fn new(reader: Reader, params: AudioCodecParameters) -> Self {
+        let mut track = Track::new(0);
+        track.with_codec_params(CodecParameters::Audio(params));
+        track.time_base = TimeBase::try_from_recip(OUTPUT_RATE);
         Self {
             reader,
-            tracks: [Track::new(0, params)],
-            timestamp: 0,
+            media: MediaInfo::from_track(&track),
+            tracks: [track],
+            timestamp: Timestamp::ZERO,
             metadata: MetadataLog::default(),
         }
     }
 }
 
 impl FormatReader for OpusFeed {
-    fn try_new(_: MediaSourceStream, _: &FormatOptions) -> symphonia::core::errors::Result<Self> {
-        symphonia::core::errors::unsupported_error("an Opus feed is built from a pipeline")
+    fn format_info(&self) -> &FormatInfo {
+        &FormatInfo {
+            format: FORMAT_ID_NULL,
+            short_name: "opus",
+            long_name: "Opus packets of a pipeline",
+        }
     }
 
-    fn cues(&self) -> &[Cue] {
-        &[]
+    fn media_info(&self) -> &MediaInfo {
+        &self.media
     }
 
     fn metadata(&mut self) -> Metadata<'_> {
@@ -570,28 +581,32 @@ impl FormatReader for OpusFeed {
         &self.tracks
     }
 
-    fn next_packet(&mut self) -> symphonia::core::errors::Result<Packet> {
+    fn next_packet(&mut self) -> symphonia::core::errors::Result<Option<Packet>> {
         let reader = &mut self.reader;
         if !reader.eof {
             reader.refill();
         }
         if reader.eof {
-            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+            return Ok(None);
         }
         // Each chunk is one packet behind its two-byte DCA length.
         let data = reader.current.get(2..).unwrap_or_default();
         let samples = opus2::packet::get_nb_samples(data, OUTPUT_RATE)
             .map_err(|_| symphonia::core::errors::Error::DecodeError("not an Opus packet"))?;
-        let packet = Packet::new_from_slice(0, self.timestamp, samples as u64, data);
-        self.timestamp += samples as u64;
+        let duration = (samples as u64).into();
+        let packet = Packet::new(0, self.timestamp, duration, data);
+        self.timestamp = self.timestamp.saturating_add(duration);
         reader.cursor = reader.current.len();
         if let Some(end48) = reader.end48.take() {
             reader.shared.consumed_to(end48);
         }
-        Ok(packet)
+        Ok(Some(packet))
     }
 
-    fn into_inner(self: Box<Self>) -> MediaSourceStream {
+    fn into_inner<'s>(self: Box<Self>) -> MediaSourceStream<'s>
+    where
+        Self: 's,
+    {
         MediaSourceStream::new(
             Box::new(io::Cursor::new(Vec::new())),
             MediaSourceStreamOptions::default(),

@@ -32,7 +32,13 @@ use flume::{Receiver, SendError, Sender, TryRecvError};
 use opus2::{Application as CodingMode, Bitrate, Encoder as OpusEncoder, SoftClip};
 use rand::random;
 #[cfg(feature = "resample")]
-use rubato::{FftFixedOut, Resampler};
+use rubato::{
+    audioadapter_buffers::direct::{SequentialSliceOfSlices, SequentialSliceOfVecs},
+    Fft,
+    FixedSync,
+    Resampler,
+    WindowFunction,
+};
 use std::{
     io::Write,
     result::Result as StdResult,
@@ -40,11 +46,18 @@ use std::{
     time::{Duration, Instant},
 };
 use symphonia_core::{
-    audio::{AudioBuffer, AudioBufferRef, Layout, SampleBuffer, Signal, SignalSpec},
-    codecs::CODEC_TYPE_OPUS,
-    conv::IntoSample,
+    audio::{
+        conv::IntoSample,
+        layouts::CHANNEL_LAYOUT_STEREO,
+        sample::Sample,
+        Audio,
+        AudioBuffer,
+        AudioMut,
+        AudioSpec,
+        GenericAudioBufferRef,
+    },
+    codecs::audio::well_known::CODEC_ID_OPUS,
     formats::SeekTo,
-    sample::Sample,
     units::Time,
 };
 use tokio::runtime::Handle;
@@ -98,19 +111,18 @@ pub struct MixBuffers {
     /// Samples of one track on their way to its resampler.
     scratch: AudioBuffer<f32>,
     /// `mix` as libopus takes it, interleaved.
-    interleaved: SampleBuffer<f32>,
+    interleaved: Vec<f32>,
 }
 
 impl MixBuffers {
     fn new(mode: MixMode) -> Self {
-        let frames = MONO_FRAME_SIZE as u64;
-        let spec = |layout| SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, layout);
-        let mut mix = AudioBuffer::new(frames, spec(mode.symph_layout()));
-        mix.render_reserved(Some(MONO_FRAME_SIZE));
+        let spec = |layout| AudioSpec::new(SAMPLE_RATE_RAW as u32, layout);
+        let mut mix = AudioBuffer::new(spec(mode.symph_layout()), MONO_FRAME_SIZE);
+        mix.render_silence(Some(MONO_FRAME_SIZE));
         Self {
             mix,
-            scratch: AudioBuffer::new(frames, spec(Layout::Stereo)),
-            interleaved: SampleBuffer::new(frames, spec(mode.symph_layout())),
+            scratch: AudioBuffer::new(spec(CHANNEL_LAYOUT_STEREO), MONO_FRAME_SIZE),
+            interleaved: vec![0.0; mode.sample_count_in_frame()],
         }
     }
 }
@@ -593,11 +605,11 @@ impl Mixer {
             // Not for an Opus frame that passes through: it has no samples.
             if let (MixType::MixedPcm(n), Some(buffers)) = (mix_len, &mut self.buffers) {
                 // The mix is planar, and libopus wants it interleaved.
-                buffers.interleaved.copy_interleaved_typed(&buffers.mix);
+                buffers.mix.copy_to_slice_interleaved(&mut buffers.interleaved);
 
                 if self.config.use_softclip {
                     self.soft_clip.apply(
-                        &mut buffers.interleaved.samples_mut()
+                        &mut buffers.interleaved
                             [..n * self.config.mix_mode.channels()],
                     );
                 }
@@ -624,7 +636,7 @@ impl Mixer {
                 MixType::MixedPcm(_) => {
                     let mixed = self.buffers.as_ref().expect("a mixed frame has its buffers");
                     let len = self.config.mix_mode.sample_count_in_frame();
-                    OutputMessage::Mixed(mixed.interleaved.samples()[..len].to_vec())
+                    OutputMessage::Mixed(mixed.interleaved[..len].to_vec())
                 },
             };
 
@@ -640,7 +652,7 @@ impl Mixer {
 
         // Zero out all planes of the mix buffer if any audio was written.
         if let (MixType::MixedPcm(1..), Some(buffers)) = (mix_len, &mut self.buffers) {
-            for plane in buffers.mix.planes_mut().planes() {
+            for plane in buffers.mix.iter_planes_mut() {
                 plane.fill(0.0);
             }
         }
@@ -678,7 +690,7 @@ impl Mixer {
                     return Ok(0);
                 };
                 encoder.encode_float(
-                    &buffers.interleaved.samples()[..self.config.mix_mode.sample_count_in_frame()],
+                    &buffers.interleaved[..self.config.mix_mode.sample_count_in_frame()],
                     &mut payload[first_payload_byte..total_payload_space],
                 )?
             },
@@ -986,7 +998,7 @@ mod dave_tests {
 
         let mut packet = vec![0u8; VOICE_PACKET_MAX];
         let mut buffers = MixBuffers::new(mixer.config.mix_mode);
-        buffers.interleaved.copy_interleaved_typed(&buffers.mix);
+        buffers.mix.copy_to_slice_interleaved(&mut buffers.interleaved);
         mixer.buffers = Some(Box::new(buffers));
         let silence = MixType::MixedPcm(MONO_FRAME_SIZE);
         assert!(mixer.prep_packet(silence, &mut packet).unwrap() > 0);

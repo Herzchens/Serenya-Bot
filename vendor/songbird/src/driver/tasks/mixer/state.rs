@@ -6,7 +6,7 @@ use crate::{
 };
 use flume::Receiver;
 #[cfg(feature = "resample")]
-use rubato::FftFixedOut;
+use super::mix_logic::ToOutputRate;
 use std::time::Instant;
 
 pub enum InputState {
@@ -59,7 +59,7 @@ pub struct PreparingInfo {
 pub struct DecodeState {
     pub inner_pos: usize,
     #[cfg(feature = "resample")]
-    pub resampler: Option<(usize, FftFixedOut<f32>, Vec<Vec<f32>>)>,
+    pub resampler: Option<ToOutputRate>,
     pub passthrough: Passthrough,
     pub passthrough_violations: u8,
 }

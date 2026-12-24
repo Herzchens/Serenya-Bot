@@ -7,8 +7,7 @@ use std::time::Duration;
 use resonare::MediaSource;
 use songbird::input::codecs::get_codec_registry;
 use songbird::input::{AudioStream, Input, LiveInput, Parsed, RawAdapter};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::probe::ProbedMetadata;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -168,7 +167,8 @@ impl Prepared {
             }
             Mode::Passthrough | Mode::Encode => {
                 let params = OpusFeed::codec_params();
-                match get_codec_registry().make(&params, &DecoderOptions::default()) {
+                let options = AudioDecoderOptions::default();
+                match get_codec_registry().make_audio_decoder(&params, &options) {
                     Ok(decoder) => Input::Live(
                         LiveInput::Parsed(Parsed {
                             format: Box::new(OpusFeed::new(
@@ -177,7 +177,6 @@ impl Prepared {
                             )),
                             decoder,
                             track_id: 0,
-                            meta: ProbedMetadata::default(),
                             supports_backseek: false,
                         }),
                         None,

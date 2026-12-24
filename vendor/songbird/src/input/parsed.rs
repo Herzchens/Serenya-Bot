@@ -1,4 +1,4 @@
-use symphonia_core::{codecs::Decoder, formats::FormatReader, probe::ProbedMetadata};
+use symphonia_core::{codecs::audio::AudioDecoder, formats::FormatReader, units::TimeBase};
 
 /// An audio file which has had its headers parsed and decoder state built.
 pub struct Parsed {
@@ -10,22 +10,24 @@ pub struct Parsed {
     pub format: Box<dyn FormatReader>,
 
     /// Decoder state for the chosen track.
-    pub decoder: Box<dyn Decoder>,
+    pub decoder: Box<dyn AudioDecoder>,
 
     /// The chosen track's ID.
     ///
     /// This is required to identify the correct packet stream inside the container.
     pub track_id: u32,
 
-    /// Metadata extracted by symphonia while detecting a file's format.
-    ///
-    /// Typically, this detects metadata *outside* the file's core format (i.e.,
-    /// ID3 tags in MP3 and WAV files).
-    pub meta: ProbedMetadata,
-
     /// Whether the contained format supports arbitrary seeking.
     ///
     /// If set to false, Songbird will attempt to recreate the input if
     /// it must seek backwards.
     pub supports_backseek: bool,
+}
+
+impl Parsed {
+    /// The unit of the chosen track's timestamps.
+    pub(crate) fn time_base(&self) -> Option<TimeBase> {
+        let mut tracks = self.format.tracks().iter();
+        tracks.find(|track| track.id == self.track_id)?.time_base
+    }
 }

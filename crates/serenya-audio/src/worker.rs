@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use resonare::Codec;
-use symphonia::core::formats::Packet;
+use symphonia::core::packet::Packet;
 use tokio::sync::oneshot;
 
 use crate::demux::{Media, OUTPUT_RATE};
@@ -258,7 +258,7 @@ impl Worker {
             let Some(packet) = media.next_packet()? else {
                 break;
             };
-            let samples = opus2::packet::get_nb_samples(packet.buf(), OUTPUT_RATE);
+            let samples = opus2::packet::get_nb_samples(&packet.data, OUTPUT_RATE);
             self.peeked.push_back(packet);
             if samples.ok() != Some(CHUNK_FRAMES) {
                 return Ok(false);
@@ -277,7 +277,7 @@ impl Worker {
         let packet = media.next_packet()?;
         if let Some(packet) = &packet {
             let (read, _) = self.shared.counters.supply.last_read();
-            self.last_packet = packet.buf().len() as u64;
+            self.last_packet = packet.data.len() as u64;
             self.unpacked = match read == self.read {
                 true => self.unpacked + self.last_packet,
                 false => 0,
@@ -316,12 +316,11 @@ impl Worker {
             self.reopen(from)?;
         } else if self.jumpable {
             let jumped = self.media.as_mut().is_some_and(|media| {
-                let pre_skip = u64::from(media.details.pre_skip);
                 // Landing past the target itself, not past the pre-rolled
                 // request, means the demuxer could not go back.
                 media
-                    .seek(from + to_duration(pre_skip))
-                    .is_ok_and(|landed| landed <= (target48 + pre_skip) as i64)
+                    .seek(from)
+                    .is_ok_and(|landed| landed <= target48 as i64)
             });
             if jumped {
                 self.reset_timeline();
@@ -402,7 +401,6 @@ impl Worker {
             return Err(AudioError::Stopped);
         };
         let timestamp = media.timestamp48(packet);
-        let pre_skip = i64::from(media.details.pre_skip);
         let rate = match media.decode(packet, &mut self.decoded)? {
             Some(rate) => rate,
             // Conceal a damaged packet with silence to keep the timeline.
@@ -433,8 +431,7 @@ impl Worker {
             }
             self.resampler = Some(To48k::new(rate)?);
         }
-        self.anchor
-            .get_or_insert(self.base48 + timestamp - pre_skip);
+        self.anchor.get_or_insert(self.base48 + timestamp);
         if let Some(resampler) = &mut self.resampler {
             resampler.push(&self.decoded, &mut self.resampled);
         }
@@ -550,20 +547,17 @@ impl Worker {
         let Some(packet) = self.next_packet()? else {
             return Ok(None);
         };
-        let Ok(samples) = opus2::packet::get_nb_samples(packet.buf(), OUTPUT_RATE) else {
+        let Ok(samples) = opus2::packet::get_nb_samples(&packet.data, OUTPUT_RATE) else {
             return Ok(Some(false));
         };
-        let Ok(length) = i16::try_from(packet.buf().len()) else {
+        let Ok(length) = i16::try_from(packet.data.len()) else {
             return Ok(Some(false));
         };
         let Some(media) = &self.media else {
             return Err(AudioError::Stopped);
         };
         let timestamp = media.timestamp48(&packet);
-        let pre_skip = i64::from(media.details.pre_skip);
-        let anchor = *self
-            .anchor
-            .get_or_insert(self.base48 + timestamp - pre_skip);
+        let anchor = *self.anchor.get_or_insert(self.base48 + timestamp);
         let start = anchor.saturating_add_unsigned(self.produced);
         self.produced += samples as u64;
         let end = start.saturating_add_unsigned(samples as u64);
@@ -572,7 +566,7 @@ impl Worker {
         }
         let mut data = self.buffer();
         data.extend_from_slice(&length.to_le_bytes());
-        data.extend_from_slice(packet.buf());
+        data.extend_from_slice(&packet.data);
         self.push(Item::Audio(Chunk {
             data,
             end48: end.max(0) as u64,
