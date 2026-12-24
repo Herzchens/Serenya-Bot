@@ -14,8 +14,9 @@ use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 
+use super::autoplay::first_unheard;
 use super::timings::Stage;
-use super::{Player, Playing, Services, Voice, first_unheard};
+use super::{Player, Playing, Services, Voice};
 use crate::domain::perms::{Actor, Presence};
 use crate::domain::queue::NewEntry;
 use crate::session::actor::SessionHandle;
@@ -1343,4 +1344,33 @@ fn autoplay_does_not_repeat_a_song_under_another_address() {
     assert_eq!(first_unheard(radio(), &heard).unwrap().id, "new");
     let heard = [&heard[..], &radio()[1..]].concat();
     assert!(first_unheard(radio(), &heard).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_history_leads_autoplay_only_for_those_who_keep_one() {
+    let rig = Rig::new().await;
+    let services = &rig.services;
+    let store = &services.store;
+    let ids = |songs: Vec<TrackInfo>| songs.into_iter().map(|s| s.id).collect::<Vec<_>>();
+    assert!(services.history_of(USER, 0, &[]).await.is_empty());
+    for id in ["a", "b", "c", "b"] {
+        let song = TrackInfo::new(ProviderId::YouTube, id, format!("https://y/{id}"), id);
+        store
+            .add_history(
+                USER,
+                serenya_store::Entry::from_track(&song, MatchMode::Exact),
+            )
+            .await
+            .unwrap();
+    }
+    // The newest first, each once, and another one each turn.
+    assert_eq!(ids(services.history_of(USER, 0, &[]).await), ["b", "c"]);
+    assert_eq!(ids(services.history_of(USER, 1, &[]).await), ["c", "a"]);
+    let tired = [(ProviderId::YouTube, "b".to_owned())];
+    assert_eq!(ids(services.history_of(USER, 0, &tired).await), ["c", "a"]);
+    assert!(services.history_of(USER + 1, 0, &[]).await.is_empty());
+
+    let off = |settings: &mut serenya_store::UserSettings| settings.history_enabled = false;
+    store.update_user_settings(USER, off).await.unwrap();
+    assert!(services.history_of(USER, 0, &[]).await.is_empty());
 }

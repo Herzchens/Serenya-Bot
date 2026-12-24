@@ -20,6 +20,28 @@ fn entry(title: &str, owner: UserId) -> NewEntry {
     NewEntry::by(owner, track, MatchMode::Exact)
 }
 
+/// What autoplay found by `seed`.
+fn suggested(title: &str, seed: &str) -> Suggestion {
+    let mut entry = entry(title, ALICE);
+    entry.autoplay = true;
+    Suggestion {
+        entry,
+        seed: (ProviderId::YouTube, seed.into()),
+    }
+}
+
+/// The last request for a suggestion.
+fn wanted(effects: &[Effect]) -> Option<(Taste, u64)> {
+    effects.iter().rev().find_map(|e| match e {
+        Effect::Autoplay { from, token, .. } => Some((Taste::clone(from), *token)),
+        _ => None,
+    })
+}
+
+fn titles(tracks: &[TrackInfo]) -> Vec<&str> {
+    tracks.iter().map(|t| t.title.as_str()).collect()
+}
+
 fn session(users: &[UserId]) -> SessionState {
     let mut s = SessionState::new(SessionSettings::default());
     s.on_connected(1);
@@ -356,8 +378,7 @@ fn autoplay_only_when_empty_and_enabled() {
             _ => None,
         })
         .unwrap();
-    let mut auto = entry("related", 0);
-    auto.autoplay = true;
+    let auto = suggested("related", "a");
     s.on_autoplay(token, Some(auto.clone()));
     assert_eq!(current(&s), "related");
     // A user addition made meanwhile invalidates the pending suggestion.
@@ -388,22 +409,16 @@ fn autoplay_has_its_song_before_the_last_one_ends() {
     s.on_autoplay(token, None);
     assert!(notices(&s.take_effects()).is_empty());
 
-    let mut auto = entry("related", ALICE);
-    auto.autoplay = true;
+    let auto = suggested("related", "a");
     s.on_autoplay(token, Some(auto.clone()));
     assert_eq!((current(&s), s.queue.len()), ("a", 1));
     s.take_effects();
     // One that is not wanted is not suggested again.
     s.remove(actor(ALICE), &[1]).unwrap();
     let effects = s.take_effects();
-    let Some(Effect::Autoplay { exclude, token, .. }) = effects
-        .iter()
-        .find(|e| matches!(e, Effect::Autoplay { .. }))
-    else {
-        panic!("{effects:?}");
-    };
-    assert!(exclude.iter().any(|t| t.title == "related"));
-    s.on_autoplay(*token, Some(auto));
+    let (taste, token) = wanted(&effects).unwrap();
+    assert!(titles(&taste.heard).contains(&"related"));
+    s.on_autoplay(token, Some(auto));
     // It goes first when autoplay does, and gives way to any other song.
     s.set_autoplay(actor(ALICE), false).unwrap();
     assert_eq!(s.queue.len(), 0);
@@ -419,24 +434,12 @@ fn autoplay_goes_on_after_a_song_that_does_not_play() {
     s.on_finished(s.generation());
     let mut tried = Vec::new();
     for name in ["x", "y", "z"] {
-        let effects = s.take_effects();
-        let found = effects.iter().find_map(|e| match e {
-            Effect::Autoplay {
-                seed,
-                exclude,
-                token,
-                ..
-            } => Some((seed, exclude, *token)),
-            _ => None,
-        });
-        let (seed, exclude, token) = found.expect("autoplay gave up");
-        assert_eq!(seed.title, "a", "what played, not what did not");
+        let (taste, token) = wanted(&s.take_effects()).expect("autoplay gave up");
+        assert_eq!(taste.last.title, "a", "what played, not what did not");
         for old in &tried {
-            assert!(exclude.iter().any(|t| t.title == *old), "{old} again");
+            assert!(titles(&taste.heard).contains(old), "{old} again");
         }
-        let mut auto = entry(name, ALICE);
-        auto.autoplay = true;
-        s.on_autoplay(token, Some(auto));
+        s.on_autoplay(token, Some(suggested(name, "a")));
         assert_eq!(current(&s), name);
         s.take_effects();
         s.on_failed(
@@ -453,12 +456,80 @@ fn autoplay_goes_on_after_a_song_that_does_not_play() {
 }
 
 #[test]
+fn autoplay_goes_by_the_songs_of_the_session_owner() {
+    let songs = [("a1", ALICE), ("b1", BOB), ("a2", ALICE), ("b2", BOB)];
+    let mut s = playing(&[ALICE, BOB], &songs);
+    s.autoplay = true;
+    for _ in songs {
+        s.on_started(s.generation(), true);
+        s.on_finished(s.generation());
+    }
+    let mut firsts = Vec::new();
+    for name in ["x", "y", "z"] {
+        let (taste, token) = wanted(&s.take_effects()).unwrap();
+        assert_eq!((taste.owner, taste.own.len()), (Some(ALICE), 2));
+        let first = taste.own[0].title.clone();
+        s.on_autoplay(token, Some(suggested(name, &first)));
+        firsts.push(first);
+        s.take_effects();
+        s.on_started(s.generation(), true);
+        s.on_finished(s.generation());
+    }
+    // They take turns, and what autoplay found is not taken for a wish.
+    assert_eq!(firsts, ["a2", "a1", "a2"]);
+}
+
+#[test]
+fn a_song_whose_followers_are_skipped_leads_no_more() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.autoplay = true;
+    s.on_finished(s.generation());
+    let (_, mut token) = wanted(&s.take_effects()).unwrap();
+    let mut skipped_after = |played: Duration, name: &str| {
+        s.on_autoplay(token, Some(suggested(name, "a")));
+        s.on_started(s.generation(), true);
+        s.begun = Instant::now().checked_sub(played);
+        s.skip(actor(ALICE), 1, false).unwrap();
+        let (taste, next) = wanted(&s.take_effects()).unwrap();
+        token = next;
+        taste.own.len()
+    };
+    // Heard for a while and then skipped says nothing against it.
+    assert_eq!(skipped_after(Duration::from_secs(90), "w"), 1);
+    assert_eq!(skipped_after(Duration::from_secs(90), "x"), 1);
+    assert_eq!(skipped_after(Duration::from_secs(5), "y"), 1);
+    assert_eq!(skipped_after(Duration::from_secs(5), "z"), 0);
+}
+
+#[test]
+fn the_first_to_add_a_song_after_the_owner_left_owns_the_session() {
+    let present = |s: &mut SessionState, users: &[UserId]| {
+        s.on_presence(Presence(users.iter().copied().collect()), Duration::ZERO);
+    };
+    let mut s = playing(&[ALICE, BOB, CAROL], &[("a", ALICE)]);
+    s.play(actor(BOB), vec![entry("b", BOB)]).unwrap();
+    assert_eq!(s.session_owner, Some(ALICE), "still here");
+    // Nobody takes over by staying, and who comes back in time stays the owner.
+    present(&mut s, &[BOB, CAROL]);
+    assert_eq!(s.session_owner, Some(ALICE));
+    present(&mut s, &[ALICE, BOB, CAROL]);
+    s.play(actor(CAROL), vec![entry("c", CAROL)]).unwrap();
+    assert_eq!(s.session_owner, Some(ALICE));
+
+    present(&mut s, &[BOB, CAROL]);
+    s.play(actor(CAROL), vec![entry("d", CAROL)]).unwrap();
+    assert_eq!(s.session_owner, Some(CAROL));
+    present(&mut s, &[ALICE, BOB, CAROL]);
+    s.play(actor(ALICE), vec![entry("e", ALICE)]).unwrap();
+    assert_eq!(s.session_owner, Some(CAROL), "it does not go back");
+}
+
+#[test]
 fn a_loop_repeats_no_suggestion() {
     let mut s = playing(&[ALICE], &[("a", ALICE)]);
     s.set_autoplay(actor(ALICE), true).unwrap();
     let token = asked(&s.take_effects()).unwrap();
-    let mut auto = entry("related", ALICE);
-    auto.autoplay = true;
+    let auto = suggested("related", "a");
     s.on_autoplay(token, Some(auto));
     s.set_loop(actor(ALICE), LoopMode::Queue).unwrap();
     assert_eq!(s.queue.len(), 0);
