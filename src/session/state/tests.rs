@@ -411,6 +411,47 @@ fn autoplay_has_its_song_before_the_last_one_ends() {
     assert_eq!(asked(&s.take_effects()), None);
 }
 
+/// Regression: one suggestion that could not be played ended autoplay.
+#[test]
+fn autoplay_goes_on_after_a_song_that_does_not_play() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    s.on_finished(s.generation());
+    let mut tried = Vec::new();
+    for name in ["x", "y", "z"] {
+        let effects = s.take_effects();
+        let found = effects.iter().find_map(|e| match e {
+            Effect::Autoplay {
+                seed,
+                exclude,
+                token,
+                ..
+            } => Some((seed, exclude, *token)),
+            _ => None,
+        });
+        let (seed, exclude, token) = found.expect("autoplay gave up");
+        assert_eq!(seed.title, "a", "what played, not what did not");
+        for old in &tried {
+            assert!(exclude.iter().any(|t| t.title == *old), "{old} again");
+        }
+        let mut auto = entry(name, ALICE);
+        auto.autoplay = true;
+        s.on_autoplay(token, Some(auto));
+        assert_eq!(current(&s), name);
+        s.take_effects();
+        s.on_failed(
+            s.generation(),
+            FailureKind::Unmatched,
+            None,
+            Duration::ZERO,
+            "none",
+        );
+        tried.push(name);
+    }
+    // It does not go on for ever when nothing plays.
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
 #[test]
 fn a_loop_repeats_no_suggestion() {
     let mut s = playing(&[ALICE], &[("a", ALICE)]);
