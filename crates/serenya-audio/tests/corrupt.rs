@@ -1,5 +1,5 @@
 //! Damaged media must end in an error or in audio, never in a hang, and must
-//! release its decode thread. symphonia 0.5 (pinned by songbird) panics on some
+//! release its decode thread. symphonia may panic on some
 //! damaged WebM and MP4 files; the engine contains that to the one pipeline, so
 //! only panics from anywhere else fail here.
 //! Mutations come from a fixed seed, so a failure reproduces.

@@ -119,6 +119,8 @@ http-inputs = [
     "driver",
     "dep:reqwest",
     "dep:stream_lib",
+    "reqwest/rustls",
+    "stream_lib/rustls",
 ]
 receive = [
     "dep:bytes",
@@ -130,20 +132,20 @@ resample = [
     "dep:rubato",
 ]
 rustls = [
-    "reqwest?/rustls-tls",
     "serenity?/rustls_backend",
-    "stream_lib?/rustls-tls",
     "tokio-tungstenite?/rustls-tls-webpki-roots",
-    "tokio-websockets?/ring",
-    "tokio-websockets?/rustls-native-roots",
-    "twilight-gateway?/rustls-native-roots",
 ]
 tungstenite = ["dep:tokio-tungstenite"]
 twilight = [
     "dep:twilight-gateway",
     "dep:twilight-model",
+    "twilight-gateway/rustls-native-roots",
 ]
-tws = ["dep:tokio-websockets"]
+tws = [
+    "dep:tokio-websockets",
+    "tokio-websockets/ring",
+    "tokio-websockets/rustls-native-roots",
+]
 
 [lib]
 name = "songbird"
@@ -189,7 +191,7 @@ optional = true
 default-features = false
 
 [dependencies.flume]
-version = "0.11"
+version = "0.12"
 features = ["async"]
 optional = true
 default-features = false
@@ -221,17 +223,17 @@ version = "0.10"
 optional = true
 
 [dependencies.reqwest]
-version = "0.12.2"
+version = "0.13"
 features = ["stream"]
 optional = true
 default-features = false
 
 [dependencies.ringbuf]
-version = "0.5.2"
+version = "0.6"
 optional = true
 
 [dependencies.rubato]
-version = "0.16"
+version = "5.1"
 optional = true
 
 [dependencies.serde]
@@ -263,7 +265,7 @@ version = "0.6"
 optional = true
 
 [dependencies.stream_lib]
-version = "0.5.2"
+version = "0.6"
 optional = true
 default-features = false
 
@@ -272,12 +274,12 @@ version = "1"
 optional = true
 
 [dependencies.symphonia]
-version = "0.5.2"
+version = "0.6.1"
 optional = true
 default-features = false
 
 [dependencies.symphonia-core]
-version = "0.5.2"
+version = "0.6.1"
 optional = true
 
 [dependencies.tokio]
@@ -286,7 +288,7 @@ optional = true
 default-features = false
 
 [dependencies.tokio-tungstenite]
-version = "0.26"
+version = "0.30"
 features = ["url"]
 optional = true
 
@@ -296,12 +298,9 @@ features = ["io"]
 optional = true
 
 [dependencies.tokio-websockets]
-version = "0.11"
+version = "0.13"
 features = [
     "client",
-    "fastrand",
-    "sha1_smol",
-    "simd",
 ]
 optional = true
 
@@ -310,12 +309,12 @@ version = "0.1"
 features = ["log"]
 
 [dependencies.twilight-gateway]
-version = ">= 0.16.0, <= 0.17"
+version = "0.18"
 optional = true
 default-features = false
 
 [dependencies.twilight-model]
-version = ">= 0.16.0, <= 0.17"
+version = "0.18"
 optional = true
 default-features = false
 
@@ -331,14 +330,11 @@ optional = true
 [dev-dependencies.byteorder]
 version = "1"
 
-[dev-dependencies.criterion]
-version = "0.5"
-
 [dev-dependencies.ntest]
-version = "0.9"
+version = "0.10"
 
 [dev-dependencies.symphonia]
-version = "0.5.2"
+version = "0.6.1"
 features = [
     "aac",
     "isomp4",

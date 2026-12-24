@@ -8,9 +8,9 @@ license = "GPL-3.0-only"
 [dependencies]
 rand = "0.10"
 resonare.workspace = true
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 serde.workspace = true
-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }

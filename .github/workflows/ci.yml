@@ -109,6 +109,8 @@ jobs:
           if [ -f deny.toml ]; then
             cargo deny check licenses bans sources
           fi
+      - name: Nothing but cryptography comes from crates.io
+        run: bash .github/sources.sh
       - name: Install pinned cargo-audit
         run: |
           if [[ "$(cargo audit --version 2>/dev/null)" != *"0.23.0"* ]]; then

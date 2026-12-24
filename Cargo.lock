@@ -14,8 +14,7 @@ dependencies = [
 [[package]]
 name = "adler2"
 version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "aead"
@@ -55,8 +54,7 @@ dependencies = [
 [[package]]
 name = "aho-corasick"
 version = "1.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "memchr",
 ]
@@ -64,14 +62,12 @@ dependencies = [
 [[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "alloc-stdlib"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "alloc-no-stdlib",
 ]
@@ -79,14 +75,21 @@ dependencies = [
 [[package]]
 name = "allocator-api2"
 version = "0.2.22"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
+
+[[package]]
+name = "android_system_properties"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
+checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "annotate-snippets"
 version = "0.12.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "anstyle",
  "memchr",
@@ -96,20 +99,12 @@ dependencies = [
 [[package]]
 name = "anstyle"
 version = "1.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
-
-[[package]]
-name = "arraydeque"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "arrayvec"
 version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde",
 ]
@@ -117,8 +112,7 @@ dependencies = [
 [[package]]
 name = "async-compression"
 version = "0.4.54"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c31224bd2c09447484a1143f2fc1d871eb405789859c8e5470a3e7f95f40a18"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "compression-codecs",
  "compression-core",
@@ -129,8 +123,7 @@ dependencies = [
 [[package]]
 name = "async-trait"
 version = "0.1.92"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -140,14 +133,12 @@ dependencies = [
 [[package]]
 name = "atomic-waker"
 version = "1.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "autocfg"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+version = "1.5.2"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "aws-lc-rs"
@@ -184,7 +175,7 @@ dependencies = [
  "miniz_oxide",
  "object",
  "rustc-demangle",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -195,15 +186,8 @@ checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
 
 [[package]]
 name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
 version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "base64ct"
@@ -232,15 +216,8 @@ dependencies = [
 
 [[package]]
 name = "bitflags"
-version = "1.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
-
-[[package]]
-name = "bitflags"
 version = "2.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "block-buffer"
@@ -262,9 +239,9 @@ dependencies = [
 
 [[package]]
 name = "borsh"
-version = "1.8.1"
+version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "553c5d846a6ba5150c65e3b1b8ec073bcf1abc20f9b7220de384a4443ea4e20a"
+checksum = "8a1f4a482976d8fcdf7c3077aace5d52caadd1a736cd79dbceeb339a934c6706"
 dependencies = [
  "borsh-derive",
  "bytes",
@@ -273,9 +250,9 @@ dependencies = [
 
 [[package]]
 name = "borsh-derive"
-version = "1.8.1"
+version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12cdfe656708a01f89b451a7d36466e6fe6c414de0aa18fc54f864f6f9ca9f56"
+checksum = "b1a69e8200f49ed7aa75b19107fae0a78aaf87356cb2383f959e4933a22f44c5"
 dependencies = [
  "once_cell",
  "proc-macro-crate",
@@ -286,9 +263,8 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+version = "9.1.6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -298,8 +274,7 @@ dependencies = [
 [[package]]
 name = "brotli-decompressor"
 version = "6.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -314,20 +289,17 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bytemuck"
 version = "1.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "byteorder"
 version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "bytes"
 version = "1.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "cbc"
@@ -340,9 +312,8 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
+version = "1.15.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -353,8 +324,7 @@ dependencies = [
 [[package]]
 name = "cfg-if"
 version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "cfg_aliases"
@@ -400,8 +370,7 @@ dependencies = [
 [[package]]
 name = "cmake"
 version = "0.1.58"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cc",
 ]
@@ -413,20 +382,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
-name = "combine"
-version = "4.6.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
-dependencies = [
- "bytes",
- "memchr",
-]
-
-[[package]]
 name = "compression-codecs"
 version = "0.4.49"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f938fc0d88fbe2c8d6f0e1ba96ba1165d89ff698e98468cd019d92cff2ecd367"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "brotli",
  "compression-core",
@@ -437,8 +395,7 @@ dependencies = [
 [[package]]
 name = "compression-core"
 version = "0.4.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ebdda89edc534bf8d5dd2857562633b6495557e5846552ade994b99ed13c36a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "const-oid"
@@ -447,16 +404,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
-name = "convert_case"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
-
-[[package]]
 name = "core-foundation"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "core-foundation-sys",
  "libc",
@@ -465,14 +415,12 @@ dependencies = [
 [[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "core_detect"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "cpu-time"
@@ -502,8 +450,7 @@ dependencies = [
 [[package]]
 name = "crc32fast"
 version = "1.5.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cfg-if",
 ]
@@ -511,8 +458,7 @@ dependencies = [
 [[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "crypto-bigint"
@@ -561,47 +507,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "darling"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d706e75d87e35569db781a9b5e2416cff1236a47ed380831f959382ccd5f858"
-dependencies = [
- "darling_core",
- "darling_macro",
-]
-
-[[package]]
-name = "darling_core"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0c960ae2da4de88a91b2d920c2a7233b400bc33cb28453a2987822d8392519b"
-dependencies = [
- "fnv",
- "ident_case",
- "proc-macro2",
- "quote",
- "strsim 0.9.3",
- "syn 1.0.109",
-]
-
-[[package]]
-name = "darling_macro"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9b5a2f4ac4969822c62224815d069952656cadc7084fdca9751e6d959189b72"
-dependencies = [
- "darling_core",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
 name = "dashmap"
-version = "5.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "978747c1d849a7d2ee5e8adc0159961c48fb7e5db2f06af6723b80123bb53856"
+version = "6.2.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cfg-if",
+ "crossbeam-utils",
  "hashbrown 0.14.5",
  "lock_api",
  "once_cell",
@@ -612,8 +523,7 @@ dependencies = [
 [[package]]
 name = "data-encoding"
 version = "2.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "davey"
@@ -631,7 +541,7 @@ dependencies = [
  "p256",
  "scrypt",
  "sha2",
- "thiserror 2.0.21",
+ "thiserror",
  "tracing",
  "zeroize",
 ]
@@ -649,48 +559,9 @@ dependencies = [
 [[package]]
 name = "deranged"
 version = "0.5.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "derive_builder"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2658621297f2cf68762a6f7dc0bb7e1ff2cfd6583daef8ee0fed6f7ec468ec0"
-dependencies = [
- "darling",
- "derive_builder_core",
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
-name = "derive_builder_core"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2791ea3e372c8495c0bc2033991d76b512cd799d07491fbd6890124db9458bef"
-dependencies = [
- "darling",
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
-name = "derive_more"
-version = "0.99.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6edb4b64a43d977b8e99788fe3a04d483834fba1215a7e02caa415b626497f7f"
-dependencies = [
- "convert_case",
- "proc-macro2",
- "quote",
- "rustc_version",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -724,8 +595,7 @@ dependencies = [
 [[package]]
 name = "discortp"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c793408a15d361754613fa68123ffa60424c2617fafdf82127b4bedf37d3f5d"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "pnet_macros",
  "pnet_macros_support",
@@ -734,8 +604,7 @@ dependencies = [
 [[package]]
 name = "displaydoc"
 version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -745,8 +614,7 @@ dependencies = [
 [[package]]
 name = "dunce"
 version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "ecdsa"
@@ -785,39 +653,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "encoding_rs"
-version = "0.8.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
-dependencies = [
- "cfg-if",
- "core_detect",
- "multiversion_no_op",
- "rustversion",
- "scopeguard",
- "simdutf8",
-]
-
-[[package]]
-name = "encoding_rs_io"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fba3fe847045ecff794b9c138293a80db914678c453ad63fbf0c6a9eb6e00b22"
-dependencies = [
- "encoding_rs",
-]
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "errno"
 version = "0.3.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -826,20 +669,17 @@ dependencies = [
 [[package]]
 name = "extended"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "fallible-iterator"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "fallible-streaming-iterator"
 version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "fastrand"
@@ -859,15 +699,13 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
+version = "0.1.18"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "flate2"
 version = "1.1.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
@@ -876,9 +714,8 @@ dependencies = [
 
 [[package]]
 name = "flume"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da0e4dd2a88388a1f4ccc7c9ce104604dab68d9f408dc34cd45823d5a9069095"
+version = "0.12.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-core",
  "futures-sink",
@@ -888,44 +725,30 @@ dependencies = [
 [[package]]
 name = "fnv"
 version = "1.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "foldhash"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "form_urlencoded"
 version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "percent-encoding",
 ]
 
 [[package]]
-name = "from_map"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99f31122ab0445ff8cee420b805f24e07683073815de1dd276ee7d588d301700"
-dependencies = [
- "hashmap_derive",
-]
-
-[[package]]
 name = "fs_extra"
 version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "futures"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -938,8 +761,7 @@ dependencies = [
 [[package]]
 name = "futures-channel"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-core",
  "futures-sink",
@@ -948,20 +770,17 @@ dependencies = [
 [[package]]
 name = "futures-core"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "futures-io"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "futures-macro"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -971,20 +790,17 @@ dependencies = [
 [[package]]
 name = "futures-sink"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "futures-task"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "futures-util"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -1004,10 +820,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
- "js-sys",
  "libc",
  "wasi",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1035,17 +849,15 @@ dependencies = [
 
 [[package]]
 name = "gimli"
-version = "0.34.0"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "granit-parser"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
+version = "3.1.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "arraydeque",
  "smallvec",
 ]
 
@@ -1073,8 +885,7 @@ dependencies = [
 [[package]]
 name = "h2"
 version = "0.4.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1092,14 +903,12 @@ dependencies = [
 [[package]]
 name = "hashbrown"
 version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "hashbrown"
 version = "0.17.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "allocator-api2",
  "equivalent",
@@ -1108,38 +917,11 @@ dependencies = [
 
 [[package]]
 name = "hashlink"
-version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+version = "0.12.3"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "hashbrown 0.17.2",
 ]
-
-[[package]]
-name = "hashmap_derive"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb30bf173e72cc31b5265dac095423ca14e7789ff7c3b0e6096a37a996f12883"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
-name = "heck"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d621efb26863f0e9924c6ac577e8275e5e6b77455db64ffa6c65c904e9e132c"
-dependencies = [
- "unicode-segmentation",
-]
-
-[[package]]
-name = "hex"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hkdf"
@@ -1148,21 +930,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
 dependencies = [
  "hmac",
-]
-
-[[package]]
-name = "hls_m3u8"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b906521a5b0e6d2ec07ea0bb855d92a1db30b48812744a645a3b2a1405cb8159"
-dependencies = [
- "derive_builder",
- "derive_more",
- "hex",
- "shorthand",
- "stable-vec",
- "strum",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1177,8 +944,7 @@ dependencies = [
 [[package]]
 name = "http"
 version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "bytes",
  "itoa",
@@ -1187,8 +953,7 @@ dependencies = [
 [[package]]
 name = "http-body"
 version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "bytes",
  "http",
@@ -1197,8 +962,7 @@ dependencies = [
 [[package]]
 name = "http-body-util"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1210,8 +974,7 @@ dependencies = [
 [[package]]
 name = "httparse"
 version = "1.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "hybrid-array"
@@ -1226,9 +989,8 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+version = "1.13.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1258,16 +1020,14 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
 name = "hyper-util"
-version = "0.1.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+version = "0.1.22"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -1280,6 +1040,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "socket2",
+ "sync_wrapper",
  "tokio",
  "tower-service",
  "tracing",
@@ -1288,8 +1049,7 @@ dependencies = [
 [[package]]
 name = "icu_collections"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "displaydoc",
  "potential_utf",
@@ -1302,8 +1062,7 @@ dependencies = [
 [[package]]
 name = "icu_locale_core"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "displaydoc",
  "litemap",
@@ -1315,8 +1074,7 @@ dependencies = [
 [[package]]
 name = "icu_normalizer"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "icu_collections",
  "icu_normalizer_data",
@@ -1329,14 +1087,12 @@ dependencies = [
 [[package]]
 name = "icu_normalizer_data"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "icu_properties"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "displaydoc",
  "icu_collections",
@@ -1350,14 +1106,12 @@ dependencies = [
 [[package]]
 name = "icu_properties_data"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "icu_provider"
 version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
@@ -1369,16 +1123,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "ident_case"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
-
-[[package]]
 name = "idna"
 version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "idna_adapter",
  "smallvec",
@@ -1388,8 +1135,7 @@ dependencies = [
 [[package]]
 name = "idna_adapter"
 version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -1397,9 +1143,8 @@ dependencies = [
 
 [[package]]
 name = "indexmap"
-version = "2.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+version = "2.15.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
@@ -1418,43 +1163,40 @@ dependencies = [
 [[package]]
 name = "ipnet"
 version = "2.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "itoa"
 version = "1.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "jni"
-version = "0.22.4"
+version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
+checksum = "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
 dependencies = [
+ "android_system_properties",
  "cfg-if",
- "combine",
  "jni-macros",
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
- "walkdir",
- "windows-link",
+ "thiserror",
+ "windows-link 0.100.0",
 ]
 
 [[package]]
 name = "jni-macros"
-version = "0.22.4"
+version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
+checksum = "672258ce91341391d5c8d2cea722d54890592df5f63c388d8316d01814fb38f9"
 dependencies = [
  "proc-macro2",
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1478,9 +1220,8 @@ dependencies = [
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+version = "0.1.36"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -1500,20 +1241,17 @@ dependencies = [
 [[package]]
 name = "lazy_static"
 version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+version = "0.2.192"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "libopus_sys"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b81c32f233fb2507347a93f97b9919493be9db7ec2249ce2c3ed0c89ad8edf60"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cmake",
  "log",
@@ -1522,9 +1260,8 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+version = "0.41.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cc",
  "pkg-config",
@@ -1540,14 +1277,12 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 [[package]]
 name = "litemap"
 version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "lock_api"
 version = "0.4.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "scopeguard",
 ]
@@ -1555,20 +1290,12 @@ dependencies = [
 [[package]]
 name = "log"
 version = "0.4.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "lru-slab"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "maybe-async"
 version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "746873a384ad60adc5db74471dfaba74bd278afbdcfd81db93fafcdfc8b5ca0c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1587,21 +1314,18 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+version = "2.8.4"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "mime"
 version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "mime_guess"
 version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "mime",
  "unicase",
@@ -1610,8 +1334,7 @@ dependencies = [
 [[package]]
 name = "miniz_oxide"
 version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "adler2",
  "simd-adler32",
@@ -1625,9 +1348,8 @@ checksum = "c505b3e17ed6b70a7ed2e67fbb2c560ee327353556120d6e72f5232b6880d536"
 
 [[package]]
 name = "mio"
-version = "1.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
+version = "1.2.6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "wasi",
@@ -1635,28 +1357,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiversion_no_op"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
-
-[[package]]
 name = "no-std-net"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43794a0ace135be66a25d3ae77d41b91615fb68ae937f904090203e81f755b65"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "nonmax"
 version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "ntapi"
 version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "winapi",
 ]
@@ -1664,8 +1377,7 @@ dependencies = [
 [[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -1673,8 +1385,7 @@ dependencies = [
 [[package]]
 name = "num-complex"
 version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "num-traits",
 ]
@@ -1682,14 +1393,12 @@ dependencies = [
 [[package]]
 name = "num-conv"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "num-derive"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed3955f1a9c7c0c15e092f9c887db08b1fc683305fdf6eb6684f22555355e202"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1699,8 +1408,7 @@ dependencies = [
 [[package]]
 name = "num-integer"
 version = "0.1.47"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "num-traits",
 ]
@@ -1708,8 +1416,7 @@ dependencies = [
 [[package]]
 name = "num-traits"
 version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "autocfg",
 ]
@@ -1717,17 +1424,15 @@ dependencies = [
 [[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "bitflags 2.13.2",
+ "bitflags",
 ]
 
 [[package]]
 name = "objc2-io-kit"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "objc2-core-foundation",
@@ -1745,8 +1450,7 @@ dependencies = [
 [[package]]
 name = "once_cell"
 version = "1.21.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "openmls"
@@ -1761,7 +1465,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_bytes",
- "thiserror 2.0.21",
+ "thiserror",
  "tls_codec",
  "web-time",
  "zeroize",
@@ -1777,7 +1481,7 @@ dependencies = [
  "openmls_traits",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -1789,7 +1493,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -1812,19 +1516,9 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 [[package]]
 name = "opus2"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49521e33fbf825d2abc8d696506c278cb8469d0c6cc05d3785bef5c5f7ee957b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libopus_sys",
-]
-
-[[package]]
-name = "ordered-float"
-version = "2.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -1843,8 +1537,7 @@ dependencies = [
 [[package]]
 name = "parking_lot"
 version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lock_api",
  "parking_lot_core",
@@ -1853,23 +1546,13 @@ dependencies = [
 [[package]]
 name = "parking_lot_core"
 version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
-]
-
-[[package]]
-name = "patricia_tree"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31f2f4539bffe53fc4b4da301df49d114b845b077bd5727b7fe2bd9d8df2ae68"
-dependencies = [
- "bitflags 2.13.2",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1885,14 +1568,12 @@ dependencies = [
 [[package]]
 name = "percent-encoding"
 version = "2.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "pin-project"
 version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "pin-project-internal",
 ]
@@ -1900,8 +1581,7 @@ dependencies = [
 [[package]]
 name = "pin-project-internal"
 version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1911,8 +1591,7 @@ dependencies = [
 [[package]]
 name = "pin-project-lite"
 version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "pkcs8"
@@ -1927,14 +1606,12 @@ dependencies = [
 [[package]]
 name = "pkg-config"
 version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "pnet_base"
 version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe4cf6fb3ab38b68d01ab2aea03ed3d1132b4868fa4e06285f29f16da01c5f4c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "no-std-net",
 ]
@@ -1942,8 +1619,7 @@ dependencies = [
 [[package]]
 name = "pnet_macros"
 version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "688b17499eee04a0408aca0aa5cba5fc86401d7216de8a63fdf7a4c227871804"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1954,8 +1630,7 @@ dependencies = [
 [[package]]
 name = "pnet_macros_support"
 version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eea925b72f4bd37f8eab0f221bbe4c78b63498350c983ffa9dd4bcde7e030f56"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "pnet_base",
 ]
@@ -1999,8 +1674,7 @@ dependencies = [
 [[package]]
 name = "potential_utf"
 version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "zerovec",
 ]
@@ -2008,14 +1682,12 @@ dependencies = [
 [[package]]
 name = "powerfmt"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "primal-check"
 version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc0d895b311e3af9902528fbb8f928688abbd95872819320517cc24ca6b2bd08"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "num-integer",
 ]
@@ -2059,8 +1731,7 @@ dependencies = [
 [[package]]
 name = "proc-macro2"
 version = "1.0.107"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "unicode-ident",
 ]
@@ -2073,7 +1744,7 @@ checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
 dependencies = [
  "bit-set",
  "bit-vec",
- "bitflags 2.13.2",
+ "bitflags",
  "chacha20",
  "core_detect",
  "num-traits",
@@ -2087,9 +1758,8 @@ dependencies = [
 
 [[package]]
 name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+version = "0.15.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "quick-error"
@@ -2098,67 +1768,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 
 [[package]]
-name = "quinn"
-version = "0.11.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11"
-dependencies = [
- "bytes",
- "cfg_aliases",
- "pin-project-lite",
- "quinn-proto",
- "quinn-udp",
- "rustc-hash 2.1.3",
- "rustls",
- "socket2",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "web-time",
-]
-
-[[package]]
-name = "quinn-proto"
-version = "0.11.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
-dependencies = [
- "aws-lc-rs",
- "bytes",
- "getrandom 0.4.3",
- "lru-slab",
- "rand",
- "rand_pcg",
- "ring",
- "rustc-hash 2.1.3",
- "rustls",
- "rustls-pki-types",
- "slab",
- "thiserror 2.0.21",
- "tinyvec",
- "tracing",
- "web-time",
-]
-
-[[package]]
-name = "quinn-udp"
-version = "0.5.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
-dependencies = [
- "cfg_aliases",
- "libc",
- "once_cell",
- "socket2",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
 ]
@@ -2187,15 +1799,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
-name = "rand_pcg"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
-dependencies = [
- "rand_core",
-]
-
-[[package]]
 name = "rand_xorshift"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2211,8 +1814,7 @@ version = "1.12.0"
 [[package]]
 name = "realfft"
 version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "538895ccf2006b473aafbe8d72770e21038961ab67aae34f3c577485fc703a7d"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "rustfft",
 ]
@@ -2223,14 +1825,13 @@ version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
- "bitflags 2.13.2",
+ "bitflags",
 ]
 
 [[package]]
 name = "regex"
 version = "1.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -2241,8 +1842,7 @@ dependencies = [
 [[package]]
 name = "regex-automata"
 version = "0.4.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -2250,66 +1850,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
+
+[[package]]
 name = "regex-syntax"
 version = "0.8.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "relative-path"
-version = "2.0.4"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "860463dbb4c1d8d2df5b9938771d671ec6f30a8acea945add969ad74987b2ff0"
+checksum = "efd67dfe9799ae99114bb9b722150079d2b907a178d66492f4402df6b84f4d68"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
 name = "reqwest"
-version = "0.12.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "futures-core",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "js-sys",
- "log",
- "percent-encoding",
- "pin-project-lite",
- "quinn",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sync_wrapper",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tower",
- "tower-http",
- "tower-service",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-streams 0.4.2",
- "web-sys",
- "webpki-roots 1.0.12",
-]
-
-[[package]]
-name = "reqwest"
 version = "0.13.5+1"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bytes",
  "futures-core",
  "futures-util",
@@ -2320,12 +1883,10 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "js-sys",
  "log",
  "mime_guess",
  "percent-encoding",
  "pin-project-lite",
- "quinn",
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
@@ -2340,10 +1901,6 @@ dependencies = [
  "tower-http",
  "tower-service",
  "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-streams 0.5.0",
- "web-sys",
 ]
 
 [[package]]
@@ -2351,7 +1908,7 @@ name = "resonare"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "base64 0.23.1",
+ "base64",
  "flate2",
  "futures-util",
  "granit-parser",
@@ -2359,15 +1916,15 @@ dependencies = [
  "hmac",
  "md-5",
  "percent-encoding",
- "reqwest 0.13.5+1",
+ "reqwest",
  "rquickjs",
  "rustls",
  "rustls-graviola",
  "serde",
  "serde_json",
  "sha1",
- "strsim 0.11.1",
- "thiserror 2.0.21",
+ "strsim",
+ "thiserror",
  "tokio",
  "tracing",
  "unicode-normalization",
@@ -2400,9 +1957,8 @@ dependencies = [
 
 [[package]]
 name = "ringbuf"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b58b631e416dd7d84549d7e6a50f767e111f9b03e30d04f40072f6618f386aaf"
+version = "0.6.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "crossbeam-utils",
  "portable-atomic",
@@ -2412,8 +1968,7 @@ dependencies = [
 [[package]]
 name = "rpassword"
 version = "7.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "rtoolbox",
@@ -2423,8 +1978,7 @@ dependencies = [
 [[package]]
 name = "rquickjs"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "rquickjs-core",
 ]
@@ -2432,8 +1986,7 @@ dependencies = [
 [[package]]
 name = "rquickjs-core"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "hashbrown 0.17.2",
  "relative-path",
@@ -2443,17 +1996,15 @@ dependencies = [
 [[package]]
 name = "rquickjs-sys"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "rtoolbox"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
+version = "0.0.7"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2461,11 +2012,10 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+version = "0.44.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "bitflags 2.13.2",
+ "bitflags",
  "fallible-iterator",
  "fallible-streaming-iterator",
  "hashlink",
@@ -2487,9 +2037,8 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+version = "2.1.5"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "rustc_version"
@@ -2503,8 +2052,7 @@ dependencies = [
 [[package]]
 name = "rustfft"
 version = "6.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21db5f9893e91f41798c88680037dba611ca6674703c1a18601b01a72c8adb89"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "num-complex",
  "num-integer",
@@ -2516,15 +2064,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
- "bitflags 2.13.2",
+ "bitflags",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2535,7 +2083,6 @@ checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -2570,7 +2117,6 @@ version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
 dependencies = [
- "web-time",
  "zeroize",
 ]
 
@@ -2616,8 +2162,7 @@ dependencies = [
 [[package]]
 name = "rustversion"
 version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "rusty-fork"
@@ -2634,8 +2179,7 @@ dependencies = [
 [[package]]
 name = "ryu"
 version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "salsa20"
@@ -2645,15 +2189,6 @@ checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
 dependencies = [
  "cfg-if",
  "cipher",
-]
-
-[[package]]
-name = "same-file"
-version = "1.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
-dependencies = [
- "winapi-util",
 ]
 
 [[package]]
@@ -2668,8 +2203,7 @@ dependencies = [
 [[package]]
 name = "scopeguard"
 version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "scrypt"
@@ -2713,7 +2247,7 @@ version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
 dependencies = [
- "bitflags 2.13.2",
+ "bitflags",
  "core-foundation",
  "core-foundation-sys",
  "libc",
@@ -2739,8 +2273,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 [[package]]
 name = "serde"
 version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -2748,12 +2281,10 @@ dependencies = [
 
 [[package]]
 name = "serde-saphyr"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+version = "3.1.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "annotate-snippets",
- "encoding_rs_io",
  "granit-parser",
  "num-traits",
  "serde_core",
@@ -2761,20 +2292,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde-value"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
-dependencies = [
- "ordered-float",
- "serde",
-]
-
-[[package]]
 name = "serde_bytes"
 version = "0.11.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde",
  "serde_core",
@@ -2783,8 +2303,7 @@ dependencies = [
 [[package]]
 name = "serde_core"
 version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde_derive",
 ]
@@ -2792,8 +2311,7 @@ dependencies = [
 [[package]]
 name = "serde_cow"
 version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e7bbbec7196bfde255ab54b65e34087c0849629280028238e67ee25d6a4b7da"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde",
 ]
@@ -2801,8 +2319,7 @@ dependencies = [
 [[package]]
 name = "serde_derive"
 version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2812,8 +2329,7 @@ dependencies = [
 [[package]]
 name = "serde_json"
 version = "1.0.157"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "itoa",
  "memchr",
@@ -2825,8 +2341,7 @@ dependencies = [
 [[package]]
 name = "serde_repr"
 version = "0.1.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2836,8 +2351,7 @@ dependencies = [
 [[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "form_urlencoded",
  "itoa",
@@ -2861,8 +2375,8 @@ version = "0.13.0"
 dependencies = [
  "arrayvec",
  "async-trait",
- "base64 0.23.1",
- "bitflags 2.13.2",
+ "base64",
+ "bitflags",
  "bytes",
  "dashmap",
  "flate2",
@@ -2870,8 +2384,8 @@ dependencies = [
  "mime_guess",
  "parking_lot",
  "percent-encoding",
- "reqwest 0.13.5+1",
- "rustc-hash 2.1.3",
+ "reqwest",
+ "rustc-hash 2.1.5",
  "secrecy",
  "serde",
  "serde_cow",
@@ -2887,10 +2401,9 @@ dependencies = [
 [[package]]
 name = "serenity-voice-model"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "910c6511e59df6fa362921e4900cdbd3192210231a2ba135594c480871422af6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "bitflags 2.13.2",
+ "bitflags",
  "num-traits",
  "serde",
  "serde_json",
@@ -2902,7 +2415,7 @@ name = "serenya"
 version = "2.0.0"
 dependencies = [
  "async-trait",
- "base64 0.23.1",
+ "base64",
  "davey",
  "futures-util",
  "libc",
@@ -2910,7 +2423,7 @@ dependencies = [
  "proptest",
  "qrcode",
  "rand",
- "reqwest 0.13.5+1",
+ "reqwest",
  "resonare",
  "rpassword",
  "serde",
@@ -2922,7 +2435,7 @@ dependencies = [
  "serenya-testkit",
  "songbird",
  "sysinfo",
- "thiserror 2.0.21",
+ "thiserror",
  "tokio",
  "tokio-tungstenite",
  "toml_edit",
@@ -2942,14 +2455,14 @@ dependencies = [
  "futures-util",
  "http",
  "opus2",
- "reqwest 0.13.5+1",
+ "reqwest",
  "resonare",
  "rustfft",
  "serenya-testkit",
  "songbird",
  "symphonia",
  "sysinfo",
- "thiserror 2.0.21",
+ "thiserror",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2979,7 +2492,7 @@ dependencies = [
  "serde_json",
  "serenya-testkit",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror",
  "tokio",
  "tracing",
  "unicode-normalization",
@@ -3012,12 +2525,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha1_smol"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
-
-[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3031,8 +2538,7 @@ dependencies = [
 [[package]]
 name = "sharded-slab"
 version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lazy_static",
 ]
@@ -3040,26 +2546,12 @@ dependencies = [
 [[package]]
 name = "shlex"
 version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "shorthand"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "474f77f985d8212610f170332eaf173e768404c0c1d4deb041f32c297cf18931"
-dependencies = [
- "from_map",
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "signal-hook-registry"
-version = "1.4.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
+version = "1.4.9"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "errno",
  "libc",
@@ -3078,42 +2570,36 @@ dependencies = [
 [[package]]
 name = "simd-adler32"
 version = "0.3.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "simd_cesu8"
-version = "1.2.0"
+version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11031e251abf8611c80f460e19dbdeb54a66db918e49c65a7065b46ac7aec520"
+checksum = "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
 dependencies = [
- "rustc_version",
  "simdutf8",
 ]
 
 [[package]]
 name = "simdutf8"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "slab"
 version = "0.4.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+version = "1.16.7"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "socket2"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+version = "0.6.7"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -3137,22 +2623,18 @@ dependencies = [
  "parking_lot",
  "pin-project",
  "rand",
- "reqwest 0.12.28",
  "ringbuf",
  "serde",
  "serde_json",
  "serenity",
  "serenity-voice-model",
  "socket2",
- "stream_lib",
  "symphonia",
  "symphonia-core",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
- "tokio-websockets 0.11.4",
  "tracing",
- "twilight-gateway",
  "url",
  "uuid",
 ]
@@ -3160,8 +2642,7 @@ dependencies = [
 [[package]]
 name = "spin"
 version = "0.9.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lock_api",
 ]
@@ -3177,72 +2658,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "stable-vec"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "047720fbc1c4cc7daa75c925adba9ce3fa8e1f7b039337c281b142d4ecc6d86b"
-
-[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
-
-[[package]]
-name = "stream_lib"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e106dd009a0dfd2cf57777c39cad08f852debd366df6e841b250d956cec3277e"
-dependencies = [
- "bytes",
- "futures-core",
- "futures-util",
- "hls_m3u8",
- "patricia_tree",
- "reqwest 0.12.28",
- "tokio",
- "tracing",
- "url",
-]
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "strength_reduce"
 version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
-
-[[package]]
-name = "strsim"
-version = "0.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6446ced80d6c486436db5c078dde11a9f73d42b57fb273121e160b84f63d894c"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "strsim"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
-
-[[package]]
-name = "strum"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "530efb820d53b712f4e347916c5e7ed20deb76a4f0457943b3182fb889b06d2c"
-dependencies = [
- "strum_macros",
-]
-
-[[package]]
-name = "strum_macros"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e6e163a520367c465f59e0a61a23cfae3b10b6546d78b6f672a382be79f7110"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "subtle"
@@ -3252,9 +2680,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "symphonia"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-flac",
@@ -3275,42 +2702,40 @@ dependencies = [
 
 [[package]]
 name = "symphonia-bundle-flac"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c91565e180aea25d9b80a910c546802526ffd0072d0b8974e3ebe59b686c9976"
+version = "0.6.1+1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
+ "symphonia-common",
  "symphonia-core",
  "symphonia-metadata",
- "symphonia-utils-xiph",
 ]
 
 [[package]]
 name = "symphonia-bundle-mp3"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4872dd6bb56bf5eac799e3e957aa1981086c3e613b27e0ac23b176054f7c57ed"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lazy_static",
  "log",
  "symphonia-core",
- "symphonia-metadata",
 ]
 
 [[package]]
 name = "symphonia-codec-aac"
-version = "0.5.5+1"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lazy_static",
  "log",
+ "symphonia-common",
  "symphonia-core",
 ]
 
 [[package]]
 name = "symphonia-codec-adpcm"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dddc50e2bbea4cfe027441eece77c46b9f319748605ab8f3443350129ddd07f"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
  "symphonia-core",
@@ -3318,19 +2743,18 @@ dependencies = [
 
 [[package]]
 name = "symphonia-codec-alac"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8413fa754942ac16a73634c9dfd1500ed5c61430956b33728567f667fdd393ab"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
+ "symphonia-common",
  "symphonia-core",
 ]
 
 [[package]]
 name = "symphonia-codec-pcm"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e89d716c01541ad3ebe7c91ce4c8d38a7cf266a3f7b2f090b108fb0cb031d95"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
  "symphonia-core",
@@ -3338,78 +2762,84 @@ dependencies = [
 
 [[package]]
 name = "symphonia-codec-vorbis"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-common"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
  "symphonia-core",
- "symphonia-utils-xiph",
+ "symphonia-metadata",
 ]
 
 [[package]]
 name = "symphonia-core"
-version = "0.5.5+1"
+version = "0.6.1+1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "arrayvec",
- "bitflags 1.3.2",
+ "bitflags",
  "bytemuck",
  "lazy_static",
  "log",
+ "num-complex",
+ "smallvec",
 ]
 
 [[package]]
 name = "symphonia-format-caf"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8faf379316b6b6e6bbc274d00e7a592e0d63ff1a7e182ce8ba25e24edd3d096"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
+ "symphonia-common",
  "symphonia-core",
- "symphonia-metadata",
 ]
 
 [[package]]
 name = "symphonia-format-isomp4"
-version = "0.5.5+1"
+version = "0.6.1+1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "encoding_rs",
  "log",
+ "symphonia-common",
  "symphonia-core",
  "symphonia-metadata",
- "symphonia-utils-xiph",
 ]
 
 [[package]]
 name = "symphonia-format-mkv"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "122d786d2c43a49beb6f397551b4a050d8229eaa54c7ddf9ee4b98899b8742d0"
+version = "0.6.1+1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "lazy_static",
  "log",
+ "symphonia-common",
  "symphonia-core",
- "symphonia-metadata",
- "symphonia-utils-xiph",
 ]
 
 [[package]]
 name = "symphonia-format-ogg"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b4955c67c1ed3aa8ae8428d04ca8397fbef6a19b2b051e73b5da8b1435639cb"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
+ "symphonia-common",
  "symphonia-core",
  "symphonia-metadata",
- "symphonia-utils-xiph",
 ]
 
 [[package]]
 name = "symphonia-format-riff"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2d7c3df0e7d94efb68401d81906eae73c02b40d5ec1a141962c592d0f11a96f"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "extended",
  "log",
@@ -3419,42 +2849,20 @@ dependencies = [
 
 [[package]]
 name = "symphonia-metadata"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36306ff42b9ffe6e5afc99d49e121e0bd62fe79b9db7b9681d48e29fa19e6b16"
+version = "0.6.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "encoding_rs",
  "lazy_static",
  "log",
+ "regex-lite",
+ "smallvec",
  "symphonia-core",
-]
-
-[[package]]
-name = "symphonia-utils-xiph"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee27c85ab799a338446b68eec77abf42e1a6f1bb490656e121c6e27bfbab9f16"
-dependencies = [
- "symphonia-core",
- "symphonia-metadata",
-]
-
-[[package]]
-name = "syn"
-version = "1.0.109"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
 ]
 
 [[package]]
 name = "syn"
 version = "2.0.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3464,8 +2872,7 @@ dependencies = [
 [[package]]
 name = "syn"
 version = "3.0.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3474,9 +2881,8 @@ dependencies = [
 
 [[package]]
 name = "sync_wrapper"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
+version = "1.0.3"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-core",
 ]
@@ -3484,8 +2890,7 @@ dependencies = [
 [[package]]
 name = "synstructure"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3495,8 +2900,7 @@ dependencies = [
 [[package]]
 name = "sysinfo"
 version = "0.40.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "libc",
  "memchr",
@@ -3521,38 +2925,16 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+version = "2.0.24"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "thiserror-impl 1.0.69",
-]
-
-[[package]]
-name = "thiserror"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
-dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+version = "2.0.24"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3568,8 +2950,7 @@ checksum = "3bf63baf9f5039dadc247375c29eb13706706cfde997d0330d05aa63a77d8820"
 [[package]]
 name = "thread_local"
 version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "cfg-if",
 ]
@@ -3577,8 +2958,7 @@ dependencies = [
 [[package]]
 name = "time"
 version = "0.3.55"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "deranged",
  "num-conv",
@@ -3591,8 +2971,7 @@ dependencies = [
 [[package]]
 name = "time-core"
 version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "time-macros"
@@ -3607,8 +2986,7 @@ dependencies = [
 [[package]]
 name = "tinystr"
 version = "0.8.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "displaydoc",
  "zerovec",
@@ -3617,8 +2995,7 @@ dependencies = [
 [[package]]
 name = "tinyvec"
 version = "1.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "tls_codec"
@@ -3645,26 +3022,23 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+version = "1.55.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
 name = "tokio-macros"
 version = "2.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3683,9 +3057,8 @@ dependencies = [
 
 [[package]]
 name = "tokio-tungstenite"
-version = "0.26.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a9daff607c6d2bf6c16fd681ccb7eecc83e4e2cdc1ca067ffaadfca5de7f084"
+version = "0.30.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-util",
  "log",
@@ -3700,8 +3073,7 @@ dependencies = [
 [[package]]
 name = "tokio-util"
 version = "0.7.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "bytes",
  "futures-core",
@@ -3712,64 +3084,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokio-websockets"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fcaf159b4e7a376b05b5bfd77bfd38f3324f5fce751b4213bfc7eaa47affb4e"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "fastrand",
- "futures-core",
- "futures-sink",
- "http",
- "httparse",
- "ring",
- "rustls-native-certs",
- "rustls-pki-types",
- "sha1_smol",
- "simdutf8",
- "tokio",
- "tokio-rustls",
- "tokio-util",
-]
-
-[[package]]
-name = "tokio-websockets"
-version = "0.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d52efb639344a7c6adb8e62c6f3d2c19c001ff1b79a5041ba1c6ed42e19c6aa5"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "fastrand",
- "futures-core",
- "futures-sink",
- "http",
- "httparse",
- "rustls-native-certs",
- "rustls-pki-types",
- "sha1_smol",
- "simdutf8",
- "tokio",
- "tokio-rustls",
- "tokio-util",
-]
-
-[[package]]
 name = "toml_datetime"
 version = "1.1.3+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+version = "0.25.22+spec-1.1.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "indexmap",
  "toml_datetime",
@@ -3781,8 +3106,7 @@ dependencies = [
 [[package]]
 name = "toml_parser"
 version = "1.1.7+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "winnow",
 ]
@@ -3790,14 +3114,12 @@ dependencies = [
 [[package]]
 name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "tower"
 version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -3810,18 +3132,18 @@ dependencies = [
 
 [[package]]
 name = "tower-http"
-version = "0.6.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
+version = "0.7.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "async-compression",
- "bitflags 2.13.2",
+ "bitflags",
  "bytes",
  "futures-core",
  "futures-util",
  "http",
  "http-body",
  "http-body-util",
+ "percent-encoding",
  "pin-project-lite",
  "tokio",
  "tokio-util",
@@ -3834,20 +3156,17 @@ dependencies = [
 [[package]]
 name = "tower-layer"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "tower-service"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+version = "0.1.45"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -3857,30 +3176,26 @@ dependencies = [
 
 [[package]]
 name = "tracing-attributes"
-version = "0.1.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+version = "0.1.32"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
 name = "tracing-core"
-version = "0.1.36"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+version = "0.1.37"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "once_cell",
  "valuable",
 ]
 
 [[package]]
 name = "tracing-log"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "log",
  "once_cell",
@@ -3889,9 +3204,8 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+version = "0.3.24"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "nu-ansi-term",
  "sharded-slab",
@@ -3904,8 +3218,7 @@ dependencies = [
 [[package]]
 name = "transpose"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad61aed86bc3faea4300c7aee358b4c6d0c8d6ccc36524c96e4c92ccf26e77e"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "num-integer",
  "strength_reduce",
@@ -3914,12 +3227,12 @@ dependencies = [
 [[package]]
 name = "try-lock"
 version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "tungstenite"
-version = "0.26.2+1"
+version = "0.30.0+1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3930,58 +3243,14 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha1",
- "thiserror 2.0.21",
+ "thiserror",
  "url",
- "utf-8",
-]
-
-[[package]]
-name = "twilight-gateway"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59267541c31f888c1587da5e7cbab182ae6efd98faedd9ea2e35a4eef43ff204"
-dependencies = [
- "bitflags 2.13.2",
- "fastrand",
- "futures-core",
- "futures-sink",
- "serde",
- "serde_json",
- "tokio",
- "tokio-websockets 0.13.3",
- "tracing",
- "twilight-gateway-queue",
- "twilight-model",
-]
-
-[[package]]
-name = "twilight-gateway-queue"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "366a73fe47f61a3d522c3aaf70475e60634b0ae59e7b94272ed7496fffa7ceb7"
-dependencies = [
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "twilight-model"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bf6bb7b93a7f765d89b3388cc710c0ae16104579e06bb30ea1ee6bd41420a8b"
-dependencies = [
- "bitflags 2.13.2",
- "serde",
- "serde-value",
- "serde_repr",
- "time",
 ]
 
 [[package]]
 name = "typemap_rev"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74b08b0c1257381af16a5c3605254d529d3e7e109f3c62befc5d168968192998"
+version = "0.4.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "typenum"
@@ -3998,35 +3267,25 @@ checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 [[package]]
 name = "unicase"
 version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "unicode-ident"
 version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "unicode-normalization"
 version = "0.1.26"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "tinyvec",
 ]
 
 [[package]]
-name = "unicode-segmentation"
-version = "1.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
-
-[[package]]
 name = "unicode-width"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "universal-hash"
@@ -4047,8 +3306,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 [[package]]
 name = "url"
 version = "2.5.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -4058,16 +3316,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "utf-8"
-version = "0.7.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
-
-[[package]]
 name = "utf8_iter"
 version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "utf_types",
 ]
@@ -4075,14 +3326,12 @@ dependencies = [
 [[package]]
 name = "utf_types"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+version = "1.30.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -4098,8 +3347,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 [[package]]
 name = "vcpkg"
 version = "0.2.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "wait-timeout"
@@ -4111,20 +3359,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "walkdir"
-version = "2.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
-dependencies = [
- "same-file",
- "winapi-util",
-]
-
-[[package]]
 name = "want"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "try-lock",
 ]
@@ -4145,17 +3382,6 @@ dependencies = [
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
-]
-
-[[package]]
-name = "wasm-bindgen-futures"
-version = "0.4.80"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
-dependencies = [
- "js-sys",
- "tokio",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -4188,42 +3414,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "wasm-streams"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
-dependencies = [
- "futures-util",
- "js-sys",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "wasm-streams"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
-dependencies = [
- "futures-util",
- "js-sys",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "web-sys"
-version = "0.3.107"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
-dependencies = [
- "js-sys",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -4267,8 +3457,7 @@ dependencies = [
 [[package]]
 name = "winapi"
 version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "winapi-i686-pc-windows-gnu",
  "winapi-x86_64-pc-windows-gnu",
@@ -4281,15 +3470,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
 
 [[package]]
-name = "winapi-util"
-version = "0.1.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
-dependencies = [
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "winapi-x86_64-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4298,8 +3478,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 [[package]]
 name = "windows"
 version = "0.62.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "windows-collections",
  "windows-core",
@@ -4310,8 +3489,7 @@ dependencies = [
 [[package]]
 name = "windows-collections"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "windows-core",
 ]
@@ -4319,12 +3497,11 @@ dependencies = [
 [[package]]
 name = "windows-core"
 version = "0.62.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -4332,19 +3509,17 @@ dependencies = [
 [[package]]
 name = "windows-future"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
 [[package]]
 name = "windows-implement"
 version = "0.60.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4354,8 +3529,7 @@ dependencies = [
 [[package]]
 name = "windows-interface"
 version = "0.59.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4365,35 +3539,42 @@ dependencies = [
 [[package]]
 name = "windows-link"
 version = "0.2.1"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
+
+[[package]]
+name = "windows-link"
+version = "0.100.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
+
+[[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "windows-numerics"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
 name = "windows-result"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
 name = "windows-strings"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4408,10 +3589,18 @@ dependencies = [
 [[package]]
 name = "windows-sys"
 version = "0.61.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -4433,10 +3622,9 @@ dependencies = [
 [[package]]
 name = "windows-threading"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4490,8 +3678,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winnow"
 version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "memchr",
 ]
@@ -4511,14 +3698,12 @@ dependencies = [
 [[package]]
 name = "writeable"
 version = "0.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 
 [[package]]
 name = "yoke"
 version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "stable_deref_trait",
  "yoke-derive",
@@ -4528,8 +3713,7 @@ dependencies = [
 [[package]]
 name = "yoke-derive"
 version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4540,8 +3724,7 @@ dependencies = [
 [[package]]
 name = "zerofrom"
 version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "zerofrom-derive",
 ]
@@ -4549,8 +3732,7 @@ dependencies = [
 [[package]]
 name = "zerofrom-derive"
 version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4567,8 +3749,7 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 [[package]]
 name = "zerotrie"
 version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "displaydoc",
  "yoke",
@@ -4578,8 +3759,7 @@ dependencies = [
 [[package]]
 name = "zerovec"
 version = "0.11.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "yoke",
  "zerofrom",
@@ -4589,8 +3769,7 @@ dependencies = [
 [[package]]
 name = "zerovec-derive"
 version = "0.11.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4599,12 +3778,11 @@ dependencies = [
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.9"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"
 version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+source = "git+https://github.com/Herzchens/Arsenal?rev=e58e65adc3a601f3e20c6cf601b854724ef85f29#e58e65adc3a601f3e20c6cf601b854724ef85f29"

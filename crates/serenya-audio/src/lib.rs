@@ -29,6 +29,7 @@ mod icy;
 mod pipeline;
 mod plan;
 mod pool;
+mod probe;
 mod processor;
 mod resample;
 mod source;
