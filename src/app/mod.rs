@@ -11,9 +11,11 @@ mod info;
 mod library;
 mod panel;
 pub use panel::{Listed, LivePanels, PanelMessage};
+pub use servers::{Joined, Memberships};
 mod playback;
 mod queue;
 mod queue_panel;
+mod servers;
 mod settings;
 mod system;
 mod voice;
@@ -65,6 +67,17 @@ pub trait Platform: Send + Sync + 'static {
     fn has_application(&self, guild: u64, application: u64) -> bool;
     /// Where the accounts of this process are.
     fn reach(&self) -> Reach;
+    /// The servers the accounts of this process are in, asked anew.
+    fn joined(&self) -> BoxFuture<'_, Memberships>;
+    /// The code of an invite to the server that does not run out, if it has
+    /// one. `account` is an account that may see them.
+    fn invite(&self, account: usize, guild: u64) -> BoxFuture<'_, Result<Option<String>, String>>;
+    /// Makes one; `None` if `account` may invite to no channel.
+    fn new_invite(
+        &self,
+        account: usize,
+        guild: u64,
+    ) -> BoxFuture<'_, Result<Option<String>, String>>;
     /// The name Discord knows this account by.
     fn account_name(&self) -> String;
     /// Address of its profile picture.
@@ -572,6 +585,7 @@ impl App {
                 Some(("filters", rest)) => self.filter_action(caller, rest, values).await,
                 Some(("view", "queue")) => self.view_queue(caller).await,
                 Some(("q", rest)) => self.queue_action(caller, rest, values).await,
+                Some(("servers", rest)) => self.server_action(caller, rest).await,
                 Some(("batch", rest)) => self.batch_action(caller, rest, values).await,
                 _ => warn(Event::Expired, tr!("body.expired")),
             },
@@ -634,6 +648,10 @@ impl App {
             "stats" => self.stats(caller).await,
             "benchmark" => self.benchmark(caller, invocation).await,
             "cleanup" => self.cleanup(caller, invocation).await,
+            "server list" => {
+                let page = invocation.integer("page").unwrap_or(1).max(1);
+                self.server_list(caller, page).await
+            }
             "provider list" | "provider status" | "provider info" => self.provider(invocation),
             _ => match invocation.command.root() {
                 "filter" => self.filter(caller, invocation).await,

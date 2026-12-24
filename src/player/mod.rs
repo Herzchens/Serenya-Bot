@@ -283,6 +283,11 @@ impl PlayingFrom {
         lock(&self.0).remove(&(application, guild));
     }
 
+    /// Whether the account has a track on in the guild, paused or not.
+    pub fn playing(&self, application: u64, guild: u64) -> bool {
+        lock(&self.0).contains_key(&(application, guild))
+    }
+
     /// `url` is the current entry's, so that an older track does not answer.
     pub fn of(&self, application: u64, guild: u64, url: &str) -> Option<ProviderId> {
         lock(&self.0)
