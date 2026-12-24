@@ -395,7 +395,7 @@ The commented [configuration template](config.example.yml) is the reference for 
 
 | Area | Configuration |
 | --- | --- |
-| `bot` | Tokens, additional accounts, owner, prefix, language |
+| `bot` | Tokens, additional accounts, owner, prefix, language, status |
 | `features` | DSP, lyrics, history, playlists, import and autoplay |
 | `resolver` | Providers, search and audio priority, markets, request limits |
 | `providers.credentials` | Optional or required provider credentials |
