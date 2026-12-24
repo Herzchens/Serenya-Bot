@@ -42,6 +42,12 @@ bot:
   # language-dir and give its name without ".toml".
   language: "en"
   language-dir: "language"
+  # Shows under the bot's name how many people are in voice channels with it,
+  # counted over all accounts, or how to start when there is nobody. To reword
+  # it, change status.idle and count.listening in a language file.
+  status-enabled: true
+  # Minutes between two updates, 1 to 1440.
+  status-minutes: 5
 
 logging:
   # trace | debug | info | warn | error

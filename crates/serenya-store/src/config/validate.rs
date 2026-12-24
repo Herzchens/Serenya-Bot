@@ -389,6 +389,8 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         language: raw_bot.language,
         selected: Vec::new(),
         language_dir: raw_bot.language_dir,
+        status_enabled: raw_bot.status_enabled,
+        status_minutes: raw_bot.status_minutes,
     };
     // A file name inside language_dir, never a path.
     p.check(
@@ -402,6 +404,10 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     p.check(
         !bot.language_dir.trim().is_empty(),
         "bot.language-dir must not be empty",
+    );
+    p.check(
+        (1..=1440).contains(&bot.status_minutes),
+        "bot.status-minutes must be 1 to 1440",
     );
     if let Err(message) = validate_prefix(&bot.prefix) {
         p.check(false, format!("bot.prefix: {message}"));

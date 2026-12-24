@@ -485,3 +485,34 @@ fn audit_the_second_account_catching_up_heals_it() {
             .unwrap()
     );
 }
+
+#[test]
+fn the_audience_counts_each_person_with_an_account_once() {
+    const ELSEWHERE: u64 = 2 << 22;
+    let servers = Servers::new(2);
+    assert_eq!(servers.audience(), 0);
+    let bot = 3_001;
+    let who = vec![member(ALICE, false), member(BOB, false), member(bot, true)];
+    let alone = vec![
+        voice(ALICE, Some(VOICE), None),
+        voice(bot, Some(VOICE), None),
+    ];
+    let with = |account: u64, others: &[u64]| {
+        let all = std::iter::once(&account).chain(others);
+        let states = all.map(|user| voice(*user, Some(VOICE), None));
+        states.collect::<Vec<_>>()
+    };
+    for (account, user) in [(0, FIRST), (1, SECOND)] {
+        servers.apply(account, &ready(user, &[GUILD, ELSEWHERE], [0, 1]));
+        // Nobody listens where no account is.
+        servers.apply(account, &create(GUILD, alone.clone(), who.clone()));
+    }
+    assert_eq!(servers.audience(), 0);
+
+    servers.apply(0, &create(GUILD, with(FIRST, &[ALICE, bot]), who.clone()));
+    assert_eq!(servers.audience(), 1);
+    // The second account says the same of the same people, and adds Bob.
+    servers.apply(1, &create(GUILD, with(SECOND, &[ALICE, bot]), who.clone()));
+    servers.apply(1, &create(ELSEWHERE, with(SECOND, &[BOB]), who));
+    assert_eq!(servers.audience(), 2);
+}

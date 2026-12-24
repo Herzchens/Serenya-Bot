@@ -8,17 +8,18 @@ mod fleet;
 mod platform;
 mod render;
 mod servers;
+mod status;
 
 use crate::tr;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::Instrument;
 
 use serde_json::{Value, json};
 use serenity::all::{
-    ActionRowComponent, ChannelId, Command, CommandInteraction, CreateAttachment,
+    ActionRowComponent, ActivityData, ChannelId, Command, CommandInteraction, CreateAttachment,
     CreateAutocompleteResponse, Event, Guild, InteractionId, MessageId, MessageInteractionMetadata,
     ModalInteraction, ResumedEvent, UnavailableGuild,
 };
@@ -653,6 +654,8 @@ pub struct Handler {
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
     admission: Arc<admission::Admission>,
+    /// By shard, for as long as its connection lasts.
+    statuses: Mutex<HashMap<u32, status::Updates>>,
 }
 
 impl Handler {
@@ -671,7 +674,27 @@ impl Handler {
             words: prefix_words()?,
             registered: AtomicBool::new(false),
             admission: Arc::default(),
+            statuses: Mutex::default(),
         })
+    }
+
+    /// A new connection starts without a status.
+    fn keep_status(&self, ctx: &Context) {
+        let config = self.app.config();
+        if !config.bot.status_enabled {
+            return;
+        }
+        let period = Duration::from_secs(60 * config.bot.status_minutes);
+        let (fleet, shard) = (self.fleet.clone(), ctx.shard.clone());
+        let updates = status::keep(
+            period,
+            move || fleet.servers.audience(),
+            move |text| shard.set_activity(Some(ActivityData::custom(text))),
+        );
+        self.statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(ctx.shard_id.0, updates);
     }
 
     fn caller_of(
@@ -1074,6 +1097,7 @@ impl EventHandler for Handler {
                 guilds = ready.guilds.len(),
                 "connected to Discord"
             );
+            self.keep_status(&ctx);
             if self.registered.swap(true, Ordering::SeqCst) {
                 return;
             }

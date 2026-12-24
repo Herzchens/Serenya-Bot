@@ -59,6 +59,8 @@ impl Config {
             "support-url": bot.support_url,
             "language": bot.language,
             "language-dir": bot.language_dir,
+            "status-enabled": bot.status_enabled,
+            "status-minutes": bot.status_minutes,
         });
         bot_section.extend(rest.as_object().cloned().unwrap_or_default());
 

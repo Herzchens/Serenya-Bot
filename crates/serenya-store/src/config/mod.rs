@@ -198,6 +198,9 @@ pub struct BotConfig {
     pub language: String,
     /// Folder with message catalogs, `<code>.toml`.
     pub language_dir: String,
+    /// Whether the status shows how many people listen.
+    pub status_enabled: bool,
+    pub status_minutes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -266,6 +269,8 @@ struct RawBot {
     support_url: Option<String>,
     language: String,
     language_dir: String,
+    status_enabled: bool,
+    status_minutes: u64,
 }
 
 impl RawBot {
@@ -305,6 +310,8 @@ impl Default for RawBot {
             support_url: None,
             language: "en".into(),
             language_dir: "language".into(),
+            status_enabled: true,
+            status_minutes: 5,
         }
     }
 }
