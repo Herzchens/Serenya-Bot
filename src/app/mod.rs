@@ -51,6 +51,8 @@ const NAME_TIMEOUT: Duration = Duration::from_secs(4);
 /// What the handlers need from the chat platform.
 pub trait Platform: Send + Sync + 'static {
     fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>>;
+    /// Whether `channel` can be joined for its kind; true if that is not known.
+    fn is_voice_channel(&self, guild: u64, channel: u64) -> bool;
     /// Humans, never bots, in a voice channel.
     fn listeners(&self, guild: u64, channel: u64) -> Presence;
     fn voice(&self, guild: u64) -> Arc<dyn Voice>;
