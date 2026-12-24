@@ -87,6 +87,37 @@ impl Platform for FakePlatform {
         }
     }
 
+    fn joined(&self) -> BoxFuture<'_, super::Memberships> {
+        // The first says who may do what; the last fills a second page.
+        let servers = (1..=6).map(|id| super::Joined {
+            id,
+            name: format!("Server_{id}"),
+            members: Some(100 - id),
+            accounts: vec![(7, "One".into()), (8, "Two".into())],
+            reader: (id != 3).then_some(0),
+            inviter: (id != 4).then_some(1),
+        });
+        let all = super::Memberships {
+            servers: servers.collect(),
+            unknown: vec!["Three".into()],
+        };
+        Box::pin(async { all })
+    }
+
+    fn invite(&self, account: usize, guild: u64) -> BoxFuture<'_, Result<Option<String>, String>> {
+        assert_eq!(account, 0);
+        Box::pin(async move { Ok((guild == 1).then(|| "known".into())) })
+    }
+
+    fn new_invite(
+        &self,
+        account: usize,
+        guild: u64,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        assert_eq!(account, 1);
+        Box::pin(async move { Ok((guild == 2).then(|| "made".into())) })
+    }
+
     fn latency(&self, _: u64) -> Option<Duration> {
         Some(Duration::from_millis(37))
     }

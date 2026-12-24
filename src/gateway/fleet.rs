@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use serenity::all::{Cache, GuildId};
+use serenity::all::{Cache, GuildId, Http};
 
 use super::servers::Servers;
 use crate::app::Reach;
@@ -33,9 +33,16 @@ struct Claims {
     order: VecDeque<(Instant, u64)>,
 }
 
+/// What an account that is connected is reached by.
+#[derive(Clone)]
+pub(super) struct Client {
+    pub cache: Arc<Cache>,
+    pub http: Arc<Http>,
+}
+
 pub struct Fleet {
-    /// The cache of each account that is connected right now.
-    members: Vec<RwLock<Option<Arc<Cache>>>>,
+    /// Each account that is connected right now.
+    members: Vec<RwLock<Option<Client>>>,
     /// Message to the account that answers it.
     claims: Mutex<Claims>,
     /// (server, account) to the channel it is about to join.
@@ -69,8 +76,8 @@ impl Fleet {
         }
     }
 
-    pub fn attach(&self, index: usize, cache: Arc<Cache>) {
-        self.set(index, Some(cache));
+    pub fn attach(&self, index: usize, cache: Arc<Cache>, http: Arc<Http>) {
+        self.set(index, Some(Client { cache, http }));
     }
 
     /// An account that is down is not chosen to answer or to join.
@@ -78,19 +85,26 @@ impl Fleet {
         self.set(index, None);
     }
 
-    fn set(&self, index: usize, cache: Option<Arc<Cache>>) {
+    fn set(&self, index: usize, client: Option<Client>) {
         if let Some(member) = self.members.get(index) {
-            *member.write().unwrap_or_else(PoisonError::into_inner) = cache;
+            *member.write().unwrap_or_else(PoisonError::into_inner) = client;
         }
     }
 
     fn connected(&self) -> impl Iterator<Item = Option<Arc<Cache>>> {
         self.members.iter().map(|member| {
-            member
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            let client = member.read().unwrap_or_else(PoisonError::into_inner);
+            client.as_ref().map(|c| c.cache.clone())
         })
+    }
+
+    pub(super) fn clients(&self) -> Vec<(usize, Client)> {
+        let member = |member: &RwLock<Option<Client>>| {
+            let client = member.read().unwrap_or_else(PoisonError::into_inner);
+            client.clone()
+        };
+        let all = self.members.iter().map(member).enumerate();
+        all.filter_map(|(at, client)| Some((at, client?))).collect()
     }
 
     /// The user ids of the accounts.

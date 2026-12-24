@@ -433,7 +433,8 @@ async fn connect(
         cache: client.cache.clone(),
         shards: client.shard_manager.clone(),
     });
-    host.fleet.attach(index, client.cache.clone());
+    host.fleet
+        .attach(index, client.cache.clone(), client.http.clone());
     let shards = client.shard_manager.clone();
     // A task of its own, so that a panic ends this connection only.
     let mut gateway = crate::logging::spawn(async move { client.start_autosharded().await });

@@ -5,6 +5,7 @@ mod commands;
 #[cfg(feature = "measurements")]
 pub use commands::registrations;
 mod fleet;
+mod joined;
 mod platform;
 mod render;
 mod servers;
@@ -135,6 +136,7 @@ fn usually_private(path: &str) -> bool {
         "settings user",
         "quality",
         "cleanup",
+        "server",
     ]
     .iter()
     .any(|p| path.starts_with(p))

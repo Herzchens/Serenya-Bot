@@ -498,3 +498,45 @@ async fn deleting_a_playlist_asks_first() {
     let gone = rig.say(ALICE, "playlist info mix").await;
     assert_eq!(gone.tone, Tone::Warning, "{}", gone.body);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owner_sees_where_the_bot_is_and_makes_invites_one_by_one() {
+    let rig = Rig::new().await;
+    refused(
+        &slash(&rig, admin(ALICE), "server list", &[]).await,
+        "owner",
+    );
+    for action in ["servers:same:1", "servers:1:2"] {
+        let press = rig.app.component(admin(ALICE), action, &[]).await;
+        refused(&press, "owner");
+    }
+
+    let list = slash(&rig, caller(OWNER), "server list", &[]).await;
+    assert!(list.private);
+    for part in [
+        "6 servers",
+        "Three",
+        "99 members",
+        "One, Two",
+        "<https://discord.gg/known>",
+        "Manage Server",
+        "Create Invite",
+    ] {
+        assert!(list.body.contains(part), "{part}: {}", list.body);
+    }
+    assert!(!list.body.contains("Server\\_6"), "{}", list.body);
+    let ids = |reply: &Reply, row: usize| match &reply.rows[row] {
+        Row::Buttons(buttons) => buttons.iter().map(|b| b.action.clone()).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    // Not for the one that has an invite, nor where none may be made.
+    assert_eq!(ids(&list, 0), ["servers:1:2", "servers:1:3", "servers:1:5"]);
+    let next = ids(&list, 1).pop().unwrap();
+    let second = rig.app.component(caller(OWNER), &next, &[]).await;
+    assert!(second.in_place && second.body.contains("Server\\_6"));
+
+    let made = rig.app.component(caller(OWNER), "servers:1:2", &[]).await;
+    assert!(made.private && made.body.contains("https://discord.gg/made"));
+    let none = rig.app.component(caller(OWNER), "servers:1:5", &[]).await;
+    refused(&none, "any channel");
+}

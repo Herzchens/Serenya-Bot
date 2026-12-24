@@ -14,7 +14,7 @@ use songbird::{Call, CoreEvent, Event, EventContext, EventHandler};
 use std::sync::Weak;
 
 use super::{Fleet, addressed, notify};
-use crate::app::{App, Cleaned, LivePanels, Platform, Reach};
+use crate::app::{App, Cleaned, LivePanels, Memberships, Platform, Reach};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
 use crate::player::voice::SongbirdVoice;
@@ -197,6 +197,22 @@ impl Platform for Discord {
 
     fn reach(&self) -> Reach {
         self.fleet.reach()
+    }
+
+    fn joined(&self) -> BoxFuture<'_, Memberships> {
+        Box::pin(self.fleet.joined())
+    }
+
+    fn invite(&self, account: usize, guild: u64) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(self.fleet.invite(account, guild))
+    }
+
+    fn new_invite(
+        &self,
+        account: usize,
+        guild: u64,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(self.fleet.new_invite(account, guild))
     }
 
     fn account_name(&self) -> String {

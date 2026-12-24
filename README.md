@@ -285,7 +285,7 @@ Availability is subject to the host's feature configuration and DSP resource bud
 ### Administration & self-hosting
 
 - **Guild controls:** configure command prefix, announcements, vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
-- **Operational tools:** inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks. `/benchmark` samples the memory and CPU of the running process and attaches every sample as JSON; it tests providers and audio processing only when asked to with `probes`.
+- **Operational tools:** list the servers the bot is in, inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks. `/benchmark` samples the memory and CPU of the running process and attaches every sample as JSON; it tests providers and audio processing only when asked to with `probes`.
 - **Portable deployment:** embedded English and Vietnamese messages, custom TOML translations, bundled application emojis, SQLite persistence, a CLI for config initialization and validation, and provider credential management.
 - **Runtime safeguards:** startup capability checks, bounded caches, stream and DSP admission limits, timeouts and playback recovery. Discord voice transport supports DAVE end-to-end encryption.
 
@@ -369,7 +369,7 @@ Personal replies are private where supported. Buttons and menus have their own p
 
 ## Commands
 
-**87 registered command paths across 48 top-level commands and 13 categories.** All are registered as slash commands; 77 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
+**88 registered command paths across 49 top-level commands and 13 categories.** All are registered as slash commands; 77 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
 
 | Category | Commands |
 | --- | --- |
@@ -385,7 +385,7 @@ Personal replies are private where supported. Buttons and menus have their own p
 | Settings (3) | `/settings`: `user`, `guild`, `reset` |
 | Provider (3) | `/provider`: `list`, `status`, `info` |
 | System (6) | `/help`, `/ping`, `/stats`, `/about`, `/invite`, `/support` |
-| Administration (11) | `/cleanup`; `/diagnostics`: `guild`, `voice`; `/admin`: `reload`, `diagnostics`, `provider-test`, `cache`, `sessions`, `preflight`, `maintenance`; `/benchmark` |
+| Administration (12) | `/cleanup`; `/diagnostics`: `guild`, `voice`; `/admin`: `reload`, `diagnostics`, `provider-test`, `cache`, `sessions`, `preflight`, `maintenance`; `/server`: `list`; `/benchmark` |
 
 Use `/help` to explore available commands and their options, or see the [complete command reference](docs/COMMANDS.md) for arguments, aliases, permission requirements and supported values.
 
