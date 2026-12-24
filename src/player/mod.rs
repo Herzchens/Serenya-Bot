@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
-use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
+use resonare::matching::verify;
+use resonare::{MatchMode, ProviderId, Resonare, TrackInfo, Verdict};
 use serenya_audio::{
     AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter, plan,
 };
@@ -42,6 +43,8 @@ pub use load::{Load, Streams};
 
 /// Candidates asked for when continuing a finished queue.
 const AUTOPLAY_CANDIDATES: usize = 10;
+/// How many of the last songs autoplay starts from until one leads on.
+const AUTOPLAY_SEEDS: usize = 3;
 
 /// A profile as saved in the user settings.
 pub fn stored_profile(json: Option<&str>) -> Profile {
@@ -889,22 +892,19 @@ impl Worker {
         self.ahead = Some(crate::logging::spawn(async move {
             tokio::time::sleep(after).await;
             // Nothing follows from the name of a station.
-            let related = match seed.live {
-                true => Ok(Vec::new()),
-                false => resolver.related(&seed, AUTOPLAY_CANDIDATES).await,
-            };
-            let found = match related {
-                Ok(tracks) => tracks.into_iter().find(|track| {
-                    !exclude
-                        .iter()
-                        .chain([&seed])
-                        .any(|old| old.provider == track.provider && old.id == track.id)
-                }),
-                Err(error) => {
-                    tracing::warn!(%error, "autoplay lookup failed");
-                    None
+            let mut heard = exclude;
+            heard.push(seed);
+            let seeds = heard.iter().rev().filter(|track| !track.live);
+            let mut found = None;
+            for seed in seeds.take(AUTOPLAY_SEEDS) {
+                match resolver.related(seed, AUTOPLAY_CANDIDATES).await {
+                    Ok(tracks) => found = first_unheard(tracks, &heard),
+                    Err(error) => tracing::warn!(%error, "autoplay lookup failed"),
                 }
-            };
+                if found.is_some() {
+                    break;
+                }
+            }
             // A closed session wants no suggestion.
             let _ = session
                 .post(move |state, _| {
@@ -918,6 +918,16 @@ impl Worker {
                 .await;
         }));
     }
+}
+
+/// The first of `tracks` that is none of `heard`, also under another address.
+fn first_unheard(tracks: Vec<TrackInfo>, heard: &[TrackInfo]) -> Option<TrackInfo> {
+    tracks.into_iter().find(|track| {
+        !heard.iter().any(|old| {
+            (old.provider == track.provider && old.id == track.id)
+                || verify(old, track).verdict == Verdict::Same
+        })
+    })
 }
 
 fn to_frames(time: Duration) -> u64 {

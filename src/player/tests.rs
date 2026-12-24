@@ -15,7 +15,7 @@ use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 
 use super::timings::Stage;
-use super::{Player, Playing, Services, Voice};
+use super::{Player, Playing, Services, Voice, first_unheard};
 use crate::domain::perms::{Actor, Presence};
 use crate::domain::queue::NewEntry;
 use crate::session::actor::SessionHandle;
@@ -1311,4 +1311,25 @@ async fn the_next_song_is_looked_up_before_this_one_ends() {
         assert_eq!(asked.load(Ordering::SeqCst), 2, "{file}");
         assert_eq!(current().await.as_deref(), Some("a"), "{file}");
     }
+}
+
+/// Regression: a song played from Spotify came back as its YouTube recording.
+#[test]
+fn autoplay_does_not_repeat_a_song_under_another_address() {
+    let song = |provider, id: &str, title: &str| {
+        let mut track = TrackInfo::new(provider, id, "https://example.com/", title);
+        track.artists = vec!["Artist".into()];
+        track.duration = Some(Duration::from_secs(200));
+        track
+    };
+    let heard = [song(ProviderId::Spotify, "s", "Song")];
+    let radio = || {
+        vec![
+            song(ProviderId::YouTubeMusic, "same", "Song"),
+            song(ProviderId::YouTubeMusic, "new", "Next"),
+        ]
+    };
+    assert_eq!(first_unheard(radio(), &heard).unwrap().id, "new");
+    let heard = [&heard[..], &radio()[1..]].concat();
+    assert!(first_unheard(radio(), &heard).is_none());
 }

@@ -7,7 +7,7 @@ use crate::ui::events::Event;
 use crate::ui::reasons::Why;
 use crate::ui::reply::Reply;
 use crate::ui::views::name;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
 use resonare::{ProviderId, TrackInfo};
@@ -19,6 +19,10 @@ use crate::domain::queue::{
 
 /// Playback attempts for one entry before it is declared failed.
 const ATTEMPTS_PER_ENTRY: u8 = 3;
+/// Songs in a row that may fail before autoplay gives up.
+const AUTOPLAY_MISSES: u8 = 3;
+/// Suggestions remembered so that they are not made again.
+const SUGGESTIONS_KEPT: usize = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettings {
@@ -184,8 +188,11 @@ pub struct SessionState {
     idle_token: u64,
     sleep_token: u64,
     autoplay_token: u64,
-    /// What autoplay suggested last, so that a removed one does not return.
-    suggested: Option<Box<TrackInfo>>,
+    /// What autoplay suggested last, so that one that was removed or did not
+    /// play does not return.
+    suggested: VecDeque<TrackInfo>,
+    /// Songs in a row that did not play, so that autoplay ends some time.
+    misses: u8,
     /// The generation and the entry after it that was last looked ahead for.
     foreseen: Option<(u64, Option<EntryId>)>,
     sleeping: bool,
@@ -225,7 +232,8 @@ impl SessionState {
             idle_token: 0,
             sleep_token: 0,
             autoplay_token: 0,
-            suggested: None,
+            suggested: VecDeque::new(),
+            misses: 0,
             foreseen: None,
             sleeping: false,
             outbox: Vec::new(),
@@ -261,7 +269,7 @@ impl SessionState {
     fn suggest(&mut self, seed: TrackInfo, early: bool) {
         self.autoplay_token += 1;
         let played = self.queue.history().map(|e| &e.track);
-        let exclude = played.chain(self.suggested.as_deref()).cloned().collect();
+        let exclude = self.suggested.iter().chain(played).cloned().collect();
         self.emit(Effect::Autoplay {
             seed: Box::new(seed),
             exclude,
@@ -498,6 +506,7 @@ impl SessionState {
             return;
         }
         self.loading = false;
+        self.misses = 0;
         self.settle(true);
         self.seekable = seekable;
         if let Some(entry) = self.queue.current()
@@ -614,7 +623,10 @@ impl SessionState {
             );
             return;
         };
-        self.suggested = Some(Box::new(entry.track.clone()));
+        if self.suggested.len() == SUGGESTIONS_KEPT {
+            self.suggested.pop_front();
+        }
+        self.suggested.push_back(entry.track.clone());
         let added = self.queue.push(vec![entry], self.settings.queue_limit);
         if added.is_ok() && ended {
             self.queue.start();
@@ -689,10 +701,20 @@ impl SessionState {
         self.post("play_failed", why.rows.into_iter().fold(card, Reply::row));
         // Only this song is dropped; a failed entry is never requeued, so a
         // looping queue of broken songs still drains.
+        self.misses = self.misses.saturating_add(1);
+        let failed = self.queue.current().map(|e| (e.autoplay, e.track.clone()));
         if self.queue.advance(Ending::Failed).is_some() {
             self.play_fresh();
         } else {
-            self.finish_queue(None);
+            let seed =
+                failed
+                    .filter(|_| self.misses < AUTOPLAY_MISSES)
+                    .map(|(suggested, track)| {
+                        let played = self.queue.history().next_back();
+                        let played = played.filter(|_| suggested).map(|e| e.track.clone());
+                        played.unwrap_or(track)
+                    });
+            self.finish_queue(seed);
         }
     }
 
