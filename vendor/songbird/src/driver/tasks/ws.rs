@@ -43,6 +43,35 @@ use tokio::{
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tracing::{debug, error, info, instrument, trace, warn};
 
+/// What Discord was told about this end speaking.
+///
+/// A new connection has told it nothing, and that is not the same as silence:
+/// clients may still show the bot as speaking from when it left mid-track.
+#[derive(Debug)]
+struct Told {
+    speaking: SpeakingState,
+    once: bool,
+}
+
+impl Told {
+    fn nothing() -> Self {
+        Self {
+            speaking: SpeakingState::empty(),
+            once: false,
+        }
+    }
+
+    /// What to send so that Discord knows; `None` if it does already.
+    fn update(&mut self, is_speaking: bool) -> Option<SpeakingState> {
+        if self.once && self.speaking.contains(SpeakingState::MICROPHONE) == is_speaking {
+            return None;
+        }
+        self.once = true;
+        self.speaking.set(SpeakingState::MICROPHONE, is_speaking);
+        Some(self.speaking)
+    }
+}
+
 pub(crate) struct AuxNetwork {
     rx: Receiver<WsMessage>,
     ws_client: WsStream,
@@ -51,7 +80,7 @@ pub(crate) struct AuxNetwork {
     ssrc: u32,
     heartbeat_interval: Duration,
 
-    speaking: SpeakingState,
+    speaking: Told,
     last_heartbeat_nonce: Option<u64>,
 
     attempt_idx: usize,
@@ -106,7 +135,7 @@ impl AuxNetwork {
             ssrc,
             heartbeat_interval: Duration::from_secs_f64(heartbeat_interval / 1000.0),
 
-            speaking: SpeakingState::empty(),
+            speaking: Told::nothing(),
             last_heartbeat_nonce: None,
 
             attempt_idx,
@@ -166,14 +195,14 @@ impl AuxNetwork {
                             next_heartbeat = self.next_heartbeat();
                         },
                         Ok(WsMessage::Speaking(is_speaking)) => {
-                            if self.speaking.contains(SpeakingState::MICROPHONE) != is_speaking && !self.dont_send {
-                                self.speaking.set(SpeakingState::MICROPHONE, is_speaking);
-                                info!("Changing to {:?}", self.speaking);
+                            let change = if self.dont_send { None } else { self.speaking.update(is_speaking) };
+                            if let Some(speaking) = change {
+                                info!("Changing to {speaking:?}");
 
                                 let ssu_status = self.ws_client
                                     .send_json(&GatewayEvent::from(Speaking {
                                         delay: Some(0),
-                                        speaking: self.speaking,
+                                        speaking,
                                         ssrc: self.ssrc,
                                         user_id: None,
                                     }))
@@ -585,5 +614,20 @@ fn ws_error_is_not_final(err: &WsError) -> bool {
             debug!("Error sending/receiving ws {:?}.", e);
             true
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_connection_says_that_it_is_silent() {
+        let mut told = Told::nothing();
+        assert_eq!(told.update(false), Some(SpeakingState::empty()));
+        assert_eq!(told.update(false), None);
+        assert_eq!(told.update(true), Some(SpeakingState::MICROPHONE));
+        assert_eq!(told.update(true), None);
+        assert_eq!(told.update(false), Some(SpeakingState::empty()));
     }
 }

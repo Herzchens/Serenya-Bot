@@ -297,6 +297,8 @@ impl Mixer {
                 Ok(())
             },
             MixerMessage::DropConn => {
+                // A track that is cut off here has no last frames to say so.
+                self.send_gateway_not_speaking();
                 self.conn_active = None;
                 Ok(())
             },
