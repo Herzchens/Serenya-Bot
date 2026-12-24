@@ -9,7 +9,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
-use toml_edit::{DocumentMut, Item};
+use toml_parser::decoder::ScalarKind;
+use toml_parser::parser::{Event, EventKind, parse_document};
+use toml_parser::{ParseError, Source, Span};
 
 const ENGLISH: &str = include_str!("../language/en.toml");
 const VIETNAMESE: &str = include_str!("../language/vi.toml");
@@ -50,34 +52,85 @@ pub struct Loaded {
     pub unknown: Vec<String>,
 }
 
-fn flatten(
-    prefix: &str,
-    table: &toml_edit::Table,
-    out: &mut Vec<(String, String)>,
-) -> Result<(), String> {
-    for (name, item) in table {
-        let key = if prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{prefix}.{name}")
-        };
-        match item {
-            Item::Value(value) => match value.as_str() {
-                Some(text) => out.push((key, text.to_owned())),
-                None => return Err(format!("{key} must be text")),
-            },
-            Item::Table(inner) => flatten(&key, inner, out)?,
-            _ => return Err(format!("{key} must be text")),
-        }
-    }
-    Ok(())
+fn at_line(source: &str, at: usize, why: &str) -> String {
+    let before = source.as_bytes().iter().take(at);
+    let line = before.filter(|byte| **byte == b'\n').count() + 1;
+    format!("line {line}: {why}")
 }
 
+/// Whether `name` was not given yet, neither as a message nor as the table of
+/// others, and is in no message either.
+fn is_free(messages: &BTreeSet<String>, name: &str) -> bool {
+    let inside = format!("{name}.");
+    let mut above = name.match_indices('.').map(|(at, _)| &name[..at]);
+    let next = messages.range(inside.clone()..).next();
+    !messages.contains(name)
+        && !above.any(|table| messages.contains(table))
+        && !next.is_some_and(|message| message.starts_with(&inside))
+}
+
+/// The messages of a file in their order, those in tables by their dotted key.
 fn parse(source: &str) -> Result<Vec<(String, String)>, String> {
-    let document: DocumentMut = source.parse().map_err(|e| format!("{e}"))?;
+    let input = Source::new(source);
+    let mut events: Vec<Event> = Vec::new();
+    let mut fault: Option<ParseError> = None;
+    parse_document(&input.lex().into_vec(), &mut events, &mut fault);
+
     let mut out = Vec::new();
-    flatten("", document.as_table(), &mut out)?;
-    Ok(out)
+    let (mut messages, mut tables) = (BTreeSet::new(), BTreeSet::new());
+    let mut table: Vec<String> = Vec::new();
+    let mut key: Vec<String> = Vec::new();
+    for event in &events {
+        let span = event.span();
+        let mut text = String::new();
+        let raw = input.get(event);
+        match (event.kind(), raw) {
+            (EventKind::StdTableOpen, _) => key.clear(),
+            (EventKind::StdTableClose, _) => {
+                table = std::mem::take(&mut key);
+                let name = table.join(".");
+                if messages.contains(&name) || !tables.insert(name.clone()) {
+                    let why = format!("{name} is there twice");
+                    return Err(at_line(source, span.start(), &why));
+                }
+            }
+            (EventKind::SimpleKey, Some(raw)) => {
+                raw.decode_key(&mut text, &mut fault);
+                key.push(text);
+            }
+            (EventKind::Scalar, Some(raw)) => {
+                let name = [table.as_slice(), &std::mem::take(&mut key)]
+                    .concat()
+                    .join(".");
+                if raw.decode_scalar(&mut text, &mut fault) != ScalarKind::String {
+                    let why = format!("{name} must be text");
+                    return Err(at_line(source, span.start(), &why));
+                }
+                if !is_free(&messages, &name) {
+                    let why = format!("{name} is there twice");
+                    return Err(at_line(source, span.start(), &why));
+                }
+                messages.insert(name.clone());
+                out.push((name, text));
+            }
+            (EventKind::Whitespace, Some(raw)) => raw.decode_whitespace(&mut fault),
+            (EventKind::Comment, Some(raw)) => raw.decode_comment(&mut fault),
+            (EventKind::Newline, Some(raw)) => raw.decode_newline(&mut fault),
+            (EventKind::KeySep | EventKind::KeyValSep, _) => {}
+            // Said by `fault`.
+            (EventKind::Error, _) => {}
+            _ => return Err(at_line(source, span.start(), "a message must be text")),
+        }
+        if let Some(fault) = &fault {
+            let place = fault.unexpected().or(fault.context());
+            let place = place.map_or(span.start(), |place: Span| place.start());
+            return Err(at_line(source, place, fault.description()));
+        }
+    }
+    match fault {
+        Some(fault) => Err(fault.description().to_owned()),
+        None => Ok(out),
+    }
 }
 
 /// The `{names}` in a template; `{{` and `}}` are literal braces.

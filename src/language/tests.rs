@@ -56,6 +56,52 @@ fn nested_tables_become_dotted_keys() {
     );
 }
 
+/// What TOML allows for a message reads the same however it is written, and
+/// what it does not allow names the line.
+#[test]
+fn every_way_to_write_a_message_is_read() {
+    let parsed = parse(concat!(
+        "# note\r\n",
+        "a.b = 'lit \\n' # after\r\n",
+        "\"quoted.key\" = \"t\\u00e9\\t\\\"x\\\"\"\n",
+        "m = \"\"\"\nfirst\nsecond \\\n   joined\"\"\"\n",
+        "[ t . 'u' ]\n",
+        "v = \"\"\n",
+    ))
+    .unwrap();
+    let expected = [
+        ("a.b", "lit \\n"),
+        ("quoted.key", "t\u{e9}\t\"x\""),
+        ("m", "first\nsecond joined"),
+        ("t.u.v", ""),
+    ];
+    let parsed: Vec<_> = parsed
+        .iter()
+        .map(|(key, text)| (key.as_str(), text.as_str()))
+        .collect();
+    assert_eq!(parsed, expected);
+
+    for bad in [
+        "x = \"1\"\nx = \"2\"",
+        "x = \"1\"\nx.y = \"2\"",
+        "x.y = \"1\"\nx = \"2\"",
+        "x = \"1\"\n[x]\ny = \"2\"",
+        "[x]\n[x]",
+        "x = \"1",
+        "x \"1\"",
+        "x = \"\\q\"",
+        "x = [\"1\"]",
+        "x = { y = \"1\" }",
+        "[[x]]\ny = \"1\"",
+        "x = true",
+        "x = \"1\" y = \"2\"",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+    let why = parse("a = \"1\"\nb = \"\\q\"").unwrap_err();
+    assert!(why.contains("line 2"), "{why}");
+}
+
 #[test]
 fn the_folder_is_optional_for_what_is_built_in_and_required_for_another_language() {
     let dir = std::env::temp_dir().join("serenya-language-test-missing");
