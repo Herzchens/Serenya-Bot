@@ -8,7 +8,7 @@ use crate::ui::reasons::Why;
 use crate::ui::reply::Reply;
 use crate::ui::views::name;
 use std::collections::{HashSet, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use resonare::{ProviderId, TrackInfo};
 
@@ -23,6 +23,12 @@ const ATTEMPTS_PER_ENTRY: u8 = 3;
 const AUTOPLAY_MISSES: u8 = 3;
 /// Suggestions remembered so that they are not made again.
 const SUGGESTIONS_KEPT: usize = 8;
+/// Songs of the session owner that autoplay takes turns with.
+const OWN_SONGS: usize = 5;
+/// A suggestion skipped before this was not wanted.
+const SKIPPED_AT_ONCE: Duration = Duration::from_secs(30);
+/// Such skips until autoplay stops going by the song that led to them.
+const SKIPS_BORNE: u8 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettings {
@@ -62,6 +68,37 @@ pub struct StartRequest {
     pub refresh: bool,
 }
 
+/// What makes two entries the same song without a look at its names.
+pub type TrackKey = (ProviderId, String);
+
+pub fn key_of(track: &TrackInfo) -> TrackKey {
+    (track.provider, track.id.clone())
+}
+
+/// What autoplay goes by. The session owner's songs lead it and not the last
+/// one played, which would drift away from them one suggestion at a time.
+#[derive(Debug, Clone)]
+pub struct Taste {
+    pub owner: Option<UserId>,
+    /// Songs the owner added to this session, the one whose turn it is first.
+    pub own: Vec<TrackInfo>,
+    /// Counts the suggestions, so that each starts from another song.
+    pub turn: usize,
+    /// Songs that led to too many that were skipped at once.
+    pub tired: Vec<TrackKey>,
+    /// What played last, for when nothing else leads on.
+    pub last: TrackInfo,
+    /// Not to be suggested, oldest first.
+    pub heard: Vec<TrackInfo>,
+}
+
+/// A song autoplay found, and the one it was found by.
+#[derive(Debug, Clone)]
+pub struct Suggestion {
+    pub entry: NewEntry,
+    pub seed: TrackKey,
+}
+
 #[derive(Debug, Clone)]
 pub enum Effect {
     Start(Box<StartRequest>),
@@ -82,10 +119,9 @@ pub enum Effect {
     },
     Disarm(TimerKind),
     Autoplay {
-        seed: Box<TrackInfo>,
-        exclude: Vec<TrackInfo>,
+        from: Box<Taste>,
         token: u64,
-        /// The seed still plays.
+        /// The last song still plays.
         early: bool,
     },
     /// Something else follows the entry of this generation than before.
@@ -190,7 +226,13 @@ pub struct SessionState {
     autoplay_token: u64,
     /// What autoplay suggested last, so that one that was removed or did not
     /// play does not return.
-    suggested: VecDeque<TrackInfo>,
+    suggested: VecDeque<Suggestion>,
+    /// Suggestions taken in this session.
+    turn: usize,
+    /// How often a suggestion from this song was skipped at once.
+    skips: Vec<(TrackKey, u8)>,
+    /// When the current entry was first heard.
+    begun: Option<Instant>,
     /// Songs in a row that did not play, so that autoplay ends some time.
     misses: u8,
     /// The generation and the entry after it that was last looked ahead for.
@@ -233,6 +275,9 @@ impl SessionState {
             sleep_token: 0,
             autoplay_token: 0,
             suggested: VecDeque::new(),
+            turn: 0,
+            skips: Vec::new(),
+            begun: None,
             misses: 0,
             foreseen: None,
             sleeping: false,
@@ -269,13 +314,74 @@ impl SessionState {
     fn suggest(&mut self, seed: TrackInfo, early: bool) {
         self.autoplay_token += 1;
         let played = self.queue.history().map(|e| &e.track);
-        let exclude = self.suggested.iter().chain(played).cloned().collect();
+        let suggested = self.suggested.iter().map(|s| &s.entry.track);
+        let taste = Taste {
+            owner: self.session_owner,
+            own: self.own_songs(),
+            turn: self.turn,
+            tired: self.tired().cloned().collect(),
+            last: seed,
+            heard: suggested.chain(played).cloned().collect(),
+        };
         self.emit(Effect::Autoplay {
-            seed: Box::new(seed),
-            exclude,
+            from: Box::new(taste),
             token: self.autoplay_token,
             early,
         });
+    }
+
+    fn tired(&self) -> impl Iterator<Item = &TrackKey> {
+        let often = self.skips.iter().filter(|(_, times)| *times >= SKIPS_BORNE);
+        often.map(|(seed, _)| seed)
+    }
+
+    /// The last songs the session owner added, the one whose turn it is first.
+    fn own_songs(&self) -> Vec<TrackInfo> {
+        let mut own: Vec<TrackInfo> = Vec::new();
+        let heard = self.queue.history().rev();
+        for entry in self.queue.current().into_iter().chain(heard) {
+            let key = key_of(&entry.track);
+            if entry.autoplay
+                || entry.track.live
+                || Some(entry.requester) != self.session_owner
+                || own.iter().any(|song| key_of(song) == key)
+                || self.tired().any(|seed| *seed == key)
+            {
+                continue;
+            }
+            own.push(entry.track.clone());
+            if own.len() == OWN_SONGS {
+                break;
+            }
+        }
+        if !own.is_empty() {
+            let turn = self.turn % own.len();
+            own.rotate_left(turn);
+        }
+        own
+    }
+
+    /// A suggestion that is skipped at once speaks against what led to it.
+    fn note_skip(&mut self) {
+        let early = self.begun.is_none_or(|at| at.elapsed() < SKIPPED_AT_ONCE);
+        let Some(entry) = self.queue.current().filter(|e| e.autoplay && early) else {
+            return;
+        };
+        let key = key_of(&entry.track);
+        let from = |s: &&Suggestion| key_of(&s.entry.track) == key;
+        let Some(seed) = self
+            .suggested
+            .iter()
+            .rev()
+            .find(from)
+            .map(|s| s.seed.clone())
+        else {
+            return;
+        };
+        match self.skips.iter_mut().find(|(known, _)| *known == seed) {
+            Some((_, times)) => *times = times.saturating_add(1),
+            None => self.skips.push((seed, 1)),
+        }
     }
 
     /// A message the session posts on its own, and its trace in the log.
@@ -456,6 +562,7 @@ impl SessionState {
         self.attempts = 0;
         self.excluded.clear();
         self.seekable = true;
+        self.begun = None;
         self.play_current(Duration::ZERO, false, false);
     }
 
@@ -507,6 +614,7 @@ impl SessionState {
         }
         self.loading = false;
         self.misses = 0;
+        self.begun.get_or_insert_with(Instant::now);
         self.settle(true);
         self.seekable = seekable;
         if let Some(entry) = self.queue.current()
@@ -607,12 +715,12 @@ impl SessionState {
     }
 
     /// A candidate from the autoplay request, or none.
-    pub fn on_autoplay(&mut self, token: u64, entry: Option<NewEntry>) {
+    pub fn on_autoplay(&mut self, token: u64, found: Option<Suggestion>) {
         if token != self.autoplay_token || !self.autoplay || self.queue.upcoming().is_some() {
             return;
         }
         let ended = self.queue.current().is_none();
-        let Some(entry) = entry else {
+        let Some(found) = found else {
             if !ended {
                 return;
             }
@@ -626,7 +734,9 @@ impl SessionState {
         if self.suggested.len() == SUGGESTIONS_KEPT {
             self.suggested.pop_front();
         }
-        self.suggested.push_back(entry.track.clone());
+        let entry = found.entry.clone();
+        self.suggested.push_back(found);
+        self.turn += 1;
         let added = self.queue.push(vec![entry], self.settings.queue_limit);
         if added.is_ok() && ended {
             self.queue.start();
@@ -720,9 +830,12 @@ impl SessionState {
 
     // ------------------------------------------------------------- commands
 
-    /// Claims session ownership for the first initiator.
+    /// Claims session ownership for the first initiator, and once the owner has
+    /// left the room for the first listener who adds something after that.
     pub fn claim(&mut self, user: UserId) {
-        if self.session_owner.is_none() || !self.is_session_active() {
+        let listens = |user: &UserId| self.presence.contains(*user);
+        let left = self.session_owner.is_some_and(|owner| !listens(&owner));
+        if self.session_owner.is_none() || !self.is_session_active() || (left && listens(&user)) {
             self.session_owner = Some(user);
         }
     }
@@ -819,6 +932,7 @@ impl SessionState {
     }
 
     fn do_skip(&mut self, amount: usize) -> Result<(), SessionError> {
+        self.note_skip();
         let seed = self.queue.current().map(|e| e.track.clone());
         if self.queue.skip(amount)?.is_some() {
             self.play_fresh();
@@ -1164,6 +1278,9 @@ impl SessionState {
         self.release_audio();
         // Whoever waits for audio is told that none is coming.
         self.settled.clear();
+        self.suggested.clear();
+        self.skips.clear();
+        self.turn = 0;
         self.queue.reset();
         self.session_owner = None;
         self.paused = false;
