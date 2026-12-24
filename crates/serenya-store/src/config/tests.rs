@@ -554,3 +554,17 @@ fn public_instances_are_a_checked_list_of_names_and_links() {
         assert!(wrong.contains(expected), "{expected}: {wrong}");
     }
 }
+
+#[test]
+fn the_status_is_updated_every_five_minutes_unless_told_otherwise() {
+    let bot = with("").unwrap().bot;
+    assert_eq!((bot.status_enabled, bot.status_minutes), (true, 5));
+    let bot = with("  status-enabled: false\n  status-minutes: 1\n")
+        .unwrap()
+        .bot;
+    assert_eq!((bot.status_enabled, bot.status_minutes), (false, 1));
+    for wrong in ["0", "1441"] {
+        let told = problems(with(&format!("  status-minutes: {wrong}\n")));
+        assert!(told.contains("status-minutes"), "{told}");
+    }
+}
