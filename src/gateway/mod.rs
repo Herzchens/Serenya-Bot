@@ -567,6 +567,25 @@ fn settle(
     });
 }
 
+/// Posts a message nobody asked for. What it offers works without a session,
+/// so its controls stay for their whole time after the last song has failed.
+async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card: Reply) {
+    let expiry = card.expires_in();
+    let rendered = Rendered::from(card);
+    let sent = http
+        .send_message(channel, Vec::new(), &rendered.data(false))
+        .await;
+    match sent {
+        Ok(sent) => {
+            if let (Some(app), Some(after)) = (app, expiry) {
+                let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
+                retire(http, app, (sent.id.get(), posted), None, after);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "cannot post a notice"),
+    }
+}
+
 /// Once `after` has passed, the session in `guild` has ended or the controls
 /// are used up, releases what they referred to and disables them. The content
 /// stays. A message shown anew is left to its new wait.
@@ -1331,6 +1350,27 @@ mod tests {
             "{edit}"
         );
         assert_eq!(app.controls.find([7]), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_choices_of_a_notice_are_switched_off_when_they_expire() {
+        let app = crate::app::tests::Rig::new().await.app;
+        let (http, seen) = discord(true);
+        let choice = Button::new("exact:youtube:1", "Another", ButtonStyle::Success);
+        let card = Reply::warn("no source has it")
+            .row(Row::Buttons(vec![choice]))
+            .lasting(Duration::from_millis(200));
+        notify(Arc::new(http), Some(app), ChannelId::new(9), card).await;
+        let sent = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            sent.starts_with("POST ") && !sent.contains(r#""disabled":true"#),
+            "{sent}"
+        );
+        let edit = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            edit.starts_with("PATCH ") && edit.contains(r#""disabled":true"#),
+            "{edit}"
+        );
     }
 
     #[test]
