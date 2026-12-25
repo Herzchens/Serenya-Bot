@@ -15,6 +15,9 @@ use crate::session::state::Departure;
 /// How long a rejoin waits for Discord to report that the bot left.
 const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Until then the bot leaving voice may be the end of an old gateway session.
+const OLD_SESSION_ENDS: Duration = Duration::from_secs(30);
+
 /// 24/7 channels joined at once after a start.
 const STAY_JOINS: usize = 4;
 
@@ -125,6 +128,14 @@ impl App {
             }
             // `reconnect` leaves on purpose.
             None if self.rejoining().contains_key(&guild) => {}
+            // The end of the old session, told late: nobody removed the bot.
+            None if self
+                .renewed()
+                .is_some_and(|at| at.elapsed() < OLD_SESSION_ENDS) =>
+            {
+                drop(session);
+                self.voice_lost(guild).await;
+            }
             None => {
                 let _ = session
                     .run(|state, _| state.on_disconnected(Departure::Removed))
@@ -171,6 +182,25 @@ impl App {
             };
             if let Err(error) = self.rejoin(&session, guild, channel).await {
                 tracing::warn!(guild_id = guild, %error, "cannot restore the voice connection");
+                lost.push(guild);
+            }
+        }
+        futures_util::future::join_all(lost.into_iter().map(|guild| self.voice_lost(guild))).await;
+    }
+
+    /// A new session of the gateway knows all servers, and `standing` the voice
+    /// channel the bot is in according to it. The voice of the session before
+    /// is gone even if its own connection has not noticed.
+    pub async fn check_voice(&self, standing: impl Fn(u64) -> Option<Option<u64>>) {
+        let mut lost = Vec::new();
+        for (guild, session) in self.sessions().await {
+            let connected = matches!(session.run(|s, _| s.channel).await, Ok(Some(_)));
+            if connected {
+                *self.renewed() = Some(Instant::now());
+            }
+            let busy = self.rejoining().contains_key(&guild);
+            if connected && !busy && standing(guild) == Some(None) {
+                tracing::warn!(guild_id = guild, "the new gateway session is not in voice");
                 lost.push(guild);
             }
         }
