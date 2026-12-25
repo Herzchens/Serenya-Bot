@@ -8,6 +8,8 @@ mod fleet;
 mod joined;
 mod platform;
 mod render;
+#[cfg(test)]
+pub(crate) use render::rules::broken;
 mod servers;
 mod status;
 

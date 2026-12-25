@@ -494,6 +494,7 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
 }
 
 mod filter_panel;
+mod garbage;
 mod instances;
 mod library;
 mod radio;

@@ -266,6 +266,162 @@ impl Rendered {
     }
 }
 
+/// What Discord refuses a message for. The caller would see no answer at all.
+#[cfg(test)]
+pub(crate) mod rules {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    struct Seen {
+        broken: Vec<String>,
+        text: usize,
+        parts: usize,
+        ids: HashSet<String>,
+    }
+
+    impl Seen {
+        fn check(&mut self, right: bool, what: &str, value: &Value) {
+            if !right {
+                self.broken.push(format!("{what}: {value}"));
+            }
+        }
+
+        /// Text of one to `most` characters that is not blank.
+        fn said(&mut self, value: &Value, most: usize, what: &str) {
+            let text = value.as_str().unwrap_or_default();
+            let right = !text.trim().is_empty() && text.chars().count() <= most;
+            self.check(right, what, value);
+        }
+
+        fn link(&mut self, value: &Value, most: usize, what: &str) {
+            let link = value.as_str().unwrap_or_default();
+            let known = ["http://", "https://", "attachment://"];
+            let right = known.iter().any(|k| link.starts_with(k)) && link.len() <= most;
+            self.check(right, what, value);
+        }
+
+        fn id(&mut self, value: &Value) {
+            self.said(value, 100, "id");
+            let new = self.ids.insert(value.to_string());
+            self.check(new, "the same id twice", value);
+        }
+
+        fn part(&mut self, part: &Value) {
+            self.parts += 1;
+            let children = part["components"].as_array();
+            let count = children.map_or(0, Vec::len);
+            match part["type"].as_u64().unwrap() as u8 {
+                ACTION_ROW => self.check((1..=5).contains(&count), "row", part),
+                SECTION => self.check((1..=3).contains(&count), "section", part),
+                CONTAINER => self.check(count > 0, "container", part),
+                TEXT => {
+                    self.said(&part["content"], CARD_TEXT, "text");
+                    self.text += part["content"].as_str().unwrap().chars().count();
+                }
+                THUMBNAIL => self.link(&part["media"]["url"], 2048, "picture"),
+                BUTTON => {
+                    if part.get("emoji").is_none() {
+                        self.said(&part["label"], 80, "label");
+                    }
+                    match part["style"] == 5 {
+                        true => self.link(&part["url"], 512, "button link"),
+                        false => self.id(&part["custom_id"]),
+                    }
+                }
+                STRING_SELECT => {
+                    self.id(&part["custom_id"]);
+                    self.said(&part["placeholder"], 150, "placeholder");
+                    let options = part["options"].as_array().unwrap();
+                    let most = part["max_values"].as_u64().unwrap_or(1) as usize;
+                    let chosen = options.iter().filter(|o| o["default"] == true).count();
+                    let right = (1..=25).contains(&options.len())
+                        && (1..=options.len()).contains(&most)
+                        && chosen <= most;
+                    self.check(right, "menu", part);
+                    let mut values = HashSet::new();
+                    for option in options {
+                        self.said(&option["label"], 100, "choice");
+                        self.said(&option["value"], 100, "choice value");
+                        let new = values.insert(option["value"].to_string());
+                        self.check(new, "the same choice twice", option);
+                    }
+                }
+                FILE | SEPARATOR_LINE => {}
+                other => self.broken.push(format!("unknown part {other}")),
+            }
+            for child in children.into_iter().flatten() {
+                self.part(child);
+            }
+            if let Some(accessory) = part.get("accessory") {
+                self.part(accessory);
+            }
+        }
+
+        fn embed(&mut self, embed: &Value) {
+            let mut all = 0;
+            let mut texts = vec![
+                (&embed["title"], 256, "title"),
+                (&embed["description"], 4096, "description"),
+                (&embed["footer"]["text"], 2048, "footer"),
+            ];
+            let fields = embed["fields"].as_array().map_or(&[][..], Vec::as_slice);
+            self.check(fields.len() <= 25, "fields", &embed["fields"]);
+            for field in fields {
+                self.said(&field["name"], 256, "field");
+                self.said(&field["value"], 1024, "field value");
+                texts.push((&field["name"], 256, "field"));
+                texts.push((&field["value"], 1024, "field value"));
+            }
+            for (text, most, what) in texts {
+                if !text.is_null() {
+                    self.said(text, most, what);
+                    all += text.as_str().unwrap().chars().count();
+                }
+            }
+            self.check(all > 0 && all <= 6000, "length of the embed", &json!(all));
+            for link in [&embed["url"], &embed["thumbnail"]["url"]] {
+                if !link.is_null() {
+                    self.link(link, 2048, "embed link");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn broken(reply: Reply) -> Vec<String> {
+        let form = reply.modal.as_ref().map(modal);
+        let data = Rendered::from(reply).data(false);
+        let mut seen = Seen {
+            broken: Vec::new(),
+            text: 0,
+            parts: 0,
+            ids: HashSet::new(),
+        };
+        if let Some(form) = form {
+            seen.said(&form["title"], 45, "form");
+            seen.said(&form["custom_id"], 100, "form id");
+            let field = &form["components"][0]["components"][0];
+            seen.said(&field["label"], 45, "form label");
+            return seen.broken;
+        }
+        for embed in data["embeds"].as_array().into_iter().flatten() {
+            seen.embed(embed);
+            let rows = data["components"].as_array().unwrap().len();
+            seen.check(rows <= 5, "rows", &json!(rows));
+        }
+        for part in data["components"].as_array().unwrap() {
+            seen.part(part);
+        }
+        seen.check(
+            seen.text <= CARD_TEXT,
+            "length of the card",
+            &json!(seen.text),
+        );
+        seen.check(seen.parts <= 40, "parts", &json!(seen.parts));
+        seen.broken
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,6 +461,52 @@ mod tests {
             bytes: b"a".to_vec(),
         });
         reply
+    }
+
+    #[test]
+    fn what_discord_refuses_is_noticed() {
+        let menu = |values: &[&str]| Row::Select {
+            action: "pick".into(),
+            placeholder: "Pick".into(),
+            choices: values
+                .iter()
+                .map(|value| Choice {
+                    value: (*value).into(),
+                    label: "a".into(),
+                    selected: false,
+                    emoji: None,
+                })
+                .collect(),
+        };
+        let link = |to: &str| Row::Buttons(vec![Button::new(to, "Go", ButtonStyle::Link)]);
+        let card = || Reply::ok("said");
+        assert_eq!(rules::broken(full()), [""; 0]);
+        let many = (0..6).fold(card(), |reply, n| {
+            reply.row(Row::Buttons(vec![Button::new(
+                format!("go{}", n % 4),
+                "Go",
+                ButtonStyle::Primary,
+            )]))
+        });
+        let with = |rows: Vec<Row>| {
+            let mut reply = card();
+            reply.rows = rows;
+            reply
+        };
+        let mut nowhere = card();
+        nowhere.thumbnail = Some("nowhere".into());
+        for reply in [
+            Reply::ok(""),
+            with(vec![menu(&[])]),
+            with(vec![menu(&["1", "1"])]),
+            with(vec![menu(&["x".repeat(101).as_str()])]),
+            with(vec![link("javascript:alert(1)")]),
+            nowhere,
+            many,
+        ] {
+            let shown = format!("{reply:?}");
+            assert_ne!(rules::broken(reply), [""; 0], "{shown}");
+        }
     }
 
     #[test]
