@@ -33,7 +33,7 @@ impl App {
                     name = escape(&self.platform.account_name()),
                     version = crate::build::IDENTITY
                 ))
-                .footer("GPL-3.0");
+                .footer("AGPL-3.0");
                 self.invites(|_| true).into_iter().fold(reply, Reply::row)
             }
             _ => {
