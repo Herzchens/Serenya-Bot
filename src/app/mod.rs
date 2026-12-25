@@ -221,7 +221,7 @@ pub struct App {
     /// the signal that Discord has seen the old one end.
     rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
     /// Guilds whose voice has to be joined again once the gateway is back.
-    suspended: SyncMutex<Vec<(u64, u64)>>,
+    suspended: SyncMutex<Vec<u64>>,
     /// How many sessions Discord has given this account. It ends the voice of
     /// each when it forgets that session, half a minute later or so.
     gateway_sessions: AtomicU64,
@@ -405,7 +405,7 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn suspended(&self) -> MutexGuard<'_, Vec<(u64, u64)>> {
+    fn suspended(&self) -> MutexGuard<'_, Vec<u64>> {
         self.suspended
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
