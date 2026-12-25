@@ -22,6 +22,7 @@ struct Orders {
     speed: f64,
     profile: Option<(Profile, oneshot::Sender<AdmissionError>)>,
     analyse: Option<oneshot::Sender<Option<Heard>>>,
+    end: Option<u64>,
     /// Takes effect at the next jump.
     stretch: Option<(BeatStretch, Reservation)>,
 }
@@ -32,6 +33,7 @@ impl Default for Orders {
             speed: 1.0,
             profile: None,
             analyse: None,
+            end: None,
             stretch: None,
         }
     }
@@ -68,6 +70,11 @@ impl FilterControl {
         answer
     }
 
+    /// The track is over at frame `end`, which was not known when it began.
+    pub fn end_at(&self, end: u64) {
+        self.orders().end = Some(end);
+    }
+
     /// Plays from the next jump on with a matched tempo.
     pub fn stretch(&self, stretch: BeatStretch, reservation: Reservation) {
         self.orders().stretch = Some((stretch, reservation));
@@ -95,14 +102,16 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// Reserves the profile's cost from `budget`. `duration` is in 48 kHz
-    /// frames and is needed by fade-out.
+    /// Reserves the profile's cost from `budget`. The track is heard from
+    /// `start` to `duration`, in 48 kHz frames, and fades there.
     pub fn new(
         profile: &Profile,
         budget: &Budget,
+        start: u64,
         duration: Option<u64>,
     ) -> Result<(Self, FilterControl), AdmissionError> {
         let mut inner = serenya_dsp::Processor::new(profile, budget)?;
+        inner.set_track_start(start);
         inner.set_track_duration(duration);
         let control = FilterControl::default();
         control.orders().speed = profile.speed();
@@ -169,9 +178,22 @@ impl serenya_audio::Processor for Filters {
         }
     }
 
+    fn skipped(&mut self, frames: u64) {
+        self.inner.skip(frames);
+        self.origin += frames;
+        // The beat does not go on across the cut.
+        self.unheard = self.produced - self.base_out;
+        if let Some(analyzer) = &mut self.analyzer {
+            *analyzer = TrackAnalyzer::new();
+        }
+    }
+
     fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
         let (profile, analyse) = {
             let mut orders = self.control.orders();
+            if let Some(end) = orders.end.take() {
+                self.inner.set_track_duration(Some(end));
+            }
             (orders.profile.take(), orders.analyse.take())
         };
         if let Some((profile, refuse)) = profile {
@@ -249,7 +271,7 @@ mod tests {
     fn filters(effect: &str, duration: Option<u64>) -> (Filters, FilterControl) {
         let mut profile = Profile::new();
         profile.on(Effect::from_key(effect).unwrap()).unwrap();
-        Filters::new(&profile, &Budget::new(1000), duration).unwrap()
+        Filters::new(&profile, &Budget::new(1000), 0, duration).unwrap()
     }
 
     /// One second of a constant signal, returned as the level of the output.
@@ -323,7 +345,8 @@ mod tests {
             let players: Vec<_> = (0..PLAYERS)
                 .map(|_| {
                     scope.spawn(|| {
-                        let (mut filters, control) = Filters::new(&cheap, &budget, None).unwrap();
+                        let (mut filters, control) =
+                            Filters::new(&cheap, &budget, 0, None).unwrap();
                         let (mut fed, mut heard, mut won) = (0, 0, 0);
                         let mut output = Vec::new();
                         for _ in 0..12 {

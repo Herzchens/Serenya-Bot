@@ -28,7 +28,7 @@ use crate::gateway::{self, Discord, Fleet, Handler, Handles};
 use crate::logging::requests::RequestLog;
 use crate::logging::webhook::{self, WebhookLayer};
 use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
-use crate::player::Services;
+use crate::player::{Segments, Services};
 use crate::preflight;
 use crate::supervisor::{Failure, Policy, supervise};
 
@@ -191,6 +191,12 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         .lyrics
         .then(|| LyricsService::new(resolver.http().clone(), LyricsConfig::default()))
         .map(Arc::new);
+    let client = resolver.http().client().clone();
+    let segments = config
+        .features
+        .skip_segments
+        .then(|| Segments::new(client, &config.features.segments_server))
+        .map(Arc::new);
     Ok(Services {
         resolver,
         engine,
@@ -207,6 +213,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         owned_emojis: Default::default(),
         dsp: config.features.dsp,
         history: config.features.history,
+        segments,
         timings: Default::default(),
         playing_from: Default::default(),
         recovery: Default::default(),

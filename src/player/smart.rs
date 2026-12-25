@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use serenya_audio::{AudioError, Mixer, Prepared};
+use serenya_audio::{AudioError, Cuts, Mixer, Prepared};
 use serenya_dsp::{
     Analysis, BEAT_STRETCH_UNITS, BeatStretch, Budget, SAMPLE_RATE, SmartMixer, TrackAnalyzer,
     smart_plan,
@@ -42,8 +42,9 @@ const CHUNK_S: f64 = 0.02;
 /// What is heard before the mix is planned.
 #[derive(Default)]
 pub(super) struct Around {
-    /// The start of the incoming track.
+    /// The start of the incoming track, and where that is in its source.
     pub incoming: Option<Analysis>,
+    pub from: Duration,
     /// Where the music of the outgoing one ends, if not with the track.
     pub ends: Option<Duration>,
 }
@@ -105,9 +106,12 @@ pub(super) fn align(
     })
 }
 
-/// Analyses the start of a track not yet played and rewinds it. After an error
+/// Analyses the start of a track not yet played, opened at `from`, and rewinds it. After an error
 /// the pipeline is not at its start and must not be played.
-pub(super) async fn listen(pipeline: &Prepared) -> Result<Option<Analysis>, AudioError> {
+pub(super) async fn listen(
+    pipeline: &Prepared,
+    from: Duration,
+) -> Result<Option<Analysis>, AudioError> {
     if !pipeline.seekable() {
         return Ok(None);
     }
@@ -115,7 +119,7 @@ pub(super) async fn listen(pipeline: &Prepared) -> Result<Option<Analysis>, Audi
     let read = pipeline.read_ahead(AHEAD, |samples| analyzer.push(samples));
     // What was heard until then is analysed all the same.
     let _ = tokio::time::timeout(LISTEN_LIMIT, read).await;
-    pipeline.seek(Duration::ZERO).await?;
+    pipeline.seek(from).await?;
     Ok(analyzer.finish())
 }
 
@@ -168,22 +172,29 @@ impl Ending {
 }
 
 /// Where the music of a track ends, if it fades out or falls silent before the
-/// track does. `pipeline` is one of its own, opened for this.
-pub(super) async fn ending(pipeline: &Prepared, duration: Duration) -> Option<Duration> {
-    let duration_s = duration.as_secs_f64();
-    let from_s = (duration_s - ENDING_S).max(0.0);
+/// track does. `pipeline` is one of its own, opened for this, without `cuts`.
+pub(super) async fn ending(
+    pipeline: &Prepared,
+    duration: Duration,
+    cuts: &Cuts,
+) -> Option<Duration> {
+    // Counted in what is heard, as if nothing had been cut out.
+    let heard = duration.saturating_sub(cuts.total(duration));
+    let listened = heard.min(Duration::from_secs_f64(ENDING_S));
+    let from_s = (heard - listened).as_secs_f64();
     if !pipeline.seekable() {
         return None;
     }
     let mut ending = Ending::default();
     let listen = async {
-        pipeline.seek(Duration::from_secs_f64(from_s)).await.ok()?;
+        pipeline.seek(cuts.before(duration, listened)).await.ok()?;
         let frames = 2 * ENDING_S as usize * SAMPLE_RATE as usize;
         pipeline.read_ahead(frames, |s| ending.push(s)).await;
         Some(())
     };
     tokio::time::timeout(LISTEN_LIMIT, listen).await.ok()??;
-    ending.at_s(from_s, duration_s).map(Duration::from_secs_f64)
+    let end = Duration::from_secs_f64(ending.at_s(from_s, heard.as_secs_f64())?);
+    Some(cuts.before(duration, heard.saturating_sub(end)))
 }
 
 struct Blend(SmartMixer);
@@ -204,8 +215,8 @@ pub(super) struct Planned {
     pub mixer: Box<dyn Mixer>,
 }
 
-/// Cues `pipeline` for the mix where the music ends, or at the end of the track when
-/// that is too near by now. `None` leaves it untouched at its start, or
+/// Cues `pipeline` for the mix where the music ends, or at the end of the track
+/// when that is too near by now. `None` leaves it untouched at its start, or
 /// rewound to it. After an error it is somewhere else and must not be played.
 pub(super) async fn plan(
     heard: Option<Heard>,
@@ -241,11 +252,11 @@ pub(super) async fn plan(
         let boundary = boundary.round() as u64;
         control.stretch(BeatStretch::new(alignment.stretch, boundary), reservation);
     }
-    let start = Duration::from_secs_f64(alignment.start_s * speeds.1);
+    let start = around.from + Duration::from_secs_f64(alignment.start_s * speeds.1);
     if let Err(error) = pipeline.seek(start).await {
         tracing::debug!(%error, "cannot go to where the mix starts");
         // A jump back also removes the stretch.
-        pipeline.seek(Duration::ZERO).await?;
+        pipeline.seek(around.from).await?;
         return Ok(None);
     }
     let frames = (alignment.overlap_s * rate).round() as usize;

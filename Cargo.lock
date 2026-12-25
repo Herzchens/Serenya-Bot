@@ -2272,6 +2272,7 @@ dependencies = [
  "serenya-dsp",
  "serenya-store",
  "serenya-testkit",
+ "sha2",
  "songbird",
  "sysinfo",
  "thiserror",
