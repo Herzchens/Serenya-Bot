@@ -994,6 +994,28 @@ async fn the_panel_follows_changes_made_elsewhere() {
     }
 }
 
+/// Only `play` took the panel along; the answers to all other commands were
+/// left below it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_moves_below_the_answers_to_commands() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    let asked = caller(ALICE);
+    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+
+    // Another channel does not concern it; answers in a row move it once.
+    rig.app.panel_covered(asked.guild, asked.text_channel + 1);
+    rig.app.panel_covered(asked.guild, asked.text_channel);
+    rig.app.panel_covered(asked.guild, asked.text_channel);
+    assert!(drawn(&mut panel).await.is_none(), "the old one is removed");
+    assert!(drawn(&mut panel).await.unwrap().panel);
+    let more = tokio::time::timeout(Duration::from_secs(2), async {
+        while panel.recv().await.is_some_and(|seen| seen.is_some()) {}
+    });
+    assert!(more.await.is_err(), "it moved twice");
+}
+
 /// Neither is part of the session, and nothing else happens while paused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_panel_follows_the_choices_of_the_listener() {
