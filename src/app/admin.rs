@@ -353,7 +353,10 @@ impl App {
                 match invocation.text("mode") {
                     Some("on") => self.maintenance.store(true, Ordering::Relaxed),
                     Some("off") => self.maintenance.store(false, Ordering::Relaxed),
-                    _ => {}
+                    Some(_) => {}
+                    None => {
+                        self.maintenance.fetch_xor(true, Ordering::Relaxed);
+                    }
                 }
                 Reply::info(if self.maintenance.load(Ordering::Relaxed) {
                     tr!("admin.maintenance_on")
