@@ -130,6 +130,8 @@ struct Output {
     /// Emission stops here (used while flushing).
     limit: u64,
     origin: u64,
+    /// Where the track starts to be heard, which is where it fades in.
+    start: u64,
     duration: Option<u64>,
     fade_in: bool,
     fade_out: bool,
@@ -143,7 +145,7 @@ impl Output {
         // Most of a track lies between the fades, where a cosine per frame
         // would only ever give one.
         if self.fade_in {
-            let done = position / (tcal::FADE_IN_S * FS);
+            let done = (position - self.start as f64) / (tcal::FADE_IN_S * FS);
             if done < 1.0 {
                 gain *= raised_cosine(done);
             }
@@ -227,6 +229,7 @@ impl Processor {
                 emitted: 0,
                 limit: u64::MAX,
                 origin: 0,
+                start: 0,
                 duration: None,
                 fade_in: profile.is_active(Effect::FadeIn),
                 fade_out: profile.is_active(Effect::FadeOut),
@@ -287,6 +290,17 @@ impl Processor {
     /// Track length in source frames; needed by fade-out.
     pub fn set_track_duration(&mut self, frames: Option<u64>) {
         self.output.duration = frames;
+    }
+
+    /// Source frame at which the track begins to be heard; needed by fade-in.
+    pub fn set_track_start(&mut self, frame: u64) {
+        self.output.start = frame;
+    }
+
+    /// `frames` of the track were left out before the next input frame. The
+    /// sound goes on as if they had not been there.
+    pub fn skip(&mut self, frames: u64) {
+        self.output.origin += frames;
     }
 
     /// Processes interleaved stereo frames and appends the result to `out`.
@@ -524,6 +538,7 @@ mod tests {
             emitted: 0,
             limit: u64::MAX,
             origin: 0,
+            start: 0,
             duration: Some(duration),
             fade_in: true,
             fade_out: true,
