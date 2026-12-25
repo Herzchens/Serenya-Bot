@@ -139,6 +139,8 @@ pub(crate) struct State {
     /// The reader has received the end or failure marker.
     pub consumed_end: bool,
     pub closed: bool,
+    /// There is no worker any more that could take a command.
+    pub ended: bool,
     pub seeking: bool,
     /// The pipeline the reader takes over next.
     pub splice: Option<Splice>,
@@ -322,8 +324,13 @@ impl Reader {
         let Splice { next, mixer, .. } = {
             let mut state = self.shared.lock();
             // To the nearest chunk; an early end hands over at once.
-            let ended = matches!(state.queue.front(), Some(Item::End | Item::Failed(_)));
-            let due = |s: &mut Splice| ended || position + CHUNK_FRAMES as u64 / 2 >= s.at48;
+            let (ended, step) = match state.queue.front() {
+                Some(Item::End | Item::Failed(_)) => (true, 0),
+                // At another speed a chunk covers more or less of the track.
+                Some(Item::Audio(next)) => (false, next.end48.saturating_sub(position)),
+                None => (false, CHUNK_FRAMES as u64),
+            };
+            let due = |s: &mut Splice| ended || position + step / 2 >= s.at48;
             match state.splice.take_if(due) {
                 Some(splice) => splice,
                 None => return,
@@ -717,7 +724,7 @@ impl PipelineHandle {
 
     fn send(&self, command: Command) -> Result<(), AudioError> {
         let mut state = self.shared.lock();
-        if state.closed || state.consumed_end || *self.shared.exited.borrow() {
+        if state.closed || state.consumed_end || state.ended {
             return Err(AudioError::Stopped);
         }
         if matches!(command, Command::Seek { .. }) {
