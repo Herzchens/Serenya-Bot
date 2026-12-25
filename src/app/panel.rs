@@ -629,7 +629,7 @@ impl App {
         let moves = moves | panel.covered.swap(false, Ordering::AcqRel);
         let over = self.session(guild).await.is_none();
         let shown = match self.now_playing(panel.caller).await {
-            Ok(card) if card.embed && moves => match drawn.message.repost(card).await {
+            Ok(card) if card.embed && moves => match drawn.message.repost(card.clone()).await {
                 Some(message) => {
                     drawn.message = message;
                     // One still loading is announced below the panel later.
@@ -638,7 +638,8 @@ impl App {
                     }
                     true
                 }
-                None => false,
+                // Then it stays current where it is.
+                None => drawn.message.show(card).await,
             },
             Ok(card) if card.embed => drawn.message.show(card).await,
             // Nothing playing: the panel waits, without controls, for the

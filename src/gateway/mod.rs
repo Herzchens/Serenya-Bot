@@ -14,6 +14,7 @@ mod status;
 use crate::logging::causes;
 use crate::tr;
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -219,7 +220,7 @@ async fn whisper(
             if let Some(after) = expiry {
                 let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
                 let posted = (sent.id.get(), posted);
-                retire(http.clone(), app.clone(), posted, None, after);
+                retire(http.clone(), app.clone(), posted, None, None, after);
             }
             Reply::ok(tr!("gateway.sent_by_dm"))
         }
@@ -397,7 +398,10 @@ impl Surface<'_> {
         let settling = reply.then.clone();
         let panel = reply.panel && !reply.private && !reply.in_place;
         let (summon, spent, in_place) = (reply.summon, reply.spent, reply.in_place);
-        let covers = !(reply.private || in_place || summon || panel);
+        let covers = Covers::by(&reply);
+        let covering = caller
+            .filter(|_| covers == Covers::Later)
+            .map(|c| c.text_channel);
         let sent = if deferred {
             self.finish(http, reply, likely_private).await
         } else {
@@ -415,7 +419,7 @@ impl Surface<'_> {
         if let Some(replaced) = replaced {
             app.controls.forget(replaced);
         }
-        if let Some(caller) = caller.filter(|_| covers && sent.is_ok()) {
+        if let Some(caller) = caller.filter(|_| covers == Covers::Now && sent.is_ok()) {
             app.panel_covered(caller.guild, caller.text_channel);
         }
         match sent {
@@ -442,7 +446,8 @@ impl Surface<'_> {
                     if let Some(after) = expiry {
                         let guild = caller.map(|c| c.guild);
                         let key = self.key(&posted, replaced);
-                        retire(http.clone(), app.clone(), (key, posted), guild, after);
+                        let posted = (key, posted);
+                        retire(http.clone(), app.clone(), posted, guild, covering, after);
                     }
                     if let Some(caller) = caller.filter(|_| summon) {
                         summon_panel(http, app, caller).await;
@@ -498,6 +503,64 @@ impl Posted {
     }
 }
 
+/// Whether an answer is below the panel, which then has to move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Covers {
+    Never,
+    Now,
+    /// Not while its own controls are in use: the panel would push them out of
+    /// sight. It moves once they are done.
+    Later,
+}
+
+impl Covers {
+    fn by(reply: &Reply) -> Self {
+        if reply.private || reply.summon || reply.panel {
+            Self::Never
+        } else if reply.expires_in().is_some() {
+            Self::Later
+        } else {
+            // Also a choice whose outcome took its place.
+            Self::Now
+        }
+    }
+}
+
+/// How long one attempt may take, and the waits between them. Together they
+/// outlast the usual loss of a connection.
+const ATTEMPT: Duration = Duration::from_secs(15);
+const PATIENCE: [u64; 6] = [1, 2, 4, 8, 16, 30];
+
+/// Whether it may work another time: the request or its answer was lost, or
+/// Discord had a fault of its own.
+fn is_passing(error: &serenity::Error) -> bool {
+    match error {
+        serenity::Error::Http(error) => error.status_code().is_none_or(|s| s.is_server_error()),
+        _ => false,
+    }
+}
+
+/// Repeats what fails while the connection is gone. `None` when it took too
+/// long to the end.
+async fn persistently<T, F>(mut attempt: impl FnMut() -> F) -> Option<serenity::Result<T>>
+where
+    F: Future<Output = serenity::Result<T>>,
+{
+    let mut waits = PATIENCE.into_iter();
+    loop {
+        let done = tokio::time::timeout(ATTEMPT, attempt()).await.ok();
+        if !matches!(&done, None | Some(Err(_)))
+            || matches!(&done, Some(Err(error)) if !is_passing(error))
+        {
+            return done;
+        }
+        let Some(wait) = waits.next() else {
+            return done;
+        };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
 /// The panel's message, edited through the bot's own token so that it
 /// outlives the interaction that created it.
 struct ChannelPanel {
@@ -515,14 +578,23 @@ impl PanelMessage for ChannelPanel {
             if let Some(fields) = data.as_object_mut() {
                 fields.remove("flags");
             }
-            let edited = self
-                .http
-                .edit_message(self.channel, self.message, &data, Vec::new())
-                .await;
-            if let Err(error) = &edited {
-                tracing::debug!(error = causes(&error), "the panel can no longer be edited");
+            let edit = || {
+                self.http
+                    .edit_message(self.channel, self.message, &data, Vec::new())
+            };
+            match persistently(edit).await {
+                Some(Ok(_)) => true,
+                Some(Err(error)) if !is_passing(&error) => {
+                    tracing::debug!(error = causes(&error), "the panel can no longer be edited");
+                    false
+                }
+                // It is still there and the next change tries again.
+                lost => {
+                    let error = lost.and_then(Result::err).map(|e| causes(&e));
+                    tracing::warn!(error, "cannot reach the panel");
+                    true
+                }
             }
-            edited.is_ok()
         })
     }
 
@@ -536,13 +608,14 @@ impl PanelMessage for ChannelPanel {
 
     fn remove(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let gone = self
-                .http
-                .delete_message(self.channel, self.message, None)
-                .await;
-            // Someone may have deleted it already.
-            if let Err(error) = gone {
-                tracing::debug!(error = causes(&error), "cannot delete the old panel");
+            let delete = || self.http.delete_message(self.channel, self.message, None);
+            match persistently(delete).await {
+                Some(Ok(())) => {}
+                // Someone may have deleted it already.
+                Some(Err(error)) => {
+                    tracing::debug!(error = causes(&error), "cannot delete the old panel");
+                }
+                None => tracing::warn!("cannot reach Discord to delete the old panel"),
             }
         })
     }
@@ -554,8 +627,18 @@ async fn send_panel(
     channel: ChannelId,
     reply: Reply,
 ) -> Option<Arc<dyn PanelMessage>> {
-    let data = Rendered::from(reply).data(false);
-    match http.send_message(channel, Vec::new(), &data).await {
+    let mut data = Rendered::from(reply).data(false);
+    // One whose answer was lost may be in the channel all the same. Discord
+    // answers a repeated number with that message instead of a second one.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    data["nonce"] = json!(format!("{:x}", now.unwrap_or_default().as_nanos()));
+    data["enforce_nonce"] = json!(true);
+    let send = || http.send_message(channel, Vec::new(), &data);
+    let Some(sent) = persistently(send).await else {
+        tracing::warn!("cannot reach Discord to post the panel");
+        return None;
+    };
+    match sent {
         Ok(sent) => Some(Arc::new(ChannelPanel {
             http: http.clone(),
             channel,
@@ -624,7 +707,8 @@ fn settle(
                     summon_panel(&http, &app, caller).await;
                 }
                 if let Some(after) = expiry {
-                    retire(http, app, (key, posted.expiring(expired)), guild, after);
+                    let posted = (key, posted.expiring(expired));
+                    retire(http, app, posted, guild, None, after);
                 }
             }
             Err(error) => tracing::debug!(error = causes(&error), "cannot finish a loading card"),
@@ -667,7 +751,7 @@ async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card
             }
             if let (Some(app), Some(after)) = (app, expiry) {
                 let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
-                retire(http, app, (sent.id.get(), posted), None, after);
+                retire(http, app, (sent.id.get(), posted), None, None, after);
             }
         }
         Err(error) => tracing::warn!(error = causes(&error), "cannot post a notice"),
@@ -676,16 +760,22 @@ async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card
 
 /// Once `after` has passed, the session in `guild` has ended or the controls
 /// are used up, releases what they referred to and disables them. The content
-/// stays. A message shown anew is left to its new wait.
+/// stays. A message shown anew is left to its new wait. The panel in the
+/// channel `covering` was kept above the message until then.
 fn retire(
     http: Arc<Http>,
     app: Arc<App>,
     (key, posted): (u64, Posted),
     guild: Option<u64>,
+    covering: Option<u64>,
     after: Duration,
 ) {
     let used_up = app.controls.add(key);
-    crate::logging::spawn(retirement(http, app, posted, guild, after, used_up));
+    // No ID of Discord is zero, which halves what waits here.
+    let guild = guild.and_then(NonZeroU64::new);
+    let covering = covering.and_then(NonZeroU64::new);
+    let until = (after, used_up);
+    crate::logging::spawn(retirement(http, app, posted, guild, covering, until));
 }
 
 /// Every answer with controls waits here for minutes, so what it holds
@@ -694,12 +784,12 @@ async fn retirement(
     http: Arc<Http>,
     app: Arc<App>,
     posted: Posted,
-    guild: Option<u64>,
-    after: Duration,
-    mut used_up: oneshot::Receiver<()>,
+    guild: Option<NonZeroU64>,
+    covering: Option<NonZeroU64>,
+    (after, mut used_up): (Duration, oneshot::Receiver<()>),
 ) {
     let session = match guild {
-        Some(guild) => app.session(guild).await,
+        Some(guild) => app.session(guild.get()).await,
         None => None,
     };
     // Without a session the controls are for starting one.
@@ -715,6 +805,9 @@ async fn retirement(
         return;
     }
     app.forget_expired(std::time::Instant::now());
+    if let Some((guild, channel)) = guild.zip(covering) {
+        app.panel_covered(guild.get(), channel.get());
+    }
     // The message may have been deleted or dismissed meanwhile.
     if let Err(error) = Box::pin(posted.switch_off(&http)).await {
         tracing::debug!(error = causes(&error), "cannot disable expired controls");
@@ -1131,6 +1224,11 @@ impl Handler {
         let settles = settling.is_some();
         let panel = reply.panel;
         let summon = reply.summon;
+        // Everybody sees it here, whatever it asked for.
+        let covers = Covers::by(&Reply {
+            private: false,
+            ..reply.clone()
+        });
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.data(false), rendered.expired());
         match ctx
@@ -1139,7 +1237,8 @@ impl Handler {
             .await
         {
             Ok(sent) => {
-                if !panel && !summon {
+                let covering = (covers == Covers::Later).then(|| sent.channel_id.get());
+                if covers == Covers::Now {
                     self.app.panel_covered(caller.guild, sent.channel_id.get());
                 }
                 if panel {
@@ -1178,7 +1277,8 @@ impl Handler {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     let guild = Some(caller.guild);
                     let posted = (sent.id.get(), posted);
-                    retire(ctx.http.clone(), self.app.clone(), posted, guild, after);
+                    let (http, app) = (ctx.http.clone(), self.app.clone());
+                    retire(http, app, posted, guild, covering, after);
                 }
                 if summon && !settles {
                     summon_panel(&ctx.http, &self.app, caller).await;
@@ -1511,7 +1611,7 @@ mod tests {
         let show = |content: &str, after| {
             let off = json!({"content": content}).to_string().into_boxed_str();
             let posted = Posted::Message(ChannelId::new(9), MessageId::new(7), off);
-            retire(http.clone(), app.clone(), (7, posted), None, after);
+            retire(http.clone(), app.clone(), (7, posted), None, None, after);
         };
         // The first page would be due before the second one is.
         show("page one", Duration::from_millis(200));
@@ -1526,6 +1626,102 @@ mod tests {
             "{edit}"
         );
         assert_eq!(app.controls.find([7]), None);
+    }
+
+    #[test]
+    fn the_panel_stays_above_what_is_in_use() {
+        let menu = || Row::Toggles {
+            action: "filters:set:speed".into(),
+            placeholder: "Effects".into(),
+            choices: Vec::new(),
+            most: 1,
+        };
+        let filters = Reply::info("filters").row(menu());
+        assert_eq!(Covers::by(&filters), Covers::Later);
+        assert_eq!(Covers::by(&filters.clone().in_place()), Covers::Later);
+        assert_eq!(Covers::by(&filters.private()), Covers::Never);
+        assert_eq!(Covers::by(&Reply::info("volume")), Covers::Now);
+        // A choice was made, and the menu is gone.
+        assert_eq!(Covers::by(&Reply::info("done").in_place()), Covers::Now);
+        let mut song = Reply::info("added").row(menu());
+        song.summon = true;
+        assert_eq!(Covers::by(&song), Covers::Never);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_connection_is_waited_for_and_a_refusal_is_not() {
+        let lost = || serenity::Error::Http(serenity::http::HttpError::InvalidWebhook);
+        let mut tries = 0;
+        let done = persistently(|| {
+            tries += 1;
+            let now = if tries < 4 { Err(lost()) } else { Ok(tries) };
+            async move { now }
+        });
+        assert_eq!(done.await.unwrap().unwrap(), 4);
+        // An attempt that never ends is given up and made again.
+        let mut tries = 0;
+        let done = persistently(|| {
+            tries += 1;
+            let hangs = tries == 1;
+            async move {
+                if hangs {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            }
+        });
+        assert!(done.await.unwrap().is_ok());
+        let mut tries = 0;
+        let done = persistently(|| {
+            tries += 1;
+            async { Err::<(), _>(serenity::Error::Other("refused")) }
+        });
+        assert!(done.await.unwrap().is_err());
+        assert_eq!(tries, 1);
+    }
+
+    /// Regression: the answer to the new panel was lost with the connection.
+    /// Discord had posted it, nobody knew of it, and it showed a song with
+    /// working buttons long after the bot had left.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_panel_whose_answer_was_lost_is_not_posted_twice() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut request = Vec::new();
+                let mut part = [0; 4_096];
+                while !request.windows(13).any(|w| w == b"enforce_nonce") {
+                    let read = socket.read(&mut part).unwrap();
+                    assert!(read > 0);
+                    request.extend_from_slice(&part[..read]);
+                }
+                let _ = sender.send(String::from_utf8_lossy(&request).into_owned());
+                // Hangs up without a word.
+            }
+        });
+        resonare::net::ensure_crypto_provider();
+        let http = serenity::all::HttpBuilder::new("t")
+            .proxy(proxy)
+            .ratelimiter_disabled(true)
+            .build();
+        let panels = Arc::new(LivePanels::default());
+        let http = Arc::new(http);
+        let posting = tokio::spawn(async move {
+            send_panel(&http, &panels, ChannelId::new(9), Reply::info("song")).await
+        });
+        let nonce = |request: String| {
+            let rest = request.split(r#""nonce":""#).nth(1).unwrap().to_owned();
+            rest.split('"').next().unwrap().to_owned()
+        };
+        let patience = Duration::from_secs(10);
+        let first = nonce(seen.recv_timeout(patience).unwrap());
+        assert_eq!(nonce(seen.recv_timeout(patience).unwrap()), first);
+        assert!((1..=25).contains(&first.len()), "{first}");
+        posting.abort();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
