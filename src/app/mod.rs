@@ -578,7 +578,12 @@ impl App {
     }
 
     async fn used(&self, caller: Caller, action: &str, values: &[String]) -> Reply {
-        let result = match self.allowed(caller).await {
+        // A direct message is in no channel that a server could close.
+        let allowed = match action.starts_with("dm:") {
+            true => Ok(()),
+            false => self.allowed(caller).await,
+        };
+        let result = match allowed {
             Ok(()) => match action.split_once(':') {
                 Some(("pick", id)) => self.pick(caller, id, values).await,
                 Some(("exact", item)) => {
@@ -600,7 +605,7 @@ impl App {
                 Some(("filters", rest)) => self.filter_action(caller, rest, values).await,
                 Some(("view", "queue")) => self.view_queue(caller).await,
                 Some(("q", rest)) => self.queue_action(caller, rest, values).await,
-                Some(("turn", rest)) => self.turn_page(caller, rest).await,
+                Some(("turn" | "dm", rest)) => self.turn_page(caller, rest).await,
                 Some(("servers", rest)) => self.server_action(caller, rest).await,
                 Some(("batch", rest)) => self.batch_action(caller, rest, values).await,
                 _ => warn(Event::Expired, tr!("body.expired")),
