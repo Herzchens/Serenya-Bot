@@ -499,6 +499,9 @@ mod library;
 mod radio;
 mod spotify;
 mod stay;
+#[cfg(feature = "measurements")]
+mod storm;
+mod unruly;
 
 #[tokio::test]
 async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {

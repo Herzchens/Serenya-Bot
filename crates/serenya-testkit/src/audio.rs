@@ -10,7 +10,7 @@ use serenya_audio::{Engine, EngineConfig, PipelineEvent, PipelineHandle};
 use songbird::input::codecs::{get_codec_registry, get_probe};
 use songbird::input::{Input, LiveInput, Parsed};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -107,6 +107,11 @@ impl Drop for Server {
     }
 }
 
+/// Waits until the other side has had enough.
+async fn left(socket: &mut TcpStream) {
+    while !matches!(socket.read(&mut [0; 64]).await, Ok(0) | Err(_)) {}
+}
+
 impl Server {
     pub async fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -150,8 +155,7 @@ impl Server {
                     seen.lock().unwrap().push(request.clone());
                     let reply = handler(&request);
                     if reply.silent {
-                        tokio::time::sleep(Duration::from_secs(600)).await;
-                        return;
+                        return left(&mut socket).await;
                     }
                     let mut head = format!(
                         "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -180,7 +184,8 @@ impl Server {
                     }
                     let _ = socket.flush().await;
                     if reply.stall {
-                        tokio::time::sleep(Duration::from_secs(600)).await;
+                        drop(reply);
+                        left(&mut socket).await;
                     }
                     let _ = socket.shutdown().await;
                 });
