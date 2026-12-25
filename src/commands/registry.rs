@@ -464,7 +464,7 @@ commands! {
         &[opt("query", "Search text or link", Kind::Text).required(), opt("position", "now, next or a queue number", Kind::Text).required(), PROVIDER, LANGUAGE, VERSION, MODE, SELECT],
         greedy(&["position", "query"]), "Queue rights";
     "join", Voice, "Join or move to a voice channel",
-        &[opt("channel", "Channel name, ID or link", Kind::Text), opt("keep_session", "Keep the queue when moving", Kind::Boolean)], greedy(&["channel"]), "Voice member; move is bot owner only";
+        &[opt("channel", "Channel, picked with # or given as a link", Kind::Text), opt("keep_session", "Keep the queue when moving", Kind::Boolean)], greedy(&["channel"]), "Voice member; move is bot owner only";
     "leave", Voice, "Disconnect and clear the session", &[], named(&[]), "Session owner, admin";
     "reconnect", Voice, "Reconnect the voice session", &[], named(&[]), "Session owner, admin";
     "247", Voice, "Stay connected when idle", &[opt("mode", "on, off or status; switches over without it", Kind::Text).choices(SWITCH)], named(&["mode"]), "Admin to change";
