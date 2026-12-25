@@ -1378,3 +1378,58 @@ async fn a_requested_song_is_listed_once_on_the_request_webhook() {
     let line = format!("<@{ALICE}> {}/one.wav", rig.base);
     assert_eq!(received.matches(&line).count(), 1, "{received}");
 }
+
+/// The history said "Page 1/10" and had nothing to press.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_history_is_browsed_and_played_from() {
+    let rig = Rig::new().await;
+    let store = &rig.app.services.store;
+    let add = async |n: usize| {
+        let url = format!("{}/one.wav", rig.base);
+        let title = format!("song {n}");
+        let track = resonare::TrackInfo::new(resonare::ProviderId::Direct, &url, &url, title);
+        let entry = serenya_store::Entry::from_track(&track, resonare::MatchMode::default());
+        store.add_history(ALICE, entry).await.unwrap();
+    };
+    for n in 1..=25 {
+        add(n).await;
+    }
+    let shown = rig.say(ALICE, "history show").await;
+    let pressed = |reply: &Reply, at: usize| {
+        let Some(Row::Buttons(buttons)) = reply.rows.first() else {
+            panic!("no buttons: {reply:?}");
+        };
+        (buttons[at].action.clone(), buttons[at].disabled)
+    };
+    assert!(shown.body.contains("song 25"), "{}", shown.body);
+    assert!(pressed(&shown, 1).1 && !pressed(&shown, 3).1);
+
+    let press = async |id: String| rig.app.component(caller(ALICE), &id, &[]).await;
+    let second = press(pressed(&shown, 3).0).await;
+    assert!(second.in_place && second.private);
+    assert!(second.body.contains("song 15"), "{}", second.body);
+    let last = press(pressed(&second, 4).0).await;
+    assert!(last.body.contains("song 5"), "{}", last.body);
+    assert!(pressed(&last, 3).1, "nothing after the last page");
+    // A list that has become shorter ends where it ends.
+    let beyond = press("turn:next:9:history".into()).await;
+    assert_eq!(beyond.body, last.body);
+
+    // Someone listened on before a song was chosen.
+    let Some(Row::Select {
+        action, choices, ..
+    }) = second.rows.get(1)
+    else {
+        panic!("no menu: {second:?}");
+    };
+    assert!(choices[0].label.contains("song 15"), "{}", choices[0].label);
+    add(26).await;
+    let value = choices[0].value.clone();
+    let queued = rig.app.component(caller(ALICE), action, &[value]).await;
+    assert_eq!(queued.tone, Tone::Success, "{}", queued.body);
+    let gone = rig
+        .app
+        .component(caller(ALICE), action, &["999999".into()])
+        .await;
+    assert_eq!(gone.tone, Tone::Warning);
+}

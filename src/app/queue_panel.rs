@@ -431,7 +431,7 @@ fn filter_label(filter: &str) -> String {
     }
 }
 
-fn button_label(verb: &str) -> String {
+pub(super) fn button_label(verb: &str) -> String {
     match verb {
         "first" => tr!("queue.button.first"),
         "prev" => tr!("queue.button.prev"),

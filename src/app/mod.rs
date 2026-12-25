@@ -585,6 +585,7 @@ impl App {
                     let item = values.first().map_or(item, String::as_str);
                     self.play_exact(caller, item).await
                 }
+                None if action == "again" => self.play_again(caller, values).await,
                 Some(("delete", id)) => self.confirm_delete(caller, id).await,
                 Some(("found", rest)) => self.found_action(caller, rest).await,
                 Some(("save", rest)) => self.save_found(caller, rest, values).await,
@@ -599,6 +600,7 @@ impl App {
                 Some(("filters", rest)) => self.filter_action(caller, rest, values).await,
                 Some(("view", "queue")) => self.view_queue(caller).await,
                 Some(("q", rest)) => self.queue_action(caller, rest, values).await,
+                Some(("turn", rest)) => self.turn_page(caller, rest).await,
                 Some(("servers", rest)) => self.server_action(caller, rest).await,
                 Some(("batch", rest)) => self.batch_action(caller, rest, values).await,
                 _ => warn(Event::Expired, tr!("body.expired")),
