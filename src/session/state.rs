@@ -37,7 +37,7 @@ const ATTEMPTS_PER_ENTRY: u8 = 3;
 const AUTOPLAY_MISSES: u8 = 3;
 /// Suggestions remembered so that they are not made again.
 const SUGGESTIONS_KEPT: usize = 8;
-/// Songs of the session owner that autoplay takes turns with.
+/// Songs of a session that autoplay goes by.
 const OWN_SONGS: usize = 5;
 /// A suggestion skipped before this was not wanted.
 const SKIPPED_AT_ONCE: Duration = Duration::from_secs(30);
@@ -92,12 +92,14 @@ pub fn key_of(track: &TrackInfo) -> TrackKey {
     (track.provider, track.id.clone())
 }
 
-/// What autoplay goes by. The session owner's songs lead it and not the last
-/// one played, which would drift away from them one suggestion at a time.
+/// What autoplay goes by. Songs somebody added lead it and not the last one
+/// played, which would drift away from them one suggestion at a time.
 #[derive(Debug, Clone)]
 pub struct Taste {
+    /// Between songs that fit as well, their listening history decides.
     pub owner: Option<UserId>,
-    /// Songs the owner added to this session, the one whose turn it is first.
+    /// Songs added to this session, the newest first. That one says what is
+    /// wanted now.
     pub own: Vec<TrackInfo>,
     /// Counts the suggestions, so that each starts from another song.
     pub turn: usize,
@@ -355,7 +357,7 @@ impl SessionState {
         let suggested = self.suggested.iter().map(|s| &s.entry.track);
         let taste = Taste {
             owner: self.session_owner,
-            own: self.own_songs(),
+            own: self.added_songs(),
             turn: self.turn,
             tired: self.tired().cloned().collect(),
             last: seed,
@@ -373,15 +375,14 @@ impl SessionState {
         often.map(|(seed, _)| seed)
     }
 
-    /// The last songs the session owner added, the one whose turn it is first.
-    fn own_songs(&self) -> Vec<TrackInfo> {
+    /// The last songs anybody added, the newest first.
+    fn added_songs(&self) -> Vec<TrackInfo> {
         let mut own: Vec<TrackInfo> = Vec::new();
         let heard = self.queue.history().rev();
         for entry in self.queue.current().into_iter().chain(heard) {
             let key = key_of(&entry.track);
             if entry.autoplay
                 || entry.track.live
-                || Some(entry.requester) != self.session_owner
                 || own.iter().any(|song| key_of(song) == key)
                 || self.tired().any(|seed| *seed == key)
             {
@@ -391,10 +392,6 @@ impl SessionState {
             if own.len() == OWN_SONGS {
                 break;
             }
-        }
-        if !own.is_empty() {
-            let turn = self.turn % own.len();
-            own.rotate_left(turn);
         }
         own
     }
