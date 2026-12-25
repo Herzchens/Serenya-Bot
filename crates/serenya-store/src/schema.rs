@@ -124,8 +124,18 @@ const V5: &str = "CREATE TABLE stay_modes (
 /// Everyone chooses what language the bot answers them in.
 const V6: &str = "ALTER TABLE user_settings ADD COLUMN display_language TEXT;";
 
+/// Which parts of YouTube videos are not music, as SponsorBlock last said, and
+/// whether a server leaves them out.
+const V7: &str = "CREATE TABLE segments (
+         video_id TEXT PRIMARY KEY,
+         found TEXT NOT NULL,
+         asked_at INTEGER NOT NULL
+     ) STRICT, WITHOUT ROWID;
+     CREATE INDEX segments_age ON segments (asked_at);
+     ALTER TABLE guild_settings ADD COLUMN skip_segments INTEGER NOT NULL DEFAULT 1;";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -190,6 +200,7 @@ mod tests {
             "history",
             "stays",
             "stay_modes",
+            "segments",
         ] {
             assert!(has_table(&conn, table), "{table}");
         }

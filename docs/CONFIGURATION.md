@@ -54,6 +54,8 @@ A feature that is off is never set up, and the startup checks leave it out.
 | `features.history` | `true` | Listening history of people who keep one |
 | `features.playlists` | `true` | Playlists |
 | `features.import` | `true` | Playlist import; needs `features.playlists` |
+| `features.skip-segments` | `true` | Leaves out what is not music in YouTube videos, where [SponsorBlock](https://sponsor.ajay.app) knows it. Its data is under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): turn this off, or ask its authors, when you run the bot commercially |
+| `features.segments-server` | `"https://sponsor.ajay.app"` | The server that is asked. It learns the first 4 digits of the hash of a video ID |
 
 ### Resolver
 
