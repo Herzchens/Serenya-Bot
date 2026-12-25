@@ -28,7 +28,7 @@ use crate::tr;
 use crate::ui::events::Event;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -219,9 +219,11 @@ pub struct App {
     rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
     /// Guilds whose voice has to be joined again once the gateway is back.
     suspended: SyncMutex<Vec<(u64, u64)>>,
-    /// When Discord last gave this account a new session. It ends the voice of
-    /// the old one, and may say so later.
-    renewed: SyncMutex<Option<Instant>>,
+    /// How many sessions Discord has given this account. It ends the voice of
+    /// each when it forgets that session, half a minute later or so.
+    gateway_sessions: AtomicU64,
+    /// By server, the gateway session under which the bot joined voice.
+    joined_under: SyncMutex<HashMap<u64, u64>>,
     /// Where requested songs are listed, if anywhere.
     requests: Option<RequestLog>,
     maintenance: Arc<AtomicBool>,
@@ -251,7 +253,8 @@ impl App {
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
-            renewed: SyncMutex::default(),
+            gateway_sessions: AtomicU64::new(0),
+            joined_under: SyncMutex::default(),
             requests: None,
             maintenance: Arc::default(),
             started: Instant::now(),
@@ -275,7 +278,8 @@ impl App {
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
-            renewed: SyncMutex::default(),
+            gateway_sessions: AtomicU64::new(0),
+            joined_under: SyncMutex::default(),
             requests: None,
             maintenance: self.maintenance.clone(),
             started: self.started,
@@ -398,8 +402,10 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn renewed(&self) -> MutexGuard<'_, Option<Instant>> {
-        self.renewed.lock().unwrap_or_else(PoisonError::into_inner)
+    fn joined_under(&self) -> MutexGuard<'_, HashMap<u64, u64>> {
+        self.joined_under
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn rejoining(&self) -> MutexGuard<'_, HashMap<u64, Arc<Notify>>> {

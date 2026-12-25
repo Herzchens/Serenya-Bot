@@ -1251,6 +1251,14 @@ impl SessionState {
         self.voice_lost && !std::mem::replace(&mut self.repairing, true)
     }
 
+    /// The gateway is back, with a new session if `voice_ends`. True when voice
+    /// has to be joined again; earlier attempts failed for want of a gateway
+    /// and do not count.
+    pub fn on_gateway_back(&mut self, voice_ends: bool) -> bool {
+        self.repairs = None;
+        self.channel.is_some() && (voice_ends || self.voice_lost)
+    }
+
     /// The voice server has answered a heartbeat, or has not. Listeners hear
     /// about it when it goes on being bad while music plays, and when that is
     /// over.
