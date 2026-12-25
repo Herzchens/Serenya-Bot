@@ -412,8 +412,8 @@ struct Worker {
     /// Finds out about the next entries, or for one to suggest.
     ahead: Option<JoinHandle<()>>,
     foreseen: ahead::Foreseen,
-    /// Link of the track last announced, so repeats stay quiet.
-    announced: Option<String>,
+    /// The play last announced, so that one opened anew stays quiet.
+    announced: Option<u64>,
     /// Generation last reported as started, so a reopen is not a new play.
     started: Arc<AtomicU64>,
 }
@@ -584,14 +584,21 @@ impl Worker {
         });
     }
 
-    /// Posts the new track if the server wants that.
-    async fn announce_track(&mut self, track: &TrackInfo, source: ProviderId, substituted: bool) {
-        if self.announced.as_deref() == Some(track.url.as_str()) {
+    /// Posts what starts to play, each time it does, if the server wants that.
+    async fn announce_track(
+        &mut self,
+        request: &StartRequest,
+        source: ProviderId,
+        substituted: bool,
+    ) {
+        // A later position means a resume or a reopen, not a new play.
+        if !request.position.is_zero() || self.announced == Some(request.play) {
             return;
         }
+        let track = &request.entry.track;
         match self.services.store.guild_settings(self.guild).await {
             Ok(settings) if settings.announce => {
-                self.announced = Some(track.url.clone());
+                self.announced = Some(request.play);
                 let requested = substituted
                     .then(|| self.services.source_label(self.application, track.provider));
                 (self.announce)(Reply::info(now_playing(
@@ -668,11 +675,8 @@ impl Worker {
             }
         };
         Self::name(&session, &mut request, &mut loaded).await;
-        // A later position means a resume or a reopen, not a new track.
-        if request.position.is_zero() {
-            self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
-                .await;
-        }
+        self.announce_track(&request, loaded.provider, loaded.substituted)
+            .await;
         for notice in std::mem::take(&mut loaded.notices) {
             (self.announce)(notice);
         }
