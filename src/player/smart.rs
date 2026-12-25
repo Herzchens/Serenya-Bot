@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use serenya_audio::{Mixer, Prepared};
+use serenya_audio::{AudioError, Mixer, Prepared};
 use serenya_dsp::{
     Analysis, BEAT_STRETCH_UNITS, BeatStretch, Budget, SAMPLE_RATE, SmartMixer, TrackAnalyzer,
     smart_plan,
@@ -105,16 +105,18 @@ pub(super) fn align(
     })
 }
 
-/// Analyses the start of a track not yet played and rewinds it.
-pub(super) async fn listen(pipeline: &Prepared) -> Option<Analysis> {
+/// Analyses the start of a track not yet played and rewinds it. After an error
+/// the pipeline is not at its start and must not be played.
+pub(super) async fn listen(pipeline: &Prepared) -> Result<Option<Analysis>, AudioError> {
     if !pipeline.seekable() {
-        return None;
+        return Ok(None);
     }
     let mut analyzer = TrackAnalyzer::from_start();
     let read = pipeline.read_ahead(AHEAD, |samples| analyzer.push(samples));
+    // What was heard until then is analysed all the same.
     let _ = tokio::time::timeout(LISTEN_LIMIT, read).await;
-    pipeline.seek(Duration::ZERO).await.ok()?;
-    analyzer.finish()
+    pipeline.seek(Duration::ZERO).await?;
+    Ok(analyzer.finish())
 }
 
 /// Levels of the end of a track, half a second each.
@@ -204,7 +206,7 @@ pub(super) struct Planned {
 
 /// Cues `pipeline` for the mix where the music ends, or at the end of the track when
 /// that is too near by now. `None` leaves it untouched at its start, or
-/// rewound to it.
+/// rewound to it. After an error it is somewhere else and must not be played.
 pub(super) async fn plan(
     heard: Option<Heard>,
     around: Around,
@@ -213,32 +215,41 @@ pub(super) async fn plan(
     budget: &Budget,
     duration: Duration,
     now: impl Fn() -> Duration,
-) -> Option<Planned> {
-    let (outgoing, incoming) = (heard?.analysis, around.incoming?);
+) -> Result<Option<Planned>, AudioError> {
+    let Some((heard, incoming)) = heard.zip(around.incoming) else {
+        return Ok(None);
+    };
+    let outgoing = heard.analysis;
     // The end of the file when that of the music is too near by now.
     let (ends_s, duration_s) = (
         around.ends.map(|end| end.as_secs_f64()),
         duration.as_secs_f64(),
     );
     let at = |end_s| align(&outgoing, &incoming, end_s, duration_s, now().as_secs_f64());
-    let alignment = at(ends_s).or_else(|| at(None))?;
+    let Some(alignment) = at(ends_s).or_else(|| at(None)) else {
+        return Ok(None);
+    };
     let rate = f64::from(SAMPLE_RATE);
     if (alignment.stretch - 1.0).abs() > SAME_TEMPO {
-        let reservation = budget.try_reserve(BEAT_STRETCH_UNITS).ok()?;
+        // The host has no processing time to spare for it.
+        let Ok(reservation) = budget.try_reserve(BEAT_STRETCH_UNITS) else {
+            return Ok(None);
+        };
         let boundary = (alignment.overlap_s * alignment.stretch * rate).round() as u64;
         control.stretch(BeatStretch::new(alignment.stretch, boundary), reservation);
     }
     let start = Duration::from_secs_f64(alignment.start_s);
-    if pipeline.seek(start).await.is_err() {
+    if let Err(error) = pipeline.seek(start).await {
+        tracing::debug!(%error, "cannot go to where the mix starts");
         // A jump back also removes the stretch.
-        pipeline.seek(Duration::ZERO).await.ok();
-        return None;
+        pipeline.seek(Duration::ZERO).await?;
+        return Ok(None);
     }
     let frames = (alignment.overlap_s * rate).round() as usize;
-    Some(Planned {
+    Ok(Some(Planned {
         at: Duration::from_secs_f64(alignment.at_s),
         mixer: Box::new(Blend(SmartMixer::new(frames, alignment.gain))),
-    })
+    }))
 }
 
 #[cfg(test)]

@@ -32,8 +32,9 @@ pub fn causes(error: &dyn std::error::Error) -> String {
         Some((scheme, address)) => {
             let host = address.split(['/', '?', '#']).next().unwrap_or(address);
             let host = host.rsplit('@').next().unwrap_or(host);
-            let end = if word.ends_with(')') { ")" } else { "" };
-            std::borrow::Cow::Owned(format!("{scheme}://{}{end}", host.trim_end_matches(')')))
+            let end = word.trim_end_matches([')', ':', ',']).len();
+            let host = host.trim_end_matches([')', ':', ',']);
+            std::borrow::Cow::Owned(format!("{scheme}://{host}{}", &word[end..]))
         }
         None => std::borrow::Cow::Borrowed(word),
     });
