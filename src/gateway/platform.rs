@@ -79,6 +79,7 @@ impl Discord {
             CoreEvent::DriverReconnect,
             CoreEvent::DriverDisconnect,
             CoreEvent::DriverHeartbeat,
+            CoreEvent::DriverDelivery,
         ] {
             let watcher = VoiceWatch {
                 app: app.clone(),
@@ -138,6 +139,17 @@ impl EventHandler for VoiceWatch {
                 };
                 if let Some(app) = self.app.upgrade() {
                     app.voice_heartbeat(self.guild, sample).await;
+                }
+            }
+            EventContext::DriverDelivery(data) => {
+                tracing::warn!(
+                    guild_id = self.guild,
+                    lost = data.lost,
+                    repeating = data.repeating,
+                    "the voice server missed packets"
+                );
+                if let Some(app) = self.app.upgrade() {
+                    app.voice_loss(self.guild, data.lost).await;
                 }
             }
             EventContext::DriverDisconnect(data) => {

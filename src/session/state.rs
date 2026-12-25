@@ -5,7 +5,7 @@
 
 use crate::ui::events::Event;
 use crate::ui::reasons::Why;
-use crate::ui::reply::Reply;
+use crate::ui::reply::{Place, Reply};
 use crate::ui::views::name;
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -25,6 +25,9 @@ const REPAIR_WAITS: [Duration; 4] = [
     Duration::from_secs(10),
     Duration::from_secs(30),
 ];
+/// After this long, a message about the connection is too far up to be changed
+/// again without anyone noticing.
+const CONDITION_FOLLOWED: Duration = Duration::from_secs(900);
 /// A connection that held this long starts again with the first wait.
 const REPAIRS_FORGOTTEN: Duration = Duration::from_secs(300);
 /// Playback attempts for one entry before it is declared failed.
@@ -222,6 +225,8 @@ pub struct SessionState {
     repairs: Option<(usize, Instant)>,
     /// How well the music gets through to Discord.
     pub quality: Quality,
+    /// The message that says so, and when it last changed.
+    condition: Option<(Place, Instant)>,
     pub presence: Presence,
     pub stay_247: bool,
     pub autoplay: bool,
@@ -279,6 +284,7 @@ impl SessionState {
             channel: None,
             voice_lost: false,
             quality: Quality::default(),
+            condition: None,
             repairing: false,
             repairs: None,
             presence: Presence::default(),
@@ -1277,22 +1283,47 @@ impl SessionState {
     /// about it when it goes on being bad while music plays, and when that is
     /// over.
     pub fn on_heartbeat(&mut self, sample: Sample) {
-        let playing = self.active && !(self.loading || self.paused || self.held || self.voice_lost);
-        match self.quality.take(sample, playing) {
-            Some(Change::Worse(cause)) => {
+        let playing = self.audible();
+        if let Some(change) = self.quality.take(sample, playing) {
+            self.tell_condition(change);
+        }
+    }
+
+    /// The voice server has missed this share of the packets for some seconds.
+    pub fn on_loss(&mut self, share: f32) {
+        let playing = self.audible();
+        if let Some(change) = self.quality.lost(share, playing) {
+            self.tell_condition(change);
+        }
+    }
+
+    fn audible(&self) -> bool {
+        self.active && !(self.loading || self.paused || self.held || self.voice_lost)
+    }
+
+    /// Losses come and go. One message follows them, so that the channel is not
+    /// filled and nothing outdated stays in it.
+    fn tell_condition(&mut self, change: Change) {
+        let (kind, event, text) = match change {
+            Change::Worse(cause) => {
                 let text = match cause {
+                    Cause::Loss(percent) => crate::tr!("notice.unstable_loss", percent = percent),
                     Cause::Host => crate::tr!("notice.unstable_host"),
                     Cause::Network => crate::tr!("notice.unstable_network"),
                     Cause::Source => crate::tr!("notice.unstable_source"),
                     Cause::Unknown => crate::tr!("notice.unstable_unknown"),
                 };
-                self.tell("unstable", Event::Unstable, text);
+                ("unstable", Event::Unstable, text)
             }
-            Some(Change::Better) => {
-                self.tell("stable", Event::Stable, crate::tr!("notice.stable"));
-            }
-            None => {}
-        }
+            Change::Calm => ("calm", Event::Calm, crate::tr!("notice.calm")),
+        };
+        let now = Instant::now();
+        let place = match self.condition.take() {
+            Some((place, last)) if now.duration_since(last) < CONDITION_FOLLOWED => place,
+            _ => Place::default(),
+        };
+        self.condition = Some((place.clone(), now));
+        self.post(kind, event.card(text).at(place));
     }
 
     /// How long to wait before the next attempt to join again. `None` when the

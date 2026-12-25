@@ -73,6 +73,14 @@ impl App {
         }
     }
 
+    /// The voice server of `guild` missed this share of the packets.
+    pub async fn voice_loss(&self, guild: u64, share: f32) {
+        if let Some(session) = self.session(guild).await {
+            // A closed session has no listeners to tell.
+            let _ = session.post(move |s, _| s.on_loss(share)).await;
+        }
+    }
+
     /// The voice driver of `guild` reached a voice server again, maybe another.
     pub async fn voice_restored(&self, guild: u64) {
         if let Some(session) = self.session(guild).await {

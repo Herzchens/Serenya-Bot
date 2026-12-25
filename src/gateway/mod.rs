@@ -636,12 +636,35 @@ fn settle(
 /// so its controls stay for their whole time after the last song has failed.
 async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card: Reply) {
     let expiry = card.expires_in();
+    let place = card.place.clone();
     let rendered = Rendered::from(card);
+    let mut place = match &place {
+        Some(place) => Some(place.0.lock().await),
+        None => None,
+    };
+    if let Some((channel, message)) = place.as_deref().copied().flatten() {
+        let (channel, message) = (ChannelId::new(channel), MessageId::new(message));
+        let edited = http
+            .edit_message(channel, message, &rendered.edited(false), Vec::new())
+            .await;
+        match edited {
+            Ok(_) => return,
+            Err(error) => {
+                tracing::info!(
+                    error = causes(&error),
+                    "cannot edit a notice; posting it anew"
+                );
+            }
+        }
+    }
     let sent = http
         .send_message(channel, Vec::new(), &rendered.data(false))
         .await;
     match sent {
         Ok(sent) => {
+            if let Some(place) = place.as_deref_mut() {
+                *place = Some((sent.channel_id.get(), sent.id.get()));
+            }
             if let (Some(app), Some(after)) = (app, expiry) {
                 let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
                 retire(http, app, (sent.id.get(), posted), None, after);
@@ -1519,6 +1542,19 @@ mod tests {
             edit.starts_with("PATCH ") && edit.contains(r#""disabled":true"#),
             "{edit}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_notice_that_follows_something_stays_one_message() {
+        let (http, seen) = discord(true);
+        let http = Arc::new(http);
+        let place = crate::ui::reply::Place::default();
+        for (text, method) in [("rough", "POST "), ("calm", "PATCH "), ("again", "PATCH ")] {
+            let card = Reply::info(text).at(place.clone());
+            notify(http.clone(), None, ChannelId::new(9), card).await;
+            let sent = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(sent.starts_with(method) && sent.contains(text), "{sent}");
+        }
     }
 
     #[test]
