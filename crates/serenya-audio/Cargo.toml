@@ -31,7 +31,7 @@ rustfft = "6.4"
 
 [dev-dependencies]
 serenya-testkit = { path = "../serenya-testkit" }
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["async-await", "std"] }
 http = "1.6"
 tokio = { version = "1.54", features = ["full"] }
 cpu-time = "1"

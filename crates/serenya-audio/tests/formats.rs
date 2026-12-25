@@ -1,7 +1,10 @@
 //! Decoding, passthrough, seeking and position accounting per format.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
+use futures_util::poll;
 use resonare::Container;
 use serenya_audio::{Mode, OpenOptions, PipelineEvent};
 use serenya_testkit::audio::*;
@@ -519,11 +522,16 @@ fn headers_of(file: &[u8]) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_last_of_several_seeks_succeeds() {
-    // Every jump needs a request that takes a while.
+    // The first jump needs a request, which is held until all have been asked for.
+    let step = Arc::new(Barrier::new(2));
+    let (held, waiting) = (Arc::clone(&step), AtomicBool::new(true));
     let file = wav(16_000 * 600);
     let server = Server::start(move |request| {
-        if request.range.is_some_and(|(from, _)| from > 1_000_000) {
-            std::thread::sleep(Duration::from_millis(400));
+        if request.range.is_some_and(|(from, _)| from > 1_000_000)
+            && waiting.swap(false, Ordering::Relaxed)
+        {
+            held.wait();
+            held.wait();
         }
         Reply::ranged(&file, request)
     })
@@ -535,20 +543,16 @@ async fn only_the_last_of_several_seeks_succeeds() {
         )
         .await
         .unwrap();
-    let mut seeks = Vec::new();
-    // The first is being carried out when the others arrive.
-    for (target, pause) in [(200, 100), (300, 20), (400, 0)] {
-        let handle = pipeline.handle.clone();
-        seeks.push(tokio::spawn(async move {
-            handle.seek(Duration::from_secs(target)).await
-        }));
-        tokio::time::sleep(Duration::from_millis(pause)).await;
-    }
-    let mut results = Vec::new();
-    for seek in seeks {
-        results.push(seek.await.unwrap());
-    }
-    assert!(results[2].is_ok(), "{results:?}");
+    let seek = |to| Box::pin(pipeline.handle.seek(Duration::from_secs(to)));
+    let (mut first, mut second, mut third) = (seek(200), seek(300), seek(400));
+    // A seek is on its way once it has been polled.
+    assert!(poll!(&mut first).is_pending());
+    step.wait();
+    assert!(poll!(&mut second).is_pending());
+    assert!(poll!(&mut third).is_pending());
+    step.wait();
     let replaced = Err(serenya_audio::AudioError::Superseded);
-    assert!(results[..2].iter().all(|r| *r == replaced), "{results:?}");
+    assert_eq!(first.await, replaced);
+    assert_eq!(second.await, replaced);
+    assert_eq!(third.await, Ok(()));
 }
