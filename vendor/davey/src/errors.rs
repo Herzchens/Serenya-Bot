@@ -8,7 +8,7 @@ use openmls::{
   },
   prelude::{CryptoError, InvalidExtensionError, KeyPackageNewError, tls_codec},
 };
-use openmls_memory_storage::MemoryStorageError;
+use serde_json::Error as StorageError;
 use thiserror::Error;
 
 use crate::{cryptor::MediaType, displayable_code::MAX_GROUP_SIZE, session::DAVE_PROTOCOL_VERSION};
@@ -69,7 +69,7 @@ pub enum ReinitError {
 #[derive(Error, Debug)]
 pub enum ResetError {
   #[error("failed to delete group: {0}")]
-  DeletingGroupFailed(#[from] MemoryStorageError),
+  DeletingGroupFailed(#[from] StorageError),
 }
 
 #[derive(Error, Debug)]
@@ -77,7 +77,7 @@ pub enum SetExternalSenderError {
   #[error("cannot set an external sender when already in a group")]
   AlreadyInGroup,
   #[error("failed to delete group: {0}")]
-  DeletingGroupFailed(#[from] MemoryStorageError),
+  DeletingGroupFailed(#[from] StorageError),
   #[error("failed to deserialize message: {0}")]
   DeserializeExternalSender(#[from] tls_codec::Error),
   #[error("{0}")]
@@ -95,7 +95,7 @@ pub enum PendingGroupError {
   #[error("failed to add external sender to group: {0}")]
   AddingExternalSenderFailed(#[from] InvalidExtensionError),
   #[error("failed to create group: {0}")]
-  CreatingGroupFailed(#[from] NewGroupError<MemoryStorageError>),
+  CreatingGroupFailed(#[from] NewGroupError<StorageError>),
 }
 
 #[derive(Error, Debug)]
@@ -109,23 +109,23 @@ pub enum ProcessProposalsError {
   #[error("message was not a private or public message: {0}")]
   MessageNotPrivateOrPublic(#[from] ProtocolMessageError),
   #[error("failed to process message: {0}")]
-  MessageProcessingFailed(#[from] ProcessMessageError<MemoryStorageError>),
+  MessageProcessingFailed(#[from] ProcessMessageError<StorageError>),
   #[error("failed to convert credential content to user id: {0}")]
   CredentialContentConvertFailed(TryFromSliceError),
   #[error("unexpected user in add proposal: {0}")]
   UnexpectedUser(u64),
   #[error("failed to store pending proposal: {0}")]
-  StorePendingProposalFailed(MemoryStorageError),
+  StorePendingProposalFailed(StorageError),
   #[error("processed message was not a proposal")]
   MessageNotProposal,
   #[error("failed to deserialize proposal ref: {0}")]
   DeserializeProposalRefFailed(tls_codec::Error),
   #[error("failed to remove pending proposal: {0}")]
-  RemovingPendingProposalFailed(#[from] RemoveProposalError<MemoryStorageError>),
+  RemovingPendingProposalFailed(#[from] RemoveProposalError<StorageError>),
   #[error("failed to clear pending commit: {0}")]
-  RemovingPendingCommitFailed(MemoryStorageError),
+  RemovingPendingCommitFailed(StorageError),
   #[error("failed to commit to pending proposals: {0}")]
-  CommitToPendingProposalsFailed(CommitToPendingProposalsError<MemoryStorageError>),
+  CommitToPendingProposalsFailed(CommitToPendingProposalsError<StorageError>),
 }
 
 #[derive(Error, Debug)]
@@ -137,7 +137,7 @@ pub enum ProcessWelcomeError {
   #[error("failed to deserialize welcome: {0}")]
   DeserializeWelcomeFailed(#[from] tls_codec::Error),
   #[error("failed to create staged welcome: {0}")]
-  CreatingStagedWelcomeFailed(#[from] WelcomeError<MemoryStorageError>),
+  CreatingStagedWelcomeFailed(#[from] WelcomeError<StorageError>),
   #[error("expected external senders extension in welcome")]
   ExpectedExternalSenderExtension,
   #[error("expected only one external sender in welcome")]
@@ -145,7 +145,7 @@ pub enum ProcessWelcomeError {
   #[error("expected same external sender in welcome as currently set")]
   UnexpectedExternalSender,
   #[error("failed to delete pending group: {0}")]
-  DeletingPendingGroupFailed(MemoryStorageError),
+  DeletingPendingGroupFailed(StorageError),
   #[error("failed to update ratchets: {0}")]
   UpdatingRatchetsFailed(#[from] UpdateRatchetsError),
 }
@@ -163,11 +163,11 @@ pub enum ProcessCommitError {
   #[error("message was for a different group")]
   MessageForDifferentGroup,
   #[error("failed to merge pending commit: {0}")]
-  MergingPendingCommitFailed(#[from] MergePendingCommitError<MemoryStorageError>),
+  MergingPendingCommitFailed(#[from] MergePendingCommitError<StorageError>),
   #[error("failed to merge staged commit: {0}")]
-  MergingStagedCommitFailed(#[from] MergeCommitError<MemoryStorageError>),
+  MergingStagedCommitFailed(#[from] MergeCommitError<StorageError>),
   #[error("failed to merge staged commit: {0}")]
-  ProcessingMessageFailed(#[from] ProcessMessageError<MemoryStorageError>),
+  ProcessingMessageFailed(#[from] ProcessMessageError<StorageError>),
   #[error("processed message was not a staged commit")]
   ProcessedMessageNotStagedCommit,
   #[error("failed to update ratchets: {0}")]

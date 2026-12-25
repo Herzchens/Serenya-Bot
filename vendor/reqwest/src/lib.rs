@@ -373,6 +373,8 @@ if_hyper! {
     #[cfg(feature = "blocking")]
     pub mod blocking;
     mod connect;
+    #[cfg(all(feature = "multipart", any(feature = "stream", feature = "blocking")))]
+    mod file_type;
     #[cfg(feature = "cookies")]
     pub mod cookie;
     pub mod dns;

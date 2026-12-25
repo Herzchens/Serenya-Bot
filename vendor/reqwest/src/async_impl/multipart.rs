@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 
 use bytes::Bytes;
-use mime_guess::Mime;
+use mime::Mime;
 use percent_encoding::{self, AsciiSet, NON_ALPHANUMERIC};
 #[cfg(feature = "stream")]
 use tokio::fs::File;
@@ -277,8 +277,7 @@ impl Part {
         let file_name = path
             .file_name()
             .map(|filename| filename.to_string_lossy().into_owned());
-        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-        let mime = mime_guess::from_ext(ext).first_or_octet_stream();
+        let mime = crate::file_type::of(path);
         let file = File::open(path).await?;
         let len = file.metadata().await.map(|m| m.len()).ok();
         let field = match len {
@@ -636,7 +635,7 @@ mod tests {
             .part("key1", Part::text("value1"))
             .part(
                 "key2",
-                Part::text("value2").mime(mime_guess::mime::IMAGE_BMP),
+                Part::text("value2").mime(mime::IMAGE_BMP),
             )
             .part(
                 "reader2",
@@ -683,7 +682,7 @@ mod tests {
 
     #[test]
     fn stream_to_end_with_header() {
-        let mut part = Part::text("value2").mime(mime_guess::mime::IMAGE_BMP);
+        let mut part = Part::text("value2").mime(mime::IMAGE_BMP);
         let mut headers = HeaderMap::new();
         headers.insert("Hdr3", "/a/b/c".parse().unwrap());
         part = part.headers(headers);

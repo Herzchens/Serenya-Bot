@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use http::HeaderMap;
-use mime_guess::Mime;
+use mime::Mime;
 use web_sys::FormData;
 
 use super::Body;
@@ -197,12 +197,12 @@ impl Part {
         // effort to use `append_with_str` and fallback to `append_with_blob_*` if that's not
         // possible.
         if let super::body::Single::Text(text) = single {
-            if mime_type.is_none() || mime_type == Some(&mime_guess::mime::TEXT_PLAIN) {
+            if mime_type.is_none() || mime_type == Some(&mime::TEXT_PLAIN) {
                 if self.metadata().file_name.is_none() {
                     return form.append_with_str(name, text);
                 }
             } else {
-                mime_type = Some(&mime_guess::mime::TEXT_PLAIN);
+                mime_type = Some(&mime::TEXT_PLAIN);
             }
         }
 

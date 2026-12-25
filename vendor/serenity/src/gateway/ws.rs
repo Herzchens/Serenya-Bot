@@ -135,7 +135,9 @@ impl WsClient {
         let message = match timeout(wait, self.0.next()).await {
             Ok(Some(Ok(msg))) => msg,
             Ok(Some(Err(e))) => return Err(e.into()),
-            Ok(None) | Err(_) => return Ok(None),
+            // The stream has ended and would say so again at once, forever.
+            Ok(None) => return Err(Error::Gateway(GatewayError::Closed(None))),
+            Err(_) => return Ok(None),
         };
 
         let value = match message {
@@ -162,8 +164,8 @@ impl WsClient {
 
                 why
             })?,
-            Message::Close(Some(frame)) => {
-                return Err(Error::Gateway(GatewayError::Closed(Some(frame))));
+            Message::Close(frame) => {
+                return Err(Error::Gateway(GatewayError::Closed(frame)));
             },
             _ => return Ok(None),
         };

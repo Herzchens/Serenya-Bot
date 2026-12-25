@@ -1,9 +1,40 @@
 use std::{
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{Mode, ParkedMixer, RESCHEDULE_THRESHOLD};
+use crate::constants::TIMESTEP_LENGTH;
+
+/// What made a worker late.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Late {
+    Woken,
+    Worked,
+}
+
+impl Late {
+    /// Judges a step that was due at `deadline`, whose work was done at `ready`
+    /// and which began to send at `sending`. While a worker catches up, what
+    /// made it late the step `before` is still the cause.
+    pub(crate) fn judge(
+        deadline: Instant,
+        ready: Instant,
+        sending: Instant,
+        before: Option<Self>,
+    ) -> Option<Self> {
+        let late = |at: Instant| at.saturating_duration_since(deadline) >= TIMESTEP_LENGTH;
+        if !late(sending) {
+            None
+        } else if before.is_some() {
+            before
+        } else if late(ready) {
+            Some(Self::Worked)
+        } else {
+            Some(Self::Woken)
+        }
+    }
+}
 
 /// Statistics shared by an entire `Scheduler`.
 #[derive(Debug, Default)]
@@ -11,6 +42,18 @@ pub struct StatBlock {
     total: AtomicU64,
     live: AtomicU64,
     threads: AtomicU64,
+    woken_late: AtomicU64,
+    worked_late: AtomicU64,
+}
+
+/// Why packets were sent a step or more after they were due.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LateSteps {
+    /// The operating system ran the thread too late, although its work was done:
+    /// the processors are busy with something else.
+    pub woken: u64,
+    /// Mixing itself took longer than there was time for.
+    pub worked: u64,
 }
 
 #[allow(missing_docs)]
@@ -28,6 +71,22 @@ impl StatBlock {
     #[inline]
     pub fn worker_threads(&self) -> u64 {
         self.threads.load(Ordering::Relaxed)
+    }
+
+    pub fn late_steps(&self) -> LateSteps {
+        LateSteps {
+            woken: self.woken_late.load(Ordering::Relaxed),
+            worked: self.worked_late.load(Ordering::Relaxed),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn add_late_step(&self, cause: Late) {
+        let count = match cause {
+            Late::Woken => &self.woken_late,
+            Late::Worked => &self.worked_late,
+        };
+        count.fetch_add(1, Ordering::Relaxed);
     }
 
     #[inline]
@@ -130,5 +189,23 @@ impl LiveStatBlock {
         });
 
         task_room && exec_room
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_step_is_blamed_on_what_made_it_late() {
+        let due = Instant::now();
+        let at = |ms| due + Duration::from_millis(ms);
+        assert_eq!(Late::judge(due, due, at(19), None), None);
+        assert_eq!(Late::judge(due, due, at(60), None), Some(Late::Woken));
+        assert_eq!(Late::judge(due, at(25), at(25), None), Some(Late::Worked));
+        // Still catching up: the work was not done in time only because of that.
+        let catching_up = Late::judge(due, at(40), at(40), Some(Late::Woken));
+        assert_eq!(catching_up, Some(Late::Woken));
+        assert_eq!(Late::judge(due, due, at(1), catching_up), None);
     }
 }

@@ -104,6 +104,13 @@ impl Scheduler {
         self.inner.stats.worker_threads()
     }
 
+    /// Returns how many steps of 20ms were sent a step or more too late since the
+    /// scheduler was made, by cause.
+    #[must_use]
+    pub fn late_steps(&self) -> LateSteps {
+        self.inner.stats.late_steps()
+    }
+
     /// Request a list of handles to statistics for currently live workers.
     pub async fn worker_thread_stats(&self) -> Result<Vec<Arc<LiveStatBlock>>, Error> {
         let (tx, rx) = flume::bounded(1);

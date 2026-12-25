@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::Path;
 
 use reqwest::multipart::{Form, Part};
 
@@ -67,6 +68,63 @@ fn guess_mime_str(part: Part, filename: &str) -> Result<Part> {
     // does internally when using Part::file(), but it is not done for any of the other methods we
     // use.
     // https://datatracker.ietf.org/doc/html/rfc7578#section-4.4
-    let mime_type = mime_guess::from_path(filename).first_or_octet_stream();
-    part.mime_str(mime_type.essence_str()).map_err(Into::into)
+    part.mime_str(guess_mime(Path::new(filename))).map_err(Into::into)
+}
+
+/// Knows the kinds of file that are commonly uploaded; the rest are plain bytes.
+fn guess_mime(path: &Path) -> &'static str {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    match extension.to_ascii_lowercase().as_str() {
+        "aac" => "audio/aac",
+        "apng" => "image/apng",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "csv" => "text/csv",
+        "flac" => "audio/flac",
+        "gif" => "image/gif",
+        "gz" => "application/gzip",
+        "htm" | "html" => "text/html",
+        "ico" => "image/x-icon",
+        "jpeg" | "jpg" => "image/jpeg",
+        "json" => "application/json",
+        "log" | "txt" => "text/plain",
+        "m4a" => "audio/m4a",
+        "md" => "text/markdown",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        "oga" | "ogg" | "opus" => "audio/ogg",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "tar" => "application/x-tar",
+        "toml" => "text/x-toml",
+        "wav" => "audio/wav",
+        "weba" => "audio/webm",
+        "webm" => "video/webm",
+        "webp" => "image/webp",
+        "xml" => "text/xml",
+        "yaml" | "yml" => "text/x-yaml",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stickers_and_attachments_get_the_type_of_their_name() {
+        for (name, mime) in [
+            ("sticker.png", "image/png"),
+            ("sticker.APNG", "image/apng"),
+            ("lottie.json", "application/json"),
+            ("list.txt", "text/plain"),
+            ("no extension", "application/octet-stream"),
+        ] {
+            assert_eq!(guess_mime(Path::new(name)), mime);
+        }
+    }
 }

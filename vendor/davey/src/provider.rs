@@ -13,7 +13,6 @@ use aes_gcm::{
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use openmls::prelude::tls_codec::SecretVLBytes;
-use openmls_memory_storage::MemoryStorage;
 use openmls_traits::{
   OpenMlsProvider,
   crypto::OpenMlsCrypto,
@@ -35,7 +34,7 @@ use p256::{
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::SigningKeyPair;
+use crate::{SigningKeyPair, key_store::KeyStore};
 
 const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256;
 const KEM_SUITE: &[u8] = b"KEM\x00\x10";
@@ -45,15 +44,15 @@ const HPKE_SUITE: &[u8] = b"HPKE\x00\x10\x00\x01\x00\x01";
 #[derive(Default)]
 pub struct Provider {
   crypto: Crypto,
-  storage: MemoryStorage,
+  storage: KeyStore,
 }
 
 impl OpenMlsProvider for Provider {
   type CryptoProvider = Crypto;
   type RandProvider = Crypto;
-  type StorageProvider = MemoryStorage;
+  type StorageProvider = KeyStore;
 
-  fn storage(&self) -> &MemoryStorage {
+  fn storage(&self) -> &KeyStore {
     &self.storage
   }
 

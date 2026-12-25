@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A build takes nothing from crates.io but what `crates-io.txt` names:
-# cryptography, which stays as its authors publish it. Everything else is a copy
-# in Arsenal or under vendor/. Crates that only tests use are not looked at.
+# A build takes nothing from crates.io but what `crates-io.txt` names: aws-lc,
+# whose C and assembly stay as their authors publish them. Everything else is a
+# copy in Arsenal or under vendor/. Crates that only tests use are not looked at.
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."

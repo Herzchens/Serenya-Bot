@@ -109,7 +109,7 @@ jobs:
           if [ -f deny.toml ]; then
             cargo deny check licenses bans sources
           fi
-      - name: Nothing but cryptography comes from crates.io
+      - name: Nothing but aws-lc comes from crates.io
         run: bash .github/sources.sh
       - name: Install pinned cargo-audit
         run: |

@@ -42,7 +42,7 @@ use std::fs::File;
 use std::io::{self, Cursor, Read};
 use std::path::Path;
 
-use mime_guess::{self, Mime};
+use mime::Mime;
 
 use super::Body;
 use crate::async_impl::multipart::{FormParts, PartMetadata, PartProps};
@@ -225,8 +225,7 @@ impl Part {
         let file_name = path
             .file_name()
             .map(|filename| filename.to_string_lossy().into_owned());
-        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-        let mime = mime_guess::from_ext(ext).first_or_octet_stream();
+        let mime = crate::file_type::of(path);
         let file = File::open(path)?;
         let field = Part::new(Body::from(file)).mime(mime);
 
@@ -400,7 +399,7 @@ mod tests {
             .part("key1", Part::text("value1"))
             .part(
                 "key2",
-                Part::text("value2").mime(mime_guess::mime::IMAGE_BMP),
+                Part::text("value2").mime(mime::IMAGE_BMP),
             )
             .part("reader2", Part::reader(std::io::empty()))
             .part("key3", Part::text("value3").file_name("filename"));
@@ -440,7 +439,7 @@ mod tests {
             .text("key1", "value1")
             .part(
                 "key2",
-                Part::text("value2").mime(mime_guess::mime::IMAGE_BMP),
+                Part::text("value2").mime(mime::IMAGE_BMP),
             )
             .part("key3", Part::text("value3").file_name("filename"));
         form.inner.boundary = "boundary".to_string();
@@ -469,7 +468,7 @@ mod tests {
     #[test]
     fn read_to_end_with_header() {
         let mut output = Vec::new();
-        let mut part = Part::text("value2").mime(mime_guess::mime::IMAGE_BMP);
+        let mut part = Part::text("value2").mime(mime::IMAGE_BMP);
         let mut headers = HeaderMap::new();
         headers.insert("Hdr3", "/a/b/c".parse().unwrap());
         part = part.headers(headers);

@@ -136,6 +136,8 @@ pub struct Live {
     start_of_work: Option<Instant>,
     /// What mixing one step has cost at most, forgotten over some seconds.
     mix_cost: Duration,
+    /// Why the last step was late, if it was.
+    late: Option<Late>,
 
     id: WorkerId,
     config: Config,
@@ -177,6 +179,7 @@ impl Live {
             deadline: Instant::now(),
             start_of_work: None,
             mix_cost: Duration::ZERO,
+            late: None,
 
             id,
             config,
@@ -209,6 +212,7 @@ impl Live {
             return false;
         };
         self.deadline = Instant::now();
+        self.late = None;
         self.start_of_work = None;
         self.add_task(task, id, self.deadline);
         true
@@ -314,6 +318,17 @@ impl Live {
         true
     }
 
+    /// Waits until the step is due, and counts it if that was missed.
+    #[inline]
+    fn sleep_until_deadline(&mut self) {
+        let ready = Instant::now();
+        std::thread::sleep(self.deadline.saturating_duration_since(ready));
+        self.late = Late::judge(self.deadline, ready, Instant::now(), self.late);
+        if let Some(cause) = self.late {
+            self.global_stats.add_late_step(cause);
+        }
+    }
+
     #[cfg(test)]
     fn _march_deadline(&mut self) {
         // For testing, assume all will have same tick style.
@@ -325,7 +340,7 @@ impl Live {
 
         match mixer {
             None | Some((_, TickStyle::Timed)) => {
-                std::thread::sleep(self.deadline.saturating_duration_since(Instant::now()));
+                self.sleep_until_deadline();
                 self.deadline += TIMESTEP_LENGTH;
             },
             Some((m, TickStyle::UntimedWithExecLimit(rx))) => {
@@ -350,7 +365,7 @@ impl Live {
     #[inline(always)]
     #[allow(clippy::inline_always)]
     fn _march_deadline(&mut self) {
-        std::thread::sleep(self.deadline.saturating_duration_since(Instant::now()));
+        self.sleep_until_deadline();
         self.deadline += TIMESTEP_LENGTH;
     }
 
@@ -1008,22 +1023,24 @@ mod test {
         let mut buf = [0u8; VOICE_PACKET_MAX];
         // A frame of silence has three bytes, one of the tone many more.
         let mut silent = || {
-            let asked = Instant::now();
-            loop {
+            // Counted and not timed: the whole machine may stand still for longer.
+            let (mut returned, asked) = (0, Instant::now());
+            for _ in 0..250 {
                 // The worker gives a call back when it is paused for long or
                 // the machine is too busy. Let it go on, as the scheduler would.
                 for message in rx.try_iter() {
                     if let SchedulerMessage::Demote(id, parked)
                     | SchedulerMessage::Overspill(_, id, parked) = message
                     {
+                        returned += 1;
                         assert!(tx.send((id, parked)).is_ok());
                     }
                 }
                 if let Ok(len) = listener.recv(&mut buf) {
                     return len < 60;
                 }
-                assert!(asked.elapsed() < Duration::from_secs(5), "no packet");
             }
+            panic!("no packet in {:?}, given back {returned} times", asked.elapsed());
         };
         let mut still_heard = vec![];
         let next = |heard: &[usize]| heard.iter().filter(|n| **n == 0).count();
@@ -1048,6 +1065,36 @@ mod test {
         worker.join().unwrap();
 
         assert_eq!(next(&still_heard), SEEN, "{still_heard:?}");
+    }
+
+    /// Whatever step the worker is in: the call goes on, or it is given back with
+    /// what tells the scheduler to let it go on. Otherwise it would be silent
+    /// until somebody asks again.
+    #[tokio::test]
+    async fn a_command_is_not_lost_when_the_call_is_given_back() {
+        let (mut stayed, mut returned) = (0, 0);
+        for steps in 0..12 {
+            let (mixer, track) = Mixer::test_with_float_unending(Handle::current(), false);
+            let (mut sched, _listeners) = MockScheduler::from_mixers(None, vec![mixer]);
+            sched.core.config.move_expensive_tasks = false;
+            track.pause().unwrap();
+            for _ in 0..steps {
+                sched.core.run_once();
+            }
+            track.play().unwrap();
+            for _ in 0..3 {
+                sched.core.run_once();
+            }
+            if let Some(SchedulerMessage::Demote(_, parked)) = sched.rx.try_iter().next() {
+                let told = |m: MixerMessage| matches!(m, MixerMessage::Wake);
+                assert!(parked.mixer.mix_rx.try_iter().any(told), "after {steps} steps");
+                returned += 1;
+            } else {
+                assert!(!sched.core.tasks[0].is_quiet(), "after {steps} steps");
+                stayed += 1;
+            }
+        }
+        assert!(stayed > 0 && returned > 0, "{stayed} stayed, {returned} returned");
     }
 
     /// A call that starts to play next to others once waited for their step:

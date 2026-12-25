@@ -260,12 +260,13 @@ impl Encryptor {
     success
   }
 
-  pub fn get_max_ciphertext_byte_size(codec: Codec, frame: &[u8]) -> usize {
-    let mut frame_processor = OutboundFrameProcessor::new();
+  pub fn get_max_ciphertext_byte_size(&mut self, codec: Codec, frame: &[u8]) -> usize {
+    let mut frame_processor = self.get_or_create_frame_processor();
     frame_processor.process_frame(frame, codec);
     let frame_size =
       frame_processor.encrypted_bytes.len() + frame_processor.unencrypted_bytes.len();
     let ranges_size = unencrypted_ranges_size(&frame_processor.unencrypted_ranges);
+    self.return_frame_processor(frame_processor);
 
     frame_size
       + AES_GCM_127_TRUNCATED_TAG_BYTES

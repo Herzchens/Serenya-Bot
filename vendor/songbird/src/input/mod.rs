@@ -95,19 +95,20 @@ use tokio::runtime::Handle as TokioHandle;
 /// Any [`Input`] (or struct with `impl Into<Input>`) can also be made into a [`Track`] via
 /// `From`/`Into`.
 ///
-/// # Example
+/// # Examples
 ///
-/// The example plays a `YoutubeDl` input, which needs the `http-inputs` feature.
+/// A `YoutubeDl` input needs the `http-inputs` feature, `yt-dlp` and the network,
+/// so this one is only compiled.
 ///
-#[cfg_attr(feature = "http-inputs", doc = "```")]
+#[cfg_attr(feature = "http-inputs", doc = "```no_run")]
 #[cfg_attr(not(feature = "http-inputs"), doc = "```ignore")]
 /// # use tokio::runtime;
 /// #
-/// # let basic_rt = runtime::Builder::new_current_thread().enable_io().build().unwrap();
+/// # let basic_rt = runtime::Builder::new_current_thread().enable_all().build().unwrap();
 /// # basic_rt.block_on(async {
 /// use songbird::{
 ///     driver::Driver,
-///     input::{codecs::*, Compose, Input, MetadataError, YoutubeDl},
+///     input::{Compose, YoutubeDl},
 ///     tracks::Track,
 /// };
 /// // Inputs are played using a `Driver`, or `Call`.
@@ -132,6 +133,22 @@ use tokio::runtime::Handle as TokioHandle;
 ///
 /// // We can also modify some of its initial state via `Track`s.
 /// let handle = driver.play(Track::from(lazy_c).volume(0.5).pause());
+/// # });
+/// ```
+///
+/// Sources in memory need neither:
+///
+/// ```
+/// # use tokio::runtime;
+/// #
+/// # let basic_rt = runtime::Builder::new_current_thread().enable_all().build().unwrap();
+/// # basic_rt.block_on(async {
+/// use songbird::{
+///     driver::Driver,
+///     input::{codecs::*, Input, MetadataError},
+///     tracks::Track,
+/// };
+/// let mut driver = Driver::new(Default::default());
 ///
 /// // In-memory sources like `Vec<u8>`, or `&'static [u8]` are easy to use, and only take a
 /// // little time for the mixer to parse their headers.

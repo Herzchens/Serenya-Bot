@@ -1,6 +1,6 @@
 //! Utilities for parsing and formatting RFC 3339 timestamps.
 //!
-//! The [`Timestamp`] newtype wraps `time::OffsetDateTime`.
+//! A [`Timestamp`] is a moment in UTC, kept to the microsecond as Discord sends it.
 //!
 //! # Formatting
 //! ```
@@ -30,20 +30,128 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use time::error::Parse as InnerError;
-use time::{format_description::well_known::Rfc3339, serde::rfc3339, Duration, OffsetDateTime};
+use serde::de::Visitor;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Discord's epoch starts at "2015-01-01T00:00:00+00:00"
 const DISCORD_EPOCH: u64 = 1_420_070_400_000;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+const SECOND: i64 = 1_000_000;
+const DAY: i64 = 86_400 * SECOND;
+/// The first moment of the year 0 and the last of 9999: what RFC 3339 can write.
+const RANGE: std::ops::RangeInclusive<i64> =
+    days_from_civil(0, 1, 1) * DAY..=days_from_civil(10_000, 1, 1) * DAY - 1;
+
+/// Days from 1970-01-01 to a date of the Gregorian calendar.
+///
+/// Years are taken to start in March, so that the leap day is their last.
+/// See <https://howardhinnant.github.io/date_algorithms.html>.
+const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The year, month and day that are `days` after 1970-01-01.
+const fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = (shifted_month + 2) % 12 + 1;
+    let year = era * 400 + year_of_era + if month <= 2 { 1 } else { 0 };
+    (year, month, day)
+}
+
+/// Reads an RFC 3339 date and time from the front of a string.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let (first, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(*first)
+    }
+
+    fn expect(&mut self, wanted: u8) -> Option<()> {
+        (self.byte()? == wanted).then_some(())
+    }
+
+    /// A number of exactly `digits` digits within `min..=max`.
+    fn number(&mut self, digits: usize, min: i64, max: i64) -> Option<i64> {
+        let mut value = 0;
+        for _ in 0..digits {
+            let digit = self.byte()?;
+            digit.is_ascii_digit().then_some(())?;
+            value = value * 10 + i64::from(digit - b'0');
+        }
+        (min..=max).contains(&value).then_some(value)
+    }
+
+    /// The part of a second after the point, in microseconds. Finer digits are dropped.
+    fn fraction(&mut self) -> Option<i64> {
+        let digits = self.0.iter().take_while(|b| b.is_ascii_digit()).count();
+        let (fraction, rest) = self.0.split_at(digits);
+        self.0 = rest;
+        (digits > 0).then(|| {
+            let padded = fraction.iter().copied().chain(std::iter::repeat(b'0'));
+            padded.take(6).fold(0, |value, digit| value * 10 + i64::from(digit - b'0'))
+        })
+    }
+
+    /// Microseconds since 1970.
+    fn moment(mut self) -> Option<i64> {
+        let year = self.number(4, 0, 9999)?;
+        self.expect(b'-')?;
+        let month = self.number(2, 1, 12)?;
+        self.expect(b'-')?;
+        let day = self.number(2, 1, 31)?;
+        let days = days_from_civil(year, month, day);
+        // A day that the month does not have runs over into the next one.
+        (civil_from_days(days).1 == month).then_some(())?;
+        matches!(self.byte()?, b'T' | b't' | b' ').then_some(())?;
+        let hour = self.number(2, 0, 23)?;
+        self.expect(b':')?;
+        let minute = self.number(2, 0, 59)?;
+        self.expect(b':')?;
+        let second = self.number(2, 0, 60)?;
+        let mut micros = 0;
+        let mut next = self.byte()?;
+        if next == b'.' {
+            micros = self.fraction()?;
+            next = self.byte()?;
+        }
+        // A leap second is not counted: it is the end of the one before.
+        let (second, micros) = if second == 60 { (59, SECOND - 1) } else { (second, micros) };
+        let offset = match next {
+            b'Z' | b'z' => 0,
+            b'+' | b'-' => {
+                let hours = self.number(2, 0, 23)?;
+                self.expect(b':')?;
+                let minutes = hours * 60 + self.number(2, 0, 59)?;
+                if next == b'+' { minutes } else { -minutes }
+            },
+            _ => return None,
+        };
+        let seconds = days * 86_400 + hour * 3600 + (minute - offset) * 60 + second;
+        let moment = seconds * SECOND + micros;
+        (self.0.is_empty() && RANGE.contains(&moment)).then_some(moment)
+    }
+}
+
+/// Microseconds since 1970.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "typesize", derive(typesize::derive::TypeSize))]
-#[serde(transparent)]
-pub struct Timestamp(
-    #[serde(with = "rfc3339")]
-    OffsetDateTime,
-);
+pub struct Timestamp(i64);
 
 impl Timestamp {
     /// Creates a new [`Timestamp`] from the number of milliseconds since 1970.
@@ -52,11 +160,8 @@ impl Timestamp {
     ///
     /// Returns `Err` if the value is invalid.
     pub fn from_millis(millis: i64) -> Result<Self, InvalidTimestamp> {
-        let x = OffsetDateTime::from_unix_timestamp_nanos(
-            Duration::milliseconds(millis).whole_nanoseconds(),
-        )
-        .ok();
-        x.map(Self).ok_or(InvalidTimestamp)
+        let micros = millis.checked_mul(1000).filter(|micros| RANGE.contains(micros));
+        micros.map(Self).ok_or(InvalidTimestamp)
     }
 
     pub(crate) fn from_discord_id(id: u64) -> Self {
@@ -68,7 +173,8 @@ impl Timestamp {
     /// Create a new `Timestamp` with the current date and time in UTC.
     #[must_use]
     pub fn now() -> Self {
-        Self(OffsetDateTime::now_utc())
+        let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        Self(i64::try_from(since.as_micros()).unwrap_or(i64::MAX).min(*RANGE.end()))
     }
 
     /// Creates a new [`Timestamp`] from a UNIX timestamp (seconds since 1970).
@@ -77,13 +183,13 @@ impl Timestamp {
     ///
     /// Returns `Err` if the value is invalid.
     pub fn from_unix_timestamp(secs: i64) -> Result<Self, InvalidTimestamp> {
-        Self::from_millis(secs * 1000)
+        secs.checked_mul(1000).ok_or(InvalidTimestamp).and_then(Self::from_millis)
     }
 
     /// Returns the number of non-leap seconds since January 1, 1970 0:00:00 UTC
     #[must_use]
     pub fn unix_timestamp(&self) -> i64 {
-        self.0.unix_timestamp()
+        self.0.div_euclid(SECOND)
     }
 
     /// Parse a timestamp from an RFC 3339 date and time string.
@@ -104,39 +210,57 @@ impl Timestamp {
     ///
     /// Returns `Err` if the string is not a valid RFC 3339 date and time string.
     pub fn parse(input: &str) -> Result<Timestamp, ParseError> {
-        OffsetDateTime::parse(input, &Rfc3339).map(Self).map_err(ParseError)
+        Reader(input.as_bytes()).moment().map(Self).ok_or(ParseError)
     }
 
     #[must_use]
-    pub fn to_rfc3339(&self) -> Option<String> {
-        self.0.format(&Rfc3339).ok()
+    pub fn to_rfc3339(&self) -> String {
+        self.to_string()
     }
 }
 
 impl std::fmt::Display for Timestamp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.to_rfc3339().ok_or(std::fmt::Error)?)
+        let (year, month, day) = civil_from_days(self.0.div_euclid(DAY));
+        let within = self.0.rem_euclid(DAY);
+        let second = within / SECOND;
+        let (hour, minute, second) = (second / 3600, second / 60 % 60, second % 60);
+        write!(f, "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}")?;
+        let (mut micros, mut digits) = (within % SECOND, 6);
+        if micros > 0 {
+            while micros % 10 == 0 {
+                micros /= 10;
+                digits -= 1;
+            }
+            write!(f, ".{micros:0digits$}")?;
+        }
+        f.write_str("Z")
     }
 }
 
-impl std::ops::Deref for Timestamp {
-    type Target = OffsetDateTime;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl Serialize for Timestamp {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
-impl From<OffsetDateTime> for Timestamp {
-    fn from(dt: OffsetDateTime) -> Self {
-        Self(dt)
-    }
-}
+impl<'de> Deserialize<'de> for Timestamp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
 
-impl Default for Timestamp {
-    fn default() -> Self {
-        let x = OffsetDateTime::UNIX_EPOCH;
-        Self(x)
+        impl Visitor<'_> for Text {
+            type Value = Timestamp;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an RFC 3339 date and time")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                Timestamp::parse(text).map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_str(Text)
     }
 }
 
@@ -153,13 +277,13 @@ impl fmt::Display for InvalidTimestamp {
 
 /// Signifies the failure to parse the `Timestamp` from an RFC 3339 string.
 #[derive(Debug)]
-pub struct ParseError(InnerError);
+pub struct ParseError;
 
 impl std::error::Error for ParseError {}
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
+        f.write_str("not an RFC 3339 date and time")
     }
 }
 
@@ -189,12 +313,70 @@ impl From<&Timestamp> for Timestamp {
 
 #[cfg(test)]
 mod tests {
-    use super::Timestamp;
+    use super::*;
 
     #[test]
     fn from_unix_timestamp() {
         let timestamp = Timestamp::from_unix_timestamp(1462015105).unwrap();
         assert_eq!(timestamp.unix_timestamp(), 1462015105);
         assert_eq!(timestamp.to_string(), "2016-04-30T11:18:25Z");
+        assert!(Timestamp::from_unix_timestamp(i64::MAX).is_err());
+        assert!(Timestamp::from_millis(i64::MIN).is_err());
+    }
+
+    #[test]
+    fn every_day_of_the_calendar_is_read_back() {
+        for days in RANGE.start() / DAY..=RANGE.end() / DAY {
+            let (year, month, day) = civil_from_days(days);
+            assert_eq!(days_from_civil(year, month, day), days, "{year}-{month}-{day}");
+        }
+        let (first, last) = (Timestamp(*RANGE.start()), Timestamp(*RANGE.end()));
+        assert_eq!(first.to_string(), "0000-01-01T00:00:00Z");
+        assert_eq!(last.to_string(), "9999-12-31T23:59:59.999999Z");
+        assert_eq!(Timestamp::parse(&first.to_string()).unwrap(), first);
+        assert_eq!(Timestamp::parse(&last.to_string()).unwrap(), last);
+    }
+
+    #[test]
+    fn a_moment_is_the_same_in_every_offset() {
+        let utc = Timestamp::parse("2024-02-29T23:30:00.5Z").unwrap();
+        for same in [
+            "2024-02-29T23:30:00.500000+00:00",
+            "2024-03-01T06:30:00.5+07:00",
+            "2024-02-29t18:00:00.5000009-05:30",
+        ] {
+            assert_eq!(Timestamp::parse(same).unwrap(), utc, "{same}");
+        }
+        assert_eq!(utc.to_string(), "2024-02-29T23:30:00.5Z");
+    }
+
+    #[test]
+    fn what_is_no_date_is_refused() {
+        for wrong in [
+            "",
+            "2023-02-29T00:00:00Z",
+            "2024-04-31T00:00:00Z",
+            "2024-13-01T00:00:00Z",
+            "2024-00-01T00:00:00Z",
+            "2024-01-01T24:00:00Z",
+            "2024-01-01T00:60:00Z",
+            "2024-01-01T00:00:61Z",
+            "2024-01-01T00:00:00",
+            "2024-01-01T00:00:00.Z",
+            "2024-01-01T00:00:00+0700",
+            "2024-01-01T00:00:00Z ",
+            "+024-01-01T00:00:00Z",
+            "0000-01-01T00:00:00+01:00",
+        ] {
+            assert!(Timestamp::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn json_holds_the_text() {
+        let json = r#""2016-04-30T11:18:25.796Z""#;
+        let timestamp: Timestamp = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&timestamp).unwrap(), json);
+        assert!(serde_json::from_str::<Timestamp>("5").is_err());
     }
 }

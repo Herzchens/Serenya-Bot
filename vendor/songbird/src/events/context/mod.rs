@@ -55,6 +55,14 @@ pub enum EventContext<'a> {
 
     /// Fires when this driver fails to connect to, or drops from, a voice channel.
     DriverDisconnect(DisconnectData<'a>),
+
+    /// Fires when the voice gateway has answered a heartbeat, or has not by the time
+    /// the next one is due.
+    DriverHeartbeat(HeartbeatData),
+
+    /// Fires every ten seconds for as long as the voice server reports that packets of
+    /// this driver did not arrive.
+    DriverDelivery(DeliveryData),
 }
 
 #[derive(Debug)]
@@ -70,6 +78,8 @@ pub enum CoreContext {
     DriverConnect(InternalConnect),
     DriverReconnect(InternalConnect),
     DriverDisconnect(InternalDisconnect),
+    DriverHeartbeat(HeartbeatData),
+    DriverDelivery(DeliveryData),
 }
 
 impl<'a> CoreContext {
@@ -87,6 +97,8 @@ impl<'a> CoreContext {
             Self::DriverReconnect(evt) => EventContext::DriverReconnect(ConnectData::from(evt)),
             Self::DriverDisconnect(evt) =>
                 EventContext::DriverDisconnect(DisconnectData::from(evt)),
+            Self::DriverHeartbeat(evt) => EventContext::DriverHeartbeat(*evt),
+            Self::DriverDelivery(evt) => EventContext::DriverDelivery(*evt),
         }
     }
 }
@@ -108,6 +120,8 @@ impl EventContext<'_> {
             Self::DriverConnect(_) => Some(CoreEvent::DriverConnect),
             Self::DriverReconnect(_) => Some(CoreEvent::DriverReconnect),
             Self::DriverDisconnect(_) => Some(CoreEvent::DriverDisconnect),
+            Self::DriverHeartbeat(_) => Some(CoreEvent::DriverHeartbeat),
+            Self::DriverDelivery(_) => Some(CoreEvent::DriverDelivery),
             _ => None,
         }
     }
