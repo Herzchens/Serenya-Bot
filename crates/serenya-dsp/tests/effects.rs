@@ -702,3 +702,62 @@ fn sixteen_d_moves_the_middle_and_the_rest_apart() {
     let sides = run(&mut processor(&[SixteenD]), &sides, 960, false);
     assert!(balance(&sides, 0) < -1.0, "{}", balance(&sides, 0));
 }
+
+/// Regression: 8D cut off whatever an effect before it had lifted above full
+/// scale, instead of leaving that to the limiter.
+#[test]
+fn eight_d_does_not_distort_what_was_boosted() {
+    // Three periods in the echo of 40 ms, which then adds to it.
+    let hz = 75.0;
+    let input = sine(48_000 * 4, hz, 0.75);
+    let out = left(&run(
+        &mut processor(&[BassBoost, EightD]),
+        &input,
+        960,
+        false,
+    ));
+    // The left side is loudest after a quarter of the turn of 12.5 s.
+    let part = &out[48_000 * 13 / 5..48_000 * 18 / 5];
+    let level = |hz: f64| {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (n, x) in part.iter().enumerate() {
+            let turn = std::f64::consts::TAU * hz * n as f64 / FS;
+            re += f64::from(*x) * turn.cos();
+            im += f64::from(*x) * turn.sin();
+        }
+        (re * re + im * im).sqrt()
+    };
+    let third = 20.0 * (level(3.0 * hz) / level(hz)).log10();
+    assert!(third < -40.0, "third harmonic at {third:.1} dB");
+}
+
+/// Any two that are allowed together leave music that is about as loud.
+#[test]
+fn effects_that_go_together_do_not_run_away() {
+    let mut state = [0.0_f32; 2];
+    let input: Vec<f32> = (0..2 * 48_000)
+        .flat_map(|n| {
+            for (c, v) in state.iter_mut().enumerate() {
+                let x = noise_value(n) + 0.4 * noise_value(n + 777_777 * (c + 1));
+                *v += 0.06 * (x - *v);
+            }
+            state.map(|v| 0.5 * v)
+        })
+        .collect();
+    let all: Vec<Effect> = processed().collect();
+    for (n, &a) in all.iter().enumerate() {
+        for &b in &all[n + 1..] {
+            if a.conflicts_with(b) || [a, b].iter().any(|e| matches!(e, Lofi | Gated)) {
+                continue;
+            }
+            let out = run(&mut processor(&[a, b]), &input, 960, false);
+            let db = level_db(&out[48_000..], &input[48_000..]);
+            let what = format!("{} and {}: {db:.1} dB", a.key(), b.key());
+            assert!(
+                out.iter().all(|v| v.is_finite() && v.abs() <= 1.0),
+                "{what}"
+            );
+            assert!((-9.0..7.0).contains(&db), "{what}");
+        }
+    }
+}
