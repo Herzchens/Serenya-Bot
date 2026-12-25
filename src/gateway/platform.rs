@@ -17,6 +17,7 @@ use super::{Fleet, addressed, notify};
 use crate::app::{App, Cleaned, LivePanels, Memberships, Platform, Reach};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
+use crate::logging::causes;
 use crate::player::voice::SongbirdVoice;
 use crate::player::{Announce, Voice};
 use crate::ui::reply::Reply;
@@ -130,7 +131,7 @@ impl Platform for Discord {
                 Ok(call) => {
                     let mut call = call.lock().await;
                     if let Err(error) = call.deafen(true).await {
-                        tracing::warn!(%error, "cannot deafen");
+                        tracing::warn!(error = causes(&error), "cannot deafen");
                     }
                     self.watch(&mut call, guild.get());
                     tracing::info!(guild_id = %guild, channel = %channel, "joined voice");
@@ -146,7 +147,7 @@ impl Platform for Discord {
                     }
                     // A half-open call would block the next attempt.
                     if let Err(error) = self.songbird.remove(guild).await {
-                        tracing::debug!(%error, "nothing to clean up");
+                        tracing::debug!(error = causes(&error), "nothing to clean up");
                     }
                     Err(error.to_string())
                 }
