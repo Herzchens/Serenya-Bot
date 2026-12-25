@@ -11,6 +11,7 @@ use tokio::task::JoinHandle;
 
 use super::quality::Sample;
 use super::state::{Effect, SessionSettings, SessionState, TimerKind};
+use crate::language;
 
 /// Pending messages per guild before senders wait.
 const MAILBOX: usize = 64;
@@ -85,22 +86,27 @@ impl SessionHandle {
         work: impl FnOnce(&mut SessionState, Duration) -> T + Send + 'static,
     ) -> Result<T, SessionClosed> {
         let (reply, result) = oneshot::channel();
-        self.tx
-            .send(Message::Work(Box::new(move |state, position| {
-                let _ = reply.send(work(state, position));
-            })))
-            .await
-            .map_err(|_| SessionClosed)?;
+        self.post(move |state, position| {
+            let _ = reply.send(work(state, position));
+        })
+        .await?;
         result.await.map_err(|_| SessionClosed)
     }
 
-    /// Posts an event without waiting for it to be processed.
+    /// Posts an event without waiting for it to be processed. What it makes the
+    /// session say is in the language spoken here.
     pub async fn post(
         &self,
         work: impl FnOnce(&mut SessionState, Duration) + Send + 'static,
     ) -> Result<(), SessionClosed> {
+        let work: Work = match language::spoken() {
+            Some(tongue) => Box::new(move |state, position| {
+                language::spoken_in(tongue, || work(state, position));
+            }),
+            None => Box::new(work),
+        };
         self.tx
-            .send(Message::Work(Box::new(work)))
+            .send(Message::Work(work))
             .await
             .map_err(|_| SessionClosed)
     }
@@ -165,9 +171,15 @@ async fn run(
     let mut watcher: Option<Watcher> = None;
     let mut shown = state.fingerprint();
     while let Some(message) = rx.recv().await {
+        // What nobody asked for is said in the language of who was heard last.
+        let tongue = state.tongue.clone();
         match message {
-            Message::Work(work) => work(&mut state, backend.position()),
-            Message::Timer(kind, token) => state.on_timer(kind, token),
+            Message::Work(work) => {
+                language::spoken_in(tongue, || work(&mut state, backend.position()));
+            }
+            Message::Timer(kind, token) => {
+                language::spoken_in(tongue, || state.on_timer(kind, token));
+            }
             Message::Heartbeat(sample) => state.on_heartbeat(Sample {
                 gaps: backend.gaps(),
                 ..sample

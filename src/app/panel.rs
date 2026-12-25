@@ -14,6 +14,7 @@ use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::input::format_time;
 use crate::domain::queue::{Entry, LoopMode};
+use crate::language;
 use crate::session::state::Status;
 use crate::tr;
 use crate::ui::events::Event;
@@ -152,6 +153,15 @@ fn on_off(on: bool) -> String {
         tr!("value.on")
     } else {
         tr!("value.off")
+    }
+}
+
+/// A loop mode in the language spoken.
+pub(super) fn loop_mode(mode: LoopMode) -> String {
+    match mode {
+        LoopMode::Off => tr!("value.loop_off"),
+        LoopMode::Track => tr!("value.loop_track"),
+        LoopMode::Queue => tr!("value.loop_queue"),
     }
 }
 
@@ -355,10 +365,35 @@ impl App {
 
     pub(super) async fn now_playing(&self, caller: Caller) -> Outcome {
         let Some(now) = self.snapshot(caller).await? else {
-            return Ok(Event::NothingPlaying.card(tr!("body.nothing_playing")));
+            let nothing = || Event::NothingPlaying.card(tr!("body.nothing_playing"));
+            if language::spoken().is_some() {
+                return Ok(nothing());
+            }
+            // The panel says it on its own, after the last track.
+            let last = match self.session(caller.guild).await {
+                Some(session) => session.run(|state, _| state.tongue.clone()).await?,
+                None => None,
+            };
+            return Ok(language::spoken_in(last, nothing));
         };
-        // Everyone in the channel has this one before them.
-        crate::language::speaking(None, self.playing_card(caller, now)).await
+        // Everyone in the channel has this one before them, so it is not for
+        // the one who pressed a button on it.
+        let asker = self.askers().get(&caller.guild).copied();
+        let reader = match asker {
+            Some((entry, user)) if entry == now.entry.id.0 => user,
+            _ => now.entry.requester,
+        };
+        let tongue = self.services.tongue_of(reader).await;
+        language::speaking(tongue, self.playing_card(caller, now)).await
+    }
+
+    /// The panel for somebody who asks for it: in their language until the
+    /// track changes.
+    pub(super) async fn asked_playing(&self, caller: Caller) -> Outcome {
+        if let Some((entry, _)) = self.playing(caller.guild).await {
+            self.askers().insert(caller.guild, (entry.0, caller.user));
+        }
+        self.now_playing(caller).await
     }
 
     async fn playing_card(&self, caller: Caller, now: Snapshot) -> Outcome {
@@ -444,7 +479,7 @@ impl App {
         if let Some(isrc) = &track.isrc {
             fields.push((tr!("field.isrc"), escape(isrc)));
         }
-        fields.push((tr!("field.loop"), capital(now.repeat.label())));
+        fields.push((tr!("field.loop"), loop_mode(now.repeat)));
         let autoplay = on_off(now.autoplay);
         fields.push((tr!("field.autoplay"), marked("autoplay", autoplay)));
         if let Some(channel) = now.channel {
@@ -563,7 +598,7 @@ impl App {
     }
 
     /// Asks for one redraw; changes that arrive before it runs share it.
-    fn panel_changed(self: &Arc<Self>, guild: u64) {
+    pub fn panel_changed(self: &Arc<Self>, guild: u64) {
         let Some(panel) = self.panels().get(&guild).cloned() else {
             return;
         };
@@ -611,6 +646,9 @@ impl App {
             Ok(card) => drawn.message.show(card.embed()).await,
             Err(_) => false,
         };
+        if over {
+            self.askers().remove(&guild);
+        }
         if over || !shown {
             let mut panels = self.panels();
             if panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, &panel)) {

@@ -168,6 +168,14 @@ pub fn ascii_bar(at: usize, width: usize) -> String {
     format!("`[{bar}]`")
 }
 
+/// What the catalog says about a part of the registry, by its English name.
+fn help_text(kind: &str, name: &str) -> String {
+    let words = name.split(|c: char| !c.is_ascii_alphanumeric());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let key = format!("{kind}.{}", words.join("_").to_ascii_lowercase());
+    crate::language::text(&key, &[])
+}
+
 /// Help generated from the registry.
 pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
     let Some(name) = filter.map(|f| f.trim().trim_start_matches('/').to_ascii_lowercase()) else {
@@ -179,7 +187,7 @@ pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
                 .filter(|c| c.group == group)
                 .map(|c| format!("`{}`", c.path))
                 .collect();
-            reply = reply.field(group.title(), names.join(" "));
+            reply = reply.field(help_text("group", group.title()), names.join(" "));
         }
         return reply;
     };
@@ -195,8 +203,8 @@ pub fn help(filter: Option<&str>, prefix: &str) -> Reply {
         body.push_str(&crate::tr!(
             "help.entry",
             syntax = command.syntax(),
-            description = command.description,
-            permission = command.permission,
+            description = help_text("command", command.path),
+            permission = help_text("permission", command.permission),
             slash_only = if command.slash_only {
                 crate::tr!("help.slash_only")
             } else {
@@ -216,6 +224,21 @@ mod tests {
         assert_eq!(page_bounds(0, 5), (1, 1, 0));
         assert_eq!(page_bounds(21, 99), (3, 3, 20));
         assert_eq!(page_bounds(10, 0), (1, 1, 0));
+    }
+
+    /// The descriptions that Discord shows are those that help translates.
+    #[test]
+    fn help_says_in_english_what_the_registry_says() {
+        for command in COMMANDS {
+            assert_eq!(help_text("command", command.path), command.description);
+            assert_eq!(
+                help_text("permission", command.permission),
+                command.permission
+            );
+        }
+        for group in Group::ALL {
+            assert_eq!(help_text("group", group.title()), group.title());
+        }
     }
 
     #[test]

@@ -101,7 +101,7 @@ impl App {
                             .await?
                     }
                 };
-                return Ok(Event::Loop.card(tr!("body.loop", mode = mode.label())));
+                return Ok(Event::Loop.card(tr!("body.loop", mode = super::panel::loop_mode(mode))));
             }
         };
         Ok(Event::Queue.card(body).toned(Tone::Success))

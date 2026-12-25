@@ -58,6 +58,15 @@ fn shown(playlist: &Playlist) -> String {
     escape(&truncate(&playlist.name, 100))
 }
 
+/// Who sees a playlist, in the language spoken.
+fn visibility_name(visibility: Visibility) -> String {
+    match visibility {
+        Visibility::Private => tr!("value.private"),
+        Visibility::Unlisted => tr!("value.unlisted"),
+        Visibility::Public => tr!("value.public"),
+    }
+}
+
 impl App {
     fn line(&self, position: usize, entry: &Entry) -> String {
         let track = entry.to_track_info();
@@ -468,7 +477,7 @@ impl App {
                         return Ok(Reply::info(tr!(
                             "library.visibility_is",
                             name = shown(&playlist),
-                            visibility = playlist.visibility.key()
+                            visibility = visibility_name(playlist.visibility)
                         )));
                     }
                 };
@@ -478,7 +487,7 @@ impl App {
                 Ok(Reply::ok(tr!(
                     "library.visibility_now",
                     name = shown(&playlist),
-                    visibility = visibility.key()
+                    visibility = visibility_name(visibility)
                 )))
             }
             "import" => self.import(caller, invocation).await,
@@ -641,7 +650,7 @@ impl App {
                     "library.list_line",
                     name = shown(p),
                     tracks = counted(p.entry_count as u64, "track"),
-                    visibility = p.visibility.key(),
+                    visibility = visibility_name(p.visibility),
                     id = p.id
                 )
             })
@@ -683,7 +692,7 @@ impl App {
                 page = items.page,
                 pages = items.total_pages,
                 tracks = counted(items.total_items as u64, "track"),
-                visibility = playlist.visibility.key(),
+                visibility = visibility_name(playlist.visibility),
                 id = playlist.id
             ));
         Ok(self.turnable(reply, Paged::Playlist(id), items.page, items.total_pages))

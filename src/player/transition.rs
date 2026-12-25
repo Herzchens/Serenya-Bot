@@ -14,6 +14,7 @@ use super::{
     Current, Failure, Loaded, Message, Position, Services, Worker, failure_kind, lock, open,
 };
 use crate::domain::queue::{Entry, EntryId};
+use crate::language;
 use crate::session::state::StartRequest;
 use crate::ui::reasons;
 
@@ -272,7 +273,9 @@ impl Worker {
         // A result nobody waits for is dropped, which stops its pipeline.
         self.planning = Some(crate::logging::spawn(async move {
             let next = async {
-                let loaded = match open(&services, guild, &request, &foreseen, None).await {
+                let tongue = services.tongue_of(request.entry.requester).await;
+                let opening = open(&services, guild, &request, &foreseen, None);
+                let loaded = match language::speaking(tongue, opening).await {
                     Ok(loaded) if effect == Effect::SmartMix => loaded,
                     other => return (other, None),
                 };

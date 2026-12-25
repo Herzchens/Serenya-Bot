@@ -234,7 +234,6 @@ async fn one_personal_setting_goes_back_to_automatic() {
     assert!(play.set("language", automatic).is_err());
 }
 
-/// What everyone in the channel sees must not depend on who asked for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_bot_answers_each_person_in_the_language_they_chose() {
     let vietnamese = crate::language::named("vi");
@@ -248,12 +247,48 @@ async fn the_bot_answers_each_person_in_the_language_they_chose() {
     // Buttons answer who pressed them.
     let press = rig.app.component(caller(ALICE), "control:skip", &[]).await;
     refused(&press, &vi("body.nothing_playing"));
-    rig.queue_paused(ALICE, &["one"]).await;
-    let (hers, his) = (rig.say(ALICE, "np").await, rig.say(BOB, "np").await);
-    assert!(hers.panel);
-    assert_eq!((&hers.fields, &hers.rows), (&his.fields, &his.rows));
+    let help = rig.say(ALICE, "help play").await.body;
+    assert!(help.contains(&vi("command.play")), "{help}");
+    assert!(help.contains(&vi("permission.voice_member")), "{help}");
     let undone = rig.say(ALICE, "settings user --display auto").await;
     assert_eq!(undone.title, Some(crate::tr!("settings.your")));
+}
+
+/// The panel is in the language of who asked for the song, until somebody asks
+/// for the panel itself, and that only for as long as the song plays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_is_in_the_language_of_who_asked_for_the_song() {
+    let vietnamese = crate::language::named("vi");
+    let hers = vietnamese.render("field.requester", &[]);
+    let common = crate::tr!("field.requester");
+    let rig = Rig::new().await;
+    rig.say(ALICE, "settings user --display vi").await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    rig.queue_paused(BOB, &[]).await;
+    let play = format!("play {}/two.wav", rig.base);
+    rig.say(BOB, &play).await;
+    rig.say(BOB, &play).await;
+    // As the bot draws it, for whoever's message it follows.
+    let drawn = async |user| {
+        let card = rig.app.panel_card(caller(user)).await.expect("a panel");
+        card.fields[0].0.clone()
+    };
+    assert_eq!(drawn(BOB).await, hers);
+    // A button changes what it is there for, not the language.
+    let pressed = rig.app.component(caller(OWNER), "control:loop", &[]).await;
+    assert!(pressed.panel, "{pressed:?}");
+    assert_eq!(pressed.fields[0].0, hers);
+
+    assert_eq!(rig.say(BOB, "np").await.fields[0].0, common);
+    assert_eq!(drawn(ALICE).await, common, "it stays so");
+    assert_eq!(rig.say(ALICE, "np").await.fields[0].0, hers);
+
+    // Hers no longer: the next song is his.
+    rig.say(OWNER, "skip --force").await;
+    assert_eq!(drawn(ALICE).await, common);
+    assert_eq!(rig.say(ALICE, "np").await.fields[0].0, hers);
+    rig.say(OWNER, "skip --force").await;
+    assert_eq!(drawn(ALICE).await, common, "only for one song");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
