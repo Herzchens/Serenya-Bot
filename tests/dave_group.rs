@@ -111,10 +111,17 @@ fn members_join_and_exchange_media_across_epochs() {
         .process_proposals(ProposalsOperationType::APPEND, &proposals, Some(&[3]))
         .unwrap();
     first.process_commit(&output.commit).unwrap();
+    // The music stopped for a moment whenever somebody joined: the second member
+    // does not have the new key yet.
+    crosses(&mut first, &mut second);
     second.process_commit(&output.commit).unwrap();
+    crosses(&mut first, &mut second);
     third
         .process_welcome(&output.welcome.expect("a welcome"))
         .unwrap();
+    let epoch = first.epoch().unwrap().as_u64();
+    first.send_in_epoch(epoch);
+    second.send_in_epoch(epoch);
     crosses(&mut first, &mut third);
     crosses(&mut third, &mut second);
     crosses(&mut second, &mut first);

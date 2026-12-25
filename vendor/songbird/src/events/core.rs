@@ -74,4 +74,12 @@ pub enum CoreEvent {
 
     /// Fires when this driver fails to connect to, or drops from, a voice channel.
     DriverDisconnect,
+
+    /// Fires when the voice gateway has answered a heartbeat, or has not by the time
+    /// the next one is due.
+    DriverHeartbeat,
+
+    /// Fires every ten seconds for as long as the voice server reports that packets of
+    /// this driver did not arrive.
+    DriverDelivery,
 }

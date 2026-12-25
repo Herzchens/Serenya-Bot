@@ -6,6 +6,7 @@ mod cryptor;
 mod displayable_code;
 pub mod errors;
 mod fingerprint;
+mod key_store;
 pub mod provider;
 mod session;
 mod signing_key_pair;
@@ -16,5 +17,6 @@ pub use cryptor::{
 };
 pub use displayable_code::*;
 pub use fingerprint::*;
+pub use key_store::KeyStore;
 pub use session::*;
 pub use signing_key_pair::SigningKeyPair;

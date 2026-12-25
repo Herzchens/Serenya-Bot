@@ -352,11 +352,11 @@ impl ShardManager {
         }
     }
 
+    /// Restarts a shard on behalf of its runner, which does nothing more and so
+    /// cannot answer that it has shut down.
     pub async fn restart_shard(&self, id: ShardId) {
+        self.shutdown_finished(id);
         self.restart(id).await;
-        if let Err(e) = self.shard_shutdown_send.unbounded_send(id) {
-            tracing::warn!("failed to notify about finished shutdown: {}", e);
-        }
     }
 
     pub async fn update_shard_latency_and_stage(

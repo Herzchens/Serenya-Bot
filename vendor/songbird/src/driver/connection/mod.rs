@@ -6,6 +6,7 @@ use super::{
     crypto::Cipher,
     tasks::{
         message::*,
+        mixer::delivery::Delivery,
         ws::{self as ws_task, AuxNetwork, AuxNetworkSetup},
     },
     Config,
@@ -18,13 +19,16 @@ use crate::{
         Event as GatewayEvent,
         ProtocolData,
     },
-    ws::WsStream,
+    ws::{LastSeq, WsStream},
     ConnectionInfo,
 };
 use discortp::discord::{IpDiscoveryPacket, IpDiscoveryType, MutableIpDiscoveryPacket};
 use error::{Error, Result};
 use flume::Sender;
 use serenity_voice_model::payload::DaveMlsKeyPackage;
+#[cfg(not(feature = "receive"))]
+use crate::driver::tasks::mixer::delivery::take_only_reports;
+#[cfg(not(feature = "receive"))]
 use socket2::Socket;
 use std::sync::{atomic::AtomicU16, Arc, RwLock};
 use std::{net::IpAddr, num::NonZeroU16, str::FromStr};
@@ -36,6 +40,7 @@ pub(crate) struct Connection {
     pub(crate) info: ConnectionInfo,
     pub(crate) ssrc: u32,
     pub(crate) ws: Sender<WsMessage>,
+    last_seq: LastSeq,
 }
 
 impl Connection {
@@ -62,7 +67,8 @@ impl Connection {
     ) -> Result<Connection> {
         let url = generate_url(&info.endpoint)?;
 
-        let mut client = WsStream::connect(url).await?;
+        let last_seq = LastSeq::none();
+        let mut client = WsStream::connect(url, last_seq.clone()).await?;
         let (ws_msg_tx, ws_msg_rx) = flume::unbounded();
 
         let mut hello = None;
@@ -120,19 +126,6 @@ impl Connection {
 
         let udp = UdpSocket::bind("0.0.0.0:0").await?;
 
-        // Optimisation for non-receive case: set rx buffer size to zero.
-        let udp = if cfg!(feature = "receive") {
-            udp
-        } else {
-            let socket = Socket::from(udp.into_std()?);
-
-            // Some operating systems do not allow setting the recv buffer to 0.
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
-            socket.set_recv_buffer_size(0)?;
-
-            UdpSocket::from_std(socket.into())?
-        };
-
         udp.connect((ready.ip, ready.port)).await?;
 
         // Follow Discord's IP Discovery procedures, in case NAT tunnelling is needed.
@@ -186,6 +179,7 @@ impl Connection {
 
         let (cipher, dave_session, dave_protocol_version) =
             init_cipher(&mut client, &info, chosen_crypto, &ws_msg_tx).await?;
+        let dave_sender = dave_session.as_ref().map(davey::DaveSession::sender).unwrap_or_default();
         let dave_session = Arc::new(RwLock::new(dave_session));
         let dave_protocol_version = Arc::new(dave_protocol_version);
 
@@ -210,7 +204,11 @@ impl Connection {
             (udp_rx, udp_tx)
         };
         #[cfg(not(feature = "receive"))]
-        let udp_tx = udp.into_std()?;
+        let udp_tx = {
+            let socket = Socket::from(udp.into_std()?);
+            take_only_reports(&socket)?;
+            socket.into()
+        };
 
         let ssrc = ready.ssrc;
 
@@ -220,11 +218,13 @@ impl Connection {
             #[cfg(not(feature = "receive"))]
             cipher,
             dave_session: dave_session.clone(),
+            dave_sender: dave_sender.clone(),
             dave_protocol_version: dave_protocol_version.clone(),
             crypto_state: chosen_crypto.into(),
             #[cfg(feature = "receive")]
             udp_rx: udp_receiver_msg_tx,
             udp_tx,
+            delivery: Delivery::new(ready.ssrc),
         };
 
         interconnect
@@ -245,6 +245,7 @@ impl Connection {
             heartbeat_interval: hello.heartbeat_interval,
             attempt_idx: idx,
             info: info.clone(),
+            dave_sender,
             #[cfg(not(feature = "receive"))]
             dave_session,
             #[cfg(not(feature = "receive"))]
@@ -278,6 +279,7 @@ impl Connection {
             info,
             ssrc,
             ws: ws_msg_tx,
+            last_seq,
         })
     }
 
@@ -297,13 +299,14 @@ impl Connection {
 
         // Thread may have died, we want to send to prompt a clean exit
         // (if at all possible) and then proceed as normal.
-        let mut client = WsStream::connect(url).await?;
+        let mut client = WsStream::connect(url, self.last_seq.clone()).await?;
 
         client
             .send_json(&GatewayEvent::from(Resume {
                 server_id: self.info.guild_id.into(),
                 session_id: self.info.session_id.clone(),
                 token: self.info.token.clone(),
+                seq_ack: self.last_seq.get(),
             }))
             .await?;
 
@@ -383,6 +386,7 @@ async fn init_cipher(
                             None,
                         )
                         .map_err(Error::DaveInitializationError)?;
+                        session.set_receiving(cfg!(feature = "receive"));
 
                         client
                             .send_binary(&GatewayEvent::DaveMlsKeyPackage(DaveMlsKeyPackage {

@@ -125,7 +125,6 @@ http-inputs = [
 receive = [
     "dep:bytes",
     "discortp?/demux",
-    "discortp?/rtcp",
 ]
 resample = [
     "driver",
@@ -185,6 +184,7 @@ version = "0.6"
 features = [
     "discord",
     "pnet",
+    "rtcp",
     "rtp",
 ]
 optional = true
@@ -262,6 +262,7 @@ optional = true
 
 [dependencies.socket2]
 version = "0.6"
+features = ["all"]
 optional = true
 
 [dependencies.stream_lib]

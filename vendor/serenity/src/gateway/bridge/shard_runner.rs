@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,11 +23,23 @@ use crate::client::dispatch::dispatch_model;
 use crate::client::{Context, EventHandler, RawEventHandler};
 #[cfg(feature = "framework")]
 use crate::framework::Framework;
-use crate::gateway::{GatewayError, ReconnectType, Shard, ShardAction, WsClient};
+use crate::gateway::{ConnectionStage, GatewayError, ReconnectType, Shard, ShardAction, WsClient};
 use crate::http::Http;
 use crate::internal::prelude::*;
 use crate::internal::tokio::spawn_named;
 use crate::model::event::{Event, GatewayEvent};
+
+/// How long to wait before each attempt to resume a session. After the last one
+/// a new session is asked for, which costs the bot its voice connections.
+const RESUME_WAITS: [Duration; 7] = [
+    Duration::ZERO,
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+    Duration::from_secs(15),
+];
 
 /// A runner for managing a [`Shard`] and its respective WebSocket client.
 pub struct ShardRunner {
@@ -38,8 +51,10 @@ pub struct ShardRunner {
     manager: Arc<ShardManager>,
     // channel to receive messages from the shard manager and dispatches
     runner_rx: Receiver<ShardRunnerMessage>,
-    // a message that arrived while waiting for the gateway, handled first
-    pending: Option<ShardRunnerMessage>,
+    // messages that arrived while waiting for the gateway or without a session
+    pending: VecDeque<ShardRunnerMessage>,
+    // attempts to resume since the shard was last connected
+    resumes: usize,
     // channel to send messages to the shard runner from the shard manager
     runner_tx: Sender<ShardRunnerMessage>,
     pub(crate) shard: Shard,
@@ -59,7 +74,8 @@ impl ShardRunner {
 
         Self {
             runner_rx: rx,
-            pending: None,
+            pending: VecDeque::new(),
+            resumes: 0,
             runner_tx: tx,
             data: opt.data,
             event_handlers: opt.event_handlers,
@@ -116,13 +132,19 @@ impl ShardRunner {
             if !self.shard.do_heartbeat().await {
                 warn!("[ShardRunner {:?}] Error heartbeating", self.shard.shard_info(),);
 
-                self.request_restart().await;
-                return Ok(());
+                if !self.resume().await {
+                    return Ok(());
+                }
+                continue;
             }
 
             let pre = self.shard.stage();
             let (event, action, successful) = self.recv_event().await?;
             let post = self.shard.stage();
+
+            if post == ConnectionStage::Connected {
+                self.resumes = 0;
+            }
 
             if post != pre {
                 self.update_manager().await;
@@ -145,6 +167,11 @@ impl ShardRunner {
                     self.request_restart().await;
                     return Ok(());
                 },
+                Some(ShardAction::Reconnect(ReconnectType::Resume)) => {
+                    if !self.resume().await {
+                        return Ok(());
+                    }
+                },
                 Some(other) => {
                     if let Err(e) = self.action(&other).await {
                         debug!(
@@ -153,23 +180,8 @@ impl ShardRunner {
                             other,
                             e
                         );
-                        match self.shard.reconnection_type() {
-                            ReconnectType::Reidentify => {
-                                self.request_restart().await;
-                                return Ok(());
-                            },
-                            ReconnectType::Resume => {
-                                if let Err(why) = self.shard.resume().await {
-                                    warn!(
-                                        "[ShardRunner {:?}] Resume failed, reidentifying: {:?}",
-                                        self.shard.shard_info(),
-                                        why
-                                    );
-
-                                    self.request_restart().await;
-                                    return Ok(());
-                                }
-                            },
+                        if !self.resume().await {
+                            return Ok(());
                         }
                     }
                 },
@@ -253,7 +265,8 @@ impl ShardRunner {
         // is deemed disconnected from Discord.
         loop {
             match self.shard.client.next().await {
-                Some(Ok(tungstenite::Message::Close(_))) => break,
+                // Closed, or nothing more will come.
+                Some(Ok(tungstenite::Message::Close(_))) | None => break,
                 Some(Err(_)) => {
                     warn!(
                         "[ShardRunner {:?}] Received an error awaiting close frame",
@@ -286,48 +299,53 @@ impl ShardRunner {
     // Returns a boolean on whether the shard runner can continue.
     //
     // This always returns true, except in the case that the shard manager asked the runner to
-    // shutdown.
+    // shutdown, or that the connection is broken and a new session is needed.
     #[instrument(skip(self))]
     async fn handle_rx_value(&mut self, msg: ShardRunnerMessage) -> bool {
-        match msg {
-            ShardRunnerMessage::Restart(id) => self.checked_shutdown(id, 4000).await,
-            ShardRunnerMessage::Shutdown(id, code) => self.checked_shutdown(id, code).await,
+        let sent = match msg {
+            ShardRunnerMessage::Restart(id) => return self.checked_shutdown(id, 4000).await,
+            ShardRunnerMessage::Shutdown(id, code) => {
+                return self.checked_shutdown(id, code).await
+            },
             ShardRunnerMessage::ChunkGuild {
                 guild_id,
                 limit,
                 presences,
                 filter,
                 nonce,
-            } => self
-                .shard
-                .chunk_guild(guild_id, limit, presences, filter, nonce.as_deref())
-                .await
-                .is_ok(),
+            } => {
+                self.shard
+                    .chunk_guild(guild_id, limit, presences, filter, nonce.as_deref())
+                    .await
+            },
             ShardRunnerMessage::SoundboardSounds {
                 guild_ids,
-            } => self.shard.request_soundboard_sounds(&guild_ids).await.is_ok(),
+            } => self.shard.request_soundboard_sounds(&guild_ids).await,
             ShardRunnerMessage::Close(code, reason) => {
                 let reason = reason.unwrap_or_default();
                 let close = CloseFrame {
                     code: code.into(),
                     reason: reason.into(),
                 };
-                self.shard.client.close(Some(close)).await.is_ok()
+                self.shard.client.close(Some(close)).await
             },
-            ShardRunnerMessage::Message(msg) => self.shard.client.send(msg).await.is_ok(),
+            ShardRunnerMessage::Message(msg) => self.shard.client.send(msg).await,
             ShardRunnerMessage::SetActivity(activity) => {
                 self.shard.set_activity(activity);
-                self.shard.update_presence().await.is_ok()
+                self.shard.update_presence().await
             },
             ShardRunnerMessage::SetPresence(activity, status) => {
                 self.shard.set_presence(activity, status);
-                self.shard.update_presence().await.is_ok()
+                self.shard.update_presence().await
             },
             ShardRunnerMessage::SetStatus(status) => {
                 self.shard.set_status(status);
-                self.shard.update_presence().await.is_ok()
+                self.shard.update_presence().await
             },
-        }
+        };
+        let Err(why) = sent else { return true };
+        warn!("[ShardRunner {:?}] Cannot send to the gateway: {:?}", self.shard.shard_info(), why);
+        self.resume().await
     }
 
     #[cfg(feature = "voice")]
@@ -364,19 +382,9 @@ impl ShardRunner {
     // Returns whether the shard runner is in a state that can continue.
     #[instrument(skip(self))]
     async fn recv(&mut self) -> bool {
-        if let Some(value) = self.pending.take() {
-            if !self.handle_rx_value(value).await {
-                return false;
-            }
-        }
-
         loop {
             match self.runner_rx.try_recv() {
-                Ok(value) => {
-                    if !self.handle_rx_value(value).await {
-                        return false;
-                    }
-                },
+                Ok(value) => self.pending.push_back(value),
                 Err(error) if error.is_closed() => {
                     warn!(
                         "[ShardRunner {:?}] Sending half DC; restarting",
@@ -392,6 +400,64 @@ impl ShardRunner {
 
         // There are no longer any values available.
 
+        while let Some(at) = self.next_due() {
+            let Some(value) = self.pending.remove(at) else { break };
+            if !self.handle_rx_value(value).await {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    /// The message to handle next. Without a session Discord takes anything but
+    /// its own handshake for an error, so all but orders to stop wait for one.
+    fn next_due(&self) -> Option<usize> {
+        let connected = self.shard.stage() == ConnectionStage::Connected;
+        self.pending.iter().position(|message| connected || stop_order(message).is_some())
+    }
+
+    /// Goes on with the session on a new connection, or asks for a new session if
+    /// there is none to go on with. Returns whether this runner goes on.
+    #[instrument(skip(self))]
+    async fn resume(&mut self) -> bool {
+        loop {
+            let wait = match self.shard.reconnection_type() {
+                ReconnectType::Resume => RESUME_WAITS.get(self.resumes),
+                ReconnectType::Reidentify => None,
+            };
+            let Some(wait) = wait else {
+                self.request_restart().await;
+                return false;
+            };
+            self.resumes += 1;
+            if !self.pause(*wait).await {
+                return false;
+            }
+            let Err(why) = self.shard.resume().await else { return true };
+            warn!(
+                "[ShardRunner {:?}] Cannot resume, attempt {} of {}: {}",
+                self.shard.shard_info(),
+                self.resumes,
+                RESUME_WAITS.len(),
+                why
+            );
+        }
+    }
+
+    /// Waits without a connection. Returns `false` if told to stop meanwhile.
+    async fn pause(&mut self, wait: Duration) -> bool {
+        let over = tokio::time::Instant::now() + wait;
+        while let Ok(Some(message)) = tokio::time::timeout_at(over, self.runner_rx.next()).await {
+            match stop_order(&message) {
+                Some((id, code)) => {
+                    if !self.checked_shutdown(id, code).await {
+                        return false;
+                    }
+                },
+                None => self.pending.push_back(message),
+            }
+        }
         true
     }
 
@@ -411,21 +477,8 @@ impl ShardRunner {
             Err(Error::Tungstenite(TungsteniteError::Io(_))) => {
                 debug!("Attempting to auto-reconnect");
 
-                match self.shard.reconnection_type() {
-                    ReconnectType::Reidentify => return Ok((None, None, false)),
-                    ReconnectType::Resume => {
-                        if let Err(why) = self.shard.resume().await {
-                            warn!("Failed to resume: {:?}", why);
-
-                            // Don't spam reattempts on internet connection loss
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-
-                            return Ok((None, None, false));
-                        }
-                    },
-                }
-
-                return Ok((None, None, true));
+                let action = ShardAction::Reconnect(self.shard.reconnection_type());
+                return Ok((None, Some(action), true));
             },
             Err(why) => Err(why),
         };
@@ -503,6 +556,16 @@ impl ShardRunner {
     }
 }
 
+/// The shard to stop and the code to close it with, if a message asks for that.
+/// All other messages are for Discord.
+fn stop_order(message: &ShardRunnerMessage) -> Option<(ShardId, u16)> {
+    match message {
+        ShardRunnerMessage::Restart(id) => Some((*id, 4000)),
+        ShardRunnerMessage::Shutdown(id, code) => Some((*id, *code)),
+        _ => None,
+    }
+}
+
 /// Waits up to `wait` for a message for the shard or an event from the gateway,
 /// whichever comes first, and returns the event. A message goes to `pending` instead, and
 /// then there is no event. Reading the gateway first delayed every message, a
@@ -513,14 +576,14 @@ impl ShardRunner {
 async fn next_input(
     rx: &mut Receiver<ShardRunnerMessage>,
     client: &mut WsClient,
-    pending: &mut Option<ShardRunnerMessage>,
+    pending: &mut VecDeque<ShardRunnerMessage>,
     wait: Duration,
 ) -> Option<Result<Option<GatewayEvent>>> {
     tokio::select! {
         biased;
         message = rx.next() => {
             // A closed channel leaves nothing; the next `recv` notices it.
-            *pending = message;
+            pending.extend(message);
             None
         },
         event = client.recv_json(wait) => Some(event),
@@ -546,6 +609,8 @@ pub struct ShardRunnerOptions {
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
+
+    use futures::SinkExt;
 
     use super::*;
     use crate::model::user::OnlineStatus;
@@ -575,14 +640,14 @@ mod tests {
             tx
         });
         let start = Instant::now();
-        let mut pending = None;
+        let mut pending = VecDeque::new();
         let wait = Duration::from_millis(500);
         while let Some(event) = next_input(&mut rx, &mut client, &mut pending, wait).await {
             assert!(matches!(event, Ok(None)), "the gateway sent nothing");
         }
         let waited = start.elapsed();
 
-        assert!(pending.is_some());
+        assert_eq!(pending.len(), 1);
         assert!(waited < Duration::from_millis(200), "waited {waited:?}");
         drop(send.await);
         server.abort();
@@ -596,9 +661,176 @@ mod tests {
         let (_tx, mut rx) = mpsc::unbounded();
         let wait = Duration::from_millis(1500);
         let start = Instant::now();
-        let event = next_input(&mut rx, &mut client, &mut None, wait).await;
+        let event = next_input(&mut rx, &mut client, &mut VecDeque::new(), wait).await;
         assert!(matches!(event, Some(Ok(None))), "the gateway sent nothing");
         assert!(start.elapsed() >= wait, "woke up after {:?}", start.elapsed());
         server.abort();
+    }
+
+    type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    /// A gateway of its own and a manager with one shard on it.
+    struct Gateway {
+        listener: Option<tokio::net::TcpListener>,
+        address: std::net::SocketAddr,
+        manager: Arc<ShardManager>,
+    }
+
+    impl Gateway {
+        async fn new() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (manager, _) = ShardManager::new(crate::gateway::ShardManagerOptions {
+                data: Arc::default(),
+                event_handlers: vec![],
+                raw_event_handlers: vec![],
+                #[cfg(feature = "framework")]
+                framework: Arc::default(),
+                shard_index: 0,
+                shard_init: 1,
+                shard_total: 1,
+                #[cfg(feature = "voice")]
+                voice_manager: None,
+                // Only a new session may ask here; see `ready`.
+                ws_url: Arc::new(tokio::sync::Mutex::new(format!("ws://{address}/new"))),
+                #[cfg(feature = "cache")]
+                cache: Arc::default(),
+                http: Arc::new(Http::new("token")),
+                intents: crate::model::gateway::GatewayIntents::empty(),
+                presence: None,
+            });
+            manager.initialize().unwrap();
+            Self {
+                listener: Some(listener),
+                address,
+                manager,
+            }
+        }
+
+        /// The next connection, greeted, with the path it asked for.
+        async fn accept(&mut self, heartbeat: u64) -> (Socket, String) {
+            let listener = self.listener.as_ref().unwrap();
+            let accepted = tokio::time::timeout(Duration::from_secs(20), listener.accept());
+            let (stream, _) = accepted.await.expect("the shard did not come back").unwrap();
+            let mut path = String::new();
+            let note = |request: &tungstenite::handshake::server::Request, response| {
+                path = request.uri().path().to_owned();
+                Ok(response)
+            };
+            let mut socket = tokio_tungstenite::accept_hdr_async(stream, note).await.unwrap();
+            let hello = format!(r#"{{"op":10,"d":{{"heartbeat_interval":{heartbeat}}}}}"#);
+            socket.send(tungstenite::Message::text(hello)).await.unwrap();
+            (socket, path)
+        }
+
+        /// A connection that has just got its session.
+        async fn connected(&mut self, heartbeat: u64) -> Socket {
+            let (mut socket, path) = self.accept(heartbeat).await;
+            assert_eq!(path, "/new");
+            assert_eq!(told(&mut socket).await["op"], 2);
+            let ready = serde_json::json!({"op": 0, "s": 1, "t": "READY", "d": {
+                "v": 10, "guilds": [], "session_id": "first", "shard": [0, 1],
+                "resume_gateway_url": format!("ws://{}/resume", self.address),
+                "user": {"id": "1", "username": "bot", "discriminator": "0", "avatar": null},
+                "application": {"id": "1", "flags": 0},
+            }});
+            socket.send(tungstenite::Message::text(ready.to_string())).await.unwrap();
+            while self.manager.runners.lock().await[&ShardId(0)].stage
+                != crate::gateway::ConnectionStage::Connected
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            socket
+        }
+
+        async fn resumed(&mut self) -> Socket {
+            let (mut socket, path) = self.accept(60_000).await;
+            let resume = told(&mut socket).await;
+            assert_eq!(resume["op"], 6, "a new session instead of the old one: {resume}");
+            assert_eq!(resume["d"]["session_id"], "first");
+            assert_eq!(resume["d"]["seq"], 1);
+            assert_eq!(path, "/resume");
+            socket
+        }
+
+        async fn set_status(&self, status: OnlineStatus) {
+            self.manager.runners.lock().await[&ShardId(0)].runner_tx.set_status(status);
+        }
+    }
+
+    /// What the shard says next, other than a heartbeat.
+    async fn told(socket: &mut Socket) -> serde_json::Value {
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(10), socket.next()).await;
+            let message = message.expect("the shard says nothing").unwrap().unwrap();
+            let said: serde_json::Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if said["op"] != 1 {
+                return said;
+            }
+        }
+    }
+
+    /// Discord ends the voice connections of a session that is given up, so a
+    /// lost heartbeat once cost every call.
+    #[tokio::test]
+    async fn an_unanswered_heartbeat_keeps_the_session() {
+        let mut gateway = Gateway::new().await;
+        let _unanswered = gateway.connected(100).await;
+        gateway.resumed().await;
+    }
+
+    #[tokio::test]
+    async fn a_short_loss_of_the_network_keeps_the_session() {
+        let mut gateway = Gateway::new().await;
+        let socket = gateway.connected(60_000).await;
+        gateway.listener = None;
+        drop(socket);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        gateway.listener = Some(tokio::net::TcpListener::bind(gateway.address).await.unwrap());
+        gateway.resumed().await;
+    }
+
+    /// The runner ended without a word when it could not send, and the bot was
+    /// offline until somebody restarted it.
+    #[tokio::test]
+    async fn a_message_to_a_broken_connection_does_not_end_the_shard() {
+        let mut gateway = Gateway::new().await;
+        let socket = gateway.connected(60_000).await;
+        // The close arrives with the messages, which are handled first.
+        gateway.set_status(OnlineStatus::Idle).await;
+        drop(socket);
+        for _ in 0..50 {
+            gateway.set_status(OnlineStatus::Idle).await;
+        }
+        gateway.resumed().await;
+    }
+
+    /// A message between the two would end the new connection.
+    #[tokio::test]
+    async fn a_message_waits_until_the_session_is_back() {
+        let mut gateway = Gateway::new().await;
+        drop(gateway.connected(60_000).await);
+        let mut socket = gateway.resumed().await;
+        gateway.set_status(OnlineStatus::DoNotDisturb).await;
+        let early = tokio::time::timeout(Duration::from_millis(300), told(&mut socket)).await;
+        assert!(early.is_err(), "sent before the session was back: {early:?}");
+        let resumed = r#"{"op":0,"s":2,"t":"RESUMED","d":{"_trace":[]}}"#;
+        socket.send(tungstenite::Message::text(resumed)).await.unwrap();
+        let said = told(&mut socket).await;
+        assert_eq!((&said["op"], &said["d"]["status"]), (&3.into(), &"dnd".into()));
+    }
+
+    /// The restart waited five seconds for the runner that had asked for it.
+    #[tokio::test]
+    async fn a_refused_session_is_replaced_without_waiting_for_oneself() {
+        let mut gateway = Gateway::new().await;
+        let mut socket = gateway.connected(60_000).await;
+        // Sessions may not begin more often than every five seconds.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let start = Instant::now();
+        let refused = r#"{"op":9,"d":false}"#;
+        socket.send(tungstenite::Message::text(refused)).await.unwrap();
+        gateway.connected(60_000).await;
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     }
 }

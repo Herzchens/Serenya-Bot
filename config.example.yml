@@ -116,7 +116,7 @@ resolver:
   request-timeout-ms: 8000
   # Time given to each provider during a multi-provider search.
   search-timeout-ms: 3500
-  max-concurrent-requests: 16
+  max-concurrent-requests: 64
   # Requests a second to a provider, after a burst of as many. A provider that is
   # not listed has no limit, and neither has one set to 0.
   requests-per-second:

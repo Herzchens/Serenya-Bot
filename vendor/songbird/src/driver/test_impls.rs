@@ -2,7 +2,10 @@
 
 use super::{
     scheduler::*,
-    tasks::{message::*, mixer::Mixer},
+    tasks::{
+        message::*,
+        mixer::{delivery::Delivery, Mixer},
+    },
     *,
 };
 use crate::{
@@ -65,6 +68,9 @@ impl Mixer {
 
         let udp_tx = UdpSocket::bind("0.0.0.0:0").expect("Failed to create send port.");
         udp_tx
+            .set_nonblocking(true)
+            .expect("Failed to make the port like that of a connection.");
+        udp_tx
             .connect("127.0.0.1:5316")
             .expect("Failed to connect to local dest port.");
 
@@ -72,6 +78,7 @@ impl Mixer {
         let cipher = mode.cipher_from_key(&[0u8; 32]).unwrap();
         let crypto_state = mode.into();
         let dave_protocol_version = Arc::new(AtomicU16::new(davey::DAVE_PROTOCOL_VERSION));
+        let dave_sender = davey::FrameSender::default();
         let dave_session = Arc::new(RwLock::new(Some(
             davey::DaveSession::new(
                 NonZeroU16::new(1).expect("failed to initialize NonZeroU16 from static value"),
@@ -87,9 +94,11 @@ impl Mixer {
             cipher,
             crypto_state,
             dave_session,
+            dave_sender,
             dave_protocol_version,
             udp_rx: udp_receiver_tx,
             udp_tx,
+            delivery: Delivery::new(0),
         };
 
         #[cfg(not(feature = "receive"))]
@@ -97,8 +106,10 @@ impl Mixer {
             cipher,
             crypto_state,
             dave_session,
+            dave_sender,
             dave_protocol_version,
             udp_tx,
+            delivery: Delivery::new(0),
         };
 
         out.conn_active = Some(fake_conn);
@@ -144,6 +155,8 @@ impl Mixer {
         track.loops = LoopState::Infinite;
 
         let (handle, ctx) = track.into_context();
+        // Without that a command stays unread when it comes while the mixer is quiet.
+        handle.wakes(&out.0.interconnect.mixer);
         _ = out.0.add_track(ctx);
 
         (out, handle)

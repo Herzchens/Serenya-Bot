@@ -27,6 +27,10 @@ use crate::model::user::OnlineStatus;
 /// How long the gateway may take to say Hello.
 const HELLO_TIMEOUT: StdDuration = StdDuration::from_secs(15);
 
+/// How long a connection may take to open. A network that drops everything gives
+/// no error for minutes.
+const CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+
 /// A Shard is a higher-level handler for a websocket connection to Discord's gateway.
 ///
 /// The shard allows for sending and receiving messages over the websocket, such as setting the
@@ -70,6 +74,8 @@ pub struct Shard {
     last_heartbeat_acknowledged: bool,
     seq: u64,
     session_id: Option<String>,
+    /// Where Discord wants the session to be resumed.
+    resume_url: Option<String>,
     info: ShardInfo,
     stage: ConnectionStage,
     /// Instant of when the shard was started.
@@ -154,6 +160,7 @@ impl Shard {
             started: Instant::now(),
             token: token.to_string(),
             session_id,
+            resume_url: None,
             info,
             ws_url,
             intents,
@@ -290,6 +297,7 @@ impl Shard {
                 debug!("[{:?}] Received Ready", self.info);
 
                 self.session_id = Some(ready.ready.session_id.clone());
+                self.resume_url = Some(ready.ready.resume_gateway_url.clone());
                 self.stage = ConnectionStage::Connected;
 
                 if let Some(callback) = self.application_id_callback.take() {
@@ -709,6 +717,11 @@ impl Shard {
     /// Errors if unable to establish a websocket connection.
     #[instrument(skip(self))]
     pub async fn initialize(&mut self) -> Result<WsClient> {
+        let url = self.ws_url.lock().await.clone();
+        self.initialize_at(&url).await
+    }
+
+    async fn initialize_at(&mut self, url: &str) -> Result<WsClient> {
         debug!("[{:?}] Initializing.", self.info);
 
         // We need to do two, sort of three things here:
@@ -720,7 +733,6 @@ impl Shard {
         // Hello is received.
         self.stage = ConnectionStage::Connecting;
         self.started = Instant::now();
-        let url = &self.ws_url.lock().await.clone();
         let client = connect(url).await?;
         self.stage = ConnectionStage::Handshake;
 
@@ -734,6 +746,7 @@ impl Shard {
         self.heartbeat_interval = None;
         self.last_heartbeat_acknowledged = true;
         self.session_id = None;
+        self.resume_url = None;
         self.stage = ConnectionStage::Disconnected;
         self.seq = 0;
     }
@@ -745,8 +758,14 @@ impl Shard {
     pub async fn resume(&mut self) -> Result<()> {
         debug!("[{:?}] Attempting to resume", self.info);
 
-        self.client = self.initialize().await?;
+        self.client = match self.resume_url.clone().filter(|url| !url.is_empty()) {
+            Some(url) => self.initialize_at(&url).await?,
+            None => self.initialize().await?,
+        };
         self.stage = ConnectionStage::Resuming;
+        // What the old connection still owed says nothing about this one.
+        self.last_heartbeat_sent = Some(Instant::now());
+        self.last_heartbeat_acknowledged = true;
 
         match &self.session_id {
             Some(session_id) => {
@@ -786,13 +805,26 @@ async fn connect(base_url: &str) -> Result<WsClient> {
             Error::Gateway(GatewayError::BuildingUrl)
         })?;
 
-    WsClient::connect(url).await
+    match tokio::time::timeout(CONNECT_TIMEOUT, WsClient::connect(url)).await {
+        Ok(connected) => connected,
+        Err(late) => Err(Error::Io(late.into())),
+    }
 }
 
 #[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
     use crate::model::id::ShardId;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_says_nothing_is_given_up() {
+        // Accepted by the system, but nobody answers the request.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let connecting = tokio::time::timeout(CONNECT_TIMEOUT * 2, connect(&url));
+        let failed = connecting.await.expect("still waiting");
+        assert!(matches!(failed, Err(Error::Io(_))));
+    }
 
     #[tokio::test]
     async fn a_heartbeat_is_due_when_the_wait_for_it_is_over() {
