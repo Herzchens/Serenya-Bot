@@ -1260,7 +1260,7 @@ impl EventHandler for Handler {
     }
 
     fn observe(&self, event: &Event) {
-        self.fleet.servers.apply(self.index, event);
+        self.fleet.observe(self.index, event);
     }
 
     async fn guild_create(&self, _: Context, _: Guild, _: Option<bool>) {
