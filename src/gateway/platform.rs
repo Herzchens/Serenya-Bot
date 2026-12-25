@@ -8,10 +8,12 @@ use futures_util::future::BoxFuture;
 use serenity::all::{Cache, ChannelId, GetMessages, GuildId, Http, MessageId, ShardManager};
 use serenity::async_trait;
 use songbird::Songbird;
+use songbird::driver::Scheduler;
 use songbird::events::context_data::DisconnectReason;
 use songbird::model::CloseCode;
 use songbird::{Call, CoreEvent, Event, EventContext, EventHandler};
 use std::sync::Weak;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Fleet, addressed, notify};
 use crate::app::{App, Cleaned, LivePanels, Memberships, Platform, Reach};
@@ -20,6 +22,7 @@ use crate::domain::perms::Presence;
 use crate::logging::causes;
 use crate::player::voice::SongbirdVoice;
 use crate::player::{Announce, Voice};
+use crate::session::quality::Sample;
 use crate::ui::reply::Reply;
 
 /// What exists only once the client has been built.
@@ -38,11 +41,19 @@ pub struct Discord {
     fleet: Arc<Fleet>,
     /// Which of the accounts of the fleet this is.
     index: usize,
+    /// Sends the packets of all calls.
+    scheduler: Scheduler,
 }
 
 impl Discord {
-    pub fn new(songbird: Arc<Songbird>, fleet: Arc<Fleet>, index: usize) -> Self {
+    pub fn new(
+        songbird: Arc<Songbird>,
+        scheduler: Scheduler,
+        fleet: Arc<Fleet>,
+        index: usize,
+    ) -> Self {
         Self {
+            scheduler,
             songbird,
             index,
             fleet,
@@ -62,10 +73,18 @@ impl Discord {
         };
         // Joining again reuses the call; keep one listener of each.
         call.remove_all_global_events();
-        for event in [CoreEvent::DriverReconnect, CoreEvent::DriverDisconnect] {
+        let connections = Arc::new(AtomicU64::new(0));
+        for event in [
+            CoreEvent::DriverConnect,
+            CoreEvent::DriverReconnect,
+            CoreEvent::DriverDisconnect,
+            CoreEvent::DriverHeartbeat,
+        ] {
             let watcher = VoiceWatch {
                 app: app.clone(),
                 guild,
+                scheduler: self.scheduler.clone(),
+                connections: connections.clone(),
             };
             call.add_global_event(Event::Core(event), watcher);
         }
@@ -86,14 +105,40 @@ impl Discord {
 struct VoiceWatch {
     app: Weak<App>,
     guild: u64,
+    scheduler: Scheduler,
+    /// Voice servers reached since the bot joined.
+    connections: Arc<AtomicU64>,
 }
+
+/// How long Discord may take to say where the bot is after ending its voice
+/// connection, or to give it another one.
+const TAKEN_OUT: Duration = Duration::from_secs(10);
 
 #[async_trait]
 impl EventHandler for VoiceWatch {
     async fn act(&self, context: &EventContext<'_>) -> Option<Event> {
         match context {
+            EventContext::DriverConnect(_) => {
+                self.connections.fetch_add(1, Ordering::Relaxed);
+            }
             EventContext::DriverReconnect(_) => {
+                self.connections.fetch_add(1, Ordering::Relaxed);
                 tracing::info!(guild_id = self.guild, "voice connection restored");
+                if let Some(app) = self.app.upgrade() {
+                    app.voice_restored(self.guild).await;
+                }
+            }
+            EventContext::DriverHeartbeat(data) => {
+                let late = self.scheduler.late_steps();
+                let sample = Sample {
+                    round_trip: data.round_trip,
+                    woken_late: late.woken,
+                    worked_late: late.worked,
+                    gaps: 0,
+                };
+                if let Some(app) = self.app.upgrade() {
+                    app.voice_heartbeat(self.guild, sample).await;
+                }
             }
             EventContext::DriverDisconnect(data) => {
                 // No reason, or Discord saying the bot was taken out of the
@@ -114,6 +159,23 @@ impl EventHandler for VoiceWatch {
                         let guild = self.guild;
                         tokio::spawn(async move { app.voice_lost(guild).await });
                     }
+                } else if matches!(data.reason, Some(DisconnectReason::WsClosed(_))) {
+                    // Whoever took the bot out ends the session through the
+                    // voice state, and a move brings another connection. With
+                    // neither, the session would sit in silence.
+                    let (app, guild) = (self.app.clone(), self.guild);
+                    let connections = self.connections.clone();
+                    let before = connections.load(Ordering::Relaxed);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(TAKEN_OUT).await;
+                        if connections.load(Ordering::Relaxed) == before
+                            && Arc::strong_count(&connections) > 1
+                            && let Some(app) = app.upgrade()
+                        {
+                            tracing::warn!(guild_id = guild, "voice ended without a reason");
+                            app.voice_lost(guild).await;
+                        }
+                    });
                 }
             }
             _ => {}

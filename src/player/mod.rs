@@ -268,6 +268,13 @@ impl Backend for Player {
             Position::Live(pipeline) => pipeline.position(),
         }
     }
+
+    fn gaps(&self) -> u64 {
+        match &*lock(&self.position) {
+            Position::Fixed(_) => 0,
+            Position::Live(pipeline) => pipeline.underruns(),
+        }
+    }
 }
 
 /// How long a stream waits for another one to end.

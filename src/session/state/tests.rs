@@ -858,3 +858,27 @@ fn a_new_title_on_air_is_shown() {
     s.on_title(s.generation, "Some Song".into());
     assert!(s.fingerprint() != shown);
 }
+
+/// Listeners heard the music break up for minutes, and the bot said nothing.
+#[test]
+fn a_bad_path_to_discord_is_told_while_music_plays() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    let missing = Sample::default();
+    let answered = Sample {
+        round_trip: Some(Duration::from_millis(40)),
+        ..missing
+    };
+    for sample in [answered, missing] {
+        s.on_heartbeat(sample);
+        assert!(notices(&s.take_effects()).is_empty());
+    }
+    s.on_heartbeat(missing);
+    told(&mut s, "notice.unstable_network");
+    for _ in 0..3 {
+        s.on_heartbeat(answered);
+        assert!(notices(&s.take_effects()).is_empty());
+    }
+    s.on_heartbeat(answered);
+    told(&mut s, "notice.stable");
+    assert_eq!(current(&s), "a");
+}

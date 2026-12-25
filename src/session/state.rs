@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use resonare::{ProviderId, TrackInfo};
 
+use super::quality::{Cause, Change, Quality, Sample};
 use crate::domain::perms::{Actor, Denied, Gate, Presence, SkipRight, votes_required};
 use crate::domain::queue::{
     Ending, Entry, EntryId, LoopMode, NewEntry, Queue, QueueError, SteerPosition, UserId,
@@ -216,6 +217,8 @@ pub struct SessionState {
     repairing: bool,
     /// The repairs begun in a row, and when the last one was.
     repairs: Option<(usize, Instant)>,
+    /// How well the music gets through to Discord.
+    pub quality: Quality,
     pub presence: Presence,
     pub stay_247: bool,
     pub autoplay: bool,
@@ -270,6 +273,7 @@ impl SessionState {
             session_owner: None,
             channel: None,
             voice_lost: false,
+            quality: Quality::default(),
             repairing: false,
             repairs: None,
             presence: Presence::default(),
@@ -1216,6 +1220,7 @@ impl SessionState {
     /// The bot is connected to `channel`. Moving resets votes.
     pub fn on_connected(&mut self, channel: u64) {
         self.voice_lost = false;
+        self.quality.new_connection();
         if self.channel != Some(channel) {
             self.votes.clear();
             self.channel = Some(channel);
@@ -1244,6 +1249,28 @@ impl SessionState {
     pub fn on_voice_lost(&mut self) -> bool {
         self.voice_lost = self.channel.is_some();
         self.voice_lost && !std::mem::replace(&mut self.repairing, true)
+    }
+
+    /// The voice server has answered a heartbeat, or has not. Listeners hear
+    /// about it when it goes on being bad while music plays, and when that is
+    /// over.
+    pub fn on_heartbeat(&mut self, sample: Sample) {
+        let playing = self.active && !(self.loading || self.paused || self.held || self.voice_lost);
+        match self.quality.take(sample, playing) {
+            Some(Change::Worse(cause)) => {
+                let text = match cause {
+                    Cause::Host => crate::tr!("notice.unstable_host"),
+                    Cause::Network => crate::tr!("notice.unstable_network"),
+                    Cause::Source => crate::tr!("notice.unstable_source"),
+                    Cause::Unknown => crate::tr!("notice.unstable_unknown"),
+                };
+                self.tell("unstable", Event::Unstable, text);
+            }
+            Some(Change::Better) => {
+                self.tell("stable", Event::Stable, crate::tr!("notice.stable"));
+            }
+            None => {}
+        }
     }
 
     /// How long to wait before the next attempt to join again. `None` when the

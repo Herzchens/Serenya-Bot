@@ -9,6 +9,7 @@ use tokio::sync::Notify;
 
 use super::App;
 use crate::session::actor::SessionHandle;
+use crate::session::quality::Sample;
 use crate::session::state::Departure;
 
 /// How long a rejoin waits for Discord to report that the bot left.
@@ -60,6 +61,22 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// The voice server in `guild` has answered a heartbeat, or has not.
+    pub async fn voice_heartbeat(&self, guild: u64, sample: Sample) {
+        if let Some(session) = self.session(guild).await {
+            // A closed session has no listeners to tell.
+            let _ = session.heartbeat(sample).await;
+        }
+    }
+
+    /// The voice driver of `guild` reached a voice server again, maybe another.
+    pub async fn voice_restored(&self, guild: u64) {
+        if let Some(session) = self.session(guild).await {
+            // A closed session measures nothing.
+            let _ = session.post(|s, _| s.quality.new_connection()).await;
         }
     }
 
