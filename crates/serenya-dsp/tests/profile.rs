@@ -265,3 +265,16 @@ fn reservation_follows_the_profile_after_a_swap() {
     assert!(!p.is_swapping());
     assert_eq!(budget.used(), BassBoost.cost_units());
 }
+
+#[test]
+fn the_speed_of_a_profile_is_that_of_its_processor() {
+    let budget = Budget::new(1_000);
+    for effect in Effect::ALL {
+        let p = profile(&[effect]);
+        let rate = Processor::new(&p, &budget).unwrap().rate();
+        assert!((p.speed() - rate).abs() < 1e-12, "{}", effect.key());
+    }
+    let mut p = Profile::new();
+    p.set_tempo(175).unwrap();
+    assert!((p.speed() - 1.75).abs() < 1e-12);
+}

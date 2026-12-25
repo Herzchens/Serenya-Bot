@@ -66,9 +66,9 @@ pub(super) fn over_s(music_ends_s: Option<f64>, overlap_s: f64, duration_s: f64)
     music_ends_s.map_or(duration_s, |end| (end + overlap_s / 2.0).min(duration_s))
 }
 
-/// `outgoing.downbeat_s` is in track time, `now_s` a position of that track on
-/// the reader's 20 ms grid, and `music_ends_s` where the music is over before
-/// the track is. `None` when the tracks cannot be beat matched.
+/// The outgoing track as it is heard: its downbeat, its length, a position on
+/// the reader's 20 ms grid, and where the music is over before the track is.
+/// `None` when the tracks cannot be beat matched.
 pub(super) fn align(
     outgoing: &Analysis,
     incoming: &Analysis,
@@ -219,13 +219,15 @@ pub(super) async fn plan(
     let Some((heard, incoming)) = heard.zip(around.incoming) else {
         return Ok(None);
     };
-    let outgoing = heard.analysis;
+    // Beats and overlaps are timed as they are heard, positions in the track.
+    // `speeds` leads from the one to the other.
+    let speeds = (heard.speed, control.speed());
+    let mut outgoing = heard.analysis;
+    outgoing.downbeat_s /= speeds.0;
     // The end of the file when that of the music is too near by now.
-    let (ends_s, duration_s) = (
-        around.ends.map(|end| end.as_secs_f64()),
-        duration.as_secs_f64(),
-    );
-    let at = |end_s| align(&outgoing, &incoming, end_s, duration_s, now().as_secs_f64());
+    let as_heard = |at: Duration| at.as_secs_f64() / speeds.0;
+    let (ends_s, duration_s) = (around.ends.map(as_heard), as_heard(duration));
+    let at = |end_s| align(&outgoing, &incoming, end_s, duration_s, as_heard(now()));
     let Some(alignment) = at(ends_s).or_else(|| at(None)) else {
         return Ok(None);
     };
@@ -235,10 +237,11 @@ pub(super) async fn plan(
         let Ok(reservation) = budget.try_reserve(BEAT_STRETCH_UNITS) else {
             return Ok(None);
         };
-        let boundary = (alignment.overlap_s * alignment.stretch * rate).round() as u64;
+        let boundary = alignment.overlap_s * alignment.stretch * speeds.1 * rate;
+        let boundary = boundary.round() as u64;
         control.stretch(BeatStretch::new(alignment.stretch, boundary), reservation);
     }
-    let start = Duration::from_secs_f64(alignment.start_s);
+    let start = Duration::from_secs_f64(alignment.start_s * speeds.1);
     if let Err(error) = pipeline.seek(start).await {
         tracing::debug!(%error, "cannot go to where the mix starts");
         // A jump back also removes the stretch.
@@ -247,7 +250,7 @@ pub(super) async fn plan(
     }
     let frames = (alignment.overlap_s * rate).round() as usize;
     Ok(Some(Planned {
-        at: Duration::from_secs_f64(alignment.at_s),
+        at: Duration::from_secs_f64(alignment.at_s * speeds.0),
         mixer: Box::new(Blend(SmartMixer::new(frames, alignment.gain))),
     }))
 }
