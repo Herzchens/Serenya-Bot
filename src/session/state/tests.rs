@@ -720,11 +720,40 @@ fn what_the_bot_does_on_its_own_is_announced() {
 }
 
 #[test]
-fn a_lost_voice_connection_is_reported_and_keeps_the_queue() {
+fn a_lost_voice_connection_is_repaired_and_reported_only_when_that_fails() {
     let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
-    s.on_voice_lost();
+    let start = Instant::now();
+    assert!(s.on_voice_lost());
+    assert!(!s.on_voice_lost(), "two repairs at once");
+    let mut now = start;
+    let mut waits = 0;
+    while let Some(wait) = s.next_repair(now) {
+        assert!(notices(&s.take_effects()).is_empty());
+        now += wait;
+        waits += 1;
+    }
+    assert_eq!(waits, 4);
     told(&mut s, "notice.voice_lost");
     assert_eq!(current(&s), "a");
+
+    // One that breaks at once after each repair does not go on for ever.
+    s.on_connected(10);
+    assert!(s.on_voice_lost());
+    assert_eq!(s.next_repair(now), None);
+    // Later it is a new loss, and a repair that worked says nothing.
+    let later = now + Duration::from_secs(600);
+    s.take_effects();
+    assert!(s.on_voice_lost());
+    assert!(s.next_repair(later).is_some());
+    s.reconnected(Duration::ZERO);
+    assert_eq!(s.next_repair(later), None);
+    assert!(notices(&s.take_effects()).is_empty());
+
+    // Nothing is left to repair once the bot has been told to leave.
+    assert!(s.on_voice_lost());
+    s.on_disconnected(Departure::Left);
+    assert_eq!(s.next_repair(later), None);
+    assert!(!s.on_voice_lost());
 }
 
 #[test]

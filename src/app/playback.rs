@@ -133,7 +133,10 @@ impl App {
         };
         let session = self.open_session(caller).await?;
         let moving = session.moving().await;
-        let current = session.run(|s, _| s.channel).await?;
+        let (current, lost) = session.run(|s, _| (s.channel, s.voice_lost)).await?;
+        if lost && current == Some(channel) {
+            self.mend(&session, caller.guild, channel).await?;
+        }
         if current.is_some_and(|c| c != channel)
             && self.platform.all_accounts_busy(caller.guild, channel)
         {
@@ -163,6 +166,19 @@ impl App {
                 _ => refused,
             })?;
         Ok(session)
+    }
+
+    /// Joins `channel` again, whose connection is gone.
+    async fn mend(
+        &self,
+        session: &SessionHandle,
+        guild: u64,
+        channel: u64,
+    ) -> Result<(), super::Failed> {
+        match self.rejoin_held(session, guild, channel).await {
+            Ok(()) => Ok(()),
+            Err(error) => refuse(tr!("playback.join_failed", error = error)),
+        }
     }
 
     /// Ends a session that is in no channel and holds nothing, unless somebody
@@ -764,10 +780,14 @@ impl App {
         };
         let session = self.open_session(caller).await?;
         let _moving = session.moving().await;
-        let (current, active) = session
-            .run(|s, _| (s.channel, s.is_session_active()))
+        let (current, active, lost) = session
+            .run(|s, _| (s.channel, s.is_session_active(), s.voice_lost))
             .await?;
         if current == Some(channel) {
+            if lost {
+                self.mend(&session, caller.guild, channel).await?;
+                return Ok(Event::Joined.card(tr!("body.joined", channel = channel)));
+            }
             return Ok(Event::Joined
                 .card(tr!("playback.already_there"))
                 .toned(Tone::Info));

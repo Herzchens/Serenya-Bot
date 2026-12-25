@@ -1,7 +1,7 @@
 //! What happens to the bot's voice connection outside of commands.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serenya_store::Stay;
@@ -37,11 +37,29 @@ impl App {
             .await;
     }
 
-    /// The voice driver gave up on the connection in `guild`.
+    /// The voice driver gave up on the connection in `guild`. Joins again, and
+    /// returns when that worked or there is no point in going on.
     pub async fn voice_lost(&self, guild: u64) {
-        if let Some(session) = self.session(guild).await {
-            // A closed session has nobody left to inform.
-            let _ = session.run(|state, _| state.on_voice_lost()).await;
+        let Some(session) = self.session(guild).await else {
+            return;
+        };
+        // A closed session has nothing left to repair.
+        if !matches!(session.run(|s, _| s.on_voice_lost()).await, Ok(true)) {
+            return;
+        }
+        while let Ok(Some(wait)) = session.run(|s, _| s.next_repair(Instant::now())).await {
+            tokio::time::sleep(wait).await;
+            let _moving = session.moving().await;
+            // A command may have joined or left while this one waited.
+            let lost = session.run(|s, _| s.channel.filter(|_| s.voice_lost)).await;
+            if let Ok(Some(channel)) = lost {
+                match self.rejoin_held(&session, guild, channel).await {
+                    Ok(()) => tracing::info!(guild_id = guild, "voice connection repaired"),
+                    Err(error) => {
+                        tracing::warn!(guild_id = guild, %error, "cannot repair the voice connection");
+                    }
+                }
+            }
         }
     }
 
@@ -128,6 +146,7 @@ impl App {
     /// The gateway is back: joins voice again and plays on.
     pub async fn restore_voice(&self) {
         let suspended = std::mem::take(&mut *self.suspended());
+        let mut lost = Vec::new();
         for (guild, channel) in suspended {
             let Some(session) = self.session(guild).await else {
                 self.rejoining().remove(&guild);
@@ -135,9 +154,10 @@ impl App {
             };
             if let Err(error) = self.rejoin(&session, guild, channel).await {
                 tracing::warn!(guild_id = guild, %error, "cannot restore the voice connection");
-                let _ = session.run(|state, _| state.on_voice_lost()).await;
+                lost.push(guild);
             }
         }
+        futures_util::future::join_all(lost.into_iter().map(|guild| self.voice_lost(guild))).await;
     }
 
     /// Writes down where the bot is for the next start, if it is to stay there.
@@ -233,8 +253,18 @@ impl App {
         guild: u64,
         channel: u64,
     ) -> Result<(), String> {
-        let closed = |_| "the session has ended".to_owned();
         let _moving = session.moving().await;
+        self.rejoin_held(session, guild, channel).await
+    }
+
+    /// [`Self::rejoin`] for one who holds [`SessionHandle::moving`].
+    pub(super) async fn rejoin_held(
+        &self,
+        session: &SessionHandle,
+        guild: u64,
+        channel: u64,
+    ) -> Result<(), String> {
+        let closed = |_| "the session has ended".to_owned();
         // A command may have moved the bot while this one waited.
         let (channel, position) = session
             .run(move |state, position| (state.channel.unwrap_or(channel), position))

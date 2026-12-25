@@ -17,6 +17,15 @@ use crate::domain::queue::{
     Ending, Entry, EntryId, LoopMode, NewEntry, Queue, QueueError, SteerPosition, UserId,
 };
 
+/// The waits before the attempts to repair a voice connection.
+const REPAIR_WAITS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+/// A connection that held this long starts again with the first wait.
+const REPAIRS_FORGOTTEN: Duration = Duration::from_secs(300);
 /// Playback attempts for one entry before it is declared failed.
 const ATTEMPTS_PER_ENTRY: u8 = 3;
 /// Songs in a row that may fail before autoplay gives up.
@@ -201,6 +210,12 @@ pub struct SessionState {
     pub settings: SessionSettings,
     pub session_owner: Option<UserId>,
     pub channel: Option<u64>,
+    /// The voice driver gave up on the connection to `channel`.
+    pub voice_lost: bool,
+    /// [`Self::next_repair`] is being asked until it ends.
+    repairing: bool,
+    /// The repairs begun in a row, and when the last one was.
+    repairs: Option<(usize, Instant)>,
     pub presence: Presence,
     pub stay_247: bool,
     pub autoplay: bool,
@@ -254,6 +269,9 @@ impl SessionState {
             settings,
             session_owner: None,
             channel: None,
+            voice_lost: false,
+            repairing: false,
+            repairs: None,
             presence: Presence::default(),
             stay_247: false,
             autoplay: false,
@@ -1197,6 +1215,7 @@ impl SessionState {
 
     /// The bot is connected to `channel`. Moving resets votes.
     pub fn on_connected(&mut self, channel: u64) {
+        self.voice_lost = false;
         if self.channel != Some(channel) {
             self.votes.clear();
             self.channel = Some(channel);
@@ -1220,15 +1239,37 @@ impl SessionState {
         self.on_connected(channel);
     }
 
-    /// The voice driver gave up. The queue stays, for `reconnect`.
-    pub fn on_voice_lost(&mut self) {
-        if self.channel.is_some() {
-            self.tell(
-                "voice_lost",
-                Event::VoiceLost,
-                crate::tr!("notice.voice_lost"),
-            );
-        }
+    /// The voice driver gave up. The queue stays. True when the caller is to
+    /// repair the connection: nobody else is at it.
+    pub fn on_voice_lost(&mut self) -> bool {
+        self.voice_lost = self.channel.is_some();
+        self.voice_lost && !std::mem::replace(&mut self.repairing, true)
+    }
+
+    /// How long to wait before the next attempt to join again. `None` when the
+    /// connection is back, or lost for good: then the listeners are told.
+    pub fn next_repair(&mut self, now: Instant) -> Option<Duration> {
+        let wait = if self.voice_lost {
+            let before = self
+                .repairs
+                .filter(|(_, last)| now.duration_since(*last) < REPAIRS_FORGOTTEN)
+                .map_or(0, |(count, _)| count);
+            let wait = REPAIR_WAITS.get(before).copied();
+            if wait.is_some() {
+                self.repairs = Some((before + 1, now));
+            } else {
+                self.tell(
+                    "voice_lost",
+                    Event::VoiceLost,
+                    crate::tr!("notice.voice_lost"),
+                );
+            }
+            wait
+        } else {
+            None
+        };
+        self.repairing = wait.is_some();
+        wait
     }
 
     /// The process is stopping. True when a listener is losing music and is
@@ -1247,6 +1288,7 @@ impl SessionState {
 
     /// The voice connection was rebuilt: play on from `position`.
     pub fn reconnected(&mut self, position: Duration) {
+        self.voice_lost = false;
         if !self.active || self.queue.current().is_none() {
             return;
         }
@@ -1307,6 +1349,7 @@ impl SessionState {
                 }
                 self.reset();
                 self.channel = None;
+                self.voice_lost = false;
                 self.presence = Presence::default();
             }
             // The driver reconnects; keep everything.

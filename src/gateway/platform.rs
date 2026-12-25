@@ -109,7 +109,10 @@ impl EventHandler for VoiceWatch {
                 if !expected {
                     tracing::warn!(guild_id = self.guild, reason = ?data.reason, "voice lost");
                     if let Some(app) = self.app.upgrade() {
-                        app.voice_lost(self.guild).await;
+                        // It takes a while and ends this connection, whose
+                        // events wait for this handler.
+                        let guild = self.guild;
+                        tokio::spawn(async move { app.voice_lost(guild).await });
                     }
                 }
             }
