@@ -31,7 +31,7 @@ pub(super) fn first_unheard(
     let mut good = tracks.into_iter().filter(|track| {
         !heard
             .iter()
-            .any(|old| key_of(old) == key_of(track) || verify(old, track).verdict == Verdict::Same)
+            .any(|old| key_of(old) == key_of(track) || is_same_song(old, track))
     });
     let first = good.next()?;
     let by_liked = |track: &TrackInfo| artists(track).any(|artist| liked.contains(&artist));
@@ -39,6 +39,14 @@ pub(super) fn first_unheard(
         return Some(first);
     }
     Some(good.take(AS_GOOD - 1).find(by_liked).unwrap_or(first))
+}
+
+/// Whether both are the same song, however long. A music video may have a story
+/// around it.
+fn is_same_song(one: &TrackInfo, other: &TrackInfo) -> bool {
+    let mut one = one.clone();
+    one.duration = other.duration;
+    verify(&one, other).verdict == Verdict::Same
 }
 
 fn artists(track: &TrackInfo) -> impl Iterator<Item = String> + '_ {

@@ -1566,6 +1566,13 @@ fn autoplay_does_not_repeat_a_song_under_another_address() {
     assert_eq!(first_unheard(radio(), &heard, &nobody).unwrap().id, "new");
     let heard = [&heard[..], &radio()[1..]].concat();
     assert!(first_unheard(radio(), &heard, &nobody).is_none());
+
+    // The music video, with a story around the song, was heard before.
+    let mut video = song(ProviderId::YouTube, "video", "Song (Official Music Video)");
+    video.duration = Some(Duration::from_secs(293));
+    assert_eq!(first_unheard(radio(), &[video], &nobody).unwrap().id, "new");
+    let live = song(ProviderId::YouTube, "live", "Song (Live at Wembley)");
+    assert_eq!(first_unheard(radio(), &[live], &nobody).unwrap().id, "same");
 }
 
 /// Who listened to fast music all day and turned to calm music got fast music.
