@@ -7,6 +7,8 @@ use serenity::all::CreateAttachment;
 use crate::ui::reply::{Button, ButtonStyle, Choice, Modal, Reply, Row, SEPARATOR, Tone, truncate};
 
 const EPHEMERAL: u64 = 1 << 6;
+/// The message appears without a push or desktop notification.
+pub const SILENT: u64 = 1 << 12;
 const COMPONENTS_V2: u64 = 1 << 15;
 /// Discord's cap on the text of one V2 message.
 const CARD_TEXT: usize = 4_000;
@@ -219,9 +221,16 @@ impl From<Reply> for Rendered {
 }
 
 impl Rendered {
-    /// The message object, for sending or editing. `private` asks for a reply
-    /// only the caller sees, where the endpoint has such a thing.
+    /// The object of a new message. `private` asks for a reply only the caller
+    /// sees, where the endpoint has such a thing.
     pub fn data(&self, private: bool) -> Value {
+        let mut data = self.edited(private);
+        data["flags"] = json!(data["flags"].as_u64().unwrap_or_default() | SILENT);
+        data
+    }
+
+    /// What a message is edited into. Being silent is decided when it is sent.
+    pub fn edited(&self, private: bool) -> Value {
         self.build(private, false)
     }
 
@@ -301,7 +310,7 @@ mod tests {
     #[test]
     fn a_card_is_one_container_within_discord_limits() {
         let data = Rendered::from(full()).data(true);
-        assert_eq!(data["flags"], json!(COMPONENTS_V2 | EPHEMERAL));
+        assert_eq!(data["flags"], json!(COMPONENTS_V2 | EPHEMERAL | SILENT));
         // V2 refuses messages that also carry the legacy parts.
         assert!(data.get("embeds").is_none() && data.get("content").is_none());
         let container = &data["components"][0];
@@ -320,6 +329,11 @@ mod tests {
         let rendered = Rendered::from(full());
         let live = rendered.data(false);
         let dead: Value = serde_json::from_str(&rendered.expired()).unwrap();
+        // Discord takes the flag for new messages only.
+        assert_eq!(live["flags"], json!(COMPONENTS_V2 | SILENT));
+        for edit in [&dead, &rendered.edited(false)] {
+            assert_eq!(edit["flags"], json!(COMPONENTS_V2));
+        }
         let mut before = Vec::new();
         let mut after = Vec::new();
         texts(&live["components"][0], &mut before);
@@ -336,7 +350,7 @@ mod tests {
     fn dense_panels_stay_embeds() {
         let reply = Reply::info("body").field("a", "b").embed();
         let data = Rendered::from(reply).data(false);
-        assert_eq!(data["flags"], json!(0));
+        assert_eq!(data["flags"], json!(SILENT));
         assert_eq!(data["embeds"][0]["color"], json!(0xF5B8D0));
         assert_eq!(data["embeds"][0]["fields"][0]["inline"], json!(true));
     }
@@ -406,7 +420,7 @@ mod tests {
                 data,
                 json!({
                     "allowed_mentions": {"parse": []},
-                    "flags": COMPONENTS_V2,
+                    "flags": COMPONENTS_V2 | SILENT,
                     "components": [{"type": CONTAINER, "accent_color": accent, "components": [
                         {"type": TEXT, "content": format!("### {title}")},
                         {"type": TEXT, "content": "body"},
