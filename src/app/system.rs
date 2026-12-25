@@ -23,7 +23,7 @@ impl App {
                 name = escape(&self.platform.account_name()),
                 version = env!("CARGO_PKG_VERSION")
             ))
-            .footer("GPL-3.0"),
+            .footer("AGPL-3.0"),
             _ => {
                 let prefix = self
                     .services

@@ -663,4 +663,4 @@ Artwork credits: [emoji licenses](assets/emoji/LICENSES.md). Reverberation and s
 
 ## License
 
-Serenya is licensed under **GPL-3.0-only**. See [LICENSE](LICENSE). Third-party components retain their respective licenses. Operators are responsible for complying with applicable laws, Discord's rules and the terms and rights of media providers.
+Serenya is licensed under **AGPL-3.0-only**. See [LICENSE](LICENSE). Whoever runs a modified version for others must offer them its source code. Third-party components retain their respective licenses. Operators are responsible for complying with applicable laws, Discord's rules and the terms and rights of media providers.
