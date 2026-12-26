@@ -305,6 +305,13 @@ async fn a_splice_at_every_packet_of_the_end_plays_the_next_track_whole() {
             while handle.position() < at.min(Duration::from_millis(2_980)) {
                 consumer.packet().await.expect(&what);
             }
+            // Until the end of the first track is queued, reading faster than
+            // it plays would hear silence in its place.
+            let deadline = Instant::now() + STUCK;
+            while packet >= 150 && !handle.is_decode_complete() {
+                assert!(Instant::now() < deadline, "{what}: never decoded");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
             consumer.follow(second.clone());
             let rest = consumer.rest().await;
             assert!(seconds(&rest) < 3.2, "{what}: {}", seconds(&rest));
