@@ -361,7 +361,7 @@ fn fatal(error: &serenity::Error) -> bool {
 fn failure(error: serenity::Error) -> Failure {
     Failure {
         fatal: fatal(&error),
-        reason: error.to_string(),
+        reason: crate::logging::causes(&error),
     }
 }
 

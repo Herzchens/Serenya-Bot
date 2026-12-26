@@ -6,13 +6,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use resonare::{MatchMode, TrackInfo};
-use serenya_audio::{Mixer, Mode, OpenOptions};
+use serenya_audio::{AudioError, Mixer, Mode, OpenOptions};
 use serenya_dsp::{Analysis, Effect, Profile, SAMPLE_RATE, TransitionMixer};
 
 use super::smart::{self, Planned};
-use super::{Current, Failure, Loaded, Message, Position, Services, Worker, lock, open};
+use super::{
+    Current, Failure, Loaded, Message, Position, Services, Worker, failure_kind, lock, open,
+};
 use crate::domain::queue::{Entry, EntryId};
 use crate::session::state::StartRequest;
+use crate::ui::reasons;
 
 /// How long before the overlap the next entry starts opening.
 const PREPARE_LEAD: Duration = Duration::from_secs(10);
@@ -109,6 +112,16 @@ async fn ending(
         .inspect_err(|error| tracing::debug!(%error, "cannot listen to the end of a track"))
         .ok()?;
     smart::ending(&pipeline, duration).await
+}
+
+/// Why a prepared song that was listened to cannot be used.
+fn unwound(loaded: &Loaded, error: &AudioError) -> Failure {
+    Failure {
+        kind: failure_kind(error),
+        provider: loaded.provider,
+        why: reasons::audio(error).into(),
+        detail: format!("cannot go back to its start: {error}"),
+    }
 }
 
 impl Worker {
@@ -257,14 +270,15 @@ impl Worker {
         // A result nobody waits for is dropped, which stops its pipeline.
         self.planning = Some(crate::logging::spawn(async move {
             let next = async {
-                let result = open(&services, guild, &request, &foreseen, None).await;
-                let incoming = match &result {
-                    Ok(loaded) if effect == Effect::SmartMix => {
-                        smart::listen(&loaded.pipeline).await
-                    }
-                    _ => None,
+                let loaded = match open(&services, guild, &request, &foreseen, None).await {
+                    Ok(loaded) if effect == Effect::SmartMix => loaded,
+                    other => return (other, None),
                 };
-                (result, incoming)
+                match smart::listen(&loaded.pipeline).await {
+                    Ok(incoming) => (Ok(loaded), incoming),
+                    // It would start somewhere in the song.
+                    Err(error) => (Err(unwound(&loaded, &error)), None),
+                }
             };
             let ends = async { ending(&services, &playing, mode, duration?).await };
             let ((result, incoming), ends) = tokio::join!(next, ends);
@@ -361,7 +375,16 @@ impl Worker {
                     )
                     .await
                 }
-                None => None,
+                None => Ok(None),
+            };
+            let planned = match planned {
+                Ok(planned) => planned,
+                // The song starts anew when it is its turn.
+                Err(error) => {
+                    let failure = unwound(&loaded, &error);
+                    tracing::warn!(reason = failure.detail, "cannot prepare the next track");
+                    return;
+                }
             };
             let _ = inbox.send(Message::Aligned(
                 generation,
