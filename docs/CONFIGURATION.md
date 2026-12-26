@@ -94,23 +94,23 @@ All optional and all secret. `serenya login` fills them in; see [provider creden
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `cache.stream-expiry-margin-seconds` | `60` | A stream address is dropped this long before the provider lets it expire |
+| `cache.stream-expiry-margin-seconds` | `60` | A stream address is dropped this long before the provider lets it expire, up to a day |
 | `cache.search.ttl-seconds` | `300` | How long results of searches are kept, at most 30 days |
 | `cache.search.idle-seconds` | `0` | Dropped earlier when not used for this long. `0`: never |
 | `cache.search.capacity` | `512` | Most entries, up to 1000000. `0`: this cache is off |
-| `cache.search.memory-budget-bytes` | `4194304` | Most memory. `0`: only `capacity` counts |
+| `cache.search.memory-budget-bytes` | `4194304` | Most memory, up to 1 GiB. `0`: only `capacity` counts |
 | `cache.metadata.ttl-seconds` | `300` | How long details of songs are kept, at most 30 days |
 | `cache.metadata.idle-seconds` | `0` | Dropped earlier when not used for this long. `0`: never |
 | `cache.metadata.capacity` | `512` | Most entries, up to 1000000. `0`: this cache is off |
-| `cache.metadata.memory-budget-bytes` | `2097152` | Most memory. `0`: only `capacity` counts |
+| `cache.metadata.memory-budget-bytes` | `2097152` | Most memory, up to 1 GiB. `0`: only `capacity` counts |
 | `cache.stream.ttl-seconds` | `300` | How long addresses of streams are kept, at most 30 days |
 | `cache.stream.idle-seconds` | `0` | Dropped earlier when not used for this long. `0`: never |
 | `cache.stream.capacity` | `256` | Most entries, up to 1000000. `0`: this cache is off |
-| `cache.stream.memory-budget-bytes` | `1048576` | Most memory. `0`: only `capacity` counts |
+| `cache.stream.memory-budget-bytes` | `1048576` | Most memory, up to 1 GiB. `0`: only `capacity` counts |
 | `cache.negative.ttl-seconds` | `120` | How long lookups that found nothing are kept, at most 30 days |
 | `cache.negative.idle-seconds` | `0` | Dropped earlier when not used for this long. `0`: never |
 | `cache.negative.capacity` | `256` | Most entries, up to 1000000. `0`: this cache is off |
-| `cache.negative.memory-budget-bytes` | `131072` | Most memory. `0`: only `capacity` counts |
+| `cache.negative.memory-budget-bytes` | `131072` | Most memory, up to 1 GiB. `0`: only `capacity` counts |
 
 ### Voice
 

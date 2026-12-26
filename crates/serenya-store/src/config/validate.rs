@@ -230,6 +230,7 @@ fn resolver(
     limits.stream = cache.stream.over(limits.stream);
     limits.negative = cache.negative.over(limits.negative);
     if let Some(margin) = cache.stream_expiry_margin_seconds {
+        problems.range("cache.stream-expiry-margin-seconds", margin, 0, 24 * 3600);
         limits.stream_expiry_margin_seconds = margin;
     }
     let cache = limits;
@@ -248,6 +249,12 @@ fn resolver(
             settings.capacity,
             0,
             1_000_000,
+        );
+        problems.range(
+            &format!("cache.{name}.memory-budget-bytes"),
+            settings.memory_budget_bytes,
+            0,
+            1 << 30,
         );
         problems.range(
             &format!("cache.{name}.ttl-seconds"),
