@@ -110,3 +110,73 @@ impl Supply {
         !state.open || state.held_back || state.ready >= bytes
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    enum Report {
+        Arrived(usize, bool),
+        End,
+    }
+
+    /// The reports of replaced transfers come in between those of the one that
+    /// counts, later than its first or not at all.
+    #[test]
+    fn a_replaced_transfer_changes_nothing_whenever_it_reports() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut dice = move |sides: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as usize % sides
+        };
+        for _ in 0..3_000 {
+            let supply = Supply::default();
+            let mut transfers: Vec<(u64, VecDeque<Report>)> = Vec::new();
+            let (mut ready, mut open, mut held) = (0_usize, false, false);
+            for _ in 0..60 {
+                match dice(8) {
+                    0 => {
+                        let reports =
+                            (0..dice(6)).map(|_| Report::Arrived(dice(2_000), dice(3) == 0));
+                        let mut reports: VecDeque<_> = reports.collect();
+                        reports.push_back(Report::End);
+                        transfers.push((supply.begin(), reports));
+                        (ready, open, held) = (0, true, false);
+                    }
+                    1 | 2 => {
+                        let wanted = dice(1_500).min(ready);
+                        supply.taken(wanted);
+                        ready -= wanted;
+                    }
+                    _ if transfers.is_empty() => {}
+                    _ => {
+                        let at = dice(transfers.len());
+                        let current = at + 1 == transfers.len();
+                        let (number, reports) = &mut transfers[at];
+                        match reports.pop_front() {
+                            Some(Report::Arrived(bytes, back)) => {
+                                supply.arrived(*number, bytes, back);
+                                if current {
+                                    (ready, held) = (ready + bytes, back);
+                                }
+                            }
+                            Some(Report::End) => {
+                                supply.end(*number);
+                                open &= !current;
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                for wanted in [ready as u64, ready as u64 + 1] {
+                    let expected = !open || held || wanted <= ready as u64;
+                    assert_eq!(supply.has(wanted), expected, "{supply:?}");
+                }
+            }
+        }
+    }
+}
