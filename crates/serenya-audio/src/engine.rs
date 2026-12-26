@@ -213,6 +213,7 @@ impl Drop for Prepared {
 #[derive(Clone)]
 pub struct Engine {
     client: reqwest::Client,
+    apart: crate::http::Apart,
     config: EngineConfig,
     runtime: Handle,
     active: Arc<AtomicUsize>,
@@ -279,6 +280,7 @@ impl Engine {
             Handle::try_current().map_err(|_| AudioError::Internal("no tokio runtime".into()))?;
         Ok(Self {
             client,
+            apart: crate::http::Apart::default(),
             config,
             runtime,
             active: Arc::new(AtomicUsize::new(0)),
@@ -307,6 +309,8 @@ impl Engine {
         let url = parse_url(&source.url, config.allow_private_network)?;
         let fetch = Fetcher {
             client: self.client.clone(),
+            apart: self.apart.clone(),
+            parted: Arc::default(),
             handle: self.runtime.clone(),
             headers: header_map(&source.headers)?,
             origin: url.origin(),
