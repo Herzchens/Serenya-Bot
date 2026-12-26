@@ -135,7 +135,7 @@ impl App {
         let moving = session.moving().await;
         let (current, lost) = session.run(|s, _| (s.channel, s.voice_lost)).await?;
         if lost && current == Some(channel) {
-            self.mend(&session, caller.guild, channel).await?;
+            self.mend(&session, caller.guild).await?;
         }
         if current.is_some_and(|c| c != channel)
             && self.platform.all_accounts_busy(caller.guild, channel)
@@ -148,13 +148,7 @@ impl App {
                 self.discard_unused(caller.guild).await;
                 return refuse(tr!("playback.join_failed", error = error));
             }
-            let presence = self.platform.listeners(caller.guild, channel);
-            session
-                .run(move |state, position| {
-                    state.on_connected(channel);
-                    state.on_presence(presence, position);
-                })
-                .await?;
+            self.arrived(&session, caller.guild, channel, false).await?;
             self.note_stay(caller.guild, Some(caller.text_channel))
                 .await;
         }
@@ -168,14 +162,9 @@ impl App {
         Ok(session)
     }
 
-    /// Joins `channel` again, whose connection is gone.
-    async fn mend(
-        &self,
-        session: &SessionHandle,
-        guild: u64,
-        channel: u64,
-    ) -> Result<(), super::Failed> {
-        match self.rejoin_held(session, guild, channel).await {
+    /// Joins its channel again, whose connection is gone.
+    async fn mend(&self, session: &SessionHandle, guild: u64) -> Result<(), super::Failed> {
+        match self.rejoin_held(session, guild).await {
             Ok(()) => Ok(()),
             Err(error) => refuse(tr!("playback.join_failed", error = error)),
         }
@@ -785,7 +774,7 @@ impl App {
             .await?;
         if current == Some(channel) {
             if lost {
-                self.mend(&session, caller.guild, channel).await?;
+                self.mend(&session, caller.guild).await?;
                 return Ok(Event::Joined.card(tr!("body.joined", channel = channel)));
             }
             return Ok(Event::Joined
@@ -815,17 +804,10 @@ impl App {
             self.discard_unused(caller.guild).await;
             return refuse(tr!("playback.join_failed", error = error));
         }
-        let presence = self.platform.listeners(caller.guild, channel);
         // Without `keep_session` a move starts over.
         let keep = invocation.boolean("keep_session").unwrap_or(false);
-        session
-            .run(move |state, position| {
-                if current.is_some() && !keep {
-                    state.reset();
-                }
-                state.on_connected(channel);
-                state.on_presence(presence, position);
-            })
+        let afresh = current.is_some() && !keep;
+        self.arrived(&session, caller.guild, channel, afresh)
             .await?;
         self.note_stay(caller.guild, Some(caller.text_channel))
             .await;

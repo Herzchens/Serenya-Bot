@@ -74,9 +74,9 @@ impl App {
         let Some(session) = self.session(caller.guild).await else {
             return refuse(tr!("admin.there_is_no_voice_session"));
         };
-        let Some(channel) = session.run(|s, _| s.channel).await? else {
+        if session.run(|s, _| s.channel.is_none()).await? {
             return refuse(tr!("admin.there_is_no_voice_session"));
-        };
+        }
         self.control(caller, |state, actor, _| {
             Ok(state.gate(actor).manage_session()?)
         })
@@ -95,7 +95,7 @@ impl App {
             recent.retain(|_, last| now.duration_since(*last) < cooldown);
             recent.insert(caller.guild, now);
         }
-        if let Err(error) = self.rejoin(&session, caller.guild, channel).await {
+        if let Err(error) = self.rejoin(&session, caller.guild).await {
             return refuse(tr!("admin.reconnect_failed", error = error));
         }
         Ok(Reply::ok(tr!("admin.reconnected")))
