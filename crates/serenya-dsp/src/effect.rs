@@ -40,15 +40,25 @@ impl Category {
 pub enum Claim {
     /// Spatial image (one spatial preset at a time; mono also claims it).
     Spatial,
-    /// The single enhancement preset.
-    Enhanced,
+    /// The lows, where bass boost works.
+    Bass,
+    /// Where a voice is understood: two lifts there make it shrill.
+    Presence,
+    /// The highs: two lifts add up, and lo-fi takes away what they lift.
+    Treble,
+    /// The background of the recording.
+    Noise,
+    /// One room at a time.
     Reverb,
     /// Stereo-field processing (surround also claims it).
     Stereo,
     /// A panner moving or placing the image.
     Pan,
-    /// Playback speed or pitch.
+    /// Which channel is heard on which side.
+    Sides,
+    /// Playback speed.
     Speed,
+    Pitch,
     FadeIn,
     FadeOut,
     /// Overlapping two tracks.
@@ -95,16 +105,16 @@ macro_rules! effects {
 
 effects! {
     ThreeD, Spatial, "3d", "3D Audio", [Spatial], 2;
-    EightD, Spatial, "8d", "8D Audio", [Spatial, Pan, Reverb], 2;
-    SixteenD, Spatial, "16d", "16D Audio", [Spatial, Pan, Reverb], 14;
+    EightD, Spatial, "8d", "8D Audio", [Spatial, Pan], 2;
+    SixteenD, Spatial, "16d", "16D Audio", [Spatial, Pan], 14;
     Surround, Spatial, "surround", "Virtual Surround", [Spatial, Stereo], 3;
     AutoPan, Spatial, "autopan", "Auto Panner", [Spatial, Pan], 2;
-    BassBoost, Enhanced, "bassboost", "Bass Boost", [Enhanced], 2;
-    TrebleBoost, Enhanced, "trebleboost", "Treble Boost", [Enhanced], 3;
-    VocalBoost, Enhanced, "vocalboost", "Vocal Boost", [Enhanced], 2;
-    Clarity, Enhanced, "clarity", "Clarity", [Enhanced], 2;
-    Denoise, Enhanced, "denoise", "Noise Reduction", [Enhanced], 3;
-    Lofi, Enhanced, "lofi", "Lo-fi", [Enhanced], 17;
+    BassBoost, Enhanced, "bassboost", "Bass Boost", [Bass], 2;
+    TrebleBoost, Enhanced, "trebleboost", "Treble Boost", [Treble], 3;
+    VocalBoost, Enhanced, "vocalboost", "Vocal Boost", [Presence], 2;
+    Clarity, Enhanced, "clarity", "Clarity", [Presence, Treble], 2;
+    Denoise, Enhanced, "denoise", "Noise Reduction", [Noise], 3;
+    Lofi, Enhanced, "lofi", "Lo-fi", [Treble], 17;
     SmallRoom, Reverb, "small", "Small Room", [Reverb], 8;
     MediumRoom, Reverb, "medium", "Medium Room", [Reverb], 8;
     LargeRoom, Reverb, "large", "Large Room", [Reverb], 8;
@@ -127,7 +137,7 @@ effects! {
     Widener, Stereo, "widener", "Stereo Widener", [Stereo], 2;
     Narrower, Stereo, "narrower", "Stereo Narrower", [Stereo], 2;
     Enhancer, Stereo, "enhancer", "Stereo Enhancer", [Stereo], 2;
-    Swap, Stereo, "swap", "Channel Swap", [Stereo], 2;
+    Swap, Stereo, "swap", "Channel Swap", [Sides], 2;
     Mono, Stereo, "mono", "Mono", [Stereo, Spatial], 2;
     LeftPan, Stereo, "left", "Left Panner", [Stereo, Pan], 2;
     RightPan, Stereo, "right", "Right Panner", [Stereo, Pan], 2;
@@ -137,13 +147,13 @@ effects! {
     SuperSlowed, Speed, "super-slowed", "Super Slowed", [Speed], 9;
     SpedUp, Speed, "sped-up", "Sped Up", [Speed], 9;
     Tempo, Speed, "tempo", "Tempo Changer", [Speed], 9;
-    Pitch, Speed, "pitch", "Pitch Shifter", [Speed], 14;
+    Pitch, Speed, "pitch", "Pitch Shifter", [Pitch], 14;
     SlowedReverb, Speed, "slowed-reverb", "Slowed & Reverb", [Speed, Reverb], 17;
     FadeIn, Transition, "fade-in", "Fade In", [FadeIn], 2;
     FadeOut, Transition, "fade-out", "Fade Out", [FadeOut], 2;
     Smooth, Transition, "smooth", "Smooth Transition", [FadeIn, FadeOut, Mix], 2;
     Crossfade, Transition, "crossfade", "Crossfade", [FadeIn, FadeOut, Mix], 2;
-    SmartMix, Transition, "smart-mix", "Smart Mix", [FadeIn, FadeOut, Mix, Speed], 2;
+    SmartMix, Transition, "smart-mix", "Smart Mix", [FadeIn, FadeOut, Mix], 2;
 }
 
 /// Extra budget units while [`BeatStretch`](crate::BeatStretch) runs.
