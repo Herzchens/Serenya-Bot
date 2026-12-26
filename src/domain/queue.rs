@@ -71,6 +71,17 @@ pub enum LoopMode {
     Queue,
 }
 
+impl LoopMode {
+    /// What follows when nobody says which mode to take.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Track,
+            Self::Track => Self::Queue,
+            Self::Queue => Self::Off,
+        }
+    }
+}
+
 /// Why the current entry stopped being current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {

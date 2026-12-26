@@ -308,7 +308,7 @@ Set looping.
 
 | Option | Value | Meaning |
 | --- | --- | --- |
-| `mode` | `off`, `track`, `queue`, `all` | off, track, queue or all |
+| `mode` | `off`, `track`, `queue`, `all`, `status` | off, track, queue, all or status; the next one without it |
 
 ### `/deduplicate`
 
@@ -766,7 +766,7 @@ Continue with related tracks.
 
 | Option | Value | Meaning |
 | --- | --- | --- |
-| `mode` | `on`, `off`, `status` | on, off or status |
+| `mode` | `on`, `off`, `status` | on, off or status; switches over without it |
 
 ### `/sleep set`
 
@@ -1004,7 +1004,7 @@ Maintenance mode.
 
 | Option | Value | Meaning |
 | --- | --- | --- |
-| `mode` | `on`, `off`, `status` | on, off or status |
+| `mode` | `on`, `off`, `status` | on, off or status; switches over without it |
 
 ### `/server list`
 

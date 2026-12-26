@@ -463,11 +463,54 @@ async fn a_personal_autoplay_preference_applies_to_the_session_one_starts() {
         "{:?}",
         set.fields
     );
-    assert_eq!(rig.say(ALICE, "autoplay").await.body, "Autoplay is on.");
+    assert_eq!(
+        rig.say(ALICE, "autoplay status").await.body,
+        "Autoplay is on."
+    );
     // Others keep the server default until a session says otherwise.
-    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is off.");
+    assert_eq!(
+        rig.say(BOB, "autoplay status").await.body,
+        "Autoplay is off."
+    );
     rig.queue_paused(ALICE, &["one"]).await;
-    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is on.");
+    assert_eq!(
+        rig.say(BOB, "autoplay status").await.body,
+        "Autoplay is on."
+    );
+}
+
+/// Without a mode these only said what was set, where 24/7 switches over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_without_a_mode_switches_over() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    for (line, state) in [
+        ("autoplay", true),
+        ("autoplay status", true),
+        ("autoplay", false),
+        ("autoplay on", true),
+        ("autoplay on", true),
+    ] {
+        rig.say(ALICE, line).await;
+        let session = rig.app.session(caller(ALICE).guild).await.unwrap();
+        let on = session.run(|s, _| s.autoplay).await.unwrap();
+        assert_eq!(on, state, "{line}");
+    }
+    let mut said = Vec::new();
+    for line in ["loop", "loop status", "loop", "loop", "loop"] {
+        said.push(rig.say(ALICE, line).await.body);
+    }
+    // One song, the queue, off, and one song again.
+    assert_eq!(said[0], said[1]);
+    assert_eq!(said[0], said[4]);
+    assert!(said[1] != said[2] && said[2] != said[3] && said[3] != said[1]);
+
+    let maintenance = || {
+        let invocation = Invocation::new(find("admin maintenance").unwrap());
+        rig.app.dispatch(caller(OWNER), invocation)
+    };
+    let (first, second) = (maintenance().await.body, maintenance().await.body);
+    assert_ne!(first, second);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
