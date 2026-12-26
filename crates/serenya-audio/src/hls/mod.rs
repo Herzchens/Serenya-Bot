@@ -275,7 +275,7 @@ impl HlsStream {
         let task = self.fetch.handle.spawn(async move {
             tokio::select! {
                 () = fetch.cancel.cancelled() => Err(AudioError::Stopped),
-                result = fetch.get_all_once(&wanted, MAX_SEGMENT_BYTES) => result,
+                result = fetch.get_all_ahead(&wanted, MAX_SEGMENT_BYTES) => result,
             }
         });
         self.prefetch = Some((resource, task));
