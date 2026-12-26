@@ -494,6 +494,10 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         features.import != Some(true) || features.playlists,
         "features.import requires features.playlists",
     );
+    p.check(
+        is_web_url(&features.segments_server, false),
+        "features.segments-server must be an http or https URL",
+    );
     let features = Features {
         lyrics: features.lyrics,
         autoplay: features.autoplay,
@@ -502,6 +506,8 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         playlists: features.playlists,
         import: features.import.unwrap_or(features.playlists),
         dsp_effects: features.dsp_effects,
+        skip_segments: features.skip_segments,
+        segments_server: features.segments_server,
     };
 
     let resolver = resolver(raw_resolver, cache, providers.credentials, p);

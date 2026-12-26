@@ -122,6 +122,8 @@ impl Config {
                 "history": features.history,
                 "playlists": features.playlists,
                 "import": features.import,
+                "skip-segments": features.skip_segments,
+                "segments-server": features.segments_server,
             },
             "resolver": {
                 "providers": names(&resolver.providers),

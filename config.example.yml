@@ -79,6 +79,11 @@ features:
   playlists: true
   # Playlist import; requires playlists.
   import: true
+  # Leaves out what is not music in YouTube videos, where SponsorBlock knows it.
+  # Its data is under CC BY-NC-SA 4.0: turn this off, or ask its authors, when you
+  # run the bot commercially. Each server can turn it off for itself.
+  skip-segments: true
+  segments-server: "https://sponsor.ajay.app"
 
 resolver:
   # Every supported provider. jamendo and audiomack stay inactive until their
