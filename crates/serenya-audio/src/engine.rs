@@ -236,7 +236,7 @@ impl Drop for Abandon {
 pub(crate) struct Active(Arc<AtomicUsize>);
 
 impl Active {
-    fn new(count: &Arc<AtomicUsize>) -> Self {
+    pub fn new(count: &Arc<AtomicUsize>) -> Self {
         count.fetch_add(1, Ordering::SeqCst);
         Self(count.clone())
     }

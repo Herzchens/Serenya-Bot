@@ -640,7 +640,11 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         // Dropping pending seek replies reports `Stopped`.
-        let commands = std::mem::take(&mut self.shared.lock().commands);
+        let commands = {
+            let mut state = self.shared.lock();
+            state.ended = true;
+            std::mem::take(&mut state.commands)
+        };
         drop(commands);
         drop(self.held.take());
         self.shared.exited.send_replace(true);
@@ -864,5 +868,69 @@ impl Run {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::pipeline::PipelineHandle;
+
+    /// Presses a button in the moment the worker lets go of everything.
+    struct Late {
+        handle: PipelineHandle,
+        answer: std::sync::mpsc::Sender<tokio::task::JoinHandle<Result<(), AudioError>>>,
+    }
+
+    impl Drop for Late {
+        fn drop(&mut self) {
+            let handle = self.handle.clone();
+            let (asked, seen) = std::sync::mpsc::channel();
+            let task = tokio::spawn(async move {
+                let mut seek = std::pin::pin!(handle.seek(Duration::from_secs(1)));
+                let first = std::future::poll_fn(|cx| {
+                    let first = seek.as_mut().poll(cx);
+                    let _ = asked.send(());
+                    std::task::Poll::Ready(first)
+                });
+                match first.await {
+                    std::task::Poll::Ready(result) => result,
+                    std::task::Poll::Pending => seek.await,
+                }
+            });
+            seen.recv().unwrap();
+            self.answer.send(task).unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_seek_while_the_worker_ends_is_answered() {
+        let (shared, _events) = Shared::new(CancellationToken::new(), Arc::default(), 0);
+        let info = Arc::new(StreamInfo {
+            mode: Mode::Transcode,
+            codec: Codec::Mp3,
+            channels: 2,
+            duration: None,
+            live: false,
+            seekable: true,
+        });
+        let handle = PipelineHandle {
+            shared: shared.clone(),
+            info,
+        };
+        let (answer, answers) = std::sync::mpsc::channel();
+        let late = Late {
+            handle: handle.clone(),
+            answer,
+        };
+        let active = Active::new(&Arc::<AtomicUsize>::default());
+        drop(Guard::new(shared, active, late));
+        let answered = tokio::time::timeout(Duration::from_secs(5), answers.recv().unwrap());
+        let answered = answered.await.expect("the seek waits for ever");
+        assert_eq!(answered.unwrap(), Err(AudioError::Stopped));
     }
 }
