@@ -952,7 +952,15 @@ impl Run {
     /// Hands the worker to a thread.
     pub fn submit(self: Box<Self>) {
         let pool = self.pool.clone();
-        pool.submit(self);
+        let reserve = {
+            let state = self.worker.shared.lock();
+            // After a seek nothing of what is queued will be heard.
+            match self.worker.swap.is_some() || !state.commands.is_empty() {
+                true => Duration::ZERO,
+                false => to_duration(state.queued_frames),
+            }
+        };
+        pool.submit(self, reserve);
     }
 
     /// Ends the pipeline: buffered audio plays out, then the error is reported.
