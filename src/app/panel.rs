@@ -1,7 +1,7 @@
 //! The Now Playing panel (section 1 of the response specification).
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -106,6 +106,8 @@ pub(crate) struct Panel {
     queued: AtomicBool,
     /// Something was posted below it, so it has to move.
     covered: AtomicBool,
+    /// How often something was picked in its menu.
+    picked: AtomicU32,
     /// Held while drawing, so that edits go out in order.
     drawing: tokio::sync::Mutex<Drawn>,
 }
@@ -129,6 +131,9 @@ const SLEEP_MINUTES: [u32; 4] = [15, 30, 60, 120];
 
 /// Segments of the progress bar, both ends included.
 const SEGMENTS: usize = 12;
+
+/// The menu of the panel, followed by how often it was used.
+pub const PLAYER_MENU: &str = "advanced:player:";
 
 /// The advanced actions, in the order of the specification.
 const ADVANCED: [(&str, &str); 8] = [
@@ -266,7 +271,7 @@ impl App {
         reply
     }
 
-    fn controls(&self, now: &Snapshot) -> Vec<Row> {
+    fn controls(&self, now: &Snapshot, picked: u32) -> Vec<Row> {
         use ButtonStyle::{Danger, Secondary, Success};
         let toggle = match now.status {
             Status::Paused | Status::Held => self.button("resume", "btn_resume", Secondary),
@@ -321,7 +326,7 @@ impl App {
                 self.button("songinfo", "btn_songinfo", Secondary),
             ]),
             Row::Select {
-                action: "advanced:player".into(),
+                action: format!("{PLAYER_MENU}{picked}"),
                 placeholder: tr!("advanced.placeholder"),
                 choices: advanced,
             },
@@ -536,7 +541,7 @@ impl App {
             waiting = counted(now.waiting as u64, "waiting_track"),
             time = spoken(now.waiting_time)
         ));
-        for row in self.controls(&now) {
+        for row in self.controls(&now, self.picked(caller.guild)) {
             card = card.row(row);
         }
         Ok(card)
@@ -567,10 +572,13 @@ impl App {
     /// Makes `message` the panel of its server and removes the one before it.
     pub async fn keep_panel(self: &Arc<Self>, caller: Caller, message: Arc<dyn PanelMessage>) {
         let play = self.playing(caller.guild).await.map(|(play, _)| play);
+        // The card of `message` was drawn with the menu of the panel before it.
+        let picked = self.picked(caller.guild);
         let panel = Arc::new(Panel {
             caller,
             queued: AtomicBool::new(false),
             covered: AtomicBool::new(false),
+            picked: AtomicU32::new(picked),
             drawing: tokio::sync::Mutex::new(Drawn { message, play }),
         });
         let old = self.panels().insert(caller.guild, panel);
@@ -617,6 +625,24 @@ impl App {
         }
         let app = self.clone();
         crate::logging::spawn(async move { app.redraw(guild, panel).await });
+    }
+
+    /// How often something was picked in the menu of the panel.
+    fn picked(&self, guild: u64) -> u32 {
+        match self.panels().get(&guild) {
+            Some(panel) => panel.picked.load(Ordering::Acquire),
+            None => 0,
+        }
+    }
+
+    /// Something was picked in the menu of the panel. Discord goes on showing it
+    /// as picked and says nothing when it is picked again, so the panel gets a
+    /// menu of another name, with nothing picked.
+    pub(super) fn menu_used(self: &Arc<Self>, guild: u64) {
+        if let Some(panel) = self.panels().get(&guild) {
+            panel.picked.fetch_add(1, Ordering::AcqRel);
+        }
+        self.panel_changed(guild);
     }
 
     /// Whether `panel` is still the one of `guild`.

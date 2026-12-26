@@ -10,7 +10,7 @@ mod filter_panel;
 mod info;
 mod library;
 mod panel;
-pub use panel::{Listed, LivePanels, PanelMessage};
+pub use panel::{Listed, LivePanels, PLAYER_MENU, PanelMessage};
 pub use servers::{Joined, Memberships};
 mod playback;
 mod queue;
@@ -579,7 +579,15 @@ impl App {
     }
 
     /// A button or menu on an earlier reply.
-    pub async fn component(&self, caller: Caller, action: &str, values: &[String]) -> Reply {
+    pub async fn component(
+        self: &Arc<Self>,
+        caller: Caller,
+        action: &str,
+        values: &[String],
+    ) -> Reply {
+        if action.starts_with(PLAYER_MENU) {
+            self.menu_used(caller.guild);
+        }
         self.answering(caller.user, self.used(caller, action, values))
             .await
     }

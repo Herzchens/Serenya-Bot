@@ -111,7 +111,16 @@ async fn a_speed_is_typed_and_survives_other_changes() {
     assert!(panel.body.contains("Tempo Changer 1.25x"), "{}", panel.body);
     for bad in ["fast", "9", ""] {
         let reply = press(&rig, "modal:tempo", &[bad]).await;
-        assert!(reply.body.contains("0.1 to 3.0"), "{bad}: {}", reply.body);
+        // The panel is drawn again: Discord would keep the tempo picked, and
+        // not ask for a speed a second time.
+        assert!(reply.in_place, "{bad}: {reply:?}");
+        assert!(reply.body.contains("Tempo Changer 1.25x"), "{reply:?}");
+        let said = reply.aside.expect("what was wrong");
+        assert!(
+            said.private && said.tone == Tone::Warning,
+            "{bad}: {said:?}"
+        );
+        assert!(said.body.contains("0.1 to 3.0"), "{bad}: {}", said.body);
     }
     let odd = press(&rig, "filters:set:nonsense", &["x"]).await;
     assert_eq!(odd.tone, Tone::Warning, "{odd:?}");

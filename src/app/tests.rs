@@ -1031,6 +1031,60 @@ async fn the_panel_follows_changes_made_elsewhere() {
     }
 }
 
+/// Discord keeps what was picked in a menu, and says nothing when it is picked
+/// again. After a time that made no sense, or a window that was closed, nobody
+/// could ask for the window a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_choice_of_the_panel_can_be_made_again() {
+    /// The menu of the next panel that has one. A panel that moves is removed
+    /// first, and waits without controls between two songs.
+    async fn menu(from: &mut tokio::sync::mpsc::UnboundedReceiver<Option<Reply>>) -> String {
+        loop {
+            let rows = drawn(from).await.map_or_else(Vec::new, |card| card.rows);
+            let menu = rows.into_iter().find_map(|row| match row {
+                Row::Select { action, .. } => Some(action),
+                _ => None,
+            });
+            if let Some(action) = menu {
+                return action;
+            }
+        }
+    }
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .await;
+    rig.say(ALICE, "loop track").await;
+    let mut shown = menu(&mut panel).await;
+    let mut seen = std::collections::HashSet::from([shown.clone()]);
+    for value in ["seek", "seek", "history", "seek"] {
+        // The one that takes its place was drawn while it was still there.
+        if value == "history" {
+            let (sender, next) = tokio::sync::mpsc::unbounded_channel();
+            let next_panel = Arc::new(Shown(sender));
+            rig.app.keep_panel(caller(ALICE), next_panel).await;
+            panel = next;
+        }
+        let picked = [value.to_owned()];
+        let answer = rig.app.component(caller(ALICE), &shown, &picked).await;
+        assert_eq!(answer.modal.is_some(), value == "seek", "{answer:?}");
+        // A menu of another name is a new one, with nothing picked.
+        let another = async {
+            loop {
+                let next = menu(&mut panel).await;
+                if next != shown {
+                    return next;
+                }
+            }
+        };
+        let next = tokio::time::timeout(Duration::from_secs(5), another).await;
+        shown = next.expect("a new menu");
+        assert!(seen.insert(shown.clone()), "{shown} was there before");
+    }
+}
+
 /// Only `play` took the panel along; the answers to all other commands were
 /// left below it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
