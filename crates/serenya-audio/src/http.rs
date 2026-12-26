@@ -618,16 +618,14 @@ impl Transfer {
                 self.failures = 0;
             }
             // As it is, even a small one keeps the whole block that hyper read
-            // it into. Copied before waiting, or the wait would keep it too.
-            chunk = Bytes::copy_from_slice(&chunk);
-            while chunk.len() > PIECE {
-                let piece = Bytes::copy_from_slice(&chunk.split_to(PIECE));
+            // it into, and the last piece of a large one all of those before it.
+            // Copied before waiting, or the wait would keep it too.
+            let pieces: Vec<Bytes> = chunk.chunks(PIECE).map(Bytes::copy_from_slice).collect();
+            drop(chunk);
+            for piece in pieces {
                 if !self.hand_over(piece, budget, *budget_kib).await {
                     return Ok(false);
                 }
-            }
-            if !self.hand_over(chunk, budget, *budget_kib).await {
-                return Ok(false);
             }
         }
     }
@@ -1206,7 +1204,8 @@ mod tests {
             for (chunk, _) in held {
                 let size = chunk.len();
                 queued += size;
-                let block = chunk.try_into_mut().unwrap().capacity();
+                // As a vector it has all of the block, also what is before it.
+                let block = Vec::from(chunk).capacity();
                 assert_eq!(block, size, "a chunk keeps the block it came in");
             }
             queued
@@ -1239,6 +1238,9 @@ mod tests {
         for chunk_kib in [16, 64, 100, 400] {
             assert_eq!(queued_ahead(80, chunk_kib, None), 80 * 1024, "{chunk_kib}");
         }
+        // The rest after the last whole piece kept all of the chunk: a third of
+        // what was read ahead was held twice, and not counted.
+        assert_eq!(queued_ahead(96, 24, None), 96 * 1024);
     }
 
     #[test]
