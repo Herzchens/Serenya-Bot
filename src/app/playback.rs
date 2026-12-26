@@ -222,18 +222,12 @@ impl App {
     }
 
     /// Has the resolver find the audio of a track that is about to play. The
-    /// player's own request for it then joins this one or finds its answer. A
-    /// track that needs a substitute is left to the player, since two searches
-    /// for one would not share their work.
-    fn look_up_audio(&self, track: &TrackInfo) {
+    /// player's own request for it then joins this one or finds its answer.
+    fn look_up_audio(&self, track: &TrackInfo, mode: MatchMode) {
         let resolver = self.services.resolver.clone();
-        let own = resolver.provider(track.provider);
-        if !own.is_ok_and(|p| p.capabilities().audio) {
-            return;
-        }
         let track = track.clone();
         crate::logging::spawn(async move {
-            let found = resolver.resolve_audio(&track, MatchMode::Strict, &[]);
+            let found = resolver.resolve_audio(&track, mode, &[]);
             if let Err(error) = found.await {
                 tracing::debug!(%error, "cannot look up the audio early");
             }
@@ -260,7 +254,7 @@ impl App {
             }
             Either::Right((resolved, enter)) => {
                 if let Ok(Resolution::Track(track)) = &resolved {
-                    self.look_up_audio(track);
+                    self.look_up_audio(track, mode);
                 }
                 enter.await?;
                 resolved
