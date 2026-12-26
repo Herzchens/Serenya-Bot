@@ -21,14 +21,14 @@ const SETTLED: Duration = Duration::from_secs(45);
 const STUCK: Duration = Duration::from_secs(60);
 
 /// The same course for the same seed.
-struct Dice(u64);
+pub(super) struct Dice(u64);
 
 impl Dice {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     }
 
-    fn below(&mut self, sides: u64) -> u64 {
+    pub(super) fn below(&mut self, sides: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -556,4 +556,41 @@ async fn what_an_outage_ends_is_no_removal_even_after_a_repair() {
     let queue = world.say(1, ROOM, OWNER, "np").await;
     assert_eq!(queue.title.as_deref(), Some("long"), "{}", queue.body);
     world.settle("after").await;
+}
+
+/// Told to stop while everybody shouts, it does so at once, and leaves nobody
+/// behind in a channel. systemd would kill it otherwise.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_stops_in_the_middle_of_a_storm() {
+    const SERVERS: u64 = 100;
+    let world = Arc::new(World::new(11).await);
+    let over = Arc::new(AtomicBool::new(false));
+    let mut crowd = JoinSet::new();
+    for guild in 1..=SERVERS {
+        let (world, over) = (world.clone(), over.clone());
+        crowd.spawn(async move {
+            let mut dice = Dice::new(guild);
+            while world.truth.room(guild).is_none() {
+                world.say(guild, ROOM, OWNER, "join").await;
+            }
+            while !over.load(Ordering::SeqCst) {
+                let order = world.order(&mut dice);
+                world.say(guild, ROOM, OWNER, &order).await;
+            }
+        });
+    }
+    let rooms = || world.truth.rooms.lock().unwrap().len();
+    let since = Instant::now();
+    while rooms() < SERVERS as usize * 3 / 4 {
+        assert!(since.elapsed() < STUCK, "only {} rooms", rooms());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let since = Instant::now();
+    world.app.shutdown().await;
+    let took = since.elapsed();
+    over.store(true, Ordering::SeqCst);
+    crowd.join_all().await;
+    eprintln!("stopped within {took:?}");
+    assert!(took < Duration::from_secs(3), "it took {took:?}");
+    world.settle("stopped").await;
 }
