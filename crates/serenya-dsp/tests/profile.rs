@@ -98,23 +98,31 @@ fn spec_conflict(a: Effect, b: Effect) -> bool {
     if a == b {
         return false;
     }
-    let fades = |x: Effect, y: Effect| x == FadeIn && y == FadeOut;
+    // What two effects of one category do has to be the same thing.
+    let both = |x: Effect, y: Effect| (a, b) == (x, y) || (a, b) == (y, x);
     if a.category() == b.category() {
-        return !(fades(a, b) || fades(b, a));
+        return match a.category() {
+            Category::Spatial | Category::Reverb => true,
+            Category::Enhanced => {
+                both(VocalBoost, Clarity)
+                    || both(TrebleBoost, Clarity)
+                    || both(TrebleBoost, Lofi)
+                    || both(Clarity, Lofi)
+            }
+            Category::Stereo => a != Swap && b != Swap,
+            Category::Speed => a != Pitch && b != Pitch,
+            Category::Transition => !both(FadeIn, FadeOut),
+        };
     }
     let one_way = |x: Effect, y: Effect| {
         let spatial = y.category() == Category::Spatial;
         let panner = matches!(y, LeftPan | RightPan);
         match x {
-            // 8D and 16D consume spatial, pan and reverb.
-            EightD | SixteenD => {
-                panner || y == Mono || y.category() == Category::Reverb || y == SlowedReverb
-            }
+            EightD | SixteenD => panner || y == Mono,
             SlowedReverb => y.category() == Category::Reverb,
             Mono => spatial,
-            Surround => y.category() == Category::Stereo,
+            Surround => y.category() == Category::Stereo && y != Swap,
             AutoPan => panner,
-            SmartMix => y.category() == Category::Speed,
             _ => false,
         }
     };
@@ -138,19 +146,23 @@ fn conflict_matrix_follows_the_rules() {
 
 #[test]
 fn conflicts_report_and_never_remove_silently() {
-    let mut p = profile(&[BassBoost, Chamber, LeftPan]);
+    let mut p = profile(&[BassBoost, Clarity, AutoPan]);
     let before = p;
     assert_eq!(
         p.on(EightD),
         Err(ProfileError::Conflict {
             effect: EightD,
-            replaces: vec![Chamber, LeftPan],
+            replaces: vec![AutoPan],
         })
     );
     assert!(p.toggle(TrebleBoost).is_err());
     assert_eq!(p, before);
-    assert_eq!(p.replace(EightD), [Chamber, LeftPan]);
-    assert_eq!(p.effects().collect::<Vec<_>>(), vec![EightD, BassBoost]);
+    assert_eq!(p.replace(EightD), [AutoPan]);
+    assert_eq!(p.replace(TrebleBoost), [Clarity]);
+    assert_eq!(
+        p.effects().collect::<Vec<_>>(),
+        vec![EightD, BassBoost, TrebleBoost]
+    );
 }
 
 #[test]
@@ -192,8 +204,8 @@ fn serde_uses_keys_and_ignores_unknown_entries() {
     assert_eq!(json, r#"["8d","bassboost","fade-in"]"#);
     assert_eq!(serde_json::from_str::<Profile>(&json).unwrap(), p);
     let loaded: Profile =
-        serde_json::from_str(r#"["future-effect","8d","chamber","bassboost"]"#).unwrap();
-    // chamber conflicts with the earlier 8d.
+        serde_json::from_str(r#"["future-effect","8d","3d","bassboost"]"#).unwrap();
+    // 3d conflicts with the earlier 8d.
     assert_eq!(loaded, profile(&[EightD, BassBoost]));
 }
 

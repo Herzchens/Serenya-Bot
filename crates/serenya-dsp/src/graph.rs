@@ -21,14 +21,25 @@ use crate::speed::resample::Resampler;
 use crate::speed::stretch::TimeStretch;
 use crate::{Category, Effect, Profile};
 
-/// Processing order of the 1:1 nodes.
-const ORDER: [Category; 5] = [
-    Category::Speed,
-    Category::Enhanced,
-    Category::Stereo,
-    Category::Spatial,
-    Category::Reverb,
-];
+/// Where a 1:1 node belongs in the chain.
+fn place(effect: Effect) -> u8 {
+    match effect {
+        // Noise is told from music before anything is lifted, and lo-fi
+        // saturates what it is given.
+        Effect::Denoise => 1,
+        Effect::Lofi => 2,
+        // These carry the sound around the listener, its room with it: after
+        // them a room would fill the side they have just left.
+        Effect::EightD | Effect::SixteenD => 7,
+        _ => match effect.category() {
+            Category::Speed => 0,
+            Category::Enhanced => 3,
+            Category::Stereo => 4,
+            Category::Spatial => 5,
+            Category::Reverb | Category::Transition => 6,
+        },
+    }
+}
 
 /// The length-changing stage of a speed effect.
 fn stretch(effect: Effect) -> Option<Box<dyn Stretch>> {
@@ -116,15 +127,9 @@ impl Graph {
             Some(tempo) => Some(Box::new(TimeStretch::new(tempo)) as Box<dyn Stretch>),
             None => profile.effects().find_map(stretch),
         };
-        let mut nodes = Vec::new();
-        for category in ORDER {
-            nodes.extend(
-                profile
-                    .effects()
-                    .filter(|e| e.category() == category)
-                    .filter_map(node),
-            );
-        }
+        let mut effects: Vec<Effect> = profile.effects().collect();
+        effects.sort_by_key(|e| place(*e));
+        let nodes: Vec<_> = effects.into_iter().filter_map(node).collect();
         // An empty chain is a true bypass.
         let limiter = (speed.is_some() || !nodes.is_empty()).then(Limiter::new);
         Self {

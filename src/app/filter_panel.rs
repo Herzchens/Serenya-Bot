@@ -35,6 +35,27 @@ fn active(profile: &Profile, category: Category) -> Vec<Effect> {
         .collect()
 }
 
+/// How many of `left` can be on at once, together with `chosen`.
+fn together(chosen: &[Effect], left: &[Effect]) -> usize {
+    let Some((next, left)) = left.split_first() else {
+        return chosen.len();
+    };
+    let without = together(chosen, left);
+    if chosen.iter().any(|e| e.conflicts_with(*next)) {
+        return without;
+    }
+    without.max(together(&[chosen, &[*next]].concat(), left))
+}
+
+/// Within one category a new choice takes the place of what it excludes.
+fn make_room(profile: &mut Profile, effect: Effect) {
+    for other in profile.conflicts(effect) {
+        if other.category() == effect.category() {
+            profile.off(other);
+        }
+    }
+}
+
 fn ask_tempo() -> Reply {
     let mut ask = Reply::info("").private();
     ask.modal = Some(Modal {
@@ -115,11 +136,6 @@ impl App {
             });
 
         let offered = self.offered(shown);
-        // Most categories hold one effect at a time; a fade in and a fade out
-        // go together.
-        let pairs = offered
-            .iter()
-            .any(|a| offered.iter().any(|b| a != b && !a.conflicts_with(*b)));
         if !offered.is_empty() {
             let choices = offered.iter().map(|effect| Choice {
                 value: effect.key().into(),
@@ -131,7 +147,7 @@ impl App {
                 action: format!("filters:set:{}", shown.key()),
                 placeholder: tr!("filters.pick_effect", name = category_name(shown)),
                 choices: choices.collect(),
-                most: if pairs { 2 } else { 1 },
+                most: together(&[], &offered),
             });
         }
 
@@ -197,16 +213,19 @@ impl App {
                     }
                 }
                 wanted.retain(|e| !profile.is_active(*e));
+                // A menu cannot take a number, so that is asked for at the end.
+                let tempo = wanted.contains(&Effect::Tempo);
+                wanted.retain(|e| *e != Effect::Tempo);
                 for effect in wanted {
-                    // A menu cannot take a number.
-                    if effect == Effect::Tempo {
-                        return Ok(ask_tempo());
-                    }
+                    make_room(&mut profile, effect);
                     if let Err(error) = profile.on(effect) {
                         return clash(effect.key(), effect, shown, error);
                     }
                 }
                 self.save_profile(caller, profile).await?;
+                if tempo {
+                    return Ok(ask_tempo());
+                }
             }
             ("replace", Some(target)) => {
                 let (key, speed) = match target.split_once('=') {
@@ -255,10 +274,7 @@ impl App {
             return refuse(tr!("filters.bad_speed"));
         };
         let mut profile = self.stored_profile(caller.user).await?;
-        // Within one category the new choice takes the place of the old one.
-        for effect in active(&profile, Category::Speed) {
-            profile.off(effect);
-        }
+        make_room(&mut profile, Effect::Tempo);
         if let Err(error) = profile.set_tempo(speed) {
             let target = format!("{}={speed}", Effect::Tempo.key());
             return clash(&target, Effect::Tempo, Category::Speed, error);
