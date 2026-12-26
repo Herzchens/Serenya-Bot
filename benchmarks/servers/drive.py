@@ -180,9 +180,11 @@ class Box:
                 faults += int(f[7])
                 for t in os.listdir(f"/proc/{p}/task"):
                     threads += 1
-                    for line in open(f"/proc/{p}/task/{t}/status"):
-                        if line.startswith("voluntary"):
-                            wake += int(line.split()[1])
+                    # A thread may end between the listing and the reading; the process is still there.
+                    with contextlib.suppress(OSError):
+                        for line in open(f"/proc/{p}/task/{t}/status"):
+                            if line.startswith("voluntary"):
+                                wake += int(line.split()[1])
                 if deep:
                     r = {
                         line.split(":")[0]: int(line.split()[1])
