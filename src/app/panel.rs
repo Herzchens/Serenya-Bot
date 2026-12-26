@@ -615,8 +615,19 @@ impl App {
         crate::logging::spawn(async move { app.redraw(guild, panel).await });
     }
 
+    /// Whether `panel` is still the one of `guild`.
+    fn is_kept(&self, guild: u64, panel: &Arc<Panel>) -> bool {
+        let panels = self.panels();
+        panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, panel))
+    }
+
     async fn redraw(&self, guild: u64, panel: Arc<Panel>) {
         let mut drawn = panel.drawing.lock().await;
+        // The one that replaced it removes its message. Posted again after
+        // that, it would stay for good.
+        if !self.is_kept(guild, &panel) {
+            return;
+        }
         // Cleared before anything is read, so that a later change is not lost.
         panel.queued.store(false, Ordering::Release);
         let mut playing = self.playing(guild).await;
@@ -629,6 +640,9 @@ impl App {
         let covered = panel.covered.load(Ordering::Acquire);
         if moves || covered {
             tokio::time::sleep(AFTER_ANNOUNCEMENT).await;
+            if !self.is_kept(guild, &panel) {
+                return;
+            }
             playing = self.playing(guild).await;
         }
         // Read again: what was posted while this waited is above the panel too.
