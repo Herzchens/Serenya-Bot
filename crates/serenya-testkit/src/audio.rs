@@ -267,6 +267,11 @@ impl Consumer {
     /// One packet as the mixer would take it: raw bytes and decoded stereo.
     pub async fn packet(&mut self) -> Option<(Vec<u8>, Vec<f32>)> {
         self.ready().await;
+        self.due().await
+    }
+
+    /// The same without waiting for a pipeline that is behind.
+    pub async fn due(&mut self) -> Option<(Vec<u8>, Vec<f32>)> {
         let packet = self.parsed.format.next_packet().ok()??;
         let audio = self.parsed.decoder.decode(&packet).expect("decodable");
         let mut samples = Vec::new();

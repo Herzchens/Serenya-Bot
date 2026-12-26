@@ -12,6 +12,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::cuts::Cuts;
 use crate::demux::OUTPUT_RATE;
 use crate::error::AudioError;
 use crate::http::{Counters, Fetcher, header_map, parse_url};
@@ -66,6 +67,8 @@ pub struct OpenOptions {
     /// Bits per second at which what is transcoded is also encoded:
     /// [`Mode::Encode`] instead of [`Mode::Transcode`].
     pub encode: Option<u32>,
+    /// Parts of the source that are not played.
+    pub cuts: Cuts,
 }
 
 pub struct Pipeline {
@@ -363,19 +366,18 @@ impl Engine {
         let (shared, events) = Shared::new(cancel.clone(), counters, to_frames(options.start));
         shared.counters.supply.set_reader(Arc::downgrade(&shared));
         let floor = u64::from(OUTPUT_RATE) / 25;
+        let start = options.start;
         let worker = Worker::new(
             shared.clone(),
             spec,
-            options.mode,
-            options.processor,
-            options.encode,
+            options,
             to_frames(self.config.buffer).max(floor),
             to_frames(self.config.passthrough_buffer).max(floor),
         );
         let (ready, opened) = oneshot::channel();
         let mut abandon = Abandon(Some(shared.clone()));
         let guard = Guard::new(shared.clone(), Active::new(&self.active), permit);
-        Run::new(worker, options.start, ready, self.pool.clone(), guard).submit();
+        Run::new(worker, start, ready, self.pool.clone(), guard).submit();
         let info = match opened
             .await
             .map_err(|_| AudioError::Internal("decoder exited while opening".into()))
