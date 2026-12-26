@@ -377,7 +377,12 @@ struct Account {
 impl Account {
     fn new(host: &Host, index: usize, requests: Option<RequestLog>) -> Self {
         let songbird = Songbird::serenity_from_config(host.voice.clone());
-        let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone(), index));
+        let platform = Arc::new(Discord::new(
+            songbird.clone(),
+            host.voice.get_scheduler(),
+            host.fleet.clone(),
+            index,
+        ));
         let app = Arc::new(
             host.template
                 .sibling(platform.clone())
@@ -526,6 +531,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let voice = voice_config();
     let unused = Arc::new(Discord::new(
         Songbird::serenity_from_config(voice.clone()),
+        voice.get_scheduler(),
         fleet.clone(),
         0,
     ));

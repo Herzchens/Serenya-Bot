@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
+use super::quality::Sample;
 use super::state::{Effect, SessionSettings, SessionState, TimerKind};
 
 /// Pending messages per guild before senders wait.
@@ -20,6 +21,8 @@ pub trait Backend: Send + Sync + 'static {
     fn execute(&self, session: &SessionHandle, effect: Effect);
     /// Source position of the audio that has been played.
     fn position(&self) -> Duration;
+    /// Steps of the playing song that had no audio in time.
+    fn gaps(&self) -> u64;
 }
 
 type Work = Box<dyn FnOnce(&mut SessionState, Duration) + Send>;
@@ -28,6 +31,7 @@ enum Message {
     Work(Work),
     Timer(TimerKind, u64),
     Watch(Watcher),
+    Heartbeat(Sample),
     Close,
 }
 
@@ -109,6 +113,14 @@ impl SessionHandle {
             .map_err(|_| SessionClosed)
     }
 
+    /// How the voice server answered a heartbeat; the gaps are added here.
+    pub async fn heartbeat(&self, sample: Sample) -> Result<(), SessionClosed> {
+        self.tx
+            .send(Message::Heartbeat(sample))
+            .await
+            .map_err(|_| SessionClosed)
+    }
+
     pub async fn close(&self) {
         // A closed channel already means there is nothing left to stop.
         let _ = self.tx.send(Message::Close).await;
@@ -156,6 +168,10 @@ async fn run(
         match message {
             Message::Work(work) => work(&mut state, backend.position()),
             Message::Timer(kind, token) => state.on_timer(kind, token),
+            Message::Heartbeat(sample) => state.on_heartbeat(Sample {
+                gaps: backend.gaps(),
+                ..sample
+            }),
             Message::Watch(new) => watcher = Some(new),
             Message::Close => break,
         }
@@ -229,6 +245,10 @@ mod tests {
             if let Ok(mut log) = self.0.lock() {
                 log.push(name);
             }
+        }
+
+        fn gaps(&self) -> u64 {
+            0
         }
 
         fn position(&self) -> Duration {
