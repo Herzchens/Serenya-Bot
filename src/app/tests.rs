@@ -1278,19 +1278,49 @@ async fn a_new_gateway_session_does_not_cost_the_music() {
         assert!(queue.body.contains("two"), "{what}: {}", queue.body);
     };
 
-    rig.app.check_voice(|_| Some(Some(ROOM))).await;
-    assert_eq!(
-        rig.joins.load(Ordering::SeqCst),
-        joined,
-        "nothing to repair"
-    );
-    rig.app.bot_voice(1, None).await;
-    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
-    kept("told late").await;
+    rig.app.renew_voice().await;
+    let joins = || rig.joins.load(Ordering::SeqCst) - joined;
+    assert_eq!(joins(), 0, "the session is the same");
 
-    rig.app.check_voice(|_| Some(None)).await;
-    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 2);
-    kept("told at once").await;
+    // Discord ends the voice of the old session whenever it likes. The bot does
+    // not wait for that.
+    rig.app.new_gateway_session();
+    rig.app.renew_voice().await;
+    assert_eq!(joins(), 1);
+    kept("renewed").await;
+    rig.app.renew_voice().await;
+    assert_eq!(joins(), 1, "it belongs to the new session now");
+
+    // It once ended before the bot had got round to it.
+    rig.app.new_gateway_session();
+    rig.app.bot_voice(1, None).await;
+    assert_eq!(joins(), 2);
+    kept("ended by Discord").await;
+
+    // A person who removes the bot right after is taken at their word.
+    rig.app.bot_voice(1, None).await;
+    assert_eq!(joins(), 2);
+    refused(&rig.say(ALICE, "skip").await, "no track currently playing");
+}
+
+/// After a longer outage the bot had used up its attempts, and stayed silent in
+/// its channel although everything worked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn voice_given_up_during_an_outage_is_joined_when_the_gateway_is_back() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+    let session = rig.app.session(1).await.unwrap();
+    let given_up = session.run(|s, _| {
+        s.on_voice_lost();
+        (0..9).any(|_| s.next_repair(std::time::Instant::now()).is_none())
+    });
+    assert!(given_up.await.unwrap());
+    rig.app.renew_voice().await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    let queue = rig.say(ALICE, "queue").await;
+    assert!(queue.body.contains("two"), "{}", queue.body);
 }
 
 /// `join` once answered that the bot is there already, though it was not heard.
