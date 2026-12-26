@@ -39,7 +39,7 @@ pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
-use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
+use crate::app::{App, Caller, Listed, LivePanels, PLAYER_MENU, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Reply, Row, Settling, Tone};
@@ -1094,7 +1094,7 @@ impl Handler {
             .unwrap_or_default();
         // The panel stays for as long as its session; its controls check
         // the session themselves.
-        let panel = action.starts_with("control:") || action == "advanced:player";
+        let panel = action.starts_with("control:") || action.starts_with(PLAYER_MENU);
         // So may a message that was shown anew: its age says nothing then.
         let open = self.app.controls.find(keys(&interaction.message)).is_some();
         let old = !panel && !open && stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));

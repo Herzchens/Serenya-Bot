@@ -4,7 +4,7 @@
 use serenya_dsp::{Category, Effect, Profile, ProfileError};
 
 use super::audio::{category, speed, tempo};
-use super::{App, Caller, Outcome, refuse, warn};
+use super::{App, Caller, Failed, Outcome, refuse, warn};
 use crate::commands::registry::FILTERS;
 use crate::tr;
 use crate::ui::events::Event;
@@ -271,7 +271,12 @@ impl App {
     pub(super) async fn tempo_typed(&self, caller: Caller, values: &[String]) -> Outcome {
         self.effect(Effect::Tempo.key())?;
         let Some(speed) = values.first().and_then(|v| tempo(v.trim())) else {
-            return refuse(tr!("filters.bad_speed"));
+            // Drawn again as well: Discord keeps the tempo picked, and says
+            // nothing when it is picked a second time.
+            let profile = self.stored_profile(caller.user).await?;
+            let said = Failed(tr!("filters.bad_speed"), Event::BadInput, Vec::new());
+            let panel = self.panel_of(&profile, Category::Speed)?.in_place();
+            return Ok(panel.aside(Self::dress("filters", said.reply()).private()));
         };
         let mut profile = self.stored_profile(caller.user).await?;
         make_room(&mut profile, Effect::Tempo);
