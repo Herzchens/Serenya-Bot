@@ -39,7 +39,7 @@ use render::Rendered;
 use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
+use crate::ui::reply::{CONTROL_LIFETIME, Reply, Row, Settling, Tone};
 use serenity::futures::future::{BoxFuture, OptionFuture};
 use tokio::sync::oneshot;
 
@@ -156,13 +156,23 @@ fn by_dm(path: &str, reply: &Reply) -> bool {
         "settings user",
     ];
     reply.private
-        && reply.rows.is_empty()
+        && reply.rows.iter().all(browses)
         && matches!(reply.tone, Tone::Success | Tone::Info)
         && personal.iter().any(|p| path.starts_with(p))
 }
 
+/// Whether a row only browses the list above it. A direct message does without:
+/// its controls would not say which server they are used in.
+fn browses(row: &Row) -> bool {
+    match row {
+        Row::Buttons(buttons) => buttons.iter().all(|b| b.action.starts_with("turn:")),
+        Row::Select { action, .. } | Row::Toggles { action, .. } => action == "again",
+    }
+}
+
 /// Sends `reply` to `user` and returns what to say in the channel instead.
-async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
+async fn whisper(http: &Http, user: UserId, mut reply: Reply) -> Reply {
+    reply.rows.retain(|row| !browses(row));
     let rendered = Rendered::from(reply);
     let sent = async {
         let channel = http
@@ -1295,6 +1305,10 @@ mod tests {
         let button = Button::new("delete:1", "Delete", ButtonStyle::Danger);
         let asking = own().row(Row::Buttons(vec![button]));
         assert!(!by_dm("playlist delete", &asking));
+        // The pages of a list are turned in the server only, but the list is
+        // no less personal for having some.
+        let next = Button::new("turn:next:1:history", "Next", ButtonStyle::Secondary);
+        assert!(by_dm("history show", &own().row(Row::Buttons(vec![next]))));
     }
 
     /// Discord as far as a direct message needs it, and what it was sent.
