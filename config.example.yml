@@ -38,8 +38,9 @@ bot:
   public-instances: []
   support-url: ""
   # Language of the bot's messages. "en" and "vi" are built in; for another,
-  # or to reword one, put a copy of language/en.toml from the repository in
-  # language-dir and give its name without ".toml".
+  # or to reword one, put a file with the messages to change, taken from
+  # language/en.toml in the repository, in language-dir and give its name
+  # without ".toml". Leave out the rest, so that updates still reach them.
   language: "en"
   language-dir: "language"
   # Shows under the bot's name how many people are in voice channels with it,

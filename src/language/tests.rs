@@ -20,8 +20,9 @@ fn a_translation_replaces_only_what_it_defines() {
     let mut catalog = Catalog::english();
     catalog.messages.insert("a".into(), "one {n}".into());
     catalog.messages.insert("b".into(), "two".into());
+    let given = catalog.clone();
     let loaded = catalog
-        .apply("vi.toml", "a = \"mot {n}\"\nextra = \"x\"\n")
+        .apply(&given, "vi.toml", "a = \"mot {n}\"\nextra = \"x\"\n")
         .unwrap();
     assert_eq!(loaded.replaced, 1);
     assert_eq!(loaded.unknown, ["extra"]);
@@ -33,6 +34,7 @@ fn a_translation_replaces_only_what_it_defines() {
 fn a_translation_cannot_invent_placeholders_or_break_braces() {
     let mut catalog = Catalog::english();
     catalog.messages.insert("a".into(), "one {n}".into());
+    let given = catalog.clone();
     for bad in [
         "a = \"{other}\"",
         "a = \"{\"",
@@ -40,7 +42,7 @@ fn a_translation_cannot_invent_placeholders_or_break_braces() {
         "a = 3",
         "a = [",
     ] {
-        assert!(catalog.apply("x.toml", bad).is_err(), "{bad}");
+        assert!(catalog.apply(&given, "x.toml", bad).is_err(), "{bad}");
     }
 }
 
@@ -196,6 +198,7 @@ fn the_shipped_catalogs_are_valid() {
             let mut catalog = Catalog::english();
             let loaded = catalog
                 .apply(
+                    &Catalog::english(),
                     &path.display().to_string(),
                     &std::fs::read_to_string(&path).unwrap(),
                 )
@@ -229,4 +232,34 @@ fn a_chosen_language_that_is_gone_is_the_common_one() {
     assert_ne!(shown("vi"), shown("en"));
     let inside = spoken_in(Some(named("vi")), || crate::tr!("settings.automatic"));
     assert_eq!(inside, shown("vi"));
+}
+
+/// The messages in the folder may be those of an older version, whose text
+/// had fewer values in it than the bot gives now.
+#[test]
+fn reworded_english_does_not_cost_a_translation() {
+    let dir = std::env::temp_dir().join(format!("serenya-language-old-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("en.toml"),
+        "benchmark.probe_failed = \"failed after {ms} ms\"\n",
+    )
+    .unwrap();
+    let vietnamese = Catalog::load(&dir, "vi").map(|(catalog, _)| catalog);
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(vietnamese.unwrap().render("no", &[]), "không");
+}
+
+#[test]
+fn a_mistake_in_the_folder_leaves_a_built_in_language_as_it_is() {
+    let dir = std::env::temp_dir().join(format!("serenya-language-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vi.toml"), "no = \"{what}\"\n").unwrap();
+    std::fs::write(dir.join("xx.toml"), "no = \"{what}\"\n").unwrap();
+    let common = Arc::new(Catalog::english());
+    let shown = |code| chosen(&dir, code, &common).render("no", &[]);
+    let (vietnamese, other) = (shown("vi"), shown("xx"));
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(vietnamese, "không");
+    assert_eq!(other, common.render("no", &[]));
 }

@@ -169,12 +169,13 @@ impl Catalog {
         Self { messages }
     }
 
-    /// Applies a catalog file on top of this one.
-    pub fn apply(&mut self, name: &str, source: &str) -> Result<Loaded, LanguageError> {
+    /// Applies a catalog file on top of this one. `given` has the messages as
+    /// the code fills them in, which a file applied earlier may have reworded.
+    fn apply(&mut self, given: &Self, name: &str, source: &str) -> Result<Loaded, LanguageError> {
         let fail = |why: String| LanguageError(format!("{name}: {why}"));
         let mut loaded = Loaded::default();
         for (key, text) in parse(source).map_err(fail)? {
-            let Some(original) = self.messages.get(&key) else {
+            let Some(original) = given.messages.get(&key) else {
                 loaded.unknown.push(key);
                 continue;
             };
@@ -191,10 +192,25 @@ impl Catalog {
         Ok(loaded)
     }
 
+    /// What is built in for `code`, if anything is.
+    fn built_in(code: &str) -> Result<Option<Self>, LanguageError> {
+        let english = Self::english();
+        match code {
+            "en" => Ok(Some(english)),
+            "vi" => {
+                let mut catalog = english.clone();
+                catalog.apply(&english, "vi.toml", VIETNAMESE)?;
+                Ok(Some(catalog))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// English, then `<dir>/en.toml` (reworded English), then what is built in
     /// for `code`, then `<dir>/<code>.toml`.
     pub fn load(dir: &Path, code: &str) -> Result<(Self, Vec<Loaded>), LanguageError> {
-        let mut catalog = Self::english();
+        let english = Self::english();
+        let mut catalog = english.clone();
         let mut loaded = Vec::new();
         let mut files = vec!["en"];
         if code != "en" {
@@ -203,11 +219,13 @@ impl Catalog {
         for stem in files {
             let built_in = matches!(stem, "en" | "vi");
             if stem == "vi" {
-                catalog.apply("vi.toml", VIETNAMESE)?;
+                catalog.apply(&english, "vi.toml", VIETNAMESE)?;
             }
             let path = dir.join(format!("{stem}.toml"));
             match std::fs::read_to_string(&path) {
-                Ok(source) => loaded.push(catalog.apply(&format!("{stem}.toml"), &source)?),
+                Ok(source) => {
+                    loaded.push(catalog.apply(&english, &format!("{stem}.toml"), &source)?)
+                }
                 Err(e) if built_in && e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     return Err(LanguageError(format!(
@@ -298,8 +316,27 @@ fn common() -> Arc<Catalog> {
     active.common.clone()
 }
 
-/// The catalog of a language people can choose. One that cannot be read is
-/// the common one until the configuration is read again.
+/// The catalog of `code`. With a mistake in the folder it is the one built in,
+/// or the common one for a language that only the folder has.
+fn chosen(dir: &Path, code: &str, common: &Arc<Catalog>) -> Arc<Catalog> {
+    match Catalog::load(dir, code) {
+        Ok((catalog, _)) => Arc::new(catalog),
+        Err(error) => {
+            tracing::warn!(%error, language = code, "cannot use the language files for a language somebody chose");
+            match Catalog::built_in(code) {
+                Ok(Some(catalog)) => Arc::new(catalog),
+                Ok(None) => common.clone(),
+                Err(error) => {
+                    tracing::error!(%error, language = code, "a built-in language is broken");
+                    common.clone()
+                }
+            }
+        }
+    }
+}
+
+/// The catalog of a language people can choose. It is kept until
+/// the configuration is read again.
 pub fn named(code: &str) -> Arc<Catalog> {
     let active = ACTIVE.read().unwrap_or_else(PoisonError::into_inner);
     if let Some(known) = active.chosen.get(code) {
@@ -307,13 +344,7 @@ pub fn named(code: &str) -> Arc<Catalog> {
     }
     drop(active);
     let mut active = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
-    let catalog = match Catalog::load(&active.dir, code) {
-        Ok((catalog, _)) => Arc::new(catalog),
-        Err(error) => {
-            tracing::warn!(%error, language = code, "cannot use a language somebody chose");
-            active.common.clone()
-        }
-    };
+    let catalog = chosen(&active.dir, code, &active.common);
     active.chosen.insert(code.to_owned(), catalog.clone());
     catalog
 }
