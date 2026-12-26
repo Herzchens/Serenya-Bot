@@ -275,7 +275,13 @@ impl App {
         self.platform.voice(guild).disconnect().await;
         // Joining before Discord reports the departure would let that late
         // report cancel the join. Without a report, try anyway.
-        let _ = tokio::time::timeout(DEPARTURE_TIMEOUT, left.notified()).await;
+        let reported = tokio::time::timeout(DEPARTURE_TIMEOUT, left.notified()).await;
+        if reported.is_err() {
+            tracing::warn!(
+                guild_id = guild,
+                "Discord did not report that the bot left voice"
+            );
+        }
         let joined = self.platform.join(guild, channel).await;
         self.rejoining().remove(&guild);
         joined?;

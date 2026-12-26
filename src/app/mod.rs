@@ -315,12 +315,17 @@ impl App {
             .buffer_unordered(NAME_LOOKUPS);
         let mut found = Vec::new();
         // Failures leave the link, which still works.
-        let _ = tokio::time::timeout(NAME_TIMEOUT, async {
+        let all = tokio::time::timeout(NAME_TIMEOUT, async {
             while let Some(track) = lookups.next().await {
-                found.extend(track.ok());
+                match track {
+                    Ok(track) => found.push(track),
+                    Err(error) => tracing::debug!(%error, "cannot look up a name"),
+                }
             }
-        })
-        .await;
+        });
+        if all.await.is_err() {
+            tracing::debug!("some names did not arrive in time");
+        }
         found
     }
 
