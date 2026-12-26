@@ -456,7 +456,7 @@ fn autoplay_goes_on_after_a_song_that_does_not_play() {
 }
 
 #[test]
-fn autoplay_goes_by_the_songs_of_the_session_owner() {
+fn autoplay_goes_by_the_newest_songs_anybody_added() {
     let songs = [("a1", ALICE), ("b1", BOB), ("a2", ALICE), ("b2", BOB)];
     let mut s = playing(&[ALICE, BOB], &songs);
     s.autoplay = true;
@@ -464,19 +464,16 @@ fn autoplay_goes_by_the_songs_of_the_session_owner() {
         s.on_started(s.generation(), true);
         s.on_finished(s.generation());
     }
-    let mut firsts = Vec::new();
-    for name in ["x", "y", "z"] {
+    for (turn, name) in ["x", "y", "z"].into_iter().enumerate() {
         let (taste, token) = wanted(&s.take_effects()).unwrap();
-        assert_eq!((taste.owner, taste.own.len()), (Some(ALICE), 2));
-        let first = taste.own[0].title.clone();
-        s.on_autoplay(token, Some(suggested(name, &first)));
-        firsts.push(first);
+        assert_eq!((taste.owner, taste.turn), (Some(ALICE), turn));
+        // What autoplay found is not taken for a wish.
+        assert_eq!(titles(&taste.own), ["b2", "a2", "b1", "a1"]);
+        s.on_autoplay(token, Some(suggested(name, "b2")));
         s.take_effects();
         s.on_started(s.generation(), true);
         s.on_finished(s.generation());
     }
-    // They take turns, and what autoplay found is not taken for a wish.
-    assert_eq!(firsts, ["a2", "a1", "a2"]);
 }
 
 #[test]

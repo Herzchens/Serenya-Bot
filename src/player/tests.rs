@@ -1,6 +1,7 @@
 //! Real resolver, engine, store and session against a local HTTP server. Only
 //! the voice connection is replaced.
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -14,7 +15,7 @@ use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 
-use super::autoplay::first_unheard;
+use super::autoplay::{another_lead, first_unheard};
 use super::timings::Stage;
 use super::{Player, Playing, Services, Voice};
 use crate::domain::perms::{Actor, Presence};
@@ -1385,6 +1386,7 @@ fn autoplay_does_not_repeat_a_song_under_another_address() {
         track.duration = Some(Duration::from_secs(200));
         track
     };
+    let nobody = HashSet::new();
     let heard = [song(ProviderId::Spotify, "s", "Song")];
     let radio = || {
         vec![
@@ -1392,9 +1394,47 @@ fn autoplay_does_not_repeat_a_song_under_another_address() {
             song(ProviderId::YouTubeMusic, "new", "Next"),
         ]
     };
-    assert_eq!(first_unheard(radio(), &heard).unwrap().id, "new");
+    assert_eq!(first_unheard(radio(), &heard, &nobody).unwrap().id, "new");
     let heard = [&heard[..], &radio()[1..]].concat();
-    assert!(first_unheard(radio(), &heard).is_none());
+    assert!(first_unheard(radio(), &heard, &nobody).is_none());
+}
+
+/// Who listened to fast music all day and turned to calm music got fast music.
+#[test]
+fn autoplay_stays_with_the_mood_of_the_newest_song() {
+    let song = |title: &str, artist: &str| {
+        let mut track = TrackInfo::new(ProviderId::YouTubeMusic, title, "https://y/", title);
+        track.artists = vec![artist.into()];
+        track.duration = Some(Duration::from_secs(200));
+        track
+    };
+    let own = [
+        song("calm 2", "Quiet"),
+        song("calm 1", "Soft"),
+        song("fast 2", "Loud"),
+        song("fast 1", "Racer"),
+    ];
+    let around = || ["Hush", "Still", "SOFT ", "Low", "Mild", "Loud Later"];
+    let around: Vec<_> = around()
+        .into_iter()
+        .map(|a| song(&format!("by {a}"), a))
+        .collect();
+    let leads: Vec<_> = (0..4)
+        .map(|turn| another_lead(&own, turn, &around).map(|song| song.title.as_str()))
+        .collect();
+    // None is the newest one itself.
+    assert_eq!(leads, [None, Some("calm 1"), None, Some("calm 1")]);
+    assert!(another_lead(&[], 1, &around).is_none());
+
+    // A history only decides between those that fit about as well.
+    let next = |liked: &[&str]| {
+        let liked = liked.iter().map(|name| (*name).to_owned()).collect();
+        first_unheard(around.clone(), &own, &liked).unwrap().title
+    };
+    assert_eq!(next(&[]), "by Hush");
+    assert_eq!(next(&["racer", "loud"]), "by Hush");
+    assert_eq!(next(&["low"]), "by Low");
+    assert_eq!(next(&["loud later"]), "by Hush", "too far down");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1403,7 +1443,11 @@ async fn a_history_leads_autoplay_only_for_those_who_keep_one() {
     let services = &rig.services;
     let store = &services.store;
     let ids = |songs: Vec<TrackInfo>| songs.into_iter().map(|s| s.id).collect::<Vec<_>>();
-    assert!(services.history_of(USER, 0, &[]).await.is_empty());
+    let seeds = async |user, turn, but: &[_]| {
+        let known = services.listened(user).await;
+        services.history_seeds(known, turn, but).await
+    };
+    assert!(seeds(USER, 0, &[]).await.is_empty());
     for id in ["a", "b", "c", "b"] {
         let song = TrackInfo::new(ProviderId::YouTube, id, format!("https://y/{id}"), id);
         store
@@ -1415,13 +1459,13 @@ async fn a_history_leads_autoplay_only_for_those_who_keep_one() {
             .unwrap();
     }
     // The newest first, each once, and another one each turn.
-    assert_eq!(ids(services.history_of(USER, 0, &[]).await), ["b", "c"]);
-    assert_eq!(ids(services.history_of(USER, 1, &[]).await), ["c", "a"]);
+    assert_eq!(ids(seeds(USER, 0, &[]).await), ["b", "c"]);
+    assert_eq!(ids(seeds(USER, 1, &[]).await), ["c", "a"]);
     let tired = [(ProviderId::YouTube, "b".to_owned())];
-    assert_eq!(ids(services.history_of(USER, 0, &tired).await), ["c", "a"]);
-    assert!(services.history_of(USER + 1, 0, &[]).await.is_empty());
+    assert_eq!(ids(seeds(USER, 0, &tired).await), ["c", "a"]);
+    assert!(seeds(USER + 1, 0, &[]).await.is_empty());
 
     let off = |settings: &mut serenya_store::UserSettings| settings.history_enabled = false;
     store.update_user_settings(USER, off).await.unwrap();
-    assert!(services.history_of(USER, 0, &[]).await.is_empty());
+    assert!(seeds(USER, 0, &[]).await.is_empty());
 }

@@ -275,7 +275,7 @@ Availability is subject to the host's feature configuration and DSP resource bud
 
 - **Lyrics:** retrieve plain or timestamped lyrics for a matching recording, with a choice of catalog and format. Long results can be attached as text files. Lyrics are displayed as text.
 - **Recording information:** inspect metadata such as artist, album, duration, recording identifiers, language and artwork when available.
-- **Autoplay & sleep:** keep playing recordings related to what the session owner added, then to their own listening history if they keep one, or set and cancel a timer to stop playback.
+- **Autoplay & sleep:** keep playing recordings related to the newest songs in the queue, with the listening history of the session owner only to choose between ones that fit equally well, or set and cancel a timer to stop playback.
 
 ### Multiple bot accounts
 
