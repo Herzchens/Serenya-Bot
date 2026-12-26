@@ -1,7 +1,7 @@
 //! The Now Playing panel (section 1 of the response specification).
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -19,12 +19,14 @@ use crate::session::state::Status;
 use crate::tr;
 use crate::ui::events::Event;
 use crate::ui::reply::{
-    Button, ButtonStyle, Choice, Modal, Reply, Row, Tone, counted, escape, truncate,
+    Button, ButtonStyle, Choice, Drawn as Drawing, Modal, Reply, Row, Tone, counted, escape,
+    truncate,
 };
 use crate::ui::views::{ascii_bar, link_label, name, spoken};
 
 /// Everything the panel shows about the session, read at one instant.
 struct Snapshot {
+    drawn: Drawing,
     entry: Entry,
     position: Duration,
     status: Status,
@@ -339,12 +341,19 @@ impl App {
         let Some(session) = self.session(caller.guild).await else {
             return Ok(None);
         };
+        // Before anything is read, so that a later change is not missed.
+        let redraws = self.redraws(caller.guild).load(Ordering::Acquire);
         Ok(session
-            .run(|state, position| {
+            .run(move |state, position| {
                 let status = state.status();
                 let entry = state.queue.current()?.clone();
                 let waiting = || state.queue.waiting();
                 Some(Snapshot {
+                    drawn: Drawing {
+                        play: (entry.id.0, state.play_number()),
+                        changes: state.changes,
+                        redraws,
+                    },
                     position: if let Some(target) = state.seeking() {
                         target
                     } else if status == Status::Held {
@@ -440,6 +449,7 @@ impl App {
             .thumbnail(track.artwork.clone())
             .embed();
         card.panel = true;
+        card.drawn = Some(now.drawn);
         if linkable(&track.url) {
             card.url = Some(track.url.clone());
         }
@@ -570,8 +580,17 @@ impl App {
     }
 
     /// Makes `message` the panel of its server and removes the one before it.
-    pub async fn keep_panel(self: &Arc<Self>, caller: Caller, message: Arc<dyn PanelMessage>) {
-        let play = self.playing(caller.guild).await.map(|(play, _)| play);
+    /// `drawn` comes with its card. What has changed since then is shown.
+    pub async fn keep_panel(
+        self: &Arc<Self>,
+        caller: Caller,
+        message: Arc<dyn PanelMessage>,
+        drawn: Option<Drawing>,
+    ) {
+        let play = match drawn {
+            Some(drawn) => Some(drawn.play),
+            None => self.playing(caller.guild).await.map(|(play, _)| play),
+        };
         // The card of `message` was drawn with the menu of the panel before it.
         let picked = self.picked(caller.guild);
         let panel = Arc::new(Panel {
@@ -597,7 +616,12 @@ impl App {
                 }
             }))
             .await;
-        if watched.is_err() {
+        let changes = session.run(|state, _| state.changes).await;
+        let current = drawn.is_none_or(|drawn| {
+            let redraws = self.redraws(guild).load(Ordering::Acquire);
+            changes.is_ok_and(|changes| changes == drawn.changes) && redraws == drawn.redraws
+        });
+        if watched.is_err() || !current {
             self.panel_changed(guild);
         }
     }
@@ -615,8 +639,16 @@ impl App {
         }
     }
 
+    /// Counts the redraws of `guild`, and of the few servers it shares the
+    /// counter with: those cost it one edit at most.
+    fn redraws(&self, guild: u64) -> &AtomicU64 {
+        // The low 22 bits of an id are no good for telling servers apart.
+        &self.redraws[(guild >> 22) as usize % self.redraws.len()]
+    }
+
     /// Asks for one redraw; changes that arrive before it runs share it.
     pub fn panel_changed(self: &Arc<Self>, guild: u64) {
+        self.redraws(guild).fetch_add(1, Ordering::AcqRel);
         let Some(panel) = self.panels().get(&guild).cloned() else {
             return;
         };

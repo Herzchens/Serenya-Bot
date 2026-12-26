@@ -42,7 +42,7 @@ use render::Rendered;
 use crate::app::{App, Caller, Listed, LivePanels, PLAYER_MENU, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::{CONTROL_LIFETIME, Reply, Row, Settling, Tone};
+use crate::ui::reply::{CONTROL_LIFETIME, Drawn, Reply, Row, Settling, Tone};
 use serenity::futures::future::{BoxFuture, OptionFuture};
 use tokio::sync::oneshot;
 
@@ -399,6 +399,7 @@ impl Surface<'_> {
         let expiry = reply.expires_in();
         let settling = reply.then.clone();
         let panel = reply.panel && !reply.private && !reply.in_place;
+        let drawn = reply.drawn;
         let (summon, spent, in_place) = (reply.summon, reply.spent, reply.in_place);
         let aside = reply.aside.clone();
         let covers = Covers::by(&reply);
@@ -432,7 +433,7 @@ impl Surface<'_> {
         match sent {
             Ok(posted) if panel => {
                 if let Some(caller) = caller {
-                    keep_command_panel(http, app, caller, &posted).await;
+                    keep_command_panel(http, app, caller, &posted, drawn).await;
                 }
             }
             Ok(posted) => match settling {
@@ -681,20 +682,29 @@ async fn send_panel(
 
 /// Puts the panel below an answer that asked for it.
 async fn summon_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller) {
-    if let Some(card) = app.panel_card(caller).await
-        && let Some(message) = send_panel(
-            http,
-            &app.services.panels,
-            ChannelId::new(caller.text_channel),
-            card,
-        )
-        .await
+    let Some(card) = app.panel_card(caller).await else {
+        return;
+    };
+    let drawn = card.drawn;
+    if let Some(message) = send_panel(
+        http,
+        &app.services.panels,
+        ChannelId::new(caller.text_channel),
+        card,
+    )
+    .await
     {
-        app.keep_panel(caller, message).await;
+        app.keep_panel(caller, message, drawn).await;
     }
 }
 
-async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, posted: &Posted) {
+async fn keep_command_panel(
+    http: &Arc<Http>,
+    app: &Arc<App>,
+    caller: Caller,
+    posted: &Posted,
+    drawn: Option<Drawn>,
+) {
     let Posted::Original(token, _) = posted else {
         return;
     };
@@ -706,7 +716,7 @@ async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, po
                 message: sent.id,
                 listed: app.services.panels.list(sent.id.get()),
             };
-            app.keep_panel(caller, Arc::new(message)).await;
+            app.keep_panel(caller, Arc::new(message), drawn).await;
         }
         Err(error) => tracing::debug!(error = causes(&error), "cannot keep the panel current"),
     }
@@ -1261,7 +1271,7 @@ impl Handler {
         let (expiry, vanish) = (reply.expires_in(), reply.vanish);
         let settling = reply.then.clone();
         let settles = settling.is_some();
-        let panel = reply.panel;
+        let (panel, drawn) = (reply.panel, reply.drawn);
         let summon = reply.summon;
         // Everybody sees it here, whatever it asked for.
         let covers = Covers::by(&Reply {
@@ -1292,7 +1302,7 @@ impl Handler {
                         message: sent.id,
                         listed: self.app.services.panels.list(sent.id.get()),
                     };
-                    self.app.keep_panel(caller, Arc::new(message)).await;
+                    self.app.keep_panel(caller, Arc::new(message), drawn).await;
                 } else if let Some(after) = vanish {
                     let http = ctx.http.clone();
                     crate::logging::spawn(async move {

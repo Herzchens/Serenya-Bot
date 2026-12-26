@@ -120,6 +120,8 @@ pub struct Reply {
     pub summon: bool,
     /// The session's Now Playing panel: kept current and never expired.
     pub panel: bool,
+    /// What such a panel was drawn from.
+    pub drawn: Option<Drawn>,
     /// Where the title of an embed leads.
     pub url: Option<String>,
     /// What the message becomes once the work it announces is over.
@@ -147,6 +149,19 @@ impl PartialEq for Place {
 }
 
 impl Eq for Place {}
+
+/// Tells whether what a panel shows has changed since it was drawn: sending it
+/// takes a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawn {
+    /// The queue entry and which play it is.
+    pub play: (u64, u64),
+    /// How often the session had changed.
+    pub changes: u64,
+    /// How often a redraw had been asked for, which covers what a session does
+    /// not know of.
+    pub redraws: u64,
+}
 
 /// A loading card that is edited into its outcome.
 #[derive(Debug, Clone)]
@@ -228,6 +243,7 @@ impl Reply {
             url: None,
             modal: None,
             panel: false,
+            drawn: None,
             summon: false,
         }
     }

@@ -213,6 +213,8 @@ pub struct App {
     batches: SyncMutex<feedback::Batches>,
     pub controls: controls::OpenControls,
     panels: SyncMutex<HashMap<u64, Arc<panel::Panel>>>,
+    /// Counts the redraws that were asked for, by server.
+    redraws: [AtomicU64; 64],
     /// Whose language a panel is in instead of that of the requester, by
     /// server: the queue entry it was asked about, and who asked.
     askers: SyncMutex<HashMap<u64, (u64, u64)>>,
@@ -253,6 +255,7 @@ impl App {
             batches: SyncMutex::default(),
             controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
+            redraws: [const { AtomicU64::new(0) }; 64],
             askers: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
@@ -279,6 +282,7 @@ impl App {
             batches: SyncMutex::default(),
             controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
+            redraws: [const { AtomicU64::new(0) }; 64],
             askers: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),

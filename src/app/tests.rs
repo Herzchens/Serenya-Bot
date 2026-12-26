@@ -16,6 +16,7 @@ use crate::domain::perms::Presence;
 use crate::domain::queue::SteerPosition;
 use crate::player::tests::{FakeVoice, Stale, serve, services};
 use crate::player::{Announce, Voice};
+use crate::session::state::Status;
 use crate::ui::reply::{Button, Reply, Row, Tone};
 
 const OWNER: u64 = 42;
@@ -992,7 +993,7 @@ async fn the_panel_follows_changes_made_elsewhere() {
     rig.queue_paused(ALICE, &["one", "two"]).await;
     let (sender, mut first) = tokio::sync::mpsc::unbounded_channel();
     rig.app
-        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)), None)
         .await;
     rig.say(ALICE, "loop track").await;
     let card = drawn(&mut first).await.unwrap();
@@ -1019,7 +1020,7 @@ async fn the_panel_follows_changes_made_elsewhere() {
     // A second panel takes over; the first is removed.
     let (sender, mut second) = tokio::sync::mpsc::unbounded_channel();
     rig.app
-        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)), None)
         .await;
     while drawn(&mut first).await.is_some() {}
     rig.say(ALICE, "leave").await;
@@ -1029,6 +1030,38 @@ async fn the_panel_follows_changes_made_elsewhere() {
     while !ended.rows.is_empty() {
         ended = drawn(&mut second).await.unwrap();
     }
+}
+
+/// Regression: sending a panel takes a moment, and the song could change in it.
+/// The panel then counted as one of the new song while it showed the old one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_song_that_changes_while_the_panel_is_sent_is_shown() {
+    let rig = Rig::new().await;
+    // The second is long enough not to end meanwhile.
+    rig.queue_paused(ALICE, &["one", "beats-long"]).await;
+    let card = rig.app.panel_card(caller(ALICE)).await.unwrap();
+    assert_eq!(card.title.as_deref(), Some("one"));
+    rig.say(ALICE, "skip").await;
+    let playing = tokio::time::timeout(Duration::from_secs(10), async {
+        let session = rig.app.session(1).await.unwrap();
+        while session.run(|s, _| s.status()).await.unwrap() == Status::Loading {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    playing.await.expect("the next song starts");
+    // Only now has Discord answered.
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    let message = Arc::new(Shown(sender));
+    rig.app.keep_panel(caller(ALICE), message, card.drawn).await;
+    let shown = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(card) = drawn(&mut panel).await {
+                return card.title;
+            }
+        }
+    });
+    let shown = shown.await.expect("the panel stays at the old song");
+    assert_eq!(shown.as_deref(), Some("beats-long"));
 }
 
 /// Discord keeps what was picked in a menu, and says nothing when it is picked
@@ -1054,7 +1087,7 @@ async fn a_choice_of_the_panel_can_be_made_again() {
     rig.queue_paused(ALICE, &["one", "two"]).await;
     let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
     rig.app
-        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)), None)
         .await;
     rig.say(ALICE, "loop track").await;
     let mut shown = menu(&mut panel).await;
@@ -1064,7 +1097,7 @@ async fn a_choice_of_the_panel_can_be_made_again() {
         if value == "history" {
             let (sender, next) = tokio::sync::mpsc::unbounded_channel();
             let next_panel = Arc::new(Shown(sender));
-            rig.app.keep_panel(caller(ALICE), next_panel).await;
+            rig.app.keep_panel(caller(ALICE), next_panel, None).await;
             panel = next;
         }
         let picked = [value.to_owned()];
@@ -1099,7 +1132,9 @@ async fn the_panel_moves_below_the_answers_to_commands() {
     quiet.unwrap();
     let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
     let asked = caller(ALICE);
-    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    rig.app
+        .keep_panel(asked, Arc::new(Shown(sender)), None)
+        .await;
 
     // Another channel does not concern it; answers in a row move it once.
     rig.app.panel_covered(asked.guild, asked.text_channel + 1);
@@ -1130,12 +1165,16 @@ async fn a_panel_that_was_replaced_is_not_posted_again() {
     quiet.unwrap();
     let asked = caller(ALICE);
     let (sender, mut old) = tokio::sync::mpsc::unbounded_channel();
-    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    rig.app
+        .keep_panel(asked, Arc::new(Shown(sender)), None)
+        .await;
     rig.app.panel_covered(asked.guild, asked.text_channel);
     // It waits for more answers before it moves.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let (sender, _new) = tokio::sync::mpsc::unbounded_channel();
-    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    rig.app
+        .keep_panel(asked, Arc::new(Shown(sender)), None)
+        .await;
     let seen = async {
         while drawn(&mut old).await.is_some() {}
         old.recv().await
@@ -1151,7 +1190,7 @@ async fn the_panel_follows_the_choices_of_the_listener() {
     rig.queue_paused(ALICE, &["one", "two"]).await;
     let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
     rig.app
-        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)), None)
         .await;
     for (said, field, value) in [
         ("filter spatial 16d on", "Active Filters", "16d"),

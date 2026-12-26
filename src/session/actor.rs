@@ -190,6 +190,7 @@ async fn run(
         let now = state.fingerprint();
         if now != shown {
             shown = now;
+            state.changes += 1;
             if let Some(watcher) = &watcher {
                 watcher();
             }

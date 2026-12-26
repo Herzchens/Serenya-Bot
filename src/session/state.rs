@@ -279,6 +279,8 @@ pub struct SessionState {
     outbox: Vec<Effect>,
     /// Where a seek that has not finished is heading.
     seeking: Option<Duration>,
+    /// How often what a panel shows has changed.
+    pub changes: u64,
     /// Told whether the audio that was being prepared started.
     settled: Vec<tokio::sync::oneshot::Sender<bool>>,
     /// Counts [`Self::choice_changed`].
@@ -330,6 +332,7 @@ impl SessionState {
             sleeping: false,
             outbox: Vec::new(),
             seeking: None,
+            changes: 0,
             settled: Vec::new(),
             choices: 0,
         }
