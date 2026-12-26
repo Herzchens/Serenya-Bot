@@ -120,7 +120,8 @@ impl Node for ThreeD {
 }
 
 /// 8D: native port of `apulsator=hz=0.08:amount=0.85` followed by
-/// `aecho=0.8:0.88:40:0.4`, including the hard clip of the echo stage.
+/// `aecho=0.8:0.88:40:0.4`, without the hard clip of the echo stage: what an
+/// effect before it has lifted above full scale is left to the limiter.
 pub(crate) struct EightD {
     lfo: Lfo,
     echo: [Delay; 2],
@@ -155,7 +156,7 @@ impl Node for EightD {
                 let y = (x * cal::EIGHT_D_ECHO_IN as f64
                     + delayed * cal::EIGHT_D_ECHO_DECAY as f64)
                     * cal::EIGHT_D_ECHO_OUT as f64;
-                *sample = y.clamp(-1.0, 1.0) as f32;
+                *sample = y as f32;
             }
         }
     }
