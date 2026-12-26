@@ -1217,6 +1217,45 @@ async fn a_gateway_reconnect_keeps_the_session_and_joins_again() {
     refused(&rig.say(ALICE, "skip").await, "no track currently playing");
 }
 
+/// The bot once posted a notice and waited for somebody to type `reconnect`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_voice_connection_is_joined_again_without_being_asked() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+
+    // The connection says twice that it is gone; that is one repair.
+    tokio::join!(rig.app.voice_lost(1), rig.app.voice_lost(1));
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    let queue = rig.say(ALICE, "queue").await;
+    for name in ["one", "two"] {
+        assert!(queue.body.contains(name), "{}", queue.body);
+    }
+    let again = rig.say(ALICE, "join").await;
+    assert!(again.body.contains("Already"), "{}", again.body);
+}
+
+/// `join` once answered that the bot is there already, though it was not heard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_mend_a_voice_connection_that_is_gone() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    for line in ["join", "play one"] {
+        let session = rig.app.session(1).await.unwrap();
+        session.run(|s, _| s.on_voice_lost()).await.unwrap();
+        let joined = rig.joins.load(Ordering::SeqCst);
+        let line = line.replace("one", &format!("{}/one.wav", rig.base));
+        let reply = rig.say(ALICE, &line).await;
+        assert_ne!(reply.tone, Tone::Error, "{line}: {}", reply.body);
+        assert!(!reply.body.contains("Already"), "{line}: {}", reply.body);
+        assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1, "{line}");
+        let queue = rig.say(ALICE, "queue").await;
+        assert!(queue.body.contains("two"), "{}", queue.body);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_join_to_what_is_no_voice_channel_moves_nothing() {
     let rig = Rig::new().await;
