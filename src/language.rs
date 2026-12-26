@@ -288,9 +288,12 @@ static ACTIVE: LazyLock<RwLock<InUse>> = LazyLock::new(|| {
     })
 });
 
+/// A language to speak in. `None` is the common one.
+pub type Tongue = Option<Arc<Catalog>>;
+
 tokio::task_local! {
-    /// The language of whoever is being answered. `None` is the common one.
-    static SPOKEN: Option<Arc<Catalog>>;
+    /// The language of whoever is being answered.
+    static SPOKEN: Tongue;
 }
 
 /// Loads and installs the language the configuration asks for.
@@ -351,18 +354,23 @@ pub fn named(code: &str) -> Arc<Catalog> {
 
 /// Runs `work` with its messages in `catalog`, or in the common language.
 /// Tasks it spawns speak the common one.
-pub async fn speaking<T>(catalog: Option<Arc<Catalog>>, work: impl Future<Output = T>) -> T {
+pub async fn speaking<T>(catalog: Tongue, work: impl Future<Output = T>) -> T {
     SPOKEN.scope(catalog, work).await
 }
 
 /// [`speaking`] for work that does not wait.
-pub fn spoken_in<T>(catalog: Option<Arc<Catalog>>, work: impl FnOnce() -> T) -> T {
+pub fn spoken_in<T>(catalog: Tongue, work: impl FnOnce() -> T) -> T {
     SPOKEN.sync_scope(catalog, work)
 }
 
 /// The language of whoever is being answered, if this is an answer.
-pub fn spoken() -> Option<Option<Arc<Catalog>>> {
+pub fn spoken() -> Option<Tongue> {
     SPOKEN.try_with(Clone::clone).ok()
+}
+
+/// `work` in the language spoken here, for a task of its own.
+pub fn carried<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
+    speaking(spoken().flatten(), work)
 }
 
 pub fn text(key: &str, args: &[(&str, String)]) -> String {

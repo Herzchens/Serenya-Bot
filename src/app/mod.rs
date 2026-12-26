@@ -213,6 +213,9 @@ pub struct App {
     batches: SyncMutex<feedback::Batches>,
     pub controls: controls::OpenControls,
     panels: SyncMutex<HashMap<u64, Arc<panel::Panel>>>,
+    /// Whose language a panel is in instead of that of the requester, by
+    /// server: the queue entry it was asked about, and who asked.
+    askers: SyncMutex<HashMap<u64, (u64, u64)>>,
     reconnects: SyncMutex<HashMap<u64, Instant>>,
     /// Guilds whose connection `reconnect` is rebuilding right now, each with
     /// the signal that Discord has seen the old one end.
@@ -250,6 +253,7 @@ impl App {
             batches: SyncMutex::default(),
             controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
+            askers: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
@@ -275,6 +279,7 @@ impl App {
             batches: SyncMutex::default(),
             controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
+            askers: SyncMutex::default(),
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
@@ -380,6 +385,10 @@ impl App {
 
     fn pending(&self) -> MutexGuard<'_, playback::Pending> {
         self.choices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn askers(&self) -> MutexGuard<'_, HashMap<u64, (u64, u64)>> {
+        self.askers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn panels(&self) -> MutexGuard<'_, HashMap<u64, Arc<panel::Panel>>> {
@@ -548,15 +557,7 @@ impl App {
         if language::spoken().is_some() {
             return work.await;
         }
-        let chosen = match self.services.store.user_settings(user).await {
-            Ok(settings) => settings.display_language,
-            Err(error) => {
-                tracing::warn!(%error, "cannot read what language to answer in");
-                None
-            }
-        };
-        let catalog = chosen.as_deref().map(language::named);
-        language::speaking(catalog, work).await
+        language::speaking(self.services.tongue_of(user).await, work).await
     }
 
     /// Runs one validated command.
@@ -653,7 +654,7 @@ impl App {
                 self.transport(caller, invocation).await
             }
             "seek" | "fw" | "rw" => self.seek(caller, invocation).await,
-            "nowplaying" => self.now_playing(caller).await,
+            "nowplaying" => self.asked_playing(caller).await,
             "join" => self.join(caller, invocation).await,
             "leave" => self.leave(caller).await,
             "247" => self.stay(caller, invocation).await,

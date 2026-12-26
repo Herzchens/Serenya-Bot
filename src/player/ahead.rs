@@ -9,6 +9,7 @@ use resonare::{AudioResolution, MediaSource, ProviderId, TrackInfo};
 use super::timings::Stage;
 use super::{Failure, Services, Worker, lock};
 use crate::domain::queue::{Entry, EntryId};
+use crate::language;
 use crate::session::actor::SessionHandle;
 use crate::session::state::FailureKind;
 use crate::ui::reasons;
@@ -143,7 +144,9 @@ impl Worker {
                 let answer = match foreseen.of(entry.id) {
                     Some(answer) => answer,
                     None => {
-                        let answer = find(&services, &entry, &[]).await;
+                        let tongue = services.tongue_of(entry.requester).await;
+                        let found = find(&services, &entry, &[]);
+                        let answer = language::speaking(tongue, found).await;
                         // Another failure may be gone by its turn.
                         let lasts = !matches!(&answer, Err(f) if f.kind != FailureKind::Unmatched);
                         if lasts {

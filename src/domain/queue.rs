@@ -71,16 +71,6 @@ pub enum LoopMode {
     Queue,
 }
 
-impl LoopMode {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Track => "track",
-            Self::Queue => "queue",
-        }
-    }
-}
-
 /// Why the current entry stopped being current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {

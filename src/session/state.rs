@@ -3,6 +3,7 @@
 //! actor. Asynchronous results come back tagged with a generation so stale
 //! events are ignored.
 
+use crate::language::Tongue;
 use crate::ui::events::Event;
 use crate::ui::reasons::Why;
 use crate::ui::reply::{Place, Reply};
@@ -232,6 +233,8 @@ pub struct SessionState {
     pub presence: Presence,
     pub stay_247: bool,
     pub autoplay: bool,
+    /// The language of who asked for what was played last.
+    pub tongue: Tongue,
 
     /// Counts the plays from the beginning.
     play: u64,
@@ -292,6 +295,7 @@ impl SessionState {
             presence: Presence::default(),
             stay_247: false,
             autoplay: false,
+            tongue: None,
             play: 0,
             generation: 0,
             active: false,

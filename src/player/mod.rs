@@ -29,6 +29,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
+use crate::language::{self, Tongue};
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest, Suggestion, Taste};
 use crate::ui::events::Event;
@@ -105,6 +106,17 @@ pub struct Services {
 }
 
 impl Services {
+    /// The language `user` chose to be answered in.
+    pub async fn tongue_of(&self, user: u64) -> Tongue {
+        match self.store.user_settings(user).await {
+            Ok(settings) => settings.display_language.as_deref().map(language::named),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read what language to answer in");
+                None
+            }
+        }
+    }
+
     /// The emoji `application` has under `name`. A configured one is used
     /// while the application still owns it. Nothing stands in for one that is
     /// missing.
@@ -428,7 +440,23 @@ impl Worker {
         self.forget_source();
     }
 
+    /// Handles `message` in the language of whoever asked for its track.
     async fn handle(&mut self, message: Message) {
+        let opened = match &message {
+            Message::Opened(id, _) => self.loading.as_ref().filter(|l| l.id == *id),
+            _ => None,
+        };
+        let user = opened
+            .map(|l| l.request.entry.requester)
+            .or_else(|| Some(self.current.as_ref()?.request.entry.requester));
+        let tongue = match user {
+            Some(user) => self.services.tongue_of(user).await,
+            None => None,
+        };
+        language::speaking(tongue, self.obey(message)).await;
+    }
+
+    async fn obey(&mut self, message: Message) {
         match message {
             Message::Effect(session, effect) => self.effect(session, effect).await,
             Message::Opened(id, result) => self.opened(id, *result).await,
@@ -572,7 +600,9 @@ impl Worker {
         // takes over as soon as it is ready.
         let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
         let task = crate::logging::spawn(async move {
-            let result = open(&services, guild, &wanted, &foreseen, held).await;
+            let result = open(&services, guild, &wanted, &foreseen, held);
+            let tongue = services.tongue_of(wanted.entry.requester).await;
+            let result = language::speaking(tongue, result).await;
             // The worker is gone only when the session ended.
             let _ = inbox.send(Message::Opened(id, Box::new(result)));
         });
@@ -612,15 +642,23 @@ impl Worker {
         }
     }
 
-    /// Passes on what an entry turned out to be.
+    /// Passes on what an entry turned out to be, and in which language it is
+    /// spoken of from here on.
     async fn name(session: &SessionHandle, request: &mut StartRequest, loaded: &mut Loaded) {
-        if let Some(track) = loaded.named.take() {
+        let named = loaded.named.take();
+        if let Some(track) = &named {
             request.entry.track = track.clone();
-            // A closed session shows nothing any more.
-            let _ = session
-                .post(move |state, _| state.queue.describe(&track))
-                .await;
         }
+        let tongue = language::spoken().flatten();
+        // A closed session shows nothing any more.
+        let _ = session
+            .post(move |state, _| {
+                state.tongue = tongue;
+                if let Some(track) = &named {
+                    state.queue.describe(track);
+                }
+            })
+            .await;
     }
 
     async fn opened(&mut self, id: u64, result: Result<Loaded, Failure>) {
@@ -759,7 +797,7 @@ impl Worker {
         provider: ProviderId,
         recording: Arc<TrackInfo>,
     ) -> JoinHandle<()> {
-        crate::logging::spawn(watch(Watch {
+        crate::logging::spawn(language::carried(watch(Watch {
             events,
             inbox: self.inbox.clone(),
             session: session.clone(),
@@ -772,7 +810,7 @@ impl Worker {
             services: self.services.clone(),
             guild: self.guild,
             from: request.position,
-        }))
+        })))
     }
 
     fn seek(&mut self, session: &SessionHandle, position: Duration, generation: u64) {
@@ -796,7 +834,7 @@ impl Worker {
             let inbox = self.inbox.clone();
             let session = session.clone();
             let services = self.services.clone();
-            crate::logging::spawn(async move {
+            crate::logging::spawn(language::carried(async move {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
@@ -829,7 +867,7 @@ impl Worker {
                     // The worker is gone only when the session ended.
                     let _ = inbox.send(Message::Rearm(generation));
                 }
-            });
+            }));
         }
     }
 
