@@ -19,7 +19,7 @@ use crate::player::{Announce, Voice};
 use crate::ui::reply::{Button, Reply, Row, Tone};
 
 const OWNER: u64 = 42;
-const ALICE: u64 = 7;
+pub(crate) const ALICE: u64 = 7;
 const BOB: u64 = 8;
 const CAROL: u64 = 9;
 const ROOM: u64 = 100;
@@ -193,7 +193,7 @@ impl Rig {
     }
 
     /// Queues files slow enough not to matter: playback is paused at once.
-    async fn queue_paused(&self, user: u64, names: &[&str]) {
+    pub(crate) async fn queue_paused(&self, user: u64, names: &[&str]) {
         for (index, name) in names.iter().enumerate() {
             let reply = self
                 .say(user, &format!("play {}/{name}.wav", self.base))
@@ -210,7 +210,7 @@ impl Rig {
     }
 }
 
-fn caller(user: u64) -> Caller {
+pub(crate) fn caller(user: u64) -> Caller {
     Caller {
         user,
         guild: 1,
