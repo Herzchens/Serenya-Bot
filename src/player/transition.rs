@@ -150,6 +150,7 @@ impl Worker {
         };
         let owner = current.request.entry.owner;
         let info = current.pipeline.info();
+        let lookup = current.passes(LOOKUP_LEAD);
         let duration = info.duration.or(current.request.entry.track.duration);
         let (Some(duration), false) = (duration, info.live) else {
             return;
@@ -160,26 +161,27 @@ impl Worker {
         };
         // A track shorter than two overlaps would never be heard alone.
         let room = effect.and_then(|effect| {
-            let room = match effect {
-                Effect::SmartMix => (duration >= smart::MIN_DURATION).then_some(smart::ROOM),
-                _ => length(effect).filter(|l| duration >= *l * 2),
+            let (room, least) = match effect {
+                Effect::SmartMix => (smart::ROOM, smart::MIN_DURATION),
+                _ => length(effect).map(|l| (l, l * 2))?,
             };
-            Some((effect, room?))
+            (duration >= current.passes(least)).then(|| (effect, current.passes(room)))
         });
+        let prepare = current.passes(PREPARE_LEAD);
         if let Some(current) = &mut self.current {
             let (overlap, cue) = match room {
                 Some((effect, overlap)) => {
                     let at = duration - overlap;
                     let lead = match effect {
-                        Effect::SmartMix => PREPARE_LEAD + smart::EARLIER,
-                        _ => PREPARE_LEAD,
+                        Effect::SmartMix => prepare + smart::EARLIER,
+                        _ => prepare,
                     };
                     let cue = at.saturating_sub(lead);
                     (Overlap::Waiting { effect, at }, cue)
                 }
                 // One that short had the next looked up when it began.
-                None if duration <= LOOKUP_LEAD => return,
-                None => (Overlap::Alone, duration.saturating_sub(LOOKUP_LEAD)),
+                None if duration <= lookup => return,
+                None => (Overlap::Alone, duration.saturating_sub(lookup)),
             };
             current.overlap = overlap;
             current.pipeline.set_cue(Some(cue));
@@ -313,7 +315,7 @@ impl Worker {
         };
         if let Some(ends) = around.ends {
             current.ends = Some(ends);
-            let at = ends.saturating_sub(smart::ROOM);
+            let at = ends.saturating_sub(current.passes(smart::ROOM));
             current.pipeline.set_cue(Some(at));
         }
         current.overlap = match result {
@@ -420,7 +422,7 @@ impl Worker {
         }
         match planned {
             Some(planned) => {
-                let at = planned.at.saturating_sub(SPLICE_LEAD);
+                let at = planned.at.saturating_sub(current.passes(SPLICE_LEAD));
                 current.overlap = Overlap::Aligned {
                     next,
                     loaded: Box::new(loaded),
@@ -433,6 +435,7 @@ impl Worker {
                 else {
                     return;
                 };
+                let smooth = current.passes(smooth);
                 let ends_s = current.ends.map(|end| end.as_secs_f64());
                 let over = smart::over_s(ends_s, smooth.as_secs_f64(), duration.as_secs_f64());
                 let at = Duration::from_secs_f64(over).saturating_sub(smooth);

@@ -43,13 +43,14 @@ pub(crate) fn serve() -> String {
         *sample = ((f64::from(i16::from_le_bytes(*sample)) * gain) as i16).to_le_bytes();
     }
     let faded = Arc::new(faded);
+    let longer = Arc::new(drums(100));
     let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().flatten() {
             let long = long.clone();
-            let (beats, faded) = (beats.clone(), faded.clone());
+            let (beats, faded, longer) = (beats.clone(), faded.clone(), longer.clone());
             let gone = gone.clone();
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
@@ -97,6 +98,8 @@ pub(crate) fn serve() -> String {
                     OPUS
                 } else if request.contains("/beats-faded") {
                     &faded
+                } else if request.contains("/beats-long") {
+                    &longer
                 } else if beats_wanted {
                     &beats
                 } else if long_wanted {
@@ -172,6 +175,8 @@ pub(crate) struct Heard {
     /// Bytes consumed per played input.
     pub(crate) inputs: Vec<usize>,
     stops: usize,
+    /// What was read of all inputs, where a test listens to it.
+    sound: Option<Vec<u8>>,
     /// Bytes of an input that are consumed more slowly.
     unhurried: Option<Range<usize>>,
     /// Wait for a pipeline that is behind, and leave out the silence it gives
@@ -246,6 +251,9 @@ impl Voice for FakeVoice {
                         continue;
                     }
                     heard.inputs[index] += read;
+                    if let Some(sound) = &mut heard.sound {
+                        sound.extend_from_slice(&buffer[..read]);
+                    }
                     let at = heard.inputs[index];
                     let slow = heard.unhurried.as_ref().is_some_and(|r| r.contains(&at));
                     if slow { 15 } else { 1 }
@@ -799,6 +807,81 @@ async fn smart_mix_comes_before_a_fade_out() {
     // the file after 70.
     let seconds = heard[0] as f64 / SECOND_BYTES as f64;
     assert!((110.0..121.0).contains(&seconds), "{seconds}");
+}
+
+/// When each beat of [`drums`] is heard, in seconds.
+fn beats_in(sound: &[u8]) -> Vec<f64> {
+    const WINDOW: usize = 240;
+    let samples: Vec<f32> = sound
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    let levels: Vec<f32> = samples
+        .chunks(2 * WINDOW)
+        .map(|w| w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32)
+        .collect();
+    let mut beats: Vec<f64> = Vec::new();
+    for n in 4..levels.len() {
+        let before = levels[n - 4..n].iter().sum::<f32>() / 4.0;
+        let at = (n * WINDOW) as f64 / 48_000.0;
+        let new = beats.last().is_none_or(|last| at - last > 0.06);
+        if levels[n] > 2.0e-4 && levels[n] > 6.0 * before && new {
+            beats.push(at);
+        }
+    }
+    beats
+}
+
+/// Smart Mix and a changed speed excluded each other. The beats are timed as
+/// they are heard, and the overlap placed in a track that passes faster or
+/// more slowly than that. `beats` are heard of both; `slow` are the seconds in
+/// which the mix is prepared.
+async fn mixes_in_time(profile: &'static str, speed: f64, beats: f64, slow: Range<usize>) {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, profile).await;
+    {
+        let mut heard = rig.heard.lock().unwrap();
+        heard.unhurried = Some(slow.start * SECOND_BYTES..slow.end * SECOND_BYTES);
+        heard.patient = true;
+        heard.sound = Some(Vec::new());
+    }
+    rig.play(&["beats-long-one", "beats-long-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["beats-long-one", "beats-long-two"]);
+    let sound = rig.heard.lock().unwrap().sound.take().unwrap();
+    let seconds = sound.len() as f64 / SECOND_BYTES as f64;
+    // Up to a bar earlier, and a little less at both ends.
+    let mixed = (200.0 - beats * 0.5) / speed;
+    assert!(
+        (mixed - 4.5..mixed + 1.0).contains(&seconds),
+        "{seconds} s instead of {mixed}"
+    );
+    let heard = beats_in(&sound);
+    assert!(heard.len() > 350, "{} beats", heard.len());
+    for pair in heard.windows(2) {
+        let apart = (pair[1] - pair[0]) * speed;
+        assert!((apart - 0.5).abs() < 0.03, "{apart} s at {pair:?}");
+    }
+    assert_eq!(rig.services.budget.used(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_keeps_the_beat_of_faster_tracks() {
+    mixes_in_time(r#"["nightcore","smart-mix"]"#, 1.25, 16.0, 12..62).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_keeps_the_beat_of_slower_tracks() {
+    mixes_in_time(r#"["slowed","smart-mix"]"#, 0.85, 16.0, 50..100).await;
+}
+
+/// 180 beats a minute are taken for 90.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_keeps_the_beat_at_a_speed_of_ones_own() {
+    mixes_in_time(r#"["tempo=150","smart-mix"]"#, 1.5, 32.0, 0..50).await;
 }
 
 /// Silence has no beat, so the smooth transition is used instead.
