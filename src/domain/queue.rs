@@ -72,11 +72,12 @@ pub enum LoopMode {
 }
 
 impl LoopMode {
-    pub const fn label(self) -> &'static str {
+    /// What follows when nobody says which mode to take.
+    pub fn next(self) -> Self {
         match self {
-            Self::Off => "off",
-            Self::Track => "track",
-            Self::Queue => "queue",
+            Self::Off => Self::Track,
+            Self::Track => Self::Queue,
+            Self::Queue => Self::Off,
         }
     }
 }
@@ -134,6 +135,11 @@ pub struct Queue {
 impl Queue {
     pub fn current(&self) -> Option<&Entry> {
         self.current.as_ref()
+    }
+
+    /// To add what is only known once it plays.
+    pub fn current_track(&mut self) -> Option<&mut TrackInfo> {
+        self.current.as_mut().map(|entry| &mut entry.track)
     }
 
     pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Entry> + DoubleEndedIterator {
@@ -274,6 +280,25 @@ impl Queue {
             LoopMode::Track => Some(current),
             LoopMode::Queue => self.waiting.front().or(Some(current)),
             LoopMode::Off => self.waiting.front(),
+        }
+    }
+
+    /// The first `count` entries that would play after a natural end.
+    pub fn following(&self, count: usize) -> Vec<Entry> {
+        match self.loop_mode {
+            LoopMode::Off | LoopMode::Queue if !self.waiting.is_empty() => {
+                self.waiting.iter().take(count).cloned().collect()
+            }
+            _ => self.upcoming().into_iter().cloned().collect(),
+        }
+    }
+
+    /// Drops what autoplay added and has not played.
+    pub fn drop_suggestions(&mut self) {
+        let before = self.waiting.len();
+        self.waiting.retain(|e| !e.autoplay);
+        if self.waiting.len() != before {
+            self.touch();
         }
     }
 

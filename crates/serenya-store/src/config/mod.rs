@@ -88,15 +88,17 @@ pub fn instance_env(slot: u8) -> String {
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// Effect keys of `/filter`, as listed in the command specification.
-pub const EFFECT_KEYS: [&str; 48] = [
+pub const EFFECT_KEYS: [&str; 50] = [
     "3d",
     "8d",
+    "16d",
     "surround",
     "autopan",
     "bassboost",
     "trebleboost",
     "vocalboost",
     "clarity",
+    "denoise",
     "lofi",
     "small",
     "medium",
@@ -196,6 +198,9 @@ pub struct BotConfig {
     pub language: String,
     /// Folder with message catalogs, `<code>.toml`.
     pub language_dir: String,
+    /// Whether the status shows how many people listen.
+    pub status_enabled: bool,
+    pub status_minutes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -264,6 +269,8 @@ struct RawBot {
     support_url: Option<String>,
     language: String,
     language_dir: String,
+    status_enabled: bool,
+    status_minutes: u64,
 }
 
 impl RawBot {
@@ -303,6 +310,8 @@ impl Default for RawBot {
             support_url: None,
             language: "en".into(),
             language_dir: "language".into(),
+            status_enabled: true,
+            status_minutes: 5,
         }
     }
 }
@@ -391,14 +400,16 @@ pub struct Features {
     pub lyrics: bool,
     pub autoplay: bool,
     pub dsp: bool,
-    /// Empty means every effect the DSP layer has validated.
+    /// Empty means every effect.
     pub dsp_effects: Vec<String>,
-    /// Admits `smart-mix`, which is built but not validated.
-    pub smart_mix_experimental: bool,
     pub history: bool,
     pub playlists: bool,
     /// Requires `playlists`.
     pub import: bool,
+    /// Leaving out what is not music in YouTube videos.
+    pub skip_segments: bool,
+    /// The SponsorBlock server that knows where that is.
+    pub segments_server: String,
 }
 
 impl Features {
@@ -549,10 +560,14 @@ struct RawFeatures {
     autoplay: bool,
     dsp: bool,
     dsp_effects: Vec<String>,
-    smart_mix_experimental: bool,
+    /// Not needed any more, but still in configurations from before.
+    #[serde(rename = "smart-mix-experimental")]
+    _smart_mix_experimental: serde::de::IgnoredAny,
     history: bool,
     playlists: bool,
     import: Option<bool>,
+    skip_segments: bool,
+    segments_server: String,
 }
 
 impl Default for RawFeatures {
@@ -562,10 +577,12 @@ impl Default for RawFeatures {
             autoplay: true,
             dsp: true,
             dsp_effects: Vec::new(),
-            smart_mix_experimental: false,
+            _smart_mix_experimental: serde::de::IgnoredAny,
             history: true,
             playlists: true,
             import: None,
+            skip_segments: true,
+            segments_server: "https://sponsor.ajay.app".into(),
         }
     }
 }

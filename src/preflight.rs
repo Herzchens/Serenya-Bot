@@ -243,8 +243,31 @@ async fn codecs() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Runs every permitted effect over a short tone.
-fn filters(config: &Config, budget: u32) -> Result<String, String> {
+/// Runs every permitted effect over a short tone, on as many threads as the
+/// host has cores for.
+async fn filters(config: &Config, budget: u32) -> Result<String, String> {
+    let effects: Vec<Effect> = Effect::ALL
+        .into_iter()
+        .filter(|effect| config.features.effect_allowed(effect.key()))
+        .collect();
+    if effects.is_empty() {
+        return Err("no configured effect can run".into());
+    }
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let share = effects.len().div_ceil(threads.min(FILTER_THREADS));
+    let parts = effects.chunks(share).map(|part| {
+        let part = part.to_vec();
+        tokio::task::spawn_blocking(move || try_effects(&part, budget))
+    });
+    for part in join_all(parts).await {
+        part.map_err(|_| "a filter panicked".to_owned())??;
+    }
+    Ok(format!("{} effects", effects.len()))
+}
+
+const FILTER_THREADS: usize = 4;
+
+fn try_effects(effects: &[Effect], budget: u32) -> Result<(), String> {
     let tone: Vec<f32> = (0..4_800)
         .flat_map(|i| {
             let sample = (i as f32 * 0.0576).sin() * 0.5;
@@ -252,15 +275,11 @@ fn filters(config: &Config, budget: u32) -> Result<String, String> {
         })
         .collect();
     let budget = Budget::new(budget);
-    let mut count = 0;
     let mut output = Vec::new();
-    for effect in Effect::ALL {
-        if !effect.validated() || !config.features.effect_allowed(effect.key()) {
-            continue;
-        }
+    for effect in effects {
         let mut profile = Profile::new();
         profile
-            .on(effect)
+            .on(*effect)
             .map_err(|e| format!("{}: {e}", effect.key()))?;
         let mut processor = serenya_dsp::Processor::new(&profile, &budget)
             .map_err(|e| format!("{}: {e}", effect.key()))?;
@@ -269,12 +288,8 @@ fn filters(config: &Config, budget: u32) -> Result<String, String> {
         if !output.iter().all(|s| s.is_finite()) {
             return Err(format!("{} produced invalid samples", effect.key()));
         }
-        count += 1;
     }
-    if count == 0 {
-        return Err("no configured effect can run".into());
-    }
-    Ok(format!("{count} effects"))
+    Ok(())
 }
 
 /// NetEase offers only paid recordings for the usual word, and NicoNico nothing
@@ -405,41 +420,43 @@ pub async fn run(config: &Config, services: &Services) -> Report {
         per_check: Duration::from_millis(config.startup.check_timeout_ms),
         end: Instant::now() + Duration::from_millis(config.startup.total_timeout_ms),
     };
-    let mut report = Report {
-        checks: Vec::new(),
-        skipped: config.resolver.skipped.clone(),
-    };
-    report
-        .checks
-        .push(clock.check("audio codecs", true, codecs()).await);
-    report.checks.push(
-        clock
-            .check("database", true, async {
-                services
-                    .store
-                    .health_check()
-                    .await
-                    .map(|()| "integrity ok".to_owned())
-                    .map_err(|e| e.to_string())
-            })
-            .await,
+    // None of them needs another, and most of the time goes to waiting for the
+    // providers.
+    let (codecs, database, filters, providers, lyrics) = tokio::join!(
+        clock.check("audio codecs", true, codecs()),
+        clock.check("database", true, async {
+            services
+                .store
+                .health_check()
+                .await
+                .map(|()| "integrity ok".to_owned())
+                .map_err(|e| e.to_string())
+        }),
+        async {
+            if !config.features.dsp {
+                return None;
+            }
+            let work = filters(config, services.budget.capacity());
+            Some(clock.check("filters", true, work).await)
+        },
+        providers(services, clock),
+        lyrics(config, services, clock),
     );
-    if config.features.dsp {
-        let capacity = services.budget.capacity();
-        report.checks.push(
-            clock
-                .check("filters", true, async { filters(config, capacity) })
-                .await,
-        );
+    let mut checks = vec![codecs, database];
+    checks.extend(filters);
+    checks.extend(providers);
+    checks.extend(lyrics);
+    Report {
+        checks,
+        skipped: config.resolver.skipped.clone(),
     }
+}
 
+async fn providers(services: &Services, clock: Clock) -> Vec<Check> {
     let providers = services.resolver.status();
     if providers.is_empty() {
-        report.checks.push(Check::new(
-            "providers",
-            true,
-            Err("no provider is enabled".into()),
-        ));
+        let none = Err("no provider is enabled".into());
+        return vec![Check::new("providers", true, none)];
     }
     let check = |id| provider(services, id, clock.deadline());
     let mut checks = join_all(providers.iter().map(|status| check(status.id))).await;
@@ -454,39 +471,42 @@ pub async fn run(config: &Config, services: &Services) -> Report {
         *first = second;
     }))
     .await;
-    report.checks.extend(checks);
+    checks
+}
 
-    if config.features.lyrics {
-        // Lyrics fall back between catalogs. When none answers the bot still
-        // plays, and asks them again for every song.
-        let results = match &services.lyrics {
-            Some(service) => {
-                join_all(service.providers().into_iter().map(|provider| {
-                    clock.check(format!("lyrics {}", provider.key()), false, async move {
-                        service
-                            .health(provider)
-                            .await
-                            .map(|h| format!("{} ms", h.latency.as_millis()))
-                            .map_err(|e| e.to_string())
-                    })
-                }))
-                .await
-            }
-            None => Vec::new(),
-        };
-        let working = results.iter().filter(|c| c.result.is_ok()).count();
-        report.checks.push(Check::new(
-            "lyrics",
-            services.lyrics.is_none(),
-            match (working, &services.lyrics) {
-                (_, None) => Err("enabled, but the service was not built".into()),
-                (0, _) => Err("no lyrics catalog works".into()),
-                _ => Ok(format!("{working} of {} catalogs", results.len())),
-            },
-        ));
-        report.checks.extend(results);
+/// Lyrics fall back between catalogs. When none answers the bot still plays,
+/// and asks them again for every song.
+async fn lyrics(config: &Config, services: &Services, clock: Clock) -> Vec<Check> {
+    if !config.features.lyrics {
+        return Vec::new();
     }
-    report
+    let results = match &services.lyrics {
+        Some(service) => {
+            join_all(service.providers().into_iter().map(|provider| {
+                clock.check(format!("lyrics {}", provider.key()), false, async move {
+                    service
+                        .health(provider)
+                        .await
+                        .map(|h| format!("{} ms", h.latency.as_millis()))
+                        .map_err(|e| e.to_string())
+                })
+            }))
+            .await
+        }
+        None => Vec::new(),
+    };
+    let working = results.iter().filter(|c| c.result.is_ok()).count();
+    let mut checks = vec![Check::new(
+        "lyrics",
+        services.lyrics.is_none(),
+        match (working, &services.lyrics) {
+            (_, None) => Err("enabled, but the service was not built".into()),
+            (0, _) => Err("no lyrics catalog works".into()),
+            _ => Ok(format!("{working} of {} catalogs", results.len())),
+        },
+    )];
+    checks.extend(results);
+    checks
 }
 
 /// One check per configured bot account. A refused token, or two that sign in

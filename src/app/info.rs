@@ -47,12 +47,7 @@ impl App {
         }
         // `provider` of `lyrics` names a lyrics catalog, so only the query counts.
         let query = invocation.text("query").unwrap_or_default();
-        match self
-            .services
-            .resolver
-            .resolve(query, &Default::default())
-            .await?
-        {
+        match self.look_up(query, &Default::default()).await? {
             Resolution::Track(track) => Ok(*track),
             Resolution::Choices(tracks) => match tracks.into_iter().next() {
                 Some(track) => Ok(track),

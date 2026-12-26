@@ -4,28 +4,36 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use resonare::Codec;
-use symphonia::core::audio::Channels;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{
-    CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC, CODEC_TYPE_MP1, CODEC_TYPE_MP2,
-    CODEC_TYPE_MP3, CODEC_TYPE_NULL, CODEC_TYPE_OPUS, CODEC_TYPE_VORBIS, CodecParameters,
-    CodecType, Decoder, DecoderOptions,
+use symphonia::core::audio::{ChannelLabel, Channels, Position};
+use symphonia::core::codecs::audio::well_known::{
+    CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
+    CODEC_ID_OPUS, CODEC_ID_VORBIS,
+};
+use symphonia::core::codecs::audio::{
+    AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions,
 };
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader, Packet, SeekMode, SeekTo, Track};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::{FORMAT_ID_MKV, FORMAT_ID_OGG};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track, TrackType};
 use symphonia::core::io::{
     MediaSource as SymphoniaSource, MediaSourceStream, MediaSourceStreamOptions,
 };
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::packet::Packet;
 use symphonia::core::units::{Time, TimeBase};
 
 use crate::error::{AudioError, Fault};
+use crate::probe::PROBE;
 
 pub(crate) const OUTPUT_RATE: u32 = 48_000;
 /// Longest Opus frame: 120 ms at 48 kHz.
 const OPUS_MAX_FRAMES: usize = 5_760;
 const MAX_BAD_PACKETS: u32 = 64;
+/// More speakers than any recording has.
+const MAX_CHANNELS: usize = 64;
+/// Longer than any packet of a format whose files say how long theirs are.
+const MAX_PACKET_FRAMES: u64 = 1 << 17;
 
 #[derive(Debug, Clone)]
 pub(crate) struct TrackDetails {
@@ -33,8 +41,6 @@ pub(crate) struct TrackDetails {
     pub sample_rate: u32,
     pub channels: u8,
     pub duration: Option<Duration>,
-    /// Opus priming samples at 48 kHz.
-    pub pre_skip: u32,
     /// Non-zero Opus header gain cannot be forwarded as raw packets.
     pub opus_gain_db: f32,
     /// Symphonia cannot seek ADPCM blocks; such a stream is read forward.
@@ -48,15 +54,30 @@ enum TrackDecoder {
         buffer: Vec<f32>,
     },
     Native {
-        decoder: Box<dyn Decoder>,
-        samples: Option<SampleBuffer<f32>>,
+        decoder: Box<dyn AudioDecoder>,
+        /// Interleaved samples of a layout that still has to be mixed down.
+        surround: Vec<f32>,
+        /// Leaves out what the encoder added before and after the audio.
+        gapless: bool,
     },
+}
+
+/// A track that can be played, with what it takes to play it.
+struct Selected {
+    id: u32,
+    time_base: TimeBase,
+    /// Opus priming, in 48 kHz frames, that the container counts as audio.
+    priming: u32,
+    decoder: TrackDecoder,
+    details: TrackDetails,
 }
 
 pub(crate) struct Media {
     format: Box<dyn FormatReader>,
     track_id: u32,
     time_base: TimeBase,
+    priming: u32,
+    gapless: bool,
     /// `None` once packets are passed on undecoded.
     decoder: Option<TrackDecoder>,
     pub details: TrackDetails,
@@ -70,63 +91,97 @@ fn decode_error(error: SymphoniaError) -> AudioError {
     }
 }
 
-fn codec_of(kind: CodecType) -> Codec {
-    match kind {
-        CODEC_TYPE_OPUS => Codec::Opus,
-        CODEC_TYPE_AAC => Codec::Aac,
+/// Symphonia's name of a codec it can decode.
+fn decodable(id: AudioCodecId) -> Option<&'static str> {
+    symphonia::default::get_codecs()
+        .get_audio_decoder(id)
+        .map(|decoder| decoder.codec.info.short_name)
+}
+
+fn codec_of(id: AudioCodecId) -> Codec {
+    match id {
+        CODEC_ID_OPUS => Codec::Opus,
+        CODEC_ID_AAC => Codec::Aac,
         // All three MPEG audio layers share one decoder family.
-        CODEC_TYPE_MP1 | CODEC_TYPE_MP2 | CODEC_TYPE_MP3 => Codec::Mp3,
-        CODEC_TYPE_ALAC => Codec::Alac,
-        CODEC_TYPE_VORBIS => Codec::Vorbis,
-        CODEC_TYPE_FLAC => Codec::Flac,
-        other => match symphonia::default::get_codecs().get_codec(other) {
-            Some(d) if d.short_name.contains("pcm") => Codec::Pcm,
+        CODEC_ID_MP1 | CODEC_ID_MP2 | CODEC_ID_MP3 => Codec::Mp3,
+        CODEC_ID_ALAC => Codec::Alac,
+        CODEC_ID_VORBIS => Codec::Vorbis,
+        CODEC_ID_FLAC => Codec::Flac,
+        other => match decodable(other) {
+            Some(name) if name.contains("pcm") => Codec::Pcm,
             _ => Codec::Unknown,
         },
     }
 }
 
-fn is_playable(params: &CodecParameters) -> bool {
-    params.codec == CODEC_TYPE_OPUS
-        || (params.codec != CODEC_TYPE_NULL
-            && symphonia::default::get_codecs()
-                .get_codec(params.codec)
-                .is_some())
+/// The codec parameters of a track that can be played.
+fn playable(track: &Track) -> Option<(&Track, &AudioCodecParameters)> {
+    let params = track.codec_params.as_ref()?.audio()?;
+    (params.codec == CODEC_ID_OPUS || decodable(params.codec).is_some()).then_some((track, params))
 }
 
-fn select(format: &dyn FormatReader) -> Result<&Track, AudioError> {
-    format
-        .default_track()
-        .filter(|t| is_playable(&t.codec_params))
-        .or_else(|| {
-            format
-                .tracks()
-                .iter()
-                .find(|t| is_playable(&t.codec_params))
-        })
-        .ok_or_else(|| AudioError::Unsupported("no supported audio track".into()))
+fn select(format: &dyn FormatReader, gapless: bool) -> Result<Selected, AudioError> {
+    let (track, params) = format
+        .default_track(TrackType::Audio)
+        .and_then(playable)
+        .or_else(|| format.tracks().iter().find_map(playable))
+        .ok_or_else(|| AudioError::Unsupported("no supported audio track".into()))?;
+    let (decoder, pre_skip, mut details) = build_decoder(params, gapless)?;
+    // Ogg and Matroska count from the first frame that is heard.
+    let primed = [FORMAT_ID_OGG, FORMAT_ID_MKV].contains(&format.format_info().format);
+    let priming = if primed { 0 } else { pre_skip };
+    details.duration = duration_of(track, format).map(|total| {
+        total.saturating_sub(Duration::from_secs_f64(
+            f64::from(priming) / f64::from(OUTPUT_RATE),
+        ))
+    });
+    Ok(Selected {
+        id: track.id,
+        time_base: track
+            .time_base
+            .or_else(|| TimeBase::try_from_recip(details.sample_rate))
+            .unwrap_or_default(),
+        priming,
+        decoder,
+        details,
+    })
 }
 
-fn build_decoder(params: &CodecParameters) -> Result<(TrackDecoder, TrackDetails), AudioError> {
+/// How long a track is, or else the whole file. A stream says zero.
+fn duration_of(track: &Track, format: &dyn FormatReader) -> Option<Duration> {
+    let media = format.media_info();
+    let known = |base: Option<TimeBase>, ticks: Option<symphonia::core::units::Duration>| {
+        let time = base?.calc_duration(ticks?)?;
+        u64::try_from(time.as_nanos())
+            .ok()
+            .filter(|nanos| *nanos > 0)
+            .map(Duration::from_nanos)
+    };
+    known(track.time_base, track.duration).or_else(|| known(media.time_base, media.duration))
+}
+
+/// The decoder of a track, its Opus priming at 48 kHz and what it sounds like.
+fn build_decoder(
+    params: &AudioCodecParameters,
+    gapless: bool,
+) -> Result<(TrackDecoder, u32, TrackDetails), AudioError> {
     let mut details = TrackDetails {
         codec: codec_of(params.codec),
         sample_rate: params.sample_rate.unwrap_or(0),
-        channels: params.channels.map_or(0, |c| c.count() as u8),
+        channels: params.channels.as_ref().map_or(0, |c| c.count() as u8),
         duration: None,
-        pre_skip: 0,
         opus_gain_db: 0.0,
-        exact_seek: !symphonia::default::get_codecs()
-            .get_codec(params.codec)
-            .is_some_and(|d| d.short_name.starts_with("adpcm")),
+        exact_seek: !decodable(params.codec).is_some_and(|name| name.starts_with("adpcm")),
     };
-    if params.codec == CODEC_TYPE_OPUS {
+    if params.codec == CODEC_ID_OPUS {
+        let mut pre_skip = 0;
         let head = params
             .extra_data
             .as_deref()
             .filter(|h| h.len() >= 19 && h.starts_with(b"OpusHead"));
         if let Some(head) = head {
             details.channels = head[9];
-            details.pre_skip = u32::from(u16::from_le_bytes([head[10], head[11]]));
+            pre_skip = u32::from(u16::from_le_bytes([head[10], head[11]]));
             details.opus_gain_db = f32::from(i16::from_le_bytes([head[16], head[17]])) / 256.0;
         }
         if details.channels > 2 {
@@ -140,38 +195,43 @@ fn build_decoder(params: &CodecParameters) -> Result<(TrackDecoder, TrackDetails
             gain: 10f32.powf(details.opus_gain_db / 20.0),
             buffer: vec![0.0; OPUS_MAX_FRAMES * 2],
         };
-        return Ok((decoder, details));
+        return Ok((decoder, pre_skip, details));
+    }
+    // A decoder makes room for what the file claims before it has seen any of it.
+    let speakers = params.channels.as_ref().map_or(0, Channels::count);
+    let frames = params.max_frames_per_packet.unwrap_or(0);
+    if speakers > MAX_CHANNELS || frames > MAX_PACKET_FRAMES {
+        return Err(AudioError::Unsupported(format!(
+            "{speakers} channels, {frames} frames in a packet"
+        )));
     }
     let decoder = symphonia::default::get_codecs()
-        .make(params, &DecoderOptions::default())
+        .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(gapless))
         .map_err(decode_error)?;
-    Ok((
-        TrackDecoder::Native {
-            decoder,
-            samples: None,
-        },
-        details,
-    ))
+    let decoder = TrackDecoder::Native {
+        decoder,
+        surround: Vec::new(),
+        gapless,
+    };
+    Ok((decoder, 0, details))
 }
 
-fn track_duration(params: &CodecParameters, pre_skip: u32) -> Option<Duration> {
-    let time = params.time_base?.calc_time(params.n_frames?);
-    let total = Duration::try_from_secs_f64(time.seconds as f64 + time.frac).ok()?;
-    Some(total.saturating_sub(Duration::from_secs_f64(
-        f64::from(pre_skip) / f64::from(OUTPUT_RATE),
-    )))
+/// Ticks of `base` in 48 kHz frames.
+fn frames48(base: TimeBase, ticks: i128) -> i128 {
+    let (numer, denom) = (i128::from(base.numer.get()), i128::from(base.denom.get()));
+    (ticks * numer * i128::from(OUTPUT_RATE) + denom / 2).div_euclid(denom)
 }
 
 /// How much of one speaker goes to the left and right output.
-fn stereo_gains(speaker: Channels) -> (f32, f32) {
+fn stereo_gains(speaker: Position) -> (f32, f32) {
     const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    let left = Channels::REAR_LEFT | Channels::SIDE_LEFT | Channels::FRONT_LEFT_CENTRE;
-    let right = Channels::REAR_RIGHT | Channels::SIDE_RIGHT | Channels::FRONT_RIGHT_CENTRE;
+    let left = Position::REAR_LEFT | Position::SIDE_LEFT | Position::FRONT_LEFT_CENTER;
+    let right = Position::REAR_RIGHT | Position::SIDE_RIGHT | Position::FRONT_RIGHT_CENTER;
     match speaker {
-        s if s == Channels::FRONT_LEFT => (1.0, 0.0),
-        s if s == Channels::FRONT_RIGHT => (0.0, 1.0),
-        s if s == Channels::FRONT_CENTRE => (SIDE, SIDE),
-        s if s == Channels::REAR_CENTRE => (0.5, 0.5),
+        s if s == Position::FRONT_LEFT => (1.0, 0.0),
+        s if s == Position::FRONT_RIGHT => (0.0, 1.0),
+        s if s == Position::FRONT_CENTER => (SIDE, SIDE),
+        s if s == Position::REAR_CENTER => (0.5, 0.5),
         s if left.contains(s) => (SIDE, 0.0),
         s if right.contains(s) => (0.0, SIDE),
         // LFE and height speakers are dropped.
@@ -179,28 +239,35 @@ fn stereo_gains(speaker: Channels) -> (f32, f32) {
     }
 }
 
-/// Appends interleaved frames of any speaker layout to `out` as stereo.
-/// Samples are interleaved in the bit order of `layout`.
-fn push_stereo(samples: &[f32], layout: Channels, out: &mut Vec<f32>) {
-    match layout.count() {
-        0 => {}
-        1 => out.extend(samples.iter().flat_map(|&s| [s, s])),
-        2 => out.extend_from_slice(samples),
-        channels => {
-            let mut gains = [(0.0f32, 0.0f32); u32::BITS as usize];
-            let speakers = (0..u32::BITS)
-                .filter_map(|bit| Channels::from_bits(1 << bit))
-                .filter(|speaker| layout.contains(*speaker));
-            for (gain, speaker) in gains.iter_mut().zip(speakers) {
+/// Appends interleaved frames of more than two channels to `out` as stereo.
+fn push_stereo(samples: &[f32], layout: &Channels, out: &mut Vec<f32>) {
+    let mut gains = [(0.0f32, 0.0f32); u64::BITS as usize];
+    match layout {
+        Channels::Positioned(speakers) => {
+            for (gain, speaker) in gains.iter_mut().zip(speakers.iter()) {
                 *gain = stereo_gains(speaker);
             }
+        }
+        Channels::Custom(labels) => {
+            for (gain, label) in gains.iter_mut().zip(labels) {
+                if let ChannelLabel::Positioned(speaker) = label {
+                    *gain = stereo_gains(*speaker);
+                }
+            }
+        }
+        // Nobody says where these belong, so they are heard on both sides.
+        _ => gains.fill((1.0, 1.0)),
+    }
+    match layout.count().min(gains.len()) {
+        0 => {}
+        channels => {
             let gains = &gains[..channels];
             let (left, right) = gains
                 .iter()
                 .fold((0.0, 0.0), |sum, g| (sum.0 + g.0, sum.1 + g.1));
             // Never louder than full scale.
             let norm = 1.0 / f32::max(left, right).max(1.0);
-            for frame in samples.chunks_exact(channels) {
+            for frame in samples.chunks_exact(layout.count()) {
                 let (mut l, mut r) = (0.0, 0.0);
                 for (&sample, gain) in frame.iter().zip(gains) {
                     l += sample * gain.0;
@@ -244,38 +311,27 @@ impl Media {
         if let Some(extension) = extension {
             hint.with_extension(extension);
         }
-        let options = FormatOptions {
-            // Trims MP3 encoder delay; Opus pre-skip is handled here instead.
-            enable_gapless: gapless && extension == Some("mp3"),
-            ..Default::default()
-        };
-        let probed = symphonia::default::get_probe().format(
+        let probed = PROBE.probe(
             &hint,
             stream,
-            &options,
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         );
         // A demuxer may swallow a transport error, so the fault wins.
         fault.check()?;
-        let format = probed
-            .map_err(|e| match e {
-                SymphoniaError::IoError(e) => AudioError::Decode(e.to_string()),
-                other => decode_error(other),
-            })?
-            .format;
-        let track = select(format.as_ref())?;
-        let (track_id, params) = (track.id, track.codec_params.clone());
-        let (decoder, mut details) = build_decoder(&params)?;
-        details.duration = track_duration(&params, details.pre_skip);
-        let time_base = params
-            .time_base
-            .unwrap_or_else(|| TimeBase::new(1, details.sample_rate.max(1)));
+        let format = probed.map_err(|e| match e {
+            SymphoniaError::IoError(e) => AudioError::Decode(e.to_string()),
+            other => decode_error(other),
+        })?;
+        let track = select(format.as_ref(), gapless)?;
         Ok(Self {
             format,
-            track_id,
-            time_base,
-            decoder: Some(decoder),
-            details,
+            track_id: track.id,
+            time_base: track.time_base,
+            priming: track.priming,
+            gapless,
+            decoder: Some(track.decoder),
+            details: track.details,
             fault,
         })
     }
@@ -292,22 +348,23 @@ impl Media {
             let result = self.format.next_packet();
             self.fault.check()?;
             match result {
-                Ok(packet) if packet.track_id() == self.track_id => return Ok(Some(packet)),
-                Ok(_) => {}
+                Ok(Some(packet)) if packet.track_id == self.track_id => return Ok(Some(packet)),
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(None),
                 Err(SymphoniaError::IoError(e)) if e.kind() == ErrorKind::UnexpectedEof => {
                     return Ok(None);
                 }
                 Err(SymphoniaError::DecodeError(_)) if bad < MAX_BAD_PACKETS => bad += 1,
                 // Chained Ogg: a new logical stream follows.
                 Err(SymphoniaError::ResetRequired) => {
-                    let track = select(self.format.as_ref())?;
-                    let (id, params) = (track.id, track.codec_params.clone());
-                    let (decoder, details) = build_decoder(&params)?;
-                    self.track_id = id;
-                    self.decoder = self.decoder.is_some().then_some(decoder);
+                    let track = select(self.format.as_ref(), self.gapless)?;
+                    self.track_id = track.id;
+                    self.time_base = track.time_base;
+                    self.priming = track.priming;
+                    self.decoder = self.decoder.is_some().then_some(track.decoder);
                     self.details = TrackDetails {
                         duration: None,
-                        ..details
+                        ..track.details
                     };
                 }
                 Err(e) => return Err(decode_error(e)),
@@ -315,28 +372,34 @@ impl Media {
         }
     }
 
-    /// Packet timestamp in 48 kHz frames.
+    /// A demuxer's timestamp in 48 kHz frames after the first one that is heard.
+    fn heard48(&self, ticks: i64) -> i64 {
+        let frames = frames48(self.time_base, i128::from(ticks)) - i128::from(self.priming);
+        i64::try_from(frames).unwrap_or(if frames < 0 { i64::MIN } else { i64::MAX })
+    }
+
+    /// Where the first frame [`Self::decode`] makes of `packet` belongs, in
+    /// 48 kHz frames. What comes before zero is priming.
     pub fn timestamp48(&self, packet: &Packet) -> i64 {
-        let time = self.time_base.calc_time(packet.ts());
-        let seconds = time.seconds as f64 + time.frac;
-        (seconds * f64::from(OUTPUT_RATE)).round() as i64
+        let left_out = match &self.decoder {
+            Some(TrackDecoder::Native { gapless: true, .. }) => packet.trim_start,
+            _ => 0u32.into(),
+        };
+        self.heard48(packet.pts.saturating_add(left_out).get())
     }
 
     /// Packet duration in 48 kHz frames according to the container.
     pub fn duration48(&self, packet: &Packet) -> u64 {
-        let time = self.time_base.calc_time(packet.dur());
-        let seconds = time.seconds as f64 + time.frac;
-        (seconds * f64::from(OUTPUT_RATE)).round() as u64
+        u64::try_from(frames48(self.time_base, i128::from(packet.dur.get()))).unwrap_or(u64::MAX)
     }
 
-    /// Decodes into `out` (cleared first) and returns the sample rate, or
+    /// Replaces `out` with the decoded audio and returns the sample rate, or
     /// `None` when the packet is damaged and should be skipped.
     pub fn decode(
         &mut self,
         packet: &Packet,
         out: &mut Vec<f32>,
     ) -> Result<Option<u32>, AudioError> {
-        out.clear();
         let Some(decoder) = &mut self.decoder else {
             return Err(AudioError::Internal("the decoder was dropped".into()));
         };
@@ -346,33 +409,44 @@ impl Media {
                 gain,
                 buffer,
             } => {
-                let Ok(frames) = decoder.decode_float(packet.buf(), buffer, false) else {
+                out.clear();
+                let Ok(frames) = decoder.decode_float(&packet.data, buffer, false) else {
                     return Ok(None);
                 };
+                // What follows the last frame that is heard is padding.
+                let padding = frames48(self.time_base, i128::from(packet.trim_end.get()));
+                let frames = frames.saturating_sub(usize::try_from(padding).unwrap_or(frames));
                 out.extend(buffer[..frames * 2].iter().map(|s| s * *gain));
                 Ok(Some(OUTPUT_RATE))
             }
-            TrackDecoder::Native { decoder, samples } => {
+            TrackDecoder::Native {
+                decoder, surround, ..
+            } => {
                 let audio = match decoder.decode(packet) {
                     Ok(audio) => audio,
                     Err(SymphoniaError::DecodeError(_) | SymphoniaError::IoError(_)) => {
+                        out.clear();
                         return Ok(None);
                     }
                     Err(e) => return Err(decode_error(e)),
                 };
-                let spec = *audio.spec();
-                let channels = spec.channels.count();
-                let needed = audio.capacity() * channels;
-                if samples.as_ref().is_none_or(|s| s.capacity() < needed) {
-                    *samples = Some(SampleBuffer::new(audio.capacity() as u64, spec));
+                let layout = audio.spec().channels();
+                match layout.count() {
+                    1 => {
+                        audio.copy_to_vec_interleaved(surround);
+                        out.clear();
+                        out.extend(surround.iter().flat_map(|&s| [s, s]));
+                    }
+                    2 => audio.copy_to_vec_interleaved(out),
+                    _ => {
+                        audio.copy_to_vec_interleaved(surround);
+                        out.clear();
+                        push_stereo(surround, layout, out);
+                    }
                 }
-                if let Some(buffer) = samples {
-                    buffer.copy_interleaved_ref(audio);
-                    push_stereo(buffer.samples(), spec.channels, out);
-                }
-                self.details.sample_rate = spec.rate;
-                self.details.channels = channels as u8;
-                Ok(Some(spec.rate))
+                self.details.sample_rate = audio.spec().rate();
+                self.details.channels = layout.count() as u8;
+                Ok(Some(self.details.sample_rate))
             }
         }
     }
@@ -384,7 +458,11 @@ impl Media {
     /// reports success from past `to` when asked to go back, so the caller
     /// checks the landing against its own target.
     pub fn seek(&mut self, to: Duration) -> Result<i64, AudioError> {
-        let time = Time::new(to.as_secs(), f64::from(to.subsec_nanos()) / 1e9);
+        let to = to + Duration::from_secs_f64(f64::from(self.priming) / f64::from(OUTPUT_RATE));
+        let time = i64::try_from(to.as_secs())
+            .ok()
+            .and_then(|secs| Time::try_new(secs, to.subsec_nanos()))
+            .ok_or(AudioError::NotSeekable)?;
         let result = self.format.seek(
             SeekMode::Accurate,
             SeekTo::Time {
@@ -394,9 +472,7 @@ impl Media {
         );
         self.fault.check()?;
         let seeked = result.map_err(decode_error)?;
-        let landed = self.time_base.calc_time(seeked.actual_ts);
-        let landed48 =
-            ((landed.seconds as f64 + landed.frac) * f64::from(OUTPUT_RATE)).round() as i64;
+        let landed48 = self.heard48(seeked.actual_ts.get());
         match &mut self.decoder {
             None => {}
             Some(TrackDecoder::Opus { decoder, .. }) => {
@@ -414,31 +490,32 @@ impl Media {
 mod downmix_tests {
     use super::*;
 
-    fn front() -> Channels {
-        Channels::FRONT_LEFT | Channels::FRONT_RIGHT
+    fn front() -> Position {
+        Position::FRONT_LEFT | Position::FRONT_RIGHT
     }
 
     #[test]
     fn a_rear_left_speaker_stays_on_the_left() {
         // Quad is FL FR BL BR; only BL sounds.
-        let quad = front() | Channels::REAR_LEFT | Channels::REAR_RIGHT;
+        let quad = front() | Position::REAR_LEFT | Position::REAR_RIGHT;
         let mut out = Vec::new();
-        push_stereo(&[0.0, 0.0, 1.0, 0.0], quad, &mut out);
+        push_stereo(&[0.0, 0.0, 1.0, 0.0], &Channels::Positioned(quad), &mut out);
         assert!(out[0] > 0.0 && out[1] == 0.0, "{out:?}");
     }
 
     #[test]
     fn surround_keeps_sides_apart_and_drops_lfe() {
         let surround = front()
-            | Channels::FRONT_CENTRE
-            | Channels::LFE1
-            | Channels::REAR_LEFT
-            | Channels::REAR_RIGHT;
+            | Position::FRONT_CENTER
+            | Position::LFE1
+            | Position::REAR_LEFT
+            | Position::REAR_RIGHT;
+        let surround = Channels::Positioned(surround);
         let mut out = Vec::new();
-        push_stereo(&[0.0, 0.0, 0.0, 1.0, 0.0, 1.0], surround, &mut out);
+        push_stereo(&[0.0, 0.0, 0.0, 1.0, 0.0, 1.0], &surround, &mut out);
         assert!(out[0] == 0.0 && out[1] > 0.0, "{out:?}");
         out.clear();
-        push_stereo(&[1.0; 6], surround, &mut out);
+        push_stereo(&[1.0; 6], &surround, &mut out);
         assert!((out[0] - 1.0).abs() < 1e-6 && (out[1] - 1.0).abs() < 1e-6);
     }
 }
@@ -446,6 +523,7 @@ mod downmix_tests {
 #[cfg(test)]
 mod ring_tests {
     use super::*;
+    use symphonia::core::io::{ReadBytes, SeekBuffered};
 
     #[test]
     fn only_matroska_gets_the_small_ring_and_demuxes_the_same() {
@@ -464,6 +542,24 @@ mod ring_tests {
         }
     }
 
+    #[test]
+    fn opening_a_matroska_file_does_not_grow_its_ring() {
+        let mut data = std::fs::read("tests/fixtures/tone.webm").unwrap();
+        data.resize(data.len() + 4 * RING, 0);
+        let source = Box::new(std::io::Cursor::new(data));
+        let media = Media::open(source, None, Fault::default(), true, MATROSKA_RING).unwrap();
+        let mut stream = media.format.into_inner();
+        stream.ignore_bytes(2 * RING as u64).unwrap();
+        let here = stream.pos();
+        // As far back as only a larger ring reaches.
+        let back = stream.seek_buffered_rel(-(MATROSKA_RING as isize + 4096));
+        assert!(
+            back + MATROSKA_RING as u64 >= here,
+            "{} bytes behind",
+            here - back
+        );
+    }
+
     /// Packets and bytes the demuxer reads with a ring of `buffer_len`.
     fn demuxed(data: &[u8], buffer_len: usize) -> (usize, usize) {
         let source = Box::new(std::io::Cursor::new(data.to_vec()));
@@ -471,7 +567,7 @@ mod ring_tests {
         let (mut packets, mut bytes) = (0, 0);
         while let Some(packet) = media.next_packet().unwrap() {
             packets += 1;
-            bytes += packet.buf().len();
+            bytes += packet.data.len();
         }
         (packets, bytes)
     }

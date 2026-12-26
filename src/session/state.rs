@@ -3,20 +3,46 @@
 //! actor. Asynchronous results come back tagged with a generation so stale
 //! events are ignored.
 
+use crate::language::Tongue;
 use crate::ui::events::Event;
-use crate::ui::reply::Reply;
-use std::collections::HashSet;
-use std::time::Duration;
+use crate::ui::reasons::Why;
+use crate::ui::reply::{Place, Reply};
+use crate::ui::views::name;
+use std::collections::{HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use resonare::{ProviderId, TrackInfo};
 
+use super::quality::{Cause, Change, Quality, Sample};
 use crate::domain::perms::{Actor, Denied, Gate, Presence, SkipRight, votes_required};
 use crate::domain::queue::{
     Ending, Entry, EntryId, LoopMode, NewEntry, Queue, QueueError, SteerPosition, UserId,
 };
 
+/// The waits before the attempts to repair a voice connection.
+const REPAIR_WAITS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+/// After this long, a message about the connection is too far up to be changed
+/// again without anyone noticing.
+const CONDITION_FOLLOWED: Duration = Duration::from_secs(900);
+/// A connection that held this long starts again with the first wait.
+const REPAIRS_FORGOTTEN: Duration = Duration::from_secs(300);
 /// Playback attempts for one entry before it is declared failed.
 const ATTEMPTS_PER_ENTRY: u8 = 3;
+/// Songs in a row that may fail before autoplay gives up.
+const AUTOPLAY_MISSES: u8 = 3;
+/// Suggestions remembered so that they are not made again.
+const SUGGESTIONS_KEPT: usize = 8;
+/// Songs of a session that autoplay goes by.
+const OWN_SONGS: usize = 5;
+/// A suggestion skipped before this was not wanted.
+const SKIPPED_AT_ONCE: Duration = Duration::from_secs(30);
+/// Such skips until autoplay stops going by the song that led to them.
+const SKIPS_BORNE: u8 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettings {
@@ -46,6 +72,9 @@ pub enum TimerKind {
 
 #[derive(Debug, Clone)]
 pub struct StartRequest {
+    /// Which play of a track this belongs to: more than one request does when
+    /// it is opened anew.
+    pub play: u64,
     pub entry: Entry,
     pub position: Duration,
     pub generation: u64,
@@ -54,6 +83,39 @@ pub struct StartRequest {
     pub exclude: Vec<ProviderId>,
     /// Drop cached stream addresses before resolving again.
     pub refresh: bool,
+}
+
+/// What makes two entries the same song without a look at its names.
+pub type TrackKey = (ProviderId, String);
+
+pub fn key_of(track: &TrackInfo) -> TrackKey {
+    (track.provider, track.id.clone())
+}
+
+/// What autoplay goes by. Songs somebody added lead it and not the last one
+/// played, which would drift away from them one suggestion at a time.
+#[derive(Debug, Clone)]
+pub struct Taste {
+    /// Between songs that fit as well, their listening history decides.
+    pub owner: Option<UserId>,
+    /// Songs added to this session, the newest first. That one says what is
+    /// wanted now.
+    pub own: Vec<TrackInfo>,
+    /// Counts the suggestions, so that each starts from another song.
+    pub turn: usize,
+    /// Songs that led to too many that were skipped at once.
+    pub tired: Vec<TrackKey>,
+    /// What played last, for when nothing else leads on.
+    pub last: TrackInfo,
+    /// Not to be suggested, oldest first.
+    pub heard: Vec<TrackInfo>,
+}
+
+/// A song autoplay found, and the one it was found by.
+#[derive(Debug, Clone)]
+pub struct Suggestion {
+    pub entry: NewEntry,
+    pub seed: TrackKey,
 }
 
 #[derive(Debug, Clone)]
@@ -76,10 +138,13 @@ pub enum Effect {
     },
     Disarm(TimerKind),
     Autoplay {
-        seed: Box<TrackInfo>,
-        exclude: Vec<TrackInfo>,
+        from: Box<Taste>,
         token: u64,
+        /// The last song still plays.
+        early: bool,
     },
+    /// Something else follows the entry of this generation than before.
+    LookAhead(u64),
     /// A requested track actually started playing.
     Played(Box<Entry>),
     Notice(Box<Reply>),
@@ -104,6 +169,8 @@ pub enum FailureKind {
     Expired,
     /// The media cannot be played from this source.
     Source,
+    /// Every source was asked and none has the recording.
+    Unmatched,
     /// This host cannot play now (stream limit, no voice connection). The
     /// track is not at fault.
     Host,
@@ -153,10 +220,24 @@ pub struct SessionState {
     pub settings: SessionSettings,
     pub session_owner: Option<UserId>,
     pub channel: Option<u64>,
+    /// The voice driver gave up on the connection to `channel`.
+    pub voice_lost: bool,
+    /// [`Self::next_repair`] is being asked until it ends.
+    repairing: bool,
+    /// The repairs begun in a row, and when the last one was.
+    repairs: Option<(usize, Instant)>,
+    /// How well the music gets through to Discord.
+    pub quality: Quality,
+    /// The message that says so, and when it last changed.
+    condition: Option<(Place, Instant)>,
     pub presence: Presence,
     pub stay_247: bool,
     pub autoplay: bool,
+    /// The language of who asked for what was played last.
+    pub tongue: Tongue,
 
+    /// Counts the plays from the beginning.
+    play: u64,
     generation: u64,
     /// Audio resources exist for `generation`.
     active: bool,
@@ -167,6 +248,8 @@ pub struct SessionState {
     seekable: bool,
     /// What a broadcaster says it plays now.
     on_air: Option<String>,
+    /// How much of the track is left out because it is not music.
+    left_out: Duration,
     checkpoint: Duration,
     attempts: u8,
     excluded: Vec<ProviderId>,
@@ -176,12 +259,30 @@ pub struct SessionState {
     idle_token: u64,
     sleep_token: u64,
     autoplay_token: u64,
+    /// The song after which the queue was empty, until something plays again or
+    /// somebody ends the music.
+    ended_with: Option<TrackInfo>,
+    /// What autoplay suggested last, so that one that was removed or did not
+    /// play does not return.
+    suggested: VecDeque<Suggestion>,
+    /// Suggestions taken in this session.
+    turn: usize,
+    /// How often a suggestion from this song was skipped at once.
+    skips: Vec<(TrackKey, u8)>,
+    /// When the current entry was first heard.
+    begun: Option<Instant>,
+    /// Songs in a row that did not play, so that autoplay ends some time.
+    misses: u8,
+    /// The generation and the entry after it that was last looked ahead for.
+    foreseen: Option<(u64, Option<EntryId>)>,
     sleeping: bool,
     outbox: Vec<Effect>,
     /// Where a seek that has not finished is heading.
     seeking: Option<Duration>,
     /// Told whether the audio that was being prepared started.
     settled: Vec<tokio::sync::oneshot::Sender<bool>>,
+    /// Counts [`Self::choice_changed`].
+    choices: u64,
 }
 
 impl SessionState {
@@ -191,9 +292,16 @@ impl SessionState {
             settings,
             session_owner: None,
             channel: None,
+            voice_lost: false,
+            quality: Quality::default(),
+            condition: None,
+            repairing: false,
+            repairs: None,
             presence: Presence::default(),
             stay_247: false,
             autoplay: false,
+            tongue: None,
+            play: 0,
             generation: 0,
             active: false,
             loading: false,
@@ -202,6 +310,7 @@ impl SessionState {
             server_muted: false,
             seekable: true,
             on_air: None,
+            left_out: Duration::ZERO,
             checkpoint: Duration::ZERO,
             attempts: 0,
             excluded: Vec::new(),
@@ -211,21 +320,120 @@ impl SessionState {
             idle_token: 0,
             sleep_token: 0,
             autoplay_token: 0,
+            ended_with: None,
+            suggested: VecDeque::new(),
+            turn: 0,
+            skips: Vec::new(),
+            begun: None,
+            misses: 0,
+            foreseen: None,
             sleeping: false,
             outbox: Vec::new(),
             seeking: None,
             settled: Vec::new(),
+            choices: 0,
         }
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.look_ahead();
         std::mem::take(&mut self.outbox)
+    }
+
+    /// Has the next entry prepared, or one suggested, while this one plays.
+    fn look_ahead(&mut self) {
+        let next = self.queue.upcoming().map(|e| e.id);
+        let seen = Some((self.generation, next));
+        if !self.active || self.loading || self.foreseen == seen {
+            return;
+        }
+        self.foreseen = seen;
+        if next.is_some() {
+            self.emit(Effect::LookAhead(self.generation));
+        } else if let Some(entry) = self.queue.current()
+            && self.autoplay
+            && !entry.track.live
+        {
+            self.suggest(entry.track.clone(), true);
+        }
+    }
+
+    fn suggest(&mut self, seed: TrackInfo, early: bool) {
+        self.autoplay_token += 1;
+        let played = self.queue.history().map(|e| &e.track);
+        let suggested = self.suggested.iter().map(|s| &s.entry.track);
+        let taste = Taste {
+            owner: self.session_owner,
+            own: self.added_songs(),
+            turn: self.turn,
+            tired: self.tired().cloned().collect(),
+            last: seed,
+            heard: suggested.chain(played).cloned().collect(),
+        };
+        self.emit(Effect::Autoplay {
+            from: Box::new(taste),
+            token: self.autoplay_token,
+            early,
+        });
+    }
+
+    fn tired(&self) -> impl Iterator<Item = &TrackKey> {
+        let often = self.skips.iter().filter(|(_, times)| *times >= SKIPS_BORNE);
+        often.map(|(seed, _)| seed)
+    }
+
+    /// The last songs anybody added, the newest first.
+    fn added_songs(&self) -> Vec<TrackInfo> {
+        let mut own: Vec<TrackInfo> = Vec::new();
+        let heard = self.queue.history().rev();
+        for entry in self.queue.current().into_iter().chain(heard) {
+            let key = key_of(&entry.track);
+            if entry.autoplay
+                || entry.track.live
+                || own.iter().any(|song| key_of(song) == key)
+                || self.tired().any(|seed| *seed == key)
+            {
+                continue;
+            }
+            own.push(entry.track.clone());
+            if own.len() == OWN_SONGS {
+                break;
+            }
+        }
+        own
+    }
+
+    /// A suggestion that is skipped at once speaks against what led to it.
+    fn note_skip(&mut self) {
+        let early = self.begun.is_none_or(|at| at.elapsed() < SKIPPED_AT_ONCE);
+        let Some(entry) = self.queue.current().filter(|e| e.autoplay && early) else {
+            return;
+        };
+        let key = key_of(&entry.track);
+        let from = |s: &&Suggestion| key_of(&s.entry.track) == key;
+        let Some(seed) = self
+            .suggested
+            .iter()
+            .rev()
+            .find(from)
+            .map(|s| s.seed.clone())
+        else {
+            return;
+        };
+        match self.skips.iter_mut().find(|(known, _)| *known == seed) {
+            Some((_, times)) => *times = times.saturating_add(1),
+            None => self.skips.push((seed, 1)),
+        }
     }
 
     /// A message the session posts on its own, and its trace in the log.
     fn tell(&mut self, kind: &'static str, event: Event, text: String) {
+        self.post(kind, event.card(text));
+    }
+
+    fn post(&mut self, kind: &'static str, card: Reply) {
         tracing::info!(event = kind, channel = self.channel, "session notice");
-        self.emit(Effect::Notice(Box::new(event.card(text))));
+        self.emit(Effect::Notice(Box::new(card)));
     }
 
     /// Resolves when the audio being prepared has started or failed.
@@ -266,6 +474,10 @@ impl SessionState {
         }
     }
 
+    pub fn play_number(&self) -> u64 {
+        self.play
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -299,7 +511,7 @@ impl SessionState {
                 self.held,
                 self.checkpoint,
                 self.seeking,
-                self.on_air.clone(),
+                (self.on_air.clone(), self.left_out),
             ),
             (
                 self.channel,
@@ -309,6 +521,7 @@ impl SessionState {
                 self.stay_247,
                 self.sleeping,
                 self.votes.len(),
+                self.choices,
             ),
         )
     }
@@ -356,6 +569,7 @@ impl SessionState {
             self.go_idle();
             return;
         };
+        self.ended_with = None;
         self.idle_token += 1;
         self.emit(Effect::Disarm(TimerKind::Idle));
         self.checkpoint = position;
@@ -374,6 +588,7 @@ impl SessionState {
         self.active = true;
         self.loading = true;
         self.on_air = None;
+        self.left_out = Duration::ZERO;
         self.seeking = None;
         if self.server_muted && !self.paused {
             self.paused = true;
@@ -382,6 +597,7 @@ impl SessionState {
         self.emit(Effect::Start(Box::new(StartRequest {
             entry,
             position,
+            play: self.play,
             generation: self.generation,
             paused: self.paused,
             exclude: self.excluded.clone(),
@@ -395,6 +611,8 @@ impl SessionState {
         self.attempts = 0;
         self.excluded.clear();
         self.seekable = true;
+        self.begun = None;
+        self.play += 1;
         self.play_current(Duration::ZERO, false, false);
     }
 
@@ -429,12 +647,24 @@ impl SessionState {
         }
     }
 
+    /// The opened stream plays for `length`, which not every source announces.
+    pub fn on_length(&mut self, generation: u64, length: Option<Duration>) {
+        if generation == self.generation
+            && let Some(track) = self.queue.current_track()
+            && !track.live
+        {
+            track.duration = track.duration.or(length);
+        }
+    }
+
     /// The pipeline for `generation` produced audio.
     pub fn on_started(&mut self, generation: u64, seekable: bool) {
         if generation != self.generation {
             return;
         }
         self.loading = false;
+        self.misses = 0;
+        self.begun.get_or_insert_with(Instant::now);
         self.settle(true);
         self.seekable = seekable;
         if let Some(entry) = self.queue.current()
@@ -453,6 +683,16 @@ impl SessionState {
         }
     }
 
+    pub fn on_left_out(&mut self, generation: u64, left_out: Duration) {
+        if generation == self.generation {
+            self.left_out = left_out;
+        }
+    }
+
+    pub fn left_out(&self) -> Duration {
+        self.left_out
+    }
+
     pub fn on_air(&self) -> Option<&str> {
         self.on_air.as_deref()
     }
@@ -465,6 +705,14 @@ impl SessionState {
         audible.then(|| self.queue.upcoming()).flatten()
     }
 
+    /// The entries after that of `generation`, for as long as it plays.
+    pub fn following(&self, generation: u64, count: usize) -> Vec<Entry> {
+        if generation != self.generation || !self.active {
+            return Vec::new();
+        }
+        self.queue.following(count)
+    }
+
     /// Moves on while the playing entry still sounds. The caller blends the
     /// audio, so nothing is emitted. `None` if the queue changed meanwhile.
     pub fn cross_over(&mut self, generation: u64, next: EntryId) -> Option<StartRequest> {
@@ -472,12 +720,14 @@ impl SessionState {
             return None;
         }
         let entry = self.queue.advance(Ending::Natural)?.clone();
+        self.play += 1;
         self.generation += 1;
         self.autoplay_token += 1;
         self.attempts = 0;
         self.excluded.clear();
         self.seekable = true;
         self.on_air = None;
+        self.left_out = Duration::ZERO;
         self.loading = true;
         self.checkpoint = Duration::ZERO;
         if self.vote_entry != Some(entry.id.0) {
@@ -487,6 +737,7 @@ impl SessionState {
         Some(StartRequest {
             entry,
             position: Duration::ZERO,
+            play: self.play,
             generation: self.generation,
             paused: false,
             exclude: Vec::new(),
@@ -511,18 +762,13 @@ impl SessionState {
     fn finish_queue(&mut self, seed: Option<TrackInfo>) {
         self.generation += 1;
         self.go_idle();
+        self.ended_with.clone_from(&seed);
         if let Some(seed) = seed
             && self.autoplay
             && !self.held
             && self.channel.is_some()
         {
-            self.autoplay_token += 1;
-            let exclude = self.queue.history().map(|e| e.track.clone()).collect();
-            self.emit(Effect::Autoplay {
-                seed: Box::new(seed),
-                exclude,
-                token: self.autoplay_token,
-            });
+            self.suggest(seed, false);
         } else if self.channel.is_some() {
             self.tell(
                 "queue_ended",
@@ -533,11 +779,15 @@ impl SessionState {
     }
 
     /// A candidate from the autoplay request, or none.
-    pub fn on_autoplay(&mut self, token: u64, entry: Option<NewEntry>) {
-        if token != self.autoplay_token || !self.autoplay || !self.queue.is_empty() {
+    pub fn on_autoplay(&mut self, token: u64, found: Option<Suggestion>) {
+        if token != self.autoplay_token || !self.autoplay || self.queue.upcoming().is_some() {
             return;
         }
-        let Some(entry) = entry else {
+        let ended = self.queue.current().is_none();
+        let Some(found) = found else {
+            if !ended {
+                return;
+            }
             self.tell(
                 "autoplay_none",
                 Event::QueueEnded,
@@ -545,11 +795,14 @@ impl SessionState {
             );
             return;
         };
-        if self
-            .queue
-            .push(vec![entry], self.settings.queue_limit)
-            .is_ok()
-        {
+        if self.suggested.len() == SUGGESTIONS_KEPT {
+            self.suggested.pop_front();
+        }
+        let entry = found.entry.clone();
+        self.suggested.push_back(found);
+        self.turn += 1;
+        let added = self.queue.push(vec![entry], self.settings.queue_limit);
+        if added.is_ok() && ended {
             self.queue.start();
             self.play_fresh();
         }
@@ -561,7 +814,7 @@ impl SessionState {
         kind: FailureKind,
         provider: Option<ProviderId>,
         position: Duration,
-        reason: &str,
+        why: impl Into<Why>,
     ) {
         if generation != self.generation || self.queue.current().is_none() {
             return;
@@ -575,14 +828,15 @@ impl SessionState {
             self.checkpoint = position;
             self.paused = true;
             self.settle(false);
-            let title = self.queue.current().map(|e| e.track.title.clone());
+            let title = self.queue.current().map(|e| name(&e.track).to_owned());
+            let why = why.into();
             self.tell(
                 "play_failed",
                 Event::PlaybackFailed,
                 crate::tr!(
                     "notice.play_failed",
                     title = title.unwrap_or_default(),
-                    reason = reason
+                    reason = why.text
                 ),
             );
             return;
@@ -590,7 +844,8 @@ impl SessionState {
         // One that was never good is a failure like any other.
         let outlived = kind == FailureKind::Expired && !self.loading;
         self.attempts += u8::from(!outlived);
-        if outlived || self.attempts < ATTEMPTS_PER_ENTRY {
+        let nowhere = kind == FailureKind::Unmatched;
+        if outlived || (self.attempts < ATTEMPTS_PER_ENTRY && !nowhere) {
             // First retry refreshes the address; afterwards another source.
             let switch_source = !outlived && (kind == FailureKind::Source || self.attempts > 1);
             if switch_source
@@ -611,28 +866,40 @@ impl SessionState {
         let title = self
             .queue
             .current()
-            .map(|e| e.track.title.clone())
+            .map(|e| name(&e.track).to_owned())
             .unwrap_or_default();
         self.settle(false);
-        self.tell(
-            "play_failed",
-            Event::PlaybackFailed,
-            crate::tr!("notice.play_failed", title = title, reason = reason),
-        );
+        let why = why.into();
+        let text = crate::tr!("notice.play_failed", title = title, reason = why.text);
+        let card = Event::PlaybackFailed.card(text);
+        self.post("play_failed", why.rows.into_iter().fold(card, Reply::row));
         // Only this song is dropped; a failed entry is never requeued, so a
         // looping queue of broken songs still drains.
+        self.misses = self.misses.saturating_add(1);
+        let failed = self.queue.current().map(|e| (e.autoplay, e.track.clone()));
         if self.queue.advance(Ending::Failed).is_some() {
             self.play_fresh();
         } else {
-            self.finish_queue(None);
+            let seed =
+                failed
+                    .filter(|_| self.misses < AUTOPLAY_MISSES)
+                    .map(|(suggested, track)| {
+                        let played = self.queue.history().next_back();
+                        let played = played.filter(|_| suggested).map(|e| e.track.clone());
+                        played.unwrap_or(track)
+                    });
+            self.finish_queue(seed);
         }
     }
 
     // ------------------------------------------------------------- commands
 
-    /// Claims session ownership for the first initiator.
+    /// Claims session ownership for the first initiator, and once the owner has
+    /// left the room for the first listener who adds something after that.
     pub fn claim(&mut self, user: UserId) {
-        if self.session_owner.is_none() || !self.is_session_active() {
+        let listens = |user: &UserId| self.presence.contains(*user);
+        let left = self.session_owner.is_some_and(|owner| !listens(&owner));
+        if self.session_owner.is_none() || !self.is_session_active() || (left && listens(&user)) {
             self.session_owner = Some(user);
         }
     }
@@ -700,6 +967,7 @@ impl SessionState {
 
     fn stop_internal(&mut self) {
         self.queue.stop();
+        self.ended_with = None;
         self.held = false;
         self.autoplay_token += 1;
         self.go_idle();
@@ -729,6 +997,7 @@ impl SessionState {
     }
 
     fn do_skip(&mut self, amount: usize) -> Result<(), SessionError> {
+        self.note_skip();
         let seed = self.queue.current().map(|e| e.track.clone());
         if self.queue.skip(amount)?.is_some() {
             self.play_fresh();
@@ -919,6 +1188,9 @@ impl SessionState {
     pub fn set_loop(&mut self, actor: Actor, mode: LoopMode) -> Result<(), SessionError> {
         self.gate(actor).manage_session()?;
         self.queue.loop_mode = mode;
+        if mode != LoopMode::Off {
+            self.queue.drop_suggestions();
+        }
         Ok(())
     }
 
@@ -930,8 +1202,15 @@ impl SessionState {
     pub fn set_autoplay(&mut self, actor: Actor, on: bool) -> Result<(), SessionError> {
         self.gate(actor).manage_session()?;
         self.autoplay = on;
+        self.foreseen = None;
         if !on {
             self.autoplay_token += 1;
+            self.queue.drop_suggestions();
+        } else if let Some(seed) = self.ended_with.clone()
+            && self.channel.is_some()
+        {
+            // The queue has already ended, so nothing else would ask for one.
+            self.suggest(seed, false);
         }
         Ok(())
     }
@@ -972,13 +1251,23 @@ impl SessionState {
         if applies {
             self.emit(Effect::Refilter);
         }
+        self.choice_changed(user);
         applies
+    }
+
+    /// `user` chose other filters or another quality, which the panel shows for
+    /// the owner of the track.
+    pub fn choice_changed(&mut self, user: UserId) {
+        if self.queue.current().is_some_and(|e| e.owner == user) {
+            self.choices += 1;
+        }
     }
 
     // ---------------------------------------------------------------- voice
 
     /// The bot is connected to `channel`. Moving resets votes.
     pub fn on_connected(&mut self, channel: u64) {
+        self.on_voice_restored();
         if self.channel != Some(channel) {
             self.votes.clear();
             self.channel = Some(channel);
@@ -1002,15 +1291,98 @@ impl SessionState {
         self.on_connected(channel);
     }
 
-    /// The voice driver gave up. The queue stays, for `reconnect`.
-    pub fn on_voice_lost(&mut self) {
-        if self.channel.is_some() {
-            self.tell(
-                "voice_lost",
-                Event::VoiceLost,
-                crate::tr!("notice.voice_lost"),
-            );
+    /// The voice driver gave up. The queue stays. True when the caller is to
+    /// repair the connection: nobody else is at it.
+    pub fn on_voice_lost(&mut self) -> bool {
+        self.voice_lost = self.channel.is_some();
+        self.voice_lost && !std::mem::replace(&mut self.repairing, true)
+    }
+
+    /// The voice driver has a connection, whoever asked for it.
+    pub fn on_voice_restored(&mut self) {
+        self.voice_lost = false;
+        self.quality.new_connection();
+    }
+
+    /// The gateway is back, with a new session if `voice_ends`. True when voice
+    /// has to be joined again; earlier attempts failed for want of a gateway
+    /// and do not count.
+    pub fn on_gateway_back(&mut self, voice_ends: bool) -> bool {
+        self.repairs = None;
+        self.channel.is_some() && (voice_ends || self.voice_lost)
+    }
+
+    /// The voice server has answered a heartbeat, or has not. Listeners hear
+    /// about it when it goes on being bad while music plays, and when that is
+    /// over.
+    pub fn on_heartbeat(&mut self, sample: Sample) {
+        let playing = self.audible();
+        if let Some(change) = self.quality.take(sample, playing) {
+            self.tell_condition(change);
         }
+    }
+
+    /// The voice server has missed this share of the packets for some seconds.
+    pub fn on_loss(&mut self, share: f32) {
+        let playing = self.audible();
+        if let Some(change) = self.quality.lost(share, playing) {
+            self.tell_condition(change);
+        }
+    }
+
+    fn audible(&self) -> bool {
+        self.active && !(self.loading || self.paused || self.held || self.voice_lost)
+    }
+
+    /// Losses come and go. One message follows them, so that the channel is not
+    /// filled and nothing outdated stays in it.
+    fn tell_condition(&mut self, change: Change) {
+        let (kind, event, text) = match change {
+            Change::Worse(cause) => {
+                let text = match cause {
+                    Cause::Loss(percent) => crate::tr!("notice.unstable_loss", percent = percent),
+                    Cause::Host => crate::tr!("notice.unstable_host"),
+                    Cause::Network => crate::tr!("notice.unstable_network"),
+                    Cause::Source => crate::tr!("notice.unstable_source"),
+                    Cause::Unknown => crate::tr!("notice.unstable_unknown"),
+                };
+                ("unstable", Event::Unstable, text)
+            }
+            Change::Calm => ("calm", Event::Calm, crate::tr!("notice.calm")),
+        };
+        let now = Instant::now();
+        let place = match self.condition.take() {
+            Some((place, last)) if now.duration_since(last) < CONDITION_FOLLOWED => place,
+            _ => Place::default(),
+        };
+        self.condition = Some((place.clone(), now));
+        self.post(kind, event.card(text).at(place));
+    }
+
+    /// How long to wait before the next attempt to join again. `None` when the
+    /// connection is back, or lost for good: then the listeners are told.
+    pub fn next_repair(&mut self, now: Instant) -> Option<Duration> {
+        let wait = if self.voice_lost {
+            let before = self
+                .repairs
+                .filter(|(_, last)| now.duration_since(*last) < REPAIRS_FORGOTTEN)
+                .map_or(0, |(count, _)| count);
+            let wait = REPAIR_WAITS.get(before).copied();
+            if wait.is_some() {
+                self.repairs = Some((before + 1, now));
+            } else {
+                self.tell(
+                    "voice_lost",
+                    Event::VoiceLost,
+                    crate::tr!("notice.voice_lost"),
+                );
+            }
+            wait
+        } else {
+            None
+        };
+        self.repairing = wait.is_some();
+        wait
     }
 
     /// The process is stopping. True when a listener is losing music and is
@@ -1029,6 +1401,7 @@ impl SessionState {
 
     /// The voice connection was rebuilt: play on from `position`.
     pub fn reconnected(&mut self, position: Duration) {
+        self.voice_lost = false;
         if !self.active || self.queue.current().is_none() {
             return;
         }
@@ -1060,6 +1433,9 @@ impl SessionState {
         self.release_audio();
         // Whoever waits for audio is told that none is coming.
         self.settled.clear();
+        self.suggested.clear();
+        self.skips.clear();
+        self.turn = 0;
         self.queue.reset();
         self.session_owner = None;
         self.paused = false;
@@ -1086,6 +1462,7 @@ impl SessionState {
                 }
                 self.reset();
                 self.channel = None;
+                self.voice_lost = false;
                 self.presence = Presence::default();
             }
             // The driver reconnects; keep everything.

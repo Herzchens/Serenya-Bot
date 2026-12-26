@@ -6,15 +6,24 @@ use openmls::{
   prelude::{hash_ref::ProposalRef, tls_codec::Serialize, *},
   schedule::EpochAuthenticator,
 };
-use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
-use std::{borrow::Cow, collections::HashMap, fmt::Debug, num::NonZeroU16};
+use std::time::{Duration, Instant};
+use std::{
+  borrow::Cow,
+  collections::HashMap,
+  fmt::Debug,
+  num::NonZeroU16,
+  sync::{Arc, Mutex, MutexGuard},
+};
 use tracing::{debug, trace, warn};
 
+#[cfg(feature = "fingerprint")]
+use crate::pairwise_fingerprints_internal;
 use crate::{
-  errors::*, generate_key_fingerprint, pairwise_fingerprints_internal,
+  errors::*,
+  generate_key_fingerprint,
+  provider::{Provider, SessionKey},
   signing_key_pair::SigningKeyPair,
 };
 
@@ -29,6 +38,8 @@ use super::{
 };
 
 const USER_MEDIA_KEY_BASE_LABEL: &str = "Discord Secure Frames v0";
+/// How long members keep the key of an epoch that ended, by the protocol.
+const OLD_KEY_KEPT: Duration = Duration::from_secs(10);
 
 /// Gets the [`Ciphersuite`] for a dave protocol version.
 fn dave_protocol_version_to_ciphersuite(
@@ -98,12 +109,125 @@ pub struct CommitWelcome {
   pub welcome: Option<Vec<u8>>,
 }
 
+/// Whether the key of an [`Outgoing`] may be used.
+#[derive(Clone, Copy, Default)]
+enum Validity {
+  /// There is none.
+  #[default]
+  Never,
+  /// Of a group that is being rebuilt.
+  Until(Instant),
+  Now,
+}
+
+struct Outgoing {
+  encryptor: Encryptor,
+  validity: Validity,
+}
+
+impl Default for Outgoing {
+  fn default() -> Self {
+    Self {
+      encryptor: Encryptor::new(),
+      validity: Validity::Never,
+    }
+  }
+}
+
+impl Outgoing {
+  fn can_send(&self) -> bool {
+    match self.validity {
+      Validity::Never => false,
+      Validity::Until(end) => Instant::now() < end,
+      Validity::Now => true,
+    }
+  }
+}
+
+/// Encrypts what a member sends, apart from its [`DaveSession`]: working out the
+/// keys of a group that changes takes a while, and what is sent must not wait for
+/// it. All clones share the key, which the session replaces.
+#[derive(Clone, Default)]
+pub struct FrameSender(Arc<Mutex<Outgoing>>);
+
+impl FrameSender {
+  /// A panic while it was held may have left the key half replaced, so there is
+  /// none until the session sets another.
+  fn lock(&self) -> MutexGuard<'_, Outgoing> {
+    self.0.lock().unwrap_or_else(|poisoned| {
+      self.0.clear_poison();
+      let mut outgoing = poisoned.into_inner();
+      *outgoing = Outgoing::default();
+      outgoing
+    })
+  }
+
+  /// Whether there is a key to send with, that of an old group included.
+  pub fn can_send(&self) -> bool {
+    self.lock().can_send()
+  }
+
+  /// Sends nothing more until a session sets another key.
+  pub fn forget(&self) {
+    *self.lock() = Outgoing::default();
+  }
+
+  /// End-to-end encrypt a packet.
+  pub fn encrypt<'a>(
+    &self,
+    media_type: MediaType,
+    codec: Codec,
+    packet: &'a [u8],
+  ) -> Result<Cow<'a, [u8]>, EncryptError> {
+    let mut outgoing = self.lock();
+    if !outgoing.can_send() {
+      return Err(EncryptError::NotReady);
+    }
+
+    // Return the packet back to the client (passthrough) if the packet is a silence packet
+    // This may change in the future, see: https://daveprotocol.com/#silence-packets
+    if packet == OPUS_SILENCE_PACKET {
+      return Ok(Cow::Borrowed(packet));
+    }
+
+    let encryptor = &mut outgoing.encryptor;
+    let mut out_size: usize = 0;
+    let mut encrypted_buffer = vec![0u8; encryptor.get_max_ciphertext_byte_size(codec, packet)];
+
+    let success = encryptor.encrypt(
+      &media_type,
+      codec,
+      packet,
+      &mut encrypted_buffer,
+      &mut out_size,
+    );
+    if !success {
+      return Err(EncryptError::EncryptionFailed);
+    }
+    encrypted_buffer.resize(out_size, 0);
+
+    Ok(Cow::Owned(encrypted_buffer))
+  }
+
+  /// End-to-end encrypt an opus packet.
+  /// This is the shorthand for `encrypt(MediaType.AUDIO, Codec.OPUS, packet)`
+  pub fn encrypt_opus<'a>(&self, packet: &'a [u8]) -> Result<Cow<'a, [u8]>, EncryptError> {
+    self.encrypt(MediaType::AUDIO, Codec::OPUS, packet)
+  }
+}
+
+impl Debug for FrameSender {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("FrameSender").finish_non_exhaustive()
+  }
+}
+
 pub struct DaveSession {
   protocol_version: NonZeroU16,
-  provider: OpenMlsRustCrypto,
+  provider: Provider,
   ciphersuite: Ciphersuite,
   group_id: GroupId,
-  signer: SignatureKeyPair,
+  signer: SessionKey,
   credential_with_key: CredentialWithKey,
 
   external_sender: Option<ExternalSender>,
@@ -112,8 +236,11 @@ pub struct DaveSession {
   is_ready: bool,
 
   privacy_code: String,
-  encryptor: Encryptor,
+  sender: FrameSender,
+  /// Keys for our own frames of epochs that have not begun for everyone, in order.
+  prepared: Vec<(u64, HashRatchet)>,
   decryptors: HashMap<u64, Decryptor>,
+  receives: bool,
 }
 
 impl DaveSession {
@@ -130,7 +257,7 @@ impl DaveSession {
     Ok(DaveSession {
       protocol_version,
       ciphersuite,
-      provider: OpenMlsRustCrypto::default(),
+      provider: Provider::default(),
       group_id,
       signer,
       credential_with_key,
@@ -139,12 +266,16 @@ impl DaveSession {
       status: SessionStatus::INACTIVE,
       is_ready: false,
       privacy_code: String::new(),
-      encryptor: Encryptor::new(),
+      sender: FrameSender::default(),
+      prepared: Vec::new(),
       decryptors: HashMap::new(),
+      receives: true,
     })
   }
 
-  /// Resets and re-initializes the session.
+  /// Resets and re-initializes the session. What is sent goes on with the key of
+  /// the old group for ten seconds or until the new group has one: the others
+  /// keep theirs as long, and hear nothing otherwise.
   pub fn reinit(
     &mut self,
     protocol_version: NonZeroU16,
@@ -152,7 +283,10 @@ impl DaveSession {
     channel_id: u64,
     key_pair: Option<&SigningKeyPair>,
   ) -> Result<(), ReinitError> {
-    self.reset()?;
+    if self.is_ready {
+      self.sender.lock().validity = Validity::Until(Instant::now() + OLD_KEY_KEPT);
+    }
+    self.reset_group()?;
 
     let (ciphersuite, group_id, signer, credential_with_key) =
       Self::common_init(protocol_version, user_id, channel_id, key_pair)?;
@@ -162,10 +296,6 @@ impl DaveSession {
     self.group_id = group_id;
     self.signer = signer;
     self.credential_with_key = credential_with_key;
-    self.privacy_code.clear();
-    self.encryptor = Encryptor::new();
-    self.decryptors.clear();
-    self.is_ready = false;
 
     if self.external_sender.is_some() {
       self.create_pending_group()?;
@@ -179,19 +309,11 @@ impl DaveSession {
     user_id: u64,
     channel_id: u64,
     key_pair: Option<&SigningKeyPair>,
-  ) -> Result<(Ciphersuite, GroupId, SignatureKeyPair, CredentialWithKey), InitError> {
+  ) -> Result<(Ciphersuite, GroupId, SessionKey, CredentialWithKey), InitError> {
     let ciphersuite = dave_protocol_version_to_ciphersuite(protocol_version)?;
     let credential = BasicCredential::new(user_id.to_be_bytes().into());
     let group_id = GroupId::from_slice(&channel_id.to_be_bytes());
-    let signer = if let Some(key_pair) = key_pair {
-      SignatureKeyPair::from_raw(
-        ciphersuite.signature_algorithm(),
-        key_pair.private.clone(),
-        key_pair.public.clone(),
-      )
-    } else {
-      SignatureKeyPair::new(ciphersuite.signature_algorithm())?
-    };
+    let signer = SessionKey::from(key_pair.cloned().unwrap_or_else(SigningKeyPair::generate));
     let credential_with_key = CredentialWithKey {
       credential: credential.into(),
       signature_key: signer.public().into(),
@@ -203,6 +325,12 @@ impl DaveSession {
   /// Resets the session by deleting the group and clearing the storage.
   /// If you want to re-initialize the session, use [Self::reinit].
   pub fn reset(&mut self) -> Result<(), ResetError> {
+    // No frame is encrypted with the keys of the ended group.
+    self.sender.forget();
+    self.reset_group()
+  }
+
+  fn reset_group(&mut self) -> Result<(), ResetError> {
     debug!("Resetting MLS session");
 
     // Delete group
@@ -211,17 +339,27 @@ impl DaveSession {
     }
 
     // Clear storage
-    self.provider.storage().values.write().unwrap().clear();
+    self.provider.storage().clear();
 
-    // Nothing of the ended group may outlive it: no frame is encrypted with its
-    // keys and none of its members' frames is accepted until a new group exists.
-    self.encryptor = Encryptor::new();
+    // None of its members' frames is accepted until a new group exists.
+    self.prepared = Vec::new();
     self.decryptors.clear();
     self.privacy_code.clear();
     self.is_ready = false;
     self.status = SessionStatus::INACTIVE;
 
     Ok(())
+  }
+
+  /// Whether frames of others are decrypted, which is the default. A session that
+  /// only sends derives no keys and holds no decryptors for the other members.
+  /// Takes effect with the next epoch, except that turning it off drops the
+  /// decryptors at once.
+  pub fn set_receiving(&mut self, receives: bool) {
+    self.receives = receives;
+    if !receives {
+      self.decryptors = HashMap::new();
+    }
   }
 
   /// The DAVE protocol version used for this session.
@@ -280,6 +418,23 @@ impl DaveSession {
   /// Whether this session is ready to encrypt/decrypt frames.
   pub fn is_ready(&self) -> bool {
     self.is_ready
+  }
+
+  /// Whether there is a key to send with, that of an old group included.
+  pub fn can_send(&self) -> bool {
+    self.sender.can_send()
+  }
+
+  /// What encrypts the frames of this session, to be used without it.
+  pub fn sender(&self) -> FrameSender {
+    self.sender.clone()
+  }
+
+  /// Encrypts through `sender` from now on, which must have been used by no other
+  /// session or by one that has ended. For a session that has no group yet.
+  pub fn set_sender(&mut self, sender: FrameSender) {
+    sender.forget();
+    self.sender = sender;
   }
 
   /// Get the epoch authenticator of this session's group.
@@ -584,13 +739,15 @@ impl DaveSession {
       return Err(ProcessWelcomeError::UnexpectedExternalSender);
     }
 
-    let group = staged_join.into_group(&self.provider)?;
-
+    // Both groups have the same ID, and deleting one deletes all keys stored
+    // under it, so this must not wait until the new group has its own.
     if let Some(mut pending_group) = self.group.take() {
       pending_group
         .delete(self.provider.storage())
         .map_err(ProcessWelcomeError::DeletingPendingGroupFailed)?;
     }
+
+    let group = staged_join.into_group(&self.provider)?;
 
     debug!(
       "Welcomed to group successfully, our leaf index is {:?}, our epoch is {:?}",
@@ -657,6 +814,7 @@ impl DaveSession {
   /// Get the verification code of another member of the group.
   /// This is the equivalent of `generateDisplayableCode(getPairwiseFingerprint(0, userId), 45, 5)`.
   /// See [Displayable Codes](https://daveprotocol.com/#displayable-codes) in the DAVE whitepaper.
+  #[cfg(feature = "fingerprint")]
   pub fn get_verification_code(&self, user_id: u64) -> Result<String, GetVerificationCodeError> {
     let fingerprints = self.get_key_fingerprint_pair(0, user_id)?;
     let output = pairwise_fingerprints_internal(fingerprints)?;
@@ -666,6 +824,7 @@ impl DaveSession {
 
   /// Create a pairwise fingerprint of you and another member.
   /// See [Verification Fingerprint](https://daveprotocol.com/#verification-fingerprint) in the DAVE whitepaper.
+  #[cfg(feature = "fingerprint")]
   pub fn get_pairwise_fingerprint(
     &self,
     version: u16,
@@ -726,50 +885,50 @@ impl DaveSession {
       group.members().count()
     );
 
-    // Update decryptors
-    for member in group.members() {
-      let Ok(user_id_bytes) = TryInto::<[u8; 8]>::try_into(member.credential.serialized_content())
-      else {
-        warn!("Failed to get uid for member index {:?}", member.index);
-        continue;
-      };
-      let uid = u64::from_be_bytes(user_id_bytes);
+    if self.receives {
+      // Update decryptors
+      for member in group.members() {
+        let Ok(user_id_bytes) =
+          TryInto::<[u8; 8]>::try_into(member.credential.serialized_content())
+        else {
+          warn!("Failed to get uid for member index {:?}", member.index);
+          continue;
+        };
+        let uid = u64::from_be_bytes(user_id_bytes);
 
-      // Exclude making a decryptor for ourselves
-      if uid == self.user_id() {
-        continue;
+        // Exclude making a decryptor for ourselves
+        if uid == self.user_id() {
+          continue;
+        }
+
+        let ratchet = self.get_key_ratchet(uid)?;
+        let decryptor = self.decryptors.entry(uid).or_insert_with(|| {
+          debug!("Creating decryptor for user {uid:?}");
+          Decryptor::new()
+        });
+        decryptor.transition_to_key_ratchet(ratchet);
       }
 
-      let ratchet = self.get_key_ratchet(uid)?;
-      let decryptor = self.decryptors.entry(uid).or_insert_with(|| {
-        debug!("Creating decryptor for user {uid:?}");
-        Decryptor::new()
-      });
-      decryptor.transition_to_key_ratchet(ratchet);
+      // Remove old decryptors
+      let current_members: Vec<u64> = group
+        .members()
+        .map(|member| {
+          u64::from_be_bytes(
+            member
+              .credential
+              .serialized_content()
+              .try_into()
+              .unwrap_or([0, 0, 0, 0, 0, 0, 0, 0]),
+          )
+        })
+        .collect();
+      self
+        .decryptors
+        .retain(|&uid, _| current_members.contains(&uid));
     }
 
-    // Remove old decryptors
-    let current_members: Vec<u64> = group
-      .members()
-      .map(|member| {
-        u64::from_be_bytes(
-          member
-            .credential
-            .serialized_content()
-            .try_into()
-            .unwrap_or([0, 0, 0, 0, 0, 0, 0, 0]),
-        )
-      })
-      .collect();
-    self
-      .decryptors
-      .retain(|&uid, _| current_members.contains(&uid));
-
-    // Update encryptor
-    let user_id = self.user_id();
-    self
-      .encryptor
-      .set_key_ratchet(self.get_key_ratchet(user_id)?);
+    let epoch = group.epoch().as_u64();
+    let ratchet = self.get_key_ratchet(self.user_id())?;
 
     // Update privacy code
     let old_code = self.privacy_code.clone();
@@ -779,9 +938,29 @@ impl DaveSession {
       debug!("New Voice Privacy Code: {:?}", self.privacy_code);
     }
 
+    // Update encryptor. While there is an older key, that one is what the others
+    // can decrypt until all of them have this epoch.
+    let mut outgoing = self.sender.lock();
+    if outgoing.can_send() {
+      self.prepared.push((epoch, ratchet));
+    } else {
+      outgoing.encryptor.set_key_ratchet(ratchet);
+    }
+    outgoing.validity = Validity::Now;
+    drop(outgoing);
     self.is_ready = true;
 
     Ok(())
+  }
+
+  /// Encrypts with the key of `epoch` from now on. To be called when the voice
+  /// gateway executes the transition to it, and not before: members may still be
+  /// processing its commit until then, and would hear nothing.
+  pub fn send_in_epoch(&mut self, epoch: u64) {
+    let begun = self.prepared.partition_point(|(of, _)| *of <= epoch);
+    if let Some((_, ratchet)) = self.prepared.drain(..begun).next_back() {
+      self.sender.lock().encryptor.set_key_ratchet(ratchet);
+    }
   }
 
   /// See [Sender Key Derivation](https://daveprotocol.com/#sender-key-derivation).
@@ -813,32 +992,7 @@ impl DaveSession {
     codec: Codec,
     packet: &'a [u8],
   ) -> Result<Cow<'a, [u8]>, EncryptError> {
-    if !self.is_ready {
-      return Err(EncryptError::NotReady);
-    }
-
-    // Return the packet back to the client (passthrough) if the packet is a silence packet
-    // This may change in the future, see: https://daveprotocol.com/#silence-packets
-    if packet == OPUS_SILENCE_PACKET {
-      return Ok(Cow::Borrowed(packet));
-    }
-
-    let mut out_size: usize = 0;
-    let mut encrypted_buffer = vec![0u8; Encryptor::get_max_ciphertext_byte_size(codec, packet)];
-
-    let success = self.encryptor.encrypt(
-      &media_type,
-      codec,
-      packet,
-      &mut encrypted_buffer,
-      &mut out_size,
-    );
-    if !success {
-      return Err(EncryptError::EncryptionFailed);
-    }
-    encrypted_buffer.resize(out_size, 0);
-
-    Ok(Cow::Owned(encrypted_buffer))
+    self.sender.encrypt(media_type, codec, packet)
   }
 
   /// End-to-end encrypt an opus packet.
@@ -848,11 +1002,10 @@ impl DaveSession {
   }
 
   /// Get encryption stats.
-  pub fn get_encryption_stats(&self, media_type: Option<MediaType>) -> Option<&EncryptionStats> {
-    self
-      .encryptor
-      .stats
-      .get(&media_type.unwrap_or(MediaType::AUDIO))
+  pub fn get_encryption_stats(&self, media_type: Option<MediaType>) -> Option<EncryptionStats> {
+    let outgoing = self.sender.lock();
+    let stats = &outgoing.encryptor.stats;
+    stats.get(&media_type.unwrap_or(MediaType::AUDIO)).cloned()
   }
 
   /// Decrypt an end-to-end encrypted packet.

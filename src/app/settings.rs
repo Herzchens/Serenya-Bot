@@ -1,13 +1,17 @@
 //! Personal and server preferences.
 
 use crate::tr;
+use resonare::MatchMode;
 use serenya_store::{GuildSettings, LyricsFormat, Quality, UserSettings};
 
 use super::playback::match_mode;
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
+use crate::commands::registry::{AUTO, LANGUAGES};
 use crate::domain::perms::Denied;
+use crate::language;
 use crate::ui::reply::Reply;
+use crate::ui::views;
 
 fn on(flag: bool) -> String {
     if flag { tr!("on") } else { tr!("off") }
@@ -26,7 +30,7 @@ fn user_reply(settings: &UserSettings) -> Reply {
         .title(tr!("settings.your"))
         .field(
             tr!("settings.vocal_language"),
-            settings.vocal_language.clone().unwrap_or_default(),
+            (settings.vocal_language.clone()).unwrap_or_else(|| tr!("settings.automatic")),
         )
         .field(
             tr!("settings.provider"),
@@ -37,7 +41,12 @@ fn user_reply(settings: &UserSettings) -> Reply {
         )
         .field(
             tr!("settings.matching"),
-            format!("{:?}", settings.match_mode).to_lowercase(),
+            views::match_mode(match settings.match_mode {
+                MatchMode::Strict => "strict",
+                MatchMode::Exact => "exact",
+                MatchMode::Best => "best",
+            })
+            .unwrap_or_default(),
         )
         .field(tr!("settings.history"), on(settings.history_enabled))
         .field(tr!("settings.lyrics"), lyrics_key(settings.lyrics_format))
@@ -52,6 +61,14 @@ fn user_reply(settings: &UserSettings) -> Reply {
             settings
                 .quality
                 .map_or_else(|| tr!("settings.server_default"), |q| q.key().to_owned()),
+        )
+        .field(
+            tr!("settings.display"),
+            match settings.display_language.as_deref() {
+                Some(code) => (LANGUAGES.iter().find(|(known, _)| *known == code))
+                    .map_or_else(|| code.to_owned(), |(_, name)| (*name).to_owned()),
+                None => tr!("settings.automatic"),
+            },
         )
         .private()
 }
@@ -93,6 +110,7 @@ fn guild_reply(settings: &GuildSettings, prefix: &str) -> Reply {
             or_default(settings.default_quality.map(|q| q.key().into())),
         )
         .field(tr!("settings.autoplay"), on(settings.default_autoplay))
+        .field(tr!("settings.music_only"), on(settings.skip_segments))
 }
 
 /// `all`, or IDs and mentions separated by spaces or commas.
@@ -119,35 +137,41 @@ impl App {
         if invocation.is_empty() {
             return Ok(user_reply(&store.user_settings(caller.user).await?));
         }
-        let language = invocation.text("language").map(str::to_owned);
-        let provider = match invocation.text("provider") {
-            Some(name) => Some(super::provider_id(name)?),
-            None => None,
+        // `None` leaves a preference as it is, `Some(None)` takes it back.
+        let chosen = |name| invocation.text(name).map(|v| (v != AUTO).then_some(v));
+        let display = chosen("display").map(|code| code.map(str::to_owned));
+        let language = chosen("language").map(|code| code.map(str::to_owned));
+        let provider = match chosen("provider") {
+            Some(Some(name)) => Some(Some(super::provider_id(name)?)),
+            left => left.map(|_| None),
         };
         let mode = invocation.text("mode").and_then(match_mode);
         let history = invocation.boolean("history");
-        let autoplay = invocation.boolean("autoplay");
+        let autoplay = chosen("autoplay").map(|state| state.map(|s| s == "on"));
         let lyrics = invocation.text("lyrics").map(|f| match f {
             "synced" => LyricsFormat::Synced,
             "plain" => LyricsFormat::Plain,
             _ => LyricsFormat::Auto,
         });
-        let quality = match invocation.text("quality") {
-            Some(preset) => Some(preset.parse::<Quality>()?),
-            None => None,
+        let quality = match chosen("quality") {
+            Some(Some(preset)) => Some(Some(preset.parse::<Quality>()?)),
+            left => left.map(|_| None),
         };
         let updated = store
             .update_user_settings(caller.user, move |s| {
-                s.vocal_language = language.or(s.vocal_language.take());
-                s.provider = provider.or(s.provider);
+                s.display_language = display.unwrap_or_else(|| s.display_language.take());
+                s.vocal_language = language.unwrap_or_else(|| s.vocal_language.take());
+                s.provider = provider.unwrap_or(s.provider);
                 s.match_mode = mode.unwrap_or(s.match_mode);
                 s.history_enabled = history.unwrap_or(s.history_enabled);
-                s.autoplay = autoplay.or(s.autoplay);
+                s.autoplay = autoplay.unwrap_or(s.autoplay);
                 s.lyrics_format = lyrics.unwrap_or(s.lyrics_format);
-                s.quality = quality.or(s.quality);
+                s.quality = quality.unwrap_or(s.quality);
             })
             .await?;
-        Ok(user_reply(&updated))
+        // Said in the language just chosen.
+        let catalog = updated.display_language.as_deref().map(language::named);
+        Ok(language::spoken_in(catalog, || user_reply(&updated)))
     }
 
     fn require_admin(&self, caller: Caller) -> Result<(), super::Failed> {
@@ -191,6 +215,7 @@ impl App {
             None => None,
         };
         let autoplay = invocation.boolean("autoplay");
+        let music_only = invocation.boolean("music_only");
         let updated = store
             .update_guild_settings(caller.guild, move |s| {
                 s.prefix = new_prefix.or(s.prefix.take());
@@ -203,6 +228,7 @@ impl App {
                 s.idle_timeout_seconds = timeout.or(s.idle_timeout_seconds);
                 s.default_quality = quality.or(s.default_quality);
                 s.default_autoplay = autoplay.unwrap_or(s.default_autoplay);
+                s.skip_segments = music_only.unwrap_or(s.skip_segments);
             })
             .await?;
         self.apply_settings(caller.guild, &updated).await?;

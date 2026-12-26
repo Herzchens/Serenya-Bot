@@ -496,6 +496,28 @@ impl Servers {
         })
     }
 
+    /// The user ID of an account, 0 before it has connected.
+    pub fn user(&self, account: usize) -> u64 {
+        self.read().accounts[account].user
+    }
+
+    /// How many people are in voice channels with any of the accounts, each
+    /// counted once.
+    pub fn audience(&self) -> usize {
+        let state = self.read();
+        let mut people = HashSet::new();
+        for (account, server) in state.servers.values().flatten() {
+            if let Some(channel) = server.voice_of(state.accounts[*account].user) {
+                people.extend(server.people_in(channel));
+            }
+        }
+        // Not everyone is told that they are bots.
+        for account in &state.accounts {
+            people.remove(&account.user);
+        }
+        people.len()
+    }
+
     /// True once after the last awaited server of `account` has come in.
     pub fn take_complete(&self, account: usize) -> bool {
         let mut state = self.0.write().unwrap_or_else(PoisonError::into_inner);
@@ -504,4 +526,4 @@ impl Servers {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

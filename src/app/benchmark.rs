@@ -201,7 +201,11 @@ impl App {
             let took = began.elapsed().as_millis();
             let result = match checked {
                 Ok(Ok(())) => tr!("benchmark.probe_ok", ms = took),
-                Ok(Err(_)) => tr!("benchmark.probe_failed", ms = took),
+                Ok(Err(error)) => {
+                    tracing::warn!(provider = id.key(), %error, "a provider does not answer");
+                    let why = crate::ui::reasons::resolver(&error);
+                    tr!("benchmark.probe_failed", ms = took, reason = why)
+                }
                 Err(_) => tr!("benchmark.probe_timeout"),
             };
             probes.push(format!("{}: {result}", id.display_name()));

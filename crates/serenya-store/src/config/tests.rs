@@ -264,6 +264,15 @@ fn feature_dependencies_and_effect_keys_are_checked() {
     assert!(!config.features.effect_allowed("8d"));
 }
 
+/// Files from when Smart Mix was an experiment must still start the bot.
+#[test]
+fn the_old_smart_mix_switch_is_accepted() {
+    for value in ["true", "false"] {
+        let config = with(&format!("features:\n  smart-mix-experimental: {value}\n"));
+        assert!(config.unwrap().features.effect_allowed("smart-mix"));
+    }
+}
+
 #[test]
 fn spotify_searches_only_with_credentials_and_jamendo_needs_them() {
     let config = with(
@@ -543,5 +552,106 @@ fn public_instances_are_a_checked_list_of_names_and_links() {
     )));
     for expected in ["[0].name", "[1].invite-url", "[2].name is used twice"] {
         assert!(wrong.contains(expected), "{expected}: {wrong}");
+    }
+}
+
+#[test]
+fn the_status_is_updated_every_five_minutes_unless_told_otherwise() {
+    let bot = with("").unwrap().bot;
+    assert_eq!((bot.status_enabled, bot.status_minutes), (true, 5));
+    let bot = with("  status-enabled: false\n  status-minutes: 1\n")
+        .unwrap()
+        .bot;
+    assert_eq!((bot.status_enabled, bot.status_minutes), (false, 1));
+    for wrong in ["0", "1441"] {
+        let told = problems(with(&format!("  status-minutes: {wrong}\n")));
+        assert!(told.contains("status-minutes"), "{told}");
+    }
+}
+
+/// The example with its secrets filled in, so that it is valid.
+fn whole_example() -> String {
+    let text = EXAMPLE.replace("\r\n", "\n");
+    let text = with_line(&text, "bot-token:", "  bot-token: \"TOKEN\"");
+    with_line(&text, "owner-id:", "  owner-id: 42")
+}
+
+fn with_line(text: &str, key: &str, new: &str) -> String {
+    let is_it = |line: &&str| line.trim_start().starts_with(key);
+    let old = text.lines().find(is_it).unwrap();
+    text.replacen(old, new, 1)
+}
+
+#[test]
+fn no_number_is_too_large_to_be_refused() {
+    let text = whole_example();
+    Config::from_yaml(&text, None).unwrap();
+    let (mut tried, mut taken) = (0, Vec::<String>::new());
+    for line in text.lines() {
+        let content = line.split(" #").next().unwrap().trim_end();
+        let Some((key, value)) = content.split_once(": ") else {
+            continue;
+        };
+        let is_number = value.trim().parse::<u64>().is_ok();
+        if !is_number || key.trim().starts_with('#') || key.ends_with("-id") {
+            continue;
+        }
+        tried += 1;
+        for huge in ["18446744073709551615", "9999999999", "-1", ".nan", "1e400"] {
+            let changed = text.replacen(line, &format!("{key}: {huge}"), 1);
+            let read = Config::from_yaml(&changed, None);
+            if read.is_ok() {
+                taken.push(format!("{key}: {huge}"));
+            }
+        }
+    }
+    assert!(tried > 20, "only {tried} numbers");
+    assert!(taken.is_empty(), "{taken:#?}");
+}
+
+#[test]
+fn a_damaged_file_is_an_error_and_no_crash() {
+    const JUNK: [&str; 12] = [
+        ":",
+        "- ",
+        "\"",
+        "{",
+        "[",
+        "&a *a",
+        "!!binary x",
+        "\t",
+        "\u{0}",
+        "\u{feff}",
+        "|",
+        "ế",
+    ];
+    let text: Vec<char> = whole_example().chars().collect();
+    let mut dice = 1_u64;
+    let mut below = |sides: usize| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (dice >> 33) as usize % sides
+    };
+    for _ in 0..400 {
+        let mut damaged = text.clone();
+        for _ in 0..=below(3) {
+            let (at, some) = (below(damaged.len()), below(60));
+            let end = (at + some).min(damaged.len());
+            let junk = JUNK[below(JUNK.len())].chars();
+            match below(3) {
+                0 => drop(damaged.splice(at..at, junk)),
+                1 => drop(damaged.splice(at..end, junk)),
+                _ => damaged.truncate(damaged.len().min(at + 2_000)),
+            }
+        }
+        let damaged: String = damaged.into_iter().collect();
+        // Whatever becomes of it, what `serenya credentials` writes is no worse.
+        let read = Config::from_yaml(&damaged, None).is_ok();
+        let secret =
+            ["spotify-client-id", "spotify-client-secret"].map(|key| (key, "x".to_owned()));
+        if let Ok(edited) = edit::set_credentials(&damaged, &secret)
+            && read
+        {
+            Config::from_yaml(&edited, None).unwrap_or_else(|e| panic!("{e}\n{edited}"));
+        }
     }
 }

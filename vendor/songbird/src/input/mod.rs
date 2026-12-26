@@ -78,7 +78,7 @@ pub use self::{
 pub use symphonia_core as core;
 
 use std::{error::Error, io::Cursor};
-use symphonia_core::{codecs::CodecRegistry, probe::Probe};
+use symphonia_core::{codecs::registry::CodecRegistry, formats::probe::Probe};
 use tokio::runtime::Handle as TokioHandle;
 
 /// An audio source, which can be live or lazily initialised.
@@ -95,19 +95,20 @@ use tokio::runtime::Handle as TokioHandle;
 /// Any [`Input`] (or struct with `impl Into<Input>`) can also be made into a [`Track`] via
 /// `From`/`Into`.
 ///
-/// # Example
+/// # Examples
 ///
-/// The example plays a `YoutubeDl` input, which needs the `http-inputs` feature.
+/// A `YoutubeDl` input needs the `http-inputs` feature, `yt-dlp` and the network,
+/// so this one is only compiled.
 ///
-#[cfg_attr(feature = "http-inputs", doc = "```")]
+#[cfg_attr(feature = "http-inputs", doc = "```no_run")]
 #[cfg_attr(not(feature = "http-inputs"), doc = "```ignore")]
 /// # use tokio::runtime;
 /// #
-/// # let basic_rt = runtime::Builder::new_current_thread().enable_io().build().unwrap();
+/// # let basic_rt = runtime::Builder::new_current_thread().enable_all().build().unwrap();
 /// # basic_rt.block_on(async {
 /// use songbird::{
 ///     driver::Driver,
-///     input::{codecs::*, Compose, Input, MetadataError, YoutubeDl},
+///     input::{Compose, YoutubeDl},
 ///     tracks::Track,
 /// };
 /// // Inputs are played using a `Driver`, or `Call`.
@@ -132,6 +133,22 @@ use tokio::runtime::Handle as TokioHandle;
 ///
 /// // We can also modify some of its initial state via `Track`s.
 /// let handle = driver.play(Track::from(lazy_c).volume(0.5).pause());
+/// # });
+/// ```
+///
+/// Sources in memory need neither:
+///
+/// ```
+/// # use tokio::runtime;
+/// #
+/// # let basic_rt = runtime::Builder::new_current_thread().enable_all().build().unwrap();
+/// # basic_rt.block_on(async {
+/// use songbird::{
+///     driver::Driver,
+///     input::{codecs::*, Input, MetadataError},
+///     tracks::Track,
+/// };
+/// let mut driver = Driver::new(Default::default());
 ///
 /// // In-memory sources like `Vec<u8>`, or `&'static [u8]` are easy to use, and only take a
 /// // little time for the mixer to parse their headers.
@@ -156,18 +173,15 @@ use tokio::runtime::Handle as TokioHandle;
 ///     .expect("WAV support is included, and this file is good!");
 ///
 /// // Symphonia's metadata can be difficult to use: prefer `AuxMetadata` when you can!
-/// use symphonia_core::meta::{StandardTagKey, Value};
-/// let mut metadata = in_memory_input.metadata();
-/// let meta = metadata.as_mut().unwrap();
-/// let mut probed = meta.probe.get().unwrap();
+/// use symphonia_core::meta::StandardTag;
+/// let mut metadata = in_memory_input.metadata().unwrap();
+/// let tags = &metadata.format.current().unwrap().media.tags;
 ///
-/// let track_name = probed
-///     .current().unwrap()
-///     .tags().iter().filter(|v| v.std_key == Some(StandardTagKey::TrackTitle))
-///     .next().unwrap();
-/// if let Value::String(s) = &track_name.value {
-///     assert_eq!(s, "Ting!");
-/// } else { panic!() };
+/// let title = tags.iter().find_map(|tag| match &tag.std {
+///     Some(StandardTag::TrackTitle(title)) => Some(title.as_str()),
+///     _ => None,
+/// });
+/// assert_eq!(title, Some("Ting!"));
 ///
 /// // ...and these are played like any other input.
 /// let handle = driver.play_input(in_memory_input);

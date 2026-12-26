@@ -2,20 +2,23 @@
 //! only while there is something to decode, so many buffered streams need few.
 //!
 //! As many workers decode at once as there are processors; the others wait
-//! their turn. With a thread for each, a machine that falls behind for a moment
-//! gets hundreds of them, which then compete with the threads that send. A
-//! worker that waits for the network does not count ([`waiting`]), so slow
-//! servers hold nobody up. It keeps its thread, though, and goes first when it
-//! comes back: there can be more threads than that, but not more at work.
+//! their turn. The one whose track runs out first goes first: what the others
+//! still have queued is time in which a busy machine can catch up. With a
+//! thread for each, a machine that falls behind for a moment gets hundreds of
+//! them, which then compete with the threads that send. A worker that waits for
+//! the network does not count ([`waiting`]), so slow servers hold nobody up. It
+//! keeps its thread, though, and goes first when it comes back: there can be
+//! more threads than that, but not more at work.
 //!
 //! Not tokio's blocking pool: that one is bounded and also resolves host names,
 //! which workers wait for, so enough of them together would never finish.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a thread waits for more work before it ends.
 const KEEP_ALIVE: Duration = Duration::from_secs(2);
@@ -28,9 +31,45 @@ pub(crate) trait Job: Send {
     fn refuse(self: Box<Self>, error: &io::Error);
 }
 
+/// A job and when it must have its turn at the latest.
+struct Due {
+    at: Instant,
+    /// Counts the jobs, so that those as urgent keep their order.
+    number: u64,
+    job: Box<dyn Job>,
+}
+
+impl Due {
+    fn key(&self) -> (Instant, u64) {
+        (self.at, self.number)
+    }
+}
+
+impl PartialEq for Due {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Due {}
+
+impl PartialOrd for Due {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Due {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
 #[derive(Default)]
 struct State {
-    jobs: VecDeque<Box<dyn Job>>,
+    /// The most urgent one is at the top.
+    jobs: BinaryHeap<Reverse<Due>>,
+    submitted: u64,
     /// Threads waiting for a job.
     idle: usize,
     threads: usize,
@@ -113,10 +152,14 @@ impl Pool {
         state.back > 0 || !state.jobs.is_empty()
     }
 
-    /// Runs `job` as soon as it has its turn.
-    pub fn submit(self: &Arc<Self>, job: Box<dyn Job>) {
+    /// Runs `job` as soon as it has its turn. What it is to add to lasts for
+    /// another `reserve`.
+    pub fn submit(self: &Arc<Self>, job: Box<dyn Job>, reserve: Duration) {
+        let at = Instant::now() + reserve;
         let mut state = self.lock();
-        state.jobs.push_back(job);
+        let number = state.submitted;
+        state.submitted += 1;
+        state.jobs.push(Reverse(Due { at, number, job }));
         self.staff(state);
     }
 
@@ -157,8 +200,8 @@ impl Pool {
             Err(error) => {
                 let refused = std::mem::take(&mut state.jobs);
                 drop(state);
-                for job in refused {
-                    job.refuse(&error);
+                for Reverse(due) in refused {
+                    due.job.refuse(&error);
                 }
             }
         }
@@ -170,10 +213,10 @@ impl Pool {
         let mut state = self.lock();
         loop {
             if state.back == 0
-                && let Some(job) = state.jobs.pop_front()
+                && let Some(Reverse(due)) = state.jobs.pop()
             {
                 drop(state);
-                job.resume();
+                due.job.resume();
                 state = self.lock();
                 continue;
             }
@@ -206,7 +249,6 @@ impl Pool {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::time::Instant;
 
     use super::*;
 
@@ -237,13 +279,35 @@ mod tests {
                 now.fetch_sub(1, Ordering::SeqCst);
                 done.send(()).unwrap();
             });
-            pool.submit(Box::new(task));
+            pool.submit(Box::new(task), Duration::ZERO);
             assert!(pool.threads() <= 3, "{} threads", pool.threads());
         }
         for _ in 0..200 {
             finished.recv_timeout(SOON).expect("a job was left behind");
         }
         assert_eq!(most.load(Ordering::SeqCst), 3);
+    }
+
+    /// They had their turns in the order they came, and a track with seconds in
+    /// reserve kept one waiting that had nothing left to play.
+    #[test]
+    fn the_track_that_runs_out_first_goes_first() {
+        let pool = Arc::new(Pool::with_limit(1));
+        let (done, finished) = mpsc::channel();
+        let (open, gate) = mpsc::channel::<()>();
+        // Keeps the only thread until the others are all there.
+        let first = Task(move || gate.recv_timeout(SOON).unwrap());
+        pool.submit(Box::new(first), Duration::ZERO);
+        for reserve in [3000, 0, 2000, 1000] {
+            let done = done.clone();
+            let task = Task(move || done.send(reserve).unwrap());
+            pool.submit(Box::new(task), Duration::from_millis(reserve));
+        }
+        open.send(()).unwrap();
+        let order: Vec<_> = (0..4)
+            .map(|_| finished.recv_timeout(SOON).unwrap())
+            .collect();
+        assert_eq!(order, [0, 1000, 2000, 3000]);
     }
 
     #[test]
@@ -258,7 +322,7 @@ mod tests {
                 waiting(|| network.recv_timeout(SOON)).expect("the server was never asked");
                 done.send(()).unwrap();
             });
-            pool.submit(Box::new(task));
+            pool.submit(Box::new(task), Duration::ZERO);
             replies.push(reply);
         }
         // All of them wait at once, or this one would never have its turn.
@@ -267,7 +331,7 @@ mod tests {
                 reply.send(()).unwrap();
             }
         });
-        pool.submit(Box::new(last));
+        pool.submit(Box::new(last), Duration::ZERO);
         for _ in 0..20 {
             finished.recv_timeout(SOON).expect("a job was left behind");
         }
@@ -290,13 +354,16 @@ mod tests {
             let (now, most, done) = (now.clone(), most.clone(), done.clone());
             let (reply, network) = mpsc::channel::<()>();
             replies.push(reply);
-            pool.submit(Box::new(Task(move || {
-                waiting(|| network.recv_timeout(SOON)).expect("no answer");
-                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(2));
-                now.fetch_sub(1, Ordering::SeqCst);
-                done.send(()).unwrap();
-            })));
+            pool.submit(
+                Box::new(Task(move || {
+                    waiting(|| network.recv_timeout(SOON)).expect("no answer");
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(2));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    done.send(()).unwrap();
+                })),
+                Duration::ZERO,
+            );
         }
         let end = Instant::now() + SOON;
         while pool.threads() < 50 || pool.lock().busy > 0 {
@@ -306,7 +373,10 @@ mod tests {
         // New work, which has to have its turn as well.
         for _ in 0..50 {
             let done = done.clone();
-            pool.submit(Box::new(Task(move || done.send(()).unwrap())));
+            pool.submit(
+                Box::new(Task(move || done.send(()).unwrap())),
+                Duration::ZERO,
+            );
         }
         drop(
             replies
@@ -318,5 +388,82 @@ mod tests {
             finished.recv_timeout(SOON).expect("a job was left behind");
         }
         assert_eq!(most.load(Ordering::SeqCst), 2);
+    }
+
+    /// Hundreds come back in the same moment, again and again, while others
+    /// have only just been handed in and every thread is taken.
+    #[test]
+    fn hundreds_released_at_the_limit_all_get_their_turn() {
+        const LIMIT: usize = 4;
+        const WAITING: usize = 400;
+        let pool = Arc::new(Pool::with_limit(LIMIT));
+        let (now, most) = (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+        let (done, finished) = mpsc::channel();
+        let work = move |now: &AtomicUsize, most: &AtomicUsize| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            // Not worked out by the compiler, or it takes no time at all.
+            (0..20_000_u64).for_each(|n| _ = std::hint::black_box(n));
+            now.fetch_sub(1, Ordering::SeqCst);
+        };
+        for wave in 0..5 {
+            let gate = Arc::new((Mutex::new(false), Condvar::new()));
+            for _ in 0..WAITING {
+                let (now, most, done) = (now.clone(), most.clone(), done.clone());
+                let gate = gate.clone();
+                pool.submit(
+                    Box::new(Task(move || {
+                        for _ in 0..3 {
+                            work(&now, &most);
+                            waiting(|| {
+                                let (open, opened) = &*gate;
+                                let mut open = open.lock().unwrap();
+                                while !*open {
+                                    open = opened.wait(open).unwrap();
+                                }
+                            });
+                            work(&now, &most);
+                        }
+                        done.send(()).unwrap();
+                    })),
+                    Duration::ZERO,
+                );
+            }
+            let end = Instant::now() + SOON;
+            while pool.lock().busy > 0 || !pool.lock().jobs.is_empty() {
+                assert!(Instant::now() < end, "wave {wave}: not all of them wait");
+                std::thread::yield_now();
+            }
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        for _ in 0..50 {
+                            let (now, most) = (now.clone(), most.clone());
+                            let done = done.clone();
+                            pool.submit(
+                                Box::new(Task(move || {
+                                    work(&now, &most);
+                                    done.send(()).unwrap();
+                                })),
+                                Duration::ZERO,
+                            );
+                        }
+                    });
+                }
+                let (open, opened) = &*gate;
+                *open.lock().unwrap() = true;
+                opened.notify_all();
+            });
+            for left in 0..WAITING + 400 {
+                let told = finished.recv_timeout(SOON);
+                told.unwrap_or_else(|_| panic!("wave {wave}: stuck after {left}"));
+            }
+        }
+        assert_eq!(most.load(Ordering::SeqCst), LIMIT);
+        // The threads are given back, not kept for the next time.
+        let end = Instant::now() + SOON;
+        while pool.threads() > 0 {
+            assert!(Instant::now() < end, "{} threads stay", pool.threads());
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

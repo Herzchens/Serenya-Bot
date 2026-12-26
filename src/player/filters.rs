@@ -13,14 +13,30 @@ use tokio::sync::oneshot;
 pub struct Heard {
     /// `downbeat_s` is a recent downbeat in track time.
     pub analysis: Analysis,
+    /// Seconds of the track that are heard in one second.
+    pub speed: f64,
 }
 
-#[derive(Default)]
 struct Orders {
-    profile: Option<Profile>,
+    /// How fast the track plays with the profile asked for last.
+    speed: f64,
+    profile: Option<(Profile, oneshot::Sender<AdmissionError>)>,
     analyse: Option<oneshot::Sender<Option<Heard>>>,
+    end: Option<u64>,
     /// Takes effect at the next jump.
     stretch: Option<(BeatStretch, Reservation)>,
+}
+
+impl Default for Orders {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            profile: None,
+            analyse: None,
+            end: None,
+            stretch: None,
+        }
+    }
 }
 
 /// Hands changes to a running [`Filters`] without restarting audio.
@@ -32,8 +48,19 @@ impl FilterControl {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn set(&self, profile: Profile) {
-        self.orders().profile = Some(profile);
+    /// Takes effect with the next block. Answered only if there is no room for
+    /// the profile, and what was heard until then stays.
+    pub fn set(&self, profile: Profile) -> oneshot::Receiver<AdmissionError> {
+        let (refuse, refused) = oneshot::channel();
+        let mut orders = self.orders();
+        orders.speed = profile.speed();
+        orders.profile = Some((profile, refuse));
+        refused
+    }
+
+    /// Seconds of the track that are heard in one second.
+    pub fn speed(&self) -> f64 {
+        self.orders().speed
     }
 
     /// Asks for the analysis; answered with the next block processed.
@@ -41,6 +68,11 @@ impl FilterControl {
         let (reply, answer) = oneshot::channel();
         self.orders().analyse = Some(reply);
         answer
+    }
+
+    /// The track is over at frame `end`, which was not known when it began.
+    pub fn end_at(&self, end: u64) {
+        self.orders().end = Some(end);
     }
 
     /// Plays from the next jump on with a matched tempo.
@@ -70,16 +102,19 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// Reserves the profile's cost from `budget`. `duration` is in 48 kHz
-    /// frames and is needed by fade-out.
+    /// Reserves the profile's cost from `budget`. The track is heard from
+    /// `start` to `duration`, in 48 kHz frames, and fades there.
     pub fn new(
         profile: &Profile,
         budget: &Budget,
+        start: u64,
         duration: Option<u64>,
     ) -> Result<(Self, FilterControl), AdmissionError> {
         let mut inner = serenya_dsp::Processor::new(profile, budget)?;
+        inner.set_track_start(start);
         inner.set_track_duration(duration);
         let control = FilterControl::default();
+        control.orders().speed = profile.speed();
         let filters = Self {
             inner,
             control: control.clone(),
@@ -108,7 +143,8 @@ impl Filters {
         let frame = self.base_out + (at * rate).round() as u64;
         let track = self.origin + self.heard_source(frame).saturating_sub(self.base_in);
         analysis.downbeat_s = track as f64 / rate;
-        Some(Heard { analysis })
+        let speed = self.inner.rate();
+        Some(Heard { analysis, speed })
     }
 
     /// Input frame audible at `output_frame`, both since installation.
@@ -142,15 +178,39 @@ impl serenya_audio::Processor for Filters {
         }
     }
 
+    fn skipped(&mut self, frames: u64) {
+        self.inner.skip(frames);
+        self.origin += frames;
+        // The beat does not go on across the cut.
+        self.unheard = self.produced - self.base_out;
+        if let Some(analyzer) = &mut self.analyzer {
+            *analyzer = TrackAnalyzer::new();
+        }
+    }
+
     fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
         let (profile, analyse) = {
             let mut orders = self.control.orders();
+            if let Some(end) = orders.end.take() {
+                self.inner.set_track_duration(Some(end));
+            }
             (orders.profile.take(), orders.analyse.take())
         };
-        if let Some(profile) = profile {
+        if let Some((profile, refuse)) = profile {
+            let before = self.inner.rate();
             if let Err(error) = self.inner.swap(&profile) {
                 tracing::warn!(%error, "filter change refused");
-            } else if self.analyzer.is_some() != profile.is_active(Effect::SmartMix) {
+                let mut orders = self.control.orders();
+                if orders.profile.is_none() {
+                    orders.speed = before;
+                }
+                drop(orders);
+                // Nobody waiting any more is not an error.
+                let _ = refuse.send(error);
+            } else if self.analyzer.is_some() != profile.is_active(Effect::SmartMix)
+                // The beat heard so far was another one.
+                || before != self.inner.rate()
+            {
                 self.analyzer = listener(&profile);
                 self.unheard = self.produced - self.base_out;
             }
@@ -211,7 +271,7 @@ mod tests {
     fn filters(effect: &str, duration: Option<u64>) -> (Filters, FilterControl) {
         let mut profile = Profile::new();
         profile.on(Effect::from_key(effect).unwrap()).unwrap();
-        Filters::new(&profile, &Budget::new(1000), duration).unwrap()
+        Filters::new(&profile, &Budget::new(1000), 0, duration).unwrap()
     }
 
     /// One second of a constant signal, returned as the level of the output.
@@ -259,10 +319,74 @@ mod tests {
         );
     }
 
+    /// Everybody wants the dearest filter at once, and there is room for one.
+    #[test]
+    fn only_as_many_filters_run_as_there_is_room_for() {
+        const PLAYERS: usize = 24;
+        let mut dear = Profile::new();
+        dear.on(Effect::from_key("16d").unwrap()).unwrap();
+        let cost = dear.cost_units();
+        let mut cheap = Profile::new();
+        cheap.on(Effect::from_key("swap").unwrap()).unwrap();
+        let each = cheap.cost_units();
+        let budget = Budget::new(cost + each * (PLAYERS as u32 - 1));
+        let together = std::sync::Barrier::new(PLAYERS);
+        let playing = std::sync::atomic::AtomicUsize::new(PLAYERS);
+        let order = std::sync::atomic::Ordering::SeqCst;
+        let winners: Vec<usize> = std::thread::scope(|scope| {
+            let watched = scope.spawn(|| {
+                let mut most = 0;
+                while playing.load(order) > 0 {
+                    most = most.max(budget.used());
+                    std::thread::yield_now();
+                }
+                most
+            });
+            let players: Vec<_> = (0..PLAYERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let (mut filters, control) =
+                            Filters::new(&cheap, &budget, 0, None).unwrap();
+                        let (mut fed, mut heard, mut won) = (0, 0, 0);
+                        let mut output = Vec::new();
+                        for _ in 0..12 {
+                            for profile in [&dear, &cheap] {
+                                together.wait();
+                                let mut refused = control.set(*profile);
+                                for _ in 0..10 {
+                                    output.clear();
+                                    filters.process(&[0.1; 1920], &mut output);
+                                    fed += 960;
+                                    heard += output.len() / 2;
+                                }
+                                let refused = refused.try_recv().is_ok();
+                                let dear_now = filters.inner.profile() == &dear;
+                                assert_eq!(refused, profile == &dear && !dear_now);
+                                won += usize::from(dear_now);
+                            }
+                        }
+                        output.clear();
+                        filters.flush(&mut output);
+                        heard += output.len() / 2;
+                        // Refused or not, no audio is lost.
+                        assert!(heard >= fed, "{heard} of {fed} frames");
+                        playing.fetch_sub(1, order);
+                        won
+                    })
+                })
+                .collect();
+            let won = players.into_iter().map(|p| p.join().unwrap()).collect();
+            assert!(watched.join().unwrap() <= budget.capacity());
+            won
+        });
+        assert_eq!(winners.iter().sum::<usize>(), 12, "{winners:?}");
+        assert_eq!(budget.used(), 0);
+    }
+
     #[test]
     fn a_profile_change_is_applied_by_the_running_processor() {
         let (mut filters, control) = filters("bassboost", None);
-        control.set(Profile::new());
+        drop(control.set(Profile::new()));
         let mut output = Vec::new();
         filters.process(&vec![0.1; SECOND * 2], &mut output);
         assert!(filters.inner.profile().is_empty());

@@ -9,7 +9,7 @@ use resonare::{Container, Delivery, MediaSource};
 
 use crate::demux::{Media, RING, ring_for};
 use crate::error::{AudioError, Fault};
-use crate::hls::{HlsSource, HlsStream};
+use crate::hls::{HlsPart, HlsRest, HlsSource, HlsStream};
 use crate::http::{Fetcher, HttpStream};
 
 const SNIFF_BYTES: usize = 4 * 1024;
@@ -22,6 +22,7 @@ pub(crate) struct SourceSpec {
     content_length: Option<u64>,
     seekable: bool,
     hls: Option<HlsSource>,
+    rest: HlsRest,
 }
 
 pub(crate) struct OpenedMedia {
@@ -99,11 +100,20 @@ impl SourceSpec {
             content_length: source.content_length,
             seekable: source.seekable,
             hls: None,
+            rest: HlsRest::new(),
         }
     }
 
     pub fn is_hls(&self) -> bool {
         self.delivery == Delivery::Hls
+    }
+
+    /// The demuxer for what follows, once another one has read to the end of
+    /// what it can read. To be called while that one is still there.
+    pub fn next_part(&self) -> Result<Option<Media>, AudioError> {
+        HlsPart::after(&self.rest)
+            .map(|(part, kind, fault)| Media::open(Box::new(part), Some(kind), fault, false, RING))
+            .transpose()
     }
 
     /// Opens a fresh transport and demuxer. For HLS the stream starts at the
@@ -119,7 +129,9 @@ impl SourceSpec {
             let stream = HlsStream::open(self.fetch.clone(), &source, index, fault.clone())?;
             let kind = stream.extension();
             // Not gapless: the first segment's length tag would trim all the rest.
-            let media = Media::open(Box::new(stream), Some(kind), fault, false, RING)?;
+            let (part, rest) = HlsPart::first(stream);
+            let media = Media::open(Box::new(part), Some(kind), fault, false, RING)?;
+            self.rest = rest;
             let (live, duration) = (source.is_live(), source.duration());
             self.hls = Some(source);
             return Ok(OpenedMedia {

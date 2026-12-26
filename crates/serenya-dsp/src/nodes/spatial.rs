@@ -1,13 +1,13 @@
 //! SP01 3D audio, legacy-compatible 8D and the auto panner.
 
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 use super::Node;
-use super::stereo::balance;
+use super::stereo::pan;
 use crate::calibration::spatial as cal;
-use crate::dsp::biquad::FirstOrder;
+use crate::dsp::biquad::{Biquad, Coeffs, FirstOrder};
 use crate::dsp::delay::{Delay, lagrange3};
-use crate::dsp::{FS, Frame, Lfo};
+use crate::dsp::{FS, Frame, Lfo, db_to_gain};
 
 /// Woodworth ITD in seconds for source angle `theta` (radians).
 pub(crate) fn itd_seconds(theta: f64) -> f64 {
@@ -34,59 +34,54 @@ pub(crate) fn head_shadow(alpha: f64) -> FirstOrder {
 
 struct Reflection {
     delay: usize,
-    gain: f32,
+    gain: f64,
     filter: FirstOrder,
 }
 
-struct Ear {
-    /// History of this ear's own channel (direct bulk delay and reflections).
-    own: Delay,
-    /// History of the opposite channel (fractional ITD).
-    cross: Delay,
-    shadow: FirstOrder,
-    reflections: [Reflection; 4],
-}
-
-impl Ear {
-    fn new(table: [(usize, f32, f64); 4], alpha: f64) -> Self {
-        let longest = table.iter().map(|t| t.0).max().unwrap_or(1);
-        Self {
-            own: Delay::new(longest),
-            cross: Delay::new(64),
-            shadow: head_shadow(alpha),
-            reflections: table.map(|(delay, gain, fc)| Reflection {
-                delay,
-                gain,
-                filter: FirstOrder::lowpass(fc),
-            }),
-        }
-    }
-}
-
-/// SP01: virtual speakers at +/- `SPEAKER_ANGLE_DEG`.
+/// SP01: the sides come from virtual speakers at +/- `SPEAKER_ANGLE_DEG`, each
+/// heard by the near ear first and by the far one later and duller. The middle
+/// is left alone: from two speakers it would reach each ear twice, which
+/// hollows out voices. Reflections put it all in front of the listener.
 pub(crate) struct ThreeD {
-    ears: [Ear; 2],
+    /// Difference of the channels, for the far ear.
+    side: Delay,
+    shadow: FirstOrder,
     m: usize,
     h: [f64; 4],
+    channels: [(Biquad, Delay, [Reflection; 4]); 2],
+    trim: f64,
 }
 
-/// Total crossfeed delay in samples including the one sample bulk delay.
+/// Delay of the far ear in samples.
 pub(crate) fn crossfeed_delay() -> f64 {
-    itd_seconds(cal::SPEAKER_ANGLE_DEG.to_radians()) * FS + 1.0
+    itd_seconds(cal::SPEAKER_ANGLE_DEG.to_radians()) * FS
 }
 
 impl ThreeD {
     pub(crate) fn new() -> Self {
-        let alpha = shadow_alpha(90.0 + cal::SPEAKER_ANGLE_DEG);
         let d = crossfeed_delay();
         let m = d.floor();
+        let channel = |table: [(usize, f64, f64); 4]| {
+            (
+                Biquad::new(Coeffs::highpass(cal::REFLECTION_HPF_HZ, FRAC_1_SQRT_2)),
+                Delay::new(table.iter().map(|t| t.0).max().unwrap_or(1)),
+                table.map(|(delay, gain, hz)| Reflection {
+                    delay,
+                    gain,
+                    filter: FirstOrder::lowpass(hz),
+                }),
+            )
+        };
         Self {
-            ears: [
-                Ear::new(cal::REFLECTIONS_LEFT, alpha),
-                Ear::new(cal::REFLECTIONS_RIGHT, alpha),
-            ],
+            side: Delay::new(64),
+            shadow: head_shadow(shadow_alpha(90.0 + cal::SPEAKER_ANGLE_DEG)),
             m: m as usize,
             h: lagrange3(d - m),
+            channels: [
+                channel(cal::REFLECTIONS_LEFT),
+                channel(cal::REFLECTIONS_RIGHT),
+            ],
+            trim: db_to_gain(cal::THREE_D_TRIM_DB),
         }
     }
 }
@@ -95,29 +90,28 @@ impl Node for ThreeD {
     fn process(&mut self, frames: &mut [Frame]) {
         let (m, h) = (self.m, self.h);
         for f in frames {
-            let input = *f;
-            for (e, (out, ear)) in f.iter_mut().zip(&mut self.ears).enumerate() {
-                ear.own.push(input[e] as f64);
-                ear.cross.push(input[1 - e] as f64);
-                let c = &ear.cross;
-                let delayed = h[0] * c.read(m - 1)
-                    + h[1] * c.read(m)
-                    + h[2] * c.read(m + 1)
-                    + h[3] * c.read(m + 2);
-                let crossfeed = ear.shadow.tick(delayed);
-                let mut early = 0.0;
-                for r in &mut ear.reflections {
-                    early += r.gain as f64 * r.filter.tick(ear.own.read(r.delay));
+            let input = f.map(f64::from);
+            let mid = 0.5 * (input[0] + input[1]);
+            let side = 0.5 * (input[0] - input[1]);
+            self.side.push(side);
+            let far = self.shadow.tick(
+                h[0] * self.side.read(m - 1)
+                    + h[1] * self.side.read(m)
+                    + h[2] * self.side.read(m + 1)
+                    + h[3] * self.side.read(m + 2),
+            );
+            let side = cal::GAIN_NEAR * side - cal::GAIN_FAR * far;
+            let mut y = [mid + side, mid - side];
+            for ((y, x), (high_pass, line, reflections)) in
+                y.iter_mut().zip(input).zip(&mut self.channels)
+            {
+                line.push(high_pass.tick(x));
+                for r in reflections {
+                    *y += r.gain * r.filter.tick(line.read(r.delay));
                 }
-                *out = (cal::GAIN_DIRECT as f64 * ear.own.read(1)
-                    + cal::GAIN_CROSS as f64 * crossfeed
-                    + early) as f32;
             }
+            *f = y.map(|v| (self.trim * v) as f32);
         }
-    }
-
-    fn latency(&self) -> usize {
-        1
     }
 
     fn tail(&self) -> usize {
@@ -126,7 +120,8 @@ impl Node for ThreeD {
 }
 
 /// 8D: native port of `apulsator=hz=0.08:amount=0.85` followed by
-/// `aecho=0.8:0.88:40:0.4`, including the hard clip of the echo stage.
+/// `aecho=0.8:0.88:40:0.4`, without the hard clip of the echo stage: what an
+/// effect before it has lifted above full scale is left to the limiter.
 pub(crate) struct EightD {
     lfo: Lfo,
     echo: [Delay; 2],
@@ -161,7 +156,7 @@ impl Node for EightD {
                 let y = (x * cal::EIGHT_D_ECHO_IN as f64
                     + delayed * cal::EIGHT_D_ECHO_DECAY as f64)
                     * cal::EIGHT_D_ECHO_OUT as f64;
-                *sample = y.clamp(-1.0, 1.0) as f32;
+                *sample = y as f32;
             }
         }
     }
@@ -171,7 +166,7 @@ impl Node for EightD {
     }
 }
 
-/// Sinusoidal constant-power balance (textbook; not in the formula spec).
+/// Moves the whole image from side to side.
 pub(crate) struct AutoPan {
     lfo: Lfo,
 }
@@ -187,9 +182,9 @@ impl AutoPan {
 impl Node for AutoPan {
     fn process(&mut self, frames: &mut [Frame]) {
         for f in frames {
-            let [l, r] = balance(cal::AUTOPAN_DEPTH * self.lfo.sin());
-            f[0] *= l;
-            f[1] *= r;
+            let m = pan(cal::AUTOPAN_DEPTH * self.lfo.sin());
+            let [l, r] = *f;
+            *f = [m[0][0] * l + m[0][1] * r, m[1][0] * l + m[1][1] * r];
         }
     }
 }
@@ -210,23 +205,20 @@ mod tests {
         // Front/back symmetry of the Woodworth model.
         assert!((itd_seconds(150.0_f64.to_radians()) - expected).abs() < 1e-12);
         assert!((itd_seconds(-theta) - expected).abs() < 1e-12);
-        assert!((crossfeed_delay() - 13.527).abs() < 0.01);
+        assert!((crossfeed_delay() - 12.527).abs() < 0.01);
     }
 
     #[test]
-    fn three_d_crossfeed_arrives_after_the_itd() {
+    fn the_far_ear_hears_a_side_later() {
         let mut node = ThreeD::new();
         let mut frames = vec![[0.0_f32; 2]; 64];
         frames[0] = [1.0, 0.0];
         node.process(&mut frames);
-        // Direct path: one sample bulk delay on the same ear.
-        assert!((frames[1][0] - cal::GAIN_DIRECT).abs() < 1e-6);
-        assert!(frames[0][0].abs() < 1e-9);
-        // Nothing reaches the other ear before floor(D) - 1.
-        assert!(frames[..12].iter().all(|f| f[1].abs() < 1e-9));
-        let peak = (0..64)
-            .max_by(|&a, &b| frames[a][1].abs().total_cmp(&frames[b][1].abs()))
-            .unwrap();
-        assert!((13..=15).contains(&peak), "{peak}");
+        // The near ear hears it at once, and the most of it.
+        assert!(frames[0][0] > 0.9, "{}", frames[0][0]);
+        let arrival = 12..=14;
+        let far = |n: usize| frames[n][1].abs();
+        let peak = (1..64).max_by(|&a, &b| far(a).total_cmp(&far(b)));
+        assert!(peak.is_some_and(|n| arrival.contains(&n)), "{peak:?}");
     }
 }

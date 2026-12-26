@@ -2,34 +2,43 @@
 //! the voice connection. One task per guild owns the playing pipeline, so
 //! effects apply in order and slow loads never block the session.
 
+mod ahead;
+mod autoplay;
 pub mod filters;
 mod load;
+mod segments;
 mod smart;
 pub mod timings;
 mod transition;
 pub mod voice;
 
 use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
-    AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter, plan,
+    AudioError, Cuts, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter,
+    plan,
 };
-use serenya_dsp::{Analysis, Budget, Profile, SAMPLE_RATE};
+use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
 use songbird::input::Input;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
+use crate::language::{self, Tongue};
+use crate::logging::requests::public_link;
 use crate::session::actor::{Backend, SessionHandle};
-use crate::session::state::{Effect, FailureKind, StartRequest};
+use crate::session::state::{Effect, FailureKind, StartRequest, Suggestion, Taste};
 use crate::ui::events::Event;
+use crate::ui::reasons::{self, Why};
 use crate::ui::reply::Reply;
 use crate::ui::views::linked_line;
 use timings::Stage;
@@ -37,16 +46,14 @@ use transition::{Overlap, transition_of};
 
 pub use filters::{FilterControl, Filters};
 pub use load::{Load, Streams};
-
-/// Candidates asked for when continuing a finished queue.
-const AUTOPLAY_CANDIDATES: usize = 10;
+pub use segments::Segments;
 
 /// A profile as saved in the user settings.
-pub fn stored_profile(json: Option<&str>, experimental: bool) -> Profile {
+pub fn stored_profile(json: Option<&str>) -> Profile {
     let keys: Vec<String> = json
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default();
-    Profile::from_keys(&keys, experimental)
+    Profile::from_keys(&keys)
 }
 
 /// The guild's voice connection.
@@ -95,9 +102,9 @@ pub struct Services {
     /// What each application turned out to own when it connected.
     pub owned_emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     pub dsp: bool,
-    /// Whether the experimental `smart-mix` may be used.
-    pub smart_mix: bool,
     pub history: bool,
+    /// `None` when videos are played whole.
+    pub segments: Option<Arc<Segments>>,
     pub timings: timings::Timings,
     pub playing_from: PlayingFrom,
     pub recovery: crate::recovery::Recovery,
@@ -107,6 +114,17 @@ pub struct Services {
 }
 
 impl Services {
+    /// The language `user` chose to be answered in.
+    pub async fn tongue_of(&self, user: u64) -> Tongue {
+        match self.store.user_settings(user).await {
+            Ok(settings) => settings.display_language.as_deref().map(language::named),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read what language to answer in");
+                None
+            }
+        }
+    }
+
     /// The emoji `application` has under `name`. A configured one is used
     /// while the application still owns it. Nothing stands in for one that is
     /// missing.
@@ -158,7 +176,7 @@ impl Services {
             return Profile::new();
         }
         match self.store.user_settings(owner).await {
-            Ok(settings) => stored_profile(settings.filter_profile.as_deref(), self.smart_mix),
+            Ok(settings) => stored_profile(settings.filter_profile.as_deref()),
             Err(error) => {
                 tracing::warn!(%error, "cannot read filter profile");
                 Profile::new()
@@ -173,14 +191,18 @@ impl Services {
 
     /// The preset in force: user, then guild, then host default.
     pub async fn quality(&self, guild: u64, owner: u64) -> Quality {
-        let user = self.store.user_settings(owner).await.ok();
-        match user.and_then(|u| u.quality) {
-            Some(quality) => quality,
-            None => match self.store.guild_settings(guild).await {
-                Ok(settings) => settings.default_quality.unwrap_or(self.default_quality),
-                Err(_) => self.default_quality,
-            },
+        let unread = |error: serenya_store::Error| {
+            tracing::warn!(%error, "cannot read the quality setting; the next default counts");
+            None
+        };
+        let user = self.store.user_settings(owner).await;
+        if let Some(quality) = user.map_or_else(unread, |u| u.quality) {
+            return quality;
         }
+        let guild = self.store.guild_settings(guild).await;
+        guild
+            .map_or_else(unread, |g| g.default_quality)
+            .unwrap_or(self.default_quality)
     }
 }
 
@@ -204,9 +226,12 @@ enum Message {
     /// The playing pipeline of this generation reached its cue.
     Cue(u64),
     /// The overlap for this generation and plan finished opening.
-    Prepared(u64, u64, Box<Result<Loaded, Failure>>, Option<Analysis>),
+    Prepared(u64, u64, Box<Result<Loaded, Failure>>, smart::Around),
     /// Smart Mix planned the overlap, or could not.
     Aligned(u64, u64, EntryId, Box<Loaded>, Option<smart::Planned>),
+    /// What is not music in the playing video became known, and whether the
+    /// video may still jump over its beginning.
+    Segments(u64, Vec<segments::Segment>, bool),
     /// A jump ended: place the cue again.
     Rearm(u64),
 }
@@ -240,10 +265,12 @@ impl Player {
             loads: 0,
             plan: 0,
             planning: None,
+            ahead: None,
+            foreseen: ahead::Foreseen::default(),
             announced: None,
             started: Arc::new(AtomicU64::new(0)),
         };
-        crate::logging::spawn(worker.run(messages));
+        crate::logging::spawn(Box::new(worker).run(messages));
         Arc::new(Self { inbox, position })
     }
 }
@@ -264,7 +291,18 @@ impl Backend for Player {
             Position::Live(pipeline) => pipeline.position(),
         }
     }
+
+    fn gaps(&self) -> u64 {
+        match &*lock(&self.position) {
+            Position::Fixed(_) => 0,
+            Position::Live(pipeline) => pipeline.underruns(),
+        }
+    }
 }
+
+/// What is not music at the beginning of a video is still left when no more
+/// than this of it was heard.
+const BARELY_HEARD: Duration = Duration::from_secs(2);
 
 /// How long a stream waits for another one to end.
 const ADMISSION_WAIT: Duration = Duration::from_secs(2);
@@ -281,6 +319,11 @@ impl PlayingFrom {
 
     fn forget(&self, application: u64, guild: u64) {
         lock(&self.0).remove(&(application, guild));
+    }
+
+    /// Whether the account has a track on in the guild, paused or not.
+    pub fn playing(&self, application: u64, guild: u64) -> bool {
+        lock(&self.0).contains_key(&(application, guild))
     }
 
     /// `url` is the current entry's, so that an older track does not answer.
@@ -312,6 +355,11 @@ struct Loaded {
     /// Another recording of the track than the requested one is what plays.
     substituted: bool,
     admission: Weak<Admission>,
+    /// Where it starts, which is after what is left out at the beginning.
+    start: Duration,
+    cuts: Cuts,
+    /// They are not known yet.
+    pending: Option<segments::Pending>,
 }
 
 /// A place among the streams the host allows.
@@ -335,10 +383,13 @@ fn failure_kind(error: &AudioError) -> FailureKind {
     }
 }
 
+#[derive(Clone)]
 struct Failure {
     kind: FailureKind,
     provider: ProviderId,
-    reason: String,
+    why: Why,
+    /// For the log.
+    detail: String,
 }
 
 struct Current {
@@ -350,6 +401,8 @@ struct Current {
     bitrate: u32,
     watcher: JoinHandle<()>,
     overlap: Overlap,
+    /// Smart Mix: where the music ends, if that is before the track does.
+    ends: Option<Duration>,
     /// Held by its decoder for as long as that runs.
     admission: Weak<Admission>,
     provider: ProviderId,
@@ -358,9 +411,33 @@ struct Current {
     /// Whether effects change the sound now.
     affected: bool,
     counted: load::Counted,
+    cuts: Cuts,
+    /// Waits to be told what those are.
+    asking: Option<segments::Task>,
 }
 
 impl Current {
+    /// Where it is over.
+    fn duration(&self) -> Option<Duration> {
+        self.length().map(|length| self.cuts.end(length))
+    }
+
+    fn length(&self) -> Option<Duration> {
+        let known = self.pipeline.info().duration;
+        known.or(self.request.entry.track.duration)
+    }
+
+    /// Where that much of the track is left to be heard until `end`.
+    fn before(&self, end: Duration, heard: Duration) -> Duration {
+        self.cuts.before(end, self.passes(heard))
+    }
+
+    /// How much of the track passes while this much of it is heard.
+    fn passes(&self, heard: Duration) -> Duration {
+        let speed = self.filters.as_ref().map_or(1.0, FilterControl::speed);
+        heard.mul_f64(speed)
+    }
+
     fn count(&mut self, affected: bool) {
         self.affected = affected;
         let (mode, paused) = (self.pipeline.mode(), self.request.paused);
@@ -383,38 +460,110 @@ struct Worker {
     plan: u64,
     /// The work of the current plan, which a new plan cancels.
     planning: Option<JoinHandle<()>>,
-    /// Link of the track last announced, so repeats stay quiet.
-    announced: Option<String>,
+    /// Finds out about the next entries, or for one to suggest.
+    ahead: Option<JoinHandle<()>>,
+    foreseen: ahead::Foreseen,
+    /// The play last announced, so that one opened anew stays quiet.
+    announced: Option<u64>,
     /// Generation last reported as started, so a reopen is not a new play.
     started: Arc<AtomicU64>,
 }
 
 impl Worker {
-    async fn run(mut self, mut messages: mpsc::UnboundedReceiver<Message>) {
+    async fn run(mut self: Box<Self>, mut messages: mpsc::UnboundedReceiver<Message>) {
         while let Some(message) = messages.recv().await {
-            match message {
-                Message::Effect(session, effect) => self.effect(session, effect).await,
-                Message::Opened(id, result) => self.opened(id, *result).await,
-                Message::Cue(generation) => self.cue(generation).await,
-                Message::Prepared(generation, plan, result, incoming) => {
-                    if plan == self.plan {
-                        self.prepared(generation, *result, incoming);
-                    }
-                }
-                Message::Aligned(generation, plan, next, loaded, planned) => {
-                    if plan == self.plan {
-                        self.aligned(generation, next, *loaded, planned);
-                    }
-                }
-                Message::Rearm(generation) => {
-                    if self.playing(generation) {
-                        self.arm().await;
-                    }
-                }
+            let report = self.reporter(&message);
+            // Boxed, or this task would hold room for it all along.
+            let handled = AssertUnwindSafe(Box::pin(self.handle(message)));
+            // The panic itself is in the log already.
+            if handled.catch_unwind().await.is_err() {
+                self.recover(report).await;
             }
         }
         self.release();
         self.forget_source();
+    }
+
+    /// The session and the play that `message` is about, to be told if that
+    /// cannot be handled.
+    fn reporter(&self, message: &Message) -> Option<(SessionHandle, u64)> {
+        if let Message::Effect(session, Effect::Start(request)) = message {
+            return Some((session.clone(), request.generation));
+        }
+        let loading = self.loading.as_ref();
+        let loading = loading.map(|l| (&l.session, l.request.generation));
+        let current = self.current.as_ref();
+        let current = current.map(|c| (&c.session, c.request.generation));
+        let (session, generation) = loading.or(current)?;
+        Some((session.clone(), generation))
+    }
+
+    /// Starts over after a panic, which may have left anything half done: the
+    /// sound stops, and the session keeps its queue and can resume.
+    async fn recover(&mut self, report: Option<(SessionHandle, u64)>) {
+        let at = match &*lock(&self.position) {
+            Position::Fixed(at) => *at,
+            Position::Live(pipeline) => pipeline.position(),
+        };
+        let silence = async {
+            self.release();
+            self.voice.stop().await;
+        };
+        // A second panic is in the log as well, and must not end this task.
+        let silent = AssertUnwindSafe(silence).catch_unwind().await.is_ok();
+        *lock(&self.position) = Position::Fixed(at);
+        tracing::error!(guild_id = self.guild, silent, "the player started over");
+        if let Some((session, generation)) = report {
+            // A closed session wants no report.
+            let _ = session
+                .post(move |state, _| {
+                    let reason = crate::tr!("reason.other");
+                    state.on_failed(generation, FailureKind::Host, None, at, reason);
+                })
+                .await;
+        }
+    }
+
+    /// Handles `message` in the language of whoever asked for its track.
+    async fn handle(&mut self, message: Message) {
+        let opened = match &message {
+            Message::Opened(id, _) => self.loading.as_ref().filter(|l| l.id == *id),
+            _ => None,
+        };
+        let user = opened
+            .map(|l| l.request.entry.requester)
+            .or_else(|| Some(self.current.as_ref()?.request.entry.requester));
+        let tongue = match user {
+            Some(user) => self.services.tongue_of(user).await,
+            None => None,
+        };
+        language::speaking(tongue, self.obey(message)).await;
+    }
+
+    async fn obey(&mut self, message: Message) {
+        match message {
+            Message::Effect(session, effect) => self.effect(session, effect).await,
+            Message::Opened(id, result) => self.opened(id, *result).await,
+            Message::Cue(generation) => self.cue(generation).await,
+            Message::Prepared(generation, plan, result, around) => {
+                if plan == self.plan {
+                    self.prepared(generation, *result, around);
+                }
+            }
+            Message::Aligned(generation, plan, next, loaded, planned) => {
+                if plan == self.plan {
+                    self.aligned(generation, next, *loaded, planned);
+                }
+            }
+            Message::Segments(generation, segments, jump) => {
+                self.leave_out(generation, &segments, jump).await;
+            }
+            Message::Rearm(generation) => {
+                if self.playing(generation) {
+                    self.arm().await;
+                }
+            }
+        }
     }
 
     fn forget_source(&self) {
@@ -434,6 +583,7 @@ impl Worker {
     /// Stops loading and tears down the pipeline.
     fn release(&mut self) {
         self.replan();
+        self.forget_ahead();
         if let Some(loading) = self.loading.take() {
             loading.task.abort();
         }
@@ -478,11 +628,18 @@ impl Worker {
                 generation,
             } => self.seek(&session, position, generation),
             Effect::Refilter => self.refilter().await,
-            Effect::Autoplay {
-                seed,
-                exclude,
-                token,
-            } => self.autoplay(session, *seed, exclude, token),
+            Effect::Autoplay { from, token, early } => {
+                let after = if early { ahead::SETTLE } else { Duration::ZERO };
+                self.autoplay(session, *from, token, after);
+            }
+            Effect::LookAhead(generation) => {
+                let after = match &self.current {
+                    // The end is near, or not known.
+                    Some(current) if matches!(current.overlap, Overlap::Off) => Duration::ZERO,
+                    _ => ahead::SETTLE,
+                };
+                self.look_ahead(session, generation, after);
+            }
             Effect::Played(entry) => {
                 let stored = serenya_store::Entry::from_track(&entry.track, entry.mode);
                 if self.services.history
@@ -525,12 +682,26 @@ impl Worker {
         let id = self.loads;
         let services = self.services.clone();
         let guild = self.guild;
-        let wanted = request.clone();
+        let (wanted, foreseen) = (request.clone(), self.foreseen.clone());
         // What is reopened while it plays stays one stream: the new decoder
         // takes over as soon as it is ready.
         let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
         let task = crate::logging::spawn(async move {
-            let result = open(&services, guild, &wanted, held).await;
+            let result = async {
+                let opening = open(&services, guild, &wanted, &foreseen, held);
+                let opened = AssertUnwindSafe(opening).catch_unwind().await;
+                // Someone waits for an answer, whatever happened.
+                opened.unwrap_or_else(|_| {
+                    Err(Failure {
+                        kind: FailureKind::Source,
+                        provider: wanted.entry.track.provider,
+                        why: crate::tr!("reason.other").into(),
+                        detail: "opening it panicked".into(),
+                    })
+                })
+            };
+            let tongue = services.tongue_of(wanted.entry.requester).await;
+            let result = language::speaking(tongue, result).await;
             // The worker is gone only when the session ended.
             let _ = inbox.send(Message::Opened(id, Box::new(result)));
         });
@@ -542,14 +713,21 @@ impl Worker {
         });
     }
 
-    /// Posts the new track if the server wants that.
-    async fn announce_track(&mut self, track: &TrackInfo, source: ProviderId, substituted: bool) {
-        if self.announced.as_deref() == Some(track.url.as_str()) {
+    /// Posts what starts to play, each time it does, if the server wants that.
+    async fn announce_track(
+        &mut self,
+        request: &StartRequest,
+        source: ProviderId,
+        substituted: bool,
+    ) {
+        // A later position means a resume or a reopen, not a new play.
+        if !request.position.is_zero() || self.announced == Some(request.play) {
             return;
         }
+        let track = &request.entry.track;
         match self.services.store.guild_settings(self.guild).await {
             Ok(settings) if settings.announce => {
-                self.announced = Some(track.url.clone());
+                self.announced = Some(request.play);
                 let requested = substituted
                     .then(|| self.services.source_label(self.application, track.provider));
                 (self.announce)(Reply::info(now_playing(
@@ -563,15 +741,23 @@ impl Worker {
         }
     }
 
-    /// Passes on what an entry turned out to be.
+    /// Passes on what an entry turned out to be, and in which language it is
+    /// spoken of from here on.
     async fn name(session: &SessionHandle, request: &mut StartRequest, loaded: &mut Loaded) {
-        if let Some(track) = loaded.named.take() {
+        let named = loaded.named.take();
+        if let Some(track) = &named {
             request.entry.track = track.clone();
-            // A closed session shows nothing any more.
-            let _ = session
-                .post(move |state, _| state.queue.describe(&track))
-                .await;
         }
+        let tongue = language::spoken().flatten();
+        // A closed session shows nothing any more.
+        let _ = session
+            .post(move |state, _| {
+                state.tongue = tongue;
+                if let Some(track) = &named {
+                    state.queue.describe(track);
+                }
+            })
+            .await;
     }
 
     async fn opened(&mut self, id: u64, result: Result<Loaded, Failure>) {
@@ -595,7 +781,7 @@ impl Worker {
                     .as_ref()
                     .is_some_and(|c| c.request.generation == generation) =>
             {
-                tracing::warn!(reason = failure.reason, "cannot reopen the track");
+                tracing::warn!(reason = failure.detail, "cannot reopen the track");
                 (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
                 // A closed session has no panel left to correct.
                 let _ = session
@@ -604,9 +790,11 @@ impl Worker {
                 return;
             }
             Err(failure) => {
+                let track = &request.entry.track;
                 tracing::warn!(
                     provider = failure.provider.key(),
-                    reason = failure.reason,
+                    reason = failure.detail,
+                    link = public_link(track.provider, &track.url),
                     "cannot open a track"
                 );
                 let at = request.position;
@@ -618,7 +806,7 @@ impl Worker {
                             failure.kind,
                             Some(failure.provider),
                             at,
-                            &failure.reason,
+                            failure.why,
                         );
                     })
                     .await;
@@ -626,11 +814,8 @@ impl Worker {
             }
         };
         Self::name(&session, &mut request, &mut loaded).await;
-        // A later position means a resume or a reopen, not a new track.
-        if request.position.is_zero() {
-            self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
-                .await;
-        }
+        self.announce_track(&request, loaded.provider, loaded.substituted)
+            .await;
         for notice in std::mem::take(&mut loaded.notices) {
             (self.announce)(notice);
         }
@@ -663,7 +848,7 @@ impl Worker {
             // A closed session wants no report.
             let _ = session
                 .post(move |state, _| {
-                    let reason = "there is no voice connection";
+                    let reason = crate::tr!("reason.no_voice");
                     state.on_failed(generation, FailureKind::Host, None, position, reason);
                 })
                 .await;
@@ -682,9 +867,13 @@ impl Worker {
             &request,
             &pipeline.handle,
             pipeline.events,
-            loaded.provider,
-            recording.clone(),
+            Origin {
+                provider: loaded.provider,
+                recording: recording.clone(),
+                from: loaded.start,
+            },
         );
+        let asking = self.await_segments(request.generation, loaded.pending, true);
         self.current = Some(Current {
             session,
             request,
@@ -694,13 +883,98 @@ impl Worker {
             bitrate: loaded.bitrate,
             watcher,
             overlap: Overlap::Off,
+            ends: None,
             admission: loaded.admission,
             provider: loaded.provider,
             recording,
             affected,
             counted,
+            cuts: loaded.cuts,
+            asking,
         });
+        self.tell_left_out().await;
         self.arm().await;
+    }
+
+    /// Passes on what is not music in the track of `generation` once it is known.
+    fn await_segments(
+        &self,
+        generation: u64,
+        pending: Option<segments::Pending>,
+        jump: bool,
+    ) -> Option<segments::Task> {
+        let segments::Pending { answer, task } = pending?;
+        let inbox = self.inbox.clone();
+        Some(segments::Task::spawn(async move {
+            // Given up together.
+            let _task = task;
+            if let Ok(found) = answer.await
+                && let Some(inbox) = inbox.upgrade()
+            {
+                // The worker is gone only when the session ended.
+                let _ = inbox.send(Message::Segments(generation, found, jump));
+            }
+        }))
+    }
+
+    /// Leaves what is not music out of a track that plays already.
+    async fn leave_out(&mut self, generation: u64, segments: &[segments::Segment], jump: bool) {
+        if !self.playing(generation) {
+            return;
+        }
+        let Some(current) = &mut self.current else {
+            return;
+        };
+        current.asking = None;
+        let length = current.recording.duration.or(current.length());
+        let Some(length) = length.filter(|_| !current.pipeline.info().live) else {
+            return;
+        };
+        let cuts = segments::cuts(segments, length);
+        if cuts.is_empty() {
+            return;
+        }
+        // An ended pipeline has nothing left to leave out.
+        if current.pipeline.set_cuts(cuts.clone()).is_err() {
+            return;
+        }
+        if let Some(filters) = &current.filters {
+            filters.end_at(to_frames(cuts.end(length)));
+        }
+        let start = cuts.start(Duration::ZERO);
+        // Somebody who has listened for a while is not thrown out of it.
+        let begins = jump
+            && current.request.position.is_zero()
+            && current.pipeline.position() < BARELY_HEARD
+            && !start.is_zero();
+        current.cuts = cuts;
+        if begins {
+            let pipeline = current.pipeline.clone();
+            crate::logging::spawn(async move {
+                match pipeline.seek(start).await {
+                    // It was replaced, or somebody went elsewhere.
+                    Ok(()) | Err(AudioError::Stopped | AudioError::Superseded) => {}
+                    Err(error) => tracing::warn!(%error, "cannot leave out the beginning"),
+                }
+            });
+        }
+        self.tell_left_out().await;
+        self.arm().await;
+    }
+
+    /// Lets the panel say how much is left out.
+    async fn tell_left_out(&self) {
+        let Some(current) = &self.current else {
+            return;
+        };
+        let generation = current.request.generation;
+        let length = current.length().unwrap_or_default();
+        let left_out = current.cuts.total(length);
+        // A closed session has no panel.
+        let _ = current
+            .session
+            .post(move |state, _| state.on_left_out(generation, left_out))
+            .await;
     }
 
     fn watcher(
@@ -709,22 +983,20 @@ impl Worker {
         request: &StartRequest,
         pipeline: &PipelineHandle,
         events: mpsc::UnboundedReceiver<PipelineEvent>,
-        provider: ProviderId,
-        recording: Arc<TrackInfo>,
+        origin: Origin,
     ) -> JoinHandle<()> {
-        crate::logging::spawn(watch(Watch {
+        crate::logging::spawn(language::carried(watch(Watch {
             events,
             inbox: self.inbox.clone(),
             session: session.clone(),
             generation: request.generation,
             seekable: pipeline.info().seekable,
-            provider,
-            recording,
+            length: pipeline.info().duration,
+            origin,
             started: self.started.clone(),
             services: self.services.clone(),
             guild: self.guild,
-            from: request.position,
-        }))
+        })))
     }
 
     fn seek(&mut self, session: &SessionHandle, position: Duration, generation: u64) {
@@ -748,7 +1020,7 @@ impl Worker {
             let inbox = self.inbox.clone();
             let session = session.clone();
             let services = self.services.clone();
-            crate::logging::spawn(async move {
+            crate::logging::spawn(language::carried(async move {
                 // `Stopped` means the pipeline was replaced meanwhile.
                 match pipeline.seek(position).await {
                     Ok(()) | Err(AudioError::Stopped) => {}
@@ -762,14 +1034,8 @@ impl Worker {
                         let kind = failure_kind(&error);
                         let _ = session
                             .post(move |state, _| {
-                                let reason = error.to_string();
-                                state.on_failed(
-                                    generation,
-                                    kind,
-                                    Some(provider),
-                                    position,
-                                    &reason,
-                                );
+                                let reason = reasons::audio(&error);
+                                state.on_failed(generation, kind, Some(provider), position, reason);
                             })
                             .await;
                         return;
@@ -787,7 +1053,7 @@ impl Worker {
                     // The worker is gone only when the session ended.
                     let _ = inbox.send(Message::Rearm(generation));
                 }
-            });
+            }));
         }
     }
 
@@ -807,7 +1073,13 @@ impl Worker {
             && !(blends && mode == Mode::Encode)
         {
             let affected = !profile.is_empty();
-            control.set(profile);
+            let refused = control.set(profile);
+            let announce = self.announce.clone();
+            crate::logging::spawn(async move {
+                if refused.await.is_ok() {
+                    announce(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
+                }
+            });
             current.count(affected);
             self.arm().await;
             return;
@@ -823,8 +1095,9 @@ impl Worker {
             self.load(session, request);
             return;
         }
-        let duration = current.request.entry.track.duration.map(to_frames);
-        match Filters::new(&profile, &self.services.budget, duration) {
+        let start = to_frames(current.cuts.start(Duration::ZERO));
+        let duration = current.duration().map(to_frames);
+        match Filters::new(&profile, &self.services.budget, start, duration) {
             Ok((filters, control)) => {
                 match current.pipeline.set_processor(Some(Box::new(filters))) {
                     Ok(()) => {
@@ -847,44 +1120,25 @@ impl Worker {
         self.arm().await;
     }
 
-    fn autoplay(
-        &self,
-        session: SessionHandle,
-        seed: TrackInfo,
-        exclude: Vec<TrackInfo>,
-        token: u64,
-    ) {
-        let resolver = self.services.resolver.clone();
-        crate::logging::spawn(async move {
-            // Nothing follows from the name of a station.
-            let related = match seed.live {
-                true => Ok(Vec::new()),
-                false => resolver.related(&seed, AUTOPLAY_CANDIDATES).await,
-            };
-            let found = match related {
-                Ok(tracks) => tracks.into_iter().find(|track| {
-                    !exclude
-                        .iter()
-                        .chain([&seed])
-                        .any(|old| old.provider == track.provider && old.id == track.id)
-                }),
-                Err(error) => {
-                    tracing::warn!(%error, "autoplay lookup failed");
-                    None
-                }
-            };
+    fn autoplay(&mut self, session: SessionHandle, taste: Taste, token: u64, after: Duration) {
+        self.forget_ahead();
+        let services = self.services.clone();
+        self.ahead = Some(crate::logging::spawn(async move {
+            tokio::time::sleep(after).await;
+            let found = services.suggestion(taste).await;
             // A closed session wants no suggestion.
             let _ = session
                 .post(move |state, _| {
-                    let entry = found.zip(state.session_owner).map(|(track, owner)| {
+                    let found = found.zip(state.session_owner);
+                    let found = found.map(|((track, seed), owner)| {
                         let mut entry = NewEntry::by(owner, track, MatchMode::Exact);
                         entry.autoplay = true;
-                        entry
+                        Suggestion { entry, seed }
                     });
-                    state.on_autoplay(token, entry);
+                    state.on_autoplay(token, found);
                 })
                 .await;
-        });
+        }));
     }
 }
 
@@ -899,13 +1153,15 @@ async fn open(
     services: &Services,
     guild: u64,
     request: &StartRequest,
+    foreseen: &ahead::Foreseen,
     held: Option<Arc<Admission>>,
 ) -> Result<Loaded, Failure> {
     let entry = &request.entry;
-    let failed = |kind, provider, reason: String| Failure {
+    let failed = |kind, provider, why: Why, detail: String| Failure {
         kind,
         provider,
-        reason,
+        why,
+        detail,
     };
     // Taken before any work, so that simultaneous requests cannot all pass.
     // The wait covers a replaced pipeline whose thread is still leaving.
@@ -922,33 +1178,34 @@ async fn open(
         return Err(failed(
             FailureKind::Host,
             entry.track.provider,
+            crate::tr!("reason.host_full").into(),
             "the host's stream limit is reached".into(),
         ));
     };
     let admission = Arc::downgrade(&permit);
     let asked = Instant::now();
-    let source_failed =
-        |e: resonare::Error| failed(FailureKind::Source, entry.track.provider, e.to_string());
-    let named = if entry.track.title.is_empty() {
-        let known = &entry.track;
-        let found = services.resolver.track(known.provider, &known.id).await;
-        Some(found.map_err(source_failed)?)
-    } else {
+    let mut segments = services.ask_segments(guild, &entry.track).await;
+    let known = if request.refresh {
+        services.resolver.invalidate_audio(&entry.track);
+        foreseen.forget(entry.id);
         None
+    } else {
+        foreseen.of(entry.id).filter(|_| request.exclude.is_empty())
     };
+    let answer = match known {
+        Some(answer) => answer,
+        None => ahead::find(services, entry, &request.exclude).await,
+    };
+    let ahead::Found { named, resolution } = *answer?;
     let track = named.as_ref().unwrap_or(&entry.track);
-    if request.refresh {
-        services.resolver.invalidate_audio(track);
-    }
-    let resolution = services
-        .resolver
-        .resolve_audio(track, entry.mode, &request.exclude)
-        .await
-        .map_err(source_failed)?;
     let source = resolution.source;
     let recording = resolution.track;
     let provider = source.provider;
     let resolve_ms = asked.elapsed().as_millis();
+    // The video that plays may be another one than the link leads to.
+    if (recording.provider, &recording.id) != (entry.track.provider, &entry.track.id) {
+        segments = services.ask_segments(guild, &recording).await;
+    }
 
     let mut notices = Vec::new();
     // A reopen at a later position has said this already.
@@ -958,10 +1215,18 @@ async fn open(
 
     let bitrate = services.bitrate(guild, entry.owner).await;
     let profile = services.profile_of(entry.owner).await;
-    let duration = track.duration.map(to_frames);
+    let (found, pending) = segments.map_or_else(Default::default, segments::Asked::now);
+    let length = recording.duration.or(track.duration);
+    let cuts = length.map_or_else(Cuts::default, |length| segments::cuts(&found, length));
+    let start = match request.position {
+        Duration::ZERO => cuts.start(Duration::ZERO),
+        position => position,
+    };
+    let duration = length.map(|length| to_frames(cuts.end(length)));
     let (mut processor, mut control) = (None, None);
     if !profile.is_empty() {
-        match Filters::new(&profile, &services.budget, duration) {
+        let begins = to_frames(cuts.start(Duration::ZERO));
+        match Filters::new(&profile, &services.budget, begins, duration) {
             Ok((filters, handle)) => {
                 processor = Some(Box::new(filters) as Box<dyn serenya_audio::Processor>);
                 control = Some(handle);
@@ -972,7 +1237,6 @@ async fn open(
             }
         }
     }
-    let start = request.position;
     // A transition blends decoded audio.
     let encode = transition_of(&profile).is_none().then_some(bitrate);
     let small = match &processor {
@@ -986,6 +1250,7 @@ async fn open(
                 mode: Mode::Passthrough,
                 processor: None,
                 encode,
+                cuts: cuts.clone(),
             };
             let opened = services
                 .engine
@@ -1005,6 +1270,7 @@ async fn open(
                 mode: plan(&source, bitrate, processor.is_some()),
                 processor,
                 encode,
+                cuts: cuts.clone(),
             };
             services
                 .engine
@@ -1017,7 +1283,8 @@ async fn open(
         Err(error) => {
             // The address may be a substitute's, which a retry would not name.
             services.resolver.invalidate_audio(&recording);
-            return Err(failed(failure_kind(&error), provider, error.to_string()));
+            let (kind, reason) = (failure_kind(&error), reasons::audio(&error));
+            return Err(failed(kind, provider, reason.into(), error.to_string()));
         }
     };
     let open_ms = asked.elapsed().as_millis() - resolve_ms;
@@ -1028,7 +1295,6 @@ async fn open(
         "stream ready"
     );
     let millis = |ms: u128| Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX));
-    services.timings.record(Stage::Resolve, millis(resolve_ms));
     services.timings.record(Stage::Open, millis(open_ms));
     Ok(Loaded {
         named,
@@ -1040,6 +1306,9 @@ async fn open(
         notices,
         substituted: resolution.substituted,
         admission,
+        start,
+        cuts,
+        pending,
     })
 }
 
@@ -1049,11 +1318,17 @@ struct Watch {
     session: SessionHandle,
     generation: u64,
     seekable: bool,
-    provider: ProviderId,
-    recording: Arc<TrackInfo>,
+    length: Option<Duration>,
+    origin: Origin,
     started: Arc<AtomicU64>,
     services: Arc<Services>,
     guild: u64,
+}
+
+/// What a pipeline plays, and from where on.
+struct Origin {
+    provider: ProviderId,
+    recording: Arc<TrackInfo>,
     from: Duration,
 }
 
@@ -1095,11 +1370,14 @@ async fn watch(mut watch: Watch) {
                 if watch.started.swap(generation, Ordering::Relaxed) == generation {
                     continue;
                 }
-                tracing::info!(provider = watch.provider.key(), "audio started");
-                let seekable = watch.seekable;
+                tracing::info!(provider = watch.origin.provider.key(), "audio started");
+                let (seekable, length) = (watch.seekable, watch.length);
                 watch
                     .session
-                    .post(move |state, _| state.on_started(generation, seekable))
+                    .post(move |state, _| {
+                        state.on_length(generation, length);
+                        state.on_started(generation, seekable);
+                    })
                     .await
             }
             PipelineEvent::Title(title) => {
@@ -1111,7 +1389,7 @@ async fn watch(mut watch: Watch) {
             PipelineEvent::Finished { position } => {
                 let listened = GuildStats {
                     songs_played: 0,
-                    listening_seconds: position.saturating_sub(watch.from).as_secs(),
+                    listening_seconds: position.saturating_sub(watch.origin.from).as_secs(),
                 };
                 if let Err(error) = watch
                     .services
@@ -1127,15 +1405,18 @@ async fn watch(mut watch: Watch) {
                     .await
             }
             PipelineEvent::Failed { error, position } => {
-                tracing::warn!(provider = watch.provider.key(), %error, "playback failed");
+                tracing::warn!(provider = watch.origin.provider.key(), %error, "playback failed");
                 let kind = failure_kind(&error);
-                let provider = watch.provider;
-                watch.services.resolver.invalidate_audio(&watch.recording);
+                let provider = watch.origin.provider;
+                watch
+                    .services
+                    .resolver
+                    .invalidate_audio(&watch.origin.recording);
                 watch
                     .session
                     .post(move |state, _| {
-                        let reason = error.to_string();
-                        state.on_failed(generation, kind, Some(provider), position, &reason);
+                        let reason = reasons::audio(&error);
+                        state.on_failed(generation, kind, Some(provider), position, reason);
                     })
                     .await
             }

@@ -1,5 +1,5 @@
 //! Damaged media must end in an error or in audio, never in a hang, and must
-//! release its decode thread. symphonia 0.5 (pinned by songbird) panics on some
+//! release its decode thread. symphonia may panic on some
 //! damaged WebM and MP4 files; the engine contains that to the one pipeline, so
 //! only panics from anywhere else fail here.
 //! Mutations come from a fixed seed, so a failure reproduces.
@@ -15,9 +15,17 @@ use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
 use tokio::task::JoinSet;
 
+/// `CORRUPT_VARIANTS` tries more of them.
 const VARIANTS: usize = 60;
 
-const FILES: [(&str, Container); 14] = [
+/// More memory than a file of a few hundred KiB can ever need, whatever it
+/// claims. A server that has no more ends the whole process.
+const MOST: usize = 96 << 20;
+
+#[global_allocator]
+static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+
+const FILES: [(&str, Container); 21] = [
     ("tone.webm", Container::WebM),
     ("tone_vorbis.webm", Container::WebM),
     ("tone.opus", Container::Ogg),
@@ -30,15 +38,31 @@ const FILES: [(&str, Container); 14] = [
     ("tone_adpcm.wav", Container::Wav),
     ("tone.aiff", Container::Aiff),
     ("tone.caf", Container::Caf),
+    ("tone.mka", Container::WebM),
+    ("tone_cues_front.webm", Container::WebM),
+    ("tone_alac.m4a", Container::Mp4),
+    ("tone_moov_end.m4a", Container::Mp4),
+    ("tone_vorbis.ogg", Container::Ogg),
+    ("tone.wav", Container::Wav),
+    ("tone.mp2", Container::Mp3),
     // For these only the playlist is damaged.
     ("hls_ts/index.m3u8", Container::MpegTs),
     ("hls_fmp4/index.m3u8", Container::Mp4),
 ];
 
 /// HLS streams whose segments are damaged behind an intact playlist.
-const SEGMENTED: [(&str, Container); 2] = [
+const SEGMENTED: [(&str, Container); 4] = [
     ("hls_ts/index.m3u8", Container::MpegTs),
     ("hls_fmp4/index.m3u8", Container::Mp4),
+    ("hls_mp3/index.m3u8", Container::Mp3),
+    ("hls_aac/index.m3u8", Container::Aac),
+];
+
+/// Opus files, whose packets go to Discord as they are.
+const PASSED_ON: [(&str, Container); 3] = [
+    ("tone.webm", Container::WebM),
+    ("tone_cues_front.webm", Container::WebM),
+    ("tone.opus", Container::Ogg),
 ];
 
 fn next(state: &mut u64) -> u64 {
@@ -80,11 +104,12 @@ fn damage(original: &[u8], seed: u64) -> Vec<u8> {
 async fn check(
     engine: &Engine,
     source: MediaSource,
+    mode: Mode,
     panics: &Mutex<Vec<String>>,
     case: &str,
 ) -> bool {
     let options = OpenOptions {
-        mode: Mode::Transcode,
+        mode,
         ..OpenOptions::default()
     };
     // A playlist without its end marker is given up on after fifteen seconds.
@@ -93,10 +118,36 @@ async fn check(
     let Ok(pipeline) = opened else {
         return true;
     };
-    let Input::Live(LiveInput::Raw(mut stream), _) = pipeline.input else {
-        unreachable!("transcoding yields raw input");
-    };
     let handle = pipeline.handle;
+    let mut stream = match pipeline.input {
+        Input::Live(LiveInput::Raw(stream), _) => stream,
+        Input::Live(LiveInput::Parsed(mut parsed), _) => {
+            // Three seconds of packets, and as many again for a repeated part.
+            let ended = tokio::task::block_in_place(|| {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let mut packets = 0;
+                while let Ok(Some(packet)) = parsed.format.next_packet() {
+                    assert!(packet.data.len() <= 1_275 * 48, "{case}: no Opus packet");
+                    packets += 1;
+                    if packets > 60 * 50 {
+                        return Instant::now() < deadline && !handle.is_decode_complete();
+                    }
+                    if handle.buffered().is_zero() && !handle.is_decode_complete() {
+                        packets -= 1;
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    if Instant::now() > deadline {
+                        return false;
+                    }
+                }
+                true
+            });
+            drop(parsed);
+            handle.closed().await;
+            return ended;
+        }
+        _ => unreachable!("a live input"),
+    };
     // A playlist that lost its end marker is a live stream.
     let live = handle.info().live;
     let ended = tokio::task::block_in_place(|| {
@@ -127,6 +178,7 @@ async fn check(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn damaged_media_never_panics_or_hangs() {
+    let _profiler = dhat::Profiler::builder().testing().build();
     let panics: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = panics.clone();
     std::panic::set_hook(Box::new(move |info| {
@@ -160,16 +212,19 @@ async fn damaged_media_never_panics_or_hangs() {
     .await;
     let engine = Arc::new(engine());
     let failures = AtomicUsize::new(0);
+    let mut most = MOST;
 
     let targets = FILES
-        .map(|(file, container)| ("", file, container))
+        .map(|(file, container)| ("", file, container, Mode::Transcode))
         .into_iter()
-        .chain(SEGMENTED.map(|(file, container)| ("s", file, container)));
-    for (prefix, file, container) in targets {
+        .chain(SEGMENTED.map(|(file, container)| ("s", file, container, Mode::Transcode)))
+        .chain(PASSED_ON.map(|(file, container)| ("", file, container, Mode::Passthrough)));
+    let count = std::env::var("CORRUPT_VARIANTS").map_or(VARIANTS, |n| n.parse().unwrap());
+    for (prefix, file, container, mode) in targets {
         // Damaged playlists mostly wait for segments, so they wait together.
         let waits = prefix.is_empty() && file.ends_with(".m3u8");
-        let together = if waits { VARIANTS } else { 1 };
-        let variants: Vec<usize> = (0..VARIANTS).collect();
+        let together = if waits { 60 } else { 1 };
+        let variants: Vec<usize> = (0..count).collect();
         for batch in variants.chunks(together) {
             let before = panics.lock().unwrap().len();
             let mut cases = JoinSet::new();
@@ -178,7 +233,7 @@ async fn damaged_media_never_panics_or_hangs() {
                 let (engine, panics) = (engine.clone(), panics.clone());
                 let case = format!("{file} variant {prefix}{variant}");
                 cases.spawn(async move {
-                    let ended = check(&engine, source, &panics, &case).await;
+                    let ended = check(&engine, source, mode, &panics, &case).await;
                     (case, ended)
                 });
             }
@@ -199,6 +254,12 @@ async fn damaged_media_never_panics_or_hangs() {
             if released.await.is_err() {
                 failures.fetch_add(1, Ordering::Relaxed);
                 eprintln!("{label}: decode thread still running");
+            }
+            let peak = dhat::HeapStats::get().max_bytes;
+            if peak > most {
+                most = peak;
+                failures.fetch_add(1, Ordering::Relaxed);
+                eprintln!("{label}: took {} MiB", peak >> 20);
             }
             let after = panics.lock().unwrap();
             if after.len() > before {

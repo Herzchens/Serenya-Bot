@@ -1,7 +1,7 @@
 //! Private, bounded listening history.
 
 use rusqlite::types::Value;
-use rusqlite::{Transaction, params, params_from_iter};
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 
 use crate::db::Store;
 use crate::entry::{COLUMNS, Entry};
@@ -11,6 +11,8 @@ use crate::user;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryItem {
+    /// Stays the same while newer entries change the position.
+    pub id: i64,
     /// 1 is the most recent.
     pub position: usize,
     /// Unix seconds.
@@ -34,7 +36,7 @@ fn items(
     limit: usize,
 ) -> Result<Vec<HistoryItem>> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT played_at, {COLUMNS} FROM history WHERE user_id = ?1
+        "SELECT id, played_at, {COLUMNS} FROM history WHERE user_id = ?1
          ORDER BY id DESC LIMIT ?2 OFFSET ?3"
     ))?;
     let mut rows = statement.query(params![
@@ -46,8 +48,9 @@ fn items(
     while let Some(row) = rows.next()? {
         out.push(HistoryItem {
             position: offset + out.len() + 1,
-            played_at: row.get(0)?,
-            entry: Entry::from_row(row, 1)?,
+            id: row.get(0)?,
+            played_at: row.get(1)?,
+            entry: Entry::from_row(row, 2)?,
         });
     }
     Ok(out)
@@ -59,7 +62,7 @@ impl Store {
     pub async fn add_history(&self, user_id: u64, entry: Entry) -> Result<bool> {
         entry.validate()?;
         let cap = db_i64(self.limits.history_per_user as u64, "history cap")?;
-        self.write(move |tx| {
+        self.write_soon(move |tx| {
             if user::load(tx, user_id)?.is_some_and(|s| !s.history_enabled) {
                 return Ok(false);
             }
@@ -115,6 +118,21 @@ impl Store {
             items(tx, user_id, position - 1, 1)?
                 .pop()
                 .ok_or_else(invalid)
+        })
+        .await
+    }
+
+    /// The entry `id` of the history of `user_id`, wherever it stands by now.
+    pub async fn history_entry(&self, user_id: u64, id: i64) -> Result<Option<Entry>> {
+        self.read(move |tx| {
+            tx.prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM history WHERE user_id = ?1 AND id = ?2"
+            ))?
+            .query_row(params![db_id(user_id), id], |row| {
+                Ok(Entry::from_row(row, 0))
+            })
+            .optional()?
+            .transpose()
         })
         .await
     }

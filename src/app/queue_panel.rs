@@ -10,7 +10,7 @@ use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, Modal, Reply, Row, SEPARATOR, Tone, counted, escape, truncate,
 };
-use crate::ui::views::{name, spoken};
+use crate::ui::views::{link_label, name, spoken};
 use std::time::Duration;
 
 const PAGE: usize = 10;
@@ -185,7 +185,7 @@ impl App {
         };
         let mut reply = Event::Queue.card(body).footer(tr!(
             "queue.panel_footer",
-            mode = capital(listing.repeat.label()),
+            mode = super::panel::loop_mode(listing.repeat),
             state = state,
             page = view.page,
             pages = pages
@@ -431,7 +431,7 @@ fn filter_label(filter: &str) -> String {
     }
 }
 
-fn button_label(verb: &str) -> String {
+pub(super) fn button_label(verb: &str) -> String {
     match verb {
         "first" => tr!("queue.button.first"),
         "prev" => tr!("queue.button.prev"),
@@ -450,7 +450,7 @@ fn button_label(verb: &str) -> String {
 }
 
 fn linked(entry: &Entry) -> String {
-    let title = escape(&truncate(name(&entry.track), 70));
+    let title = link_label(name(&entry.track), 70);
     let url = entry.track.url.as_str();
     if url.starts_with("https://") && !url.contains(['>', ' ', '\n']) {
         format!("[{title}](<{url}>)")
@@ -461,11 +461,4 @@ fn linked(entry: &Entry) -> String {
 
 fn artists(entry: &Entry) -> String {
     escape(&truncate(&entry.track.artists.join(", "), 60))
-}
-
-fn capital(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }

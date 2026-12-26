@@ -74,9 +74,9 @@ impl App {
         let Some(session) = self.session(caller.guild).await else {
             return refuse(tr!("admin.there_is_no_voice_session"));
         };
-        let Some(channel) = session.run(|s, _| s.channel).await? else {
+        if session.run(|s, _| s.channel.is_none()).await? {
             return refuse(tr!("admin.there_is_no_voice_session"));
-        };
+        }
         self.control(caller, |state, actor, _| {
             Ok(state.gate(actor).manage_session()?)
         })
@@ -95,7 +95,7 @@ impl App {
             recent.retain(|_, last| now.duration_since(*last) < cooldown);
             recent.insert(caller.guild, now);
         }
-        if let Err(error) = self.rejoin(&session, caller.guild, channel).await {
+        if let Err(error) = self.rejoin(&session, caller.guild).await {
             return refuse(tr!("admin.reconnect_failed", error = error));
         }
         Ok(Reply::ok(tr!("admin.reconnected")))
@@ -353,7 +353,10 @@ impl App {
                 match invocation.text("mode") {
                     Some("on") => self.maintenance.store(true, Ordering::Relaxed),
                     Some("off") => self.maintenance.store(false, Ordering::Relaxed),
-                    _ => {}
+                    Some(_) => {}
+                    None => {
+                        self.maintenance.fetch_xor(true, Ordering::Relaxed);
+                    }
                 }
                 Reply::info(if self.maintenance.load(Ordering::Relaxed) {
                     tr!("admin.maintenance_on")
@@ -379,10 +382,6 @@ impl App {
         let fixed: Vec<&str> = [
             ("lyrics", old.lyrics != new.lyrics),
             ("dsp", old.dsp != new.dsp),
-            (
-                "smart_mix_experimental",
-                old.smart_mix_experimental != new.smart_mix_experimental,
-            ),
             ("history", old.history != new.history),
             // The commands are registered with Discord once, at startup.
             ("autoplay", old.autoplay != new.autoplay),

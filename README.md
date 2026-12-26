@@ -25,7 +25,7 @@ Search across music catalogs, manage queues and personal libraries, customize th
 - **One process, no Lavalink.** Media resolution, decoding and Discord voice run inside the bot. No FFmpeg, yt-dlp or separate audio server.
 - **Light on resources.** In our full-bot benchmark (25 concurrent players, development build, simulated Discord), Serenya used about 0.04 CPU cores and 28 MiB of memory. [Methodology and limits →](#-performance)
 - **Up to 10 bot accounts** in one process, with separate voice sessions and queues.
-- **47 audio effects** with per-user profiles, plus tempo and pitch control.
+- **50 audio effects** with per-user profiles, plus tempo and pitch control.
 - **English and Vietnamese** built in.
 
 ## 📦 Installation
@@ -205,7 +205,7 @@ Press **Ctrl+C** in the terminal when running in the foreground. On Linux, the b
 | DSP | Digital signal processing, including effects and transitions |
 | DAVE | Discord Audio & Video End-to-End Encryption |
 | Preflight | Readiness checks before the bot starts accepting work |
-| Smart Mix | Experimental beat-matched transitions between tracks |
+| Smart Mix | Beat-matched transitions between tracks |
 
 ## 🎵 Features
 
@@ -236,20 +236,20 @@ Serenya combines playback, discovery, library management and administration in o
 
 - **Native audio pipeline:** compatible streams encoded in Opus (Discord’s voice audio codec) can be forwarded without re-encoding (passthrough); other inputs are decoded, resampled and encoded in-process. Buffered streaming, shared decoding workers and prefetch help manage playback workloads.
 - **Format coverage:** WebM, Ogg, MP3, AAC, MP4/M4A, FLAC, WAV, MKA, MP2, AIFF, CAF and HLS are represented in the audio format test suite. Support depends on the actual codec/container combination.
-- **Personal effect profiles:** digital signal processing (DSP) provides 47 non-experimental effects across six categories, plus experimental Smart Mix. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
-- **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix, an experimental beat-matched transition, is disabled by default and requires explicit opt-in.
+- **Personal effect profiles:** digital signal processing (DSP) provides 50 effects across six categories. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
+- **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix lines up the beats and the drums of both tracks, matches their tempo and loudness, and falls back to a smooth transition when they do not fit.
 - **Output quality:** six presets from Performance to Max. The user's preference takes precedence over the guild default. Target bitrate does not guarantee delivered bitrate or restore detail missing from the source.
 
-#### Audio effects (47 + 1 experimental)
+#### Audio effects (50)
 
 | Category | Effects |
 | --- | --- |
-| Spatial | `3d`, `8d`, `surround`, `autopan` |
-| Enhanced | `bassboost`, `trebleboost`, `vocalboost`, `clarity`, `lofi` |
+| Spatial | `3d`, `8d`, `16d`, `surround`, `autopan` |
+| Enhanced | `bassboost`, `trebleboost`, `vocalboost`, `clarity`, `denoise`, `lofi` |
 | Reverb | `small`, `medium`, `large`, `bathroom`, `chamber`, `concert`, `church`, `cathedral`, `arena`, `cave`, `plate`, `spring`, `gated`, `reverse`, `shimmer`, `ambient`, `modulated`, `infinite`, `vocal` |
 | Stereo | `widener`, `narrower`, `enhancer`, `swap`, `mono`, `left`, `right` |
 | Speed | `nightcore`, `daycore`, `slowed`, `super-slowed`, `sped-up`, `tempo`, `pitch`, `slowed-reverb` |
-| Transition | `fade-in`, `fade-out`, `smooth`, `crossfade`, `smart-mix` (experimental) |
+| Transition | `fade-in`, `fade-out`, `smooth`, `crossfade`, `smart-mix` |
 
 Availability is subject to the host's feature configuration and DSP resource budget. Use `/filter panel` to manage your profile, or `/filter reset` to reset a category or the entire profile.
 
@@ -273,9 +273,10 @@ Availability is subject to the host's feature configuration and DSP resource bud
 
 ### Lyrics & automation
 
+- **Music only:** the parts of YouTube videos that are not music, such as the story before the song in a music video, are left out where [SponsorBlock](https://sponsor.ajay.app) knows them. Playback never waits for its answer. Servers can turn this off with `/settings guild music_only:false`. The data is under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): whoever runs the bot commercially must set `features.skip-segments` to `false` or ask its authors.
 - **Lyrics:** retrieve plain or timestamped lyrics for a matching recording, with a choice of catalog and format. Long results can be attached as text files. Lyrics are displayed as text.
 - **Recording information:** inspect metadata such as artist, album, duration, recording identifiers, language and artwork when available.
-- **Autoplay & sleep:** discover related recordings when the queue ends, or set and cancel a timer to stop playback.
+- **Autoplay & sleep:** keep playing recordings related to the newest songs in the queue, with the listening history of the session owner only to choose between ones that fit equally well, or set and cancel a timer to stop playback.
 
 ### Multiple bot accounts
 
@@ -284,8 +285,8 @@ Availability is subject to the host's feature configuration and DSP resource bud
 
 ### Administration & self-hosting
 
-- **Guild controls:** configure command prefix, announcements, vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
-- **Operational tools:** inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks. `/benchmark` samples the memory and CPU of the running process and attaches every sample as JSON; it tests providers and audio processing only when asked to with `probes`.
+- **Guild controls:** configure command prefix, announcements (of each song that starts, also when it repeats), vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
+- **Operational tools:** list the servers the bot is in, inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks. `/benchmark` samples the memory and CPU of the running process and attaches every sample as JSON; it tests providers and audio processing only when asked to with `probes`.
 - **Portable deployment:** embedded English and Vietnamese messages, custom TOML translations, bundled application emojis, SQLite persistence, a CLI for config initialization and validation, and provider credential management.
 - **Runtime safeguards:** startup capability checks, bounded caches, stream and DSP admission limits, timeouts and playback recovery. Discord voice transport supports DAVE end-to-end encryption.
 
@@ -369,7 +370,7 @@ Personal replies are private where supported. Buttons and menus have their own p
 
 ## Commands
 
-**87 registered command paths across 48 top-level commands and 13 categories.** All are registered as slash commands; 77 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
+**88 registered command paths across 49 top-level commands and 13 categories.** All are registered as slash commands; 77 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
 
 | Category | Commands |
 | --- | --- |
@@ -385,7 +386,7 @@ Personal replies are private where supported. Buttons and menus have their own p
 | Settings (3) | `/settings`: `user`, `guild`, `reset` |
 | Provider (3) | `/provider`: `list`, `status`, `info` |
 | System (6) | `/help`, `/ping`, `/stats`, `/about`, `/invite`, `/support` |
-| Administration (11) | `/cleanup`; `/diagnostics`: `guild`, `voice`; `/admin`: `reload`, `diagnostics`, `provider-test`, `cache`, `sessions`, `preflight`, `maintenance`; `/benchmark` |
+| Administration (12) | `/cleanup`; `/diagnostics`: `guild`, `voice`; `/admin`: `reload`, `diagnostics`, `provider-test`, `cache`, `sessions`, `preflight`, `maintenance`; `/server`: `list`; `/benchmark` |
 
 Use `/help` to explore available commands and their options, or see the [complete command reference](docs/COMMANDS.md) for arguments, aliases, permission requirements and supported values.
 
@@ -395,8 +396,8 @@ The commented [configuration template](config.example.yml) is the reference for 
 
 | Area | Configuration |
 | --- | --- |
-| `bot` | Tokens, additional accounts, owner, prefix, language |
-| `features` | DSP, experimental Smart Mix, lyrics, history, playlists, import and autoplay |
+| `bot` | Tokens, additional accounts, owner, prefix, language, status |
+| `features` | DSP, lyrics, history, playlists, import and autoplay |
 | `resolver` | Providers, search and audio priority, markets, request limits |
 | `providers.credentials` | Optional or required provider credentials |
 | `cache` | TTL, entry counts, memory budgets and stream expiry margin |
@@ -471,7 +472,7 @@ bot:
   language: "vi"
 ```
 
-To customize messages, copy [language/en.toml](language/en.toml) to `language/<code>.toml` and set `bot.language` to that code. Missing keys fall back to English; preserve every placeholder and use doubled braces for literal braces. A malformed override or missing custom language file is an error. Message translations do not localize slash command names.
+To customize messages, take the ones to change from [language/en.toml](language/en.toml) into `language/<code>.toml` and set `bot.language` to that code. Keep only those: a whole copy would go on showing its old text after an update. Missing keys fall back to English; preserve every placeholder and use doubled braces for literal braces. A malformed override or missing custom language file is an error. Message translations do not localize slash command names. Each person can choose English or Vietnamese for the answers they get with `settings user display`; the player panel, the announcement of a song and the notices about it are in the language of whoever requested that song, and `s.np` shows the panel in your own until the next song. Everything else that no one in particular asked for is in `bot.language`.
 
 The built-in emoji artwork is embedded and the bot provisions missing application emojis for each account. Existing emojis are reused, not deleted. For custom artwork, use `serenya sync-emojis <folder>` with the names in [assets/emoji](assets/emoji).
 
@@ -582,7 +583,7 @@ $env:LIBOPUS_STATIC = '1'
 cargo +1.100.1 build --release --locked
 ```
 
-Install the [Rust 1.100.1 toolchain](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/) with `rustup toolchain install 1.100.1` first if needed. The executable is in `target/release`. Standard release builds use fat LTO, static libopus and the platform CPU baseline, without PGO or BOLT.
+Install the [Rust 1.100.1 toolchain](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/) with `rustup toolchain install 1.100.1` first if needed. The executable is in `target/release`. Standard release builds use fat LTO, static libopus and the platform CPU baseline, without PGO or BOLT. On x86-64 Linux the Opus encoder is in there twice, and processors with AVX2 use the faster one.
 
 ### Development checks
 
@@ -643,9 +644,9 @@ It preserves the voice-channel association for reconnection, not the entire play
 </details>
 
 <details>
-<summary>Why is Smart Mix disabled by default?</summary>
+<summary>Why did Smart Mix use a smooth transition?</summary>
 
-Beat-matched transitions are experimental and have not been validated on real music to the same standard as the other offered effects. Operators can opt in through `features.smart-mix-experimental`.
+Beat-matching needs two tracks of at least a minute with a clear beat and tempi within 6% of each other; half and double time count as the same tempo. Anything else gets the smooth transition.
 
 </details>
 

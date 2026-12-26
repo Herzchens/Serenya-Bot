@@ -5,20 +5,26 @@ mod commands;
 #[cfg(feature = "measurements")]
 pub use commands::registrations;
 mod fleet;
+mod joined;
 mod platform;
 mod render;
+#[cfg(test)]
+pub(crate) use render::rules::broken;
 mod servers;
+mod status;
 
+use crate::logging::causes;
 use crate::tr;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::Instrument;
 
 use serde_json::{Value, json};
 use serenity::all::{
-    ActionRowComponent, ChannelId, Command, CommandInteraction, CreateAttachment,
+    ActionRowComponent, ActivityData, ChannelId, Command, CommandInteraction, CreateAttachment,
     CreateAutocompleteResponse, Event, Guild, InteractionId, MessageId, MessageInteractionMetadata,
     ModalInteraction, ResumedEvent, UnavailableGuild,
 };
@@ -33,10 +39,10 @@ pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
-use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
-use crate::commands::invocation::{Attachment, Invocation, parse_prefix};
+use crate::app::{App, Caller, Listed, LivePanels, PLAYER_MENU, PanelMessage, channel_id};
+use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
+use crate::ui::reply::{CONTROL_LIFETIME, Reply, Row, Settling, Tone};
 use serenity::futures::future::{BoxFuture, OptionFuture};
 use tokio::sync::oneshot;
 
@@ -110,9 +116,14 @@ fn addressed<'a>(content: &'a str, bot: u64, prefix: Option<&str>) -> Option<&'a
         .then(|| content[prefix.len()..].trim())
 }
 
-/// Milliseconds since Discord created the interaction with this id. Zero when
-/// the clocks disagree the other way round.
-fn interaction_age(id: u64, now_ms: u128) -> u128 {
+/// Milliseconds since Discord created the message or interaction with this id.
+fn age(id: u64) -> u128 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    age_at(id, now.unwrap_or_default().as_millis())
+}
+
+/// Zero when the clocks disagree the other way round.
+fn age_at(id: u64, now_ms: u128) -> u128 {
     const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
     now_ms.saturating_sub(u128::from(id >> 22) + DISCORD_EPOCH_MS)
 }
@@ -129,6 +140,7 @@ fn usually_private(path: &str) -> bool {
         "settings user",
         "quality",
         "cleanup",
+        "server",
     ]
     .iter()
     .any(|p| path.starts_with(p))
@@ -147,13 +159,56 @@ fn by_dm(path: &str, reply: &Reply) -> bool {
         "settings user",
     ];
     reply.private
-        && reply.rows.is_empty()
+        && reply.rows.iter().all(browses)
         && matches!(reply.tone, Tone::Success | Tone::Info)
         && personal.iter().any(|p| path.starts_with(p))
 }
 
+/// Whether a row only browses the list above it.
+fn browses(row: &Row) -> bool {
+    match row {
+        Row::Buttons(buttons) => buttons.iter().all(|b| b.action.starts_with("turn:")),
+        Row::Select { action, .. } | Row::Toggles { action, .. } => action == "again",
+    }
+}
+
+/// `reply` as a direct message shows it. Its buttons name the server they came
+/// from, which Discord does not. What would play something there is left out:
+/// that is done in the server, where its rules apply.
+fn for_direct_message(mut reply: Reply, guild: u64) -> Reply {
+    reply.rows.retain_mut(|row| {
+        let Row::Buttons(buttons) = row else {
+            return false;
+        };
+        buttons.retain_mut(|button| match button.action.strip_prefix("turn:") {
+            Some(rest) => {
+                button.action = format!("dm:{guild}:{rest}");
+                true
+            }
+            None => false,
+        });
+        !buttons.is_empty()
+    });
+    reply
+}
+
+/// The server and the action of a button made by [`for_direct_message`].
+fn from_direct_message(action: &str) -> Option<(GuildId, String)> {
+    let (guild, rest) = action.strip_prefix("dm:")?.split_once(':')?;
+    let guild = guild.parse().ok().filter(|&guild: &u64| guild > 0)?;
+    Some((GuildId::new(guild), format!("dm:{rest}")))
+}
+
 /// Sends `reply` to `user` and returns what to say in the channel instead.
-async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
+async fn whisper(
+    http: &Arc<Http>,
+    app: &Arc<App>,
+    user: UserId,
+    guild: u64,
+    reply: Reply,
+) -> Reply {
+    let reply = for_direct_message(reply, guild);
+    let expiry = reply.expires_in();
     let rendered = Rendered::from(reply);
     let sent = async {
         let channel = http
@@ -163,10 +218,17 @@ async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
             .await
     };
     match sent.await {
-        Ok(_) => Reply::ok(tr!("gateway.sent_by_dm")),
+        Ok(sent) => {
+            if let Some(after) = expiry {
+                let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
+                let posted = (sent.id.get(), posted);
+                retire(http.clone(), app.clone(), posted, None, None, after);
+            }
+            Reply::ok(tr!("gateway.sent_by_dm"))
+        }
         // Most people who refuse direct messages do so on purpose.
         Err(error) => {
-            tracing::debug!(%error, "cannot send a direct message");
+            tracing::debug!(error = causes(&error), "cannot send a direct message");
             Reply::warn(tr!("gateway.dm_closed"))
         }
     }
@@ -253,8 +315,12 @@ impl Surface<'_> {
         let private = reply.private;
         let rendered = Rendered::from(reply);
         let expired = rendered.expired();
-        self.create(http, kind, rendered.data(private), rendered.files())
-            .await?;
+        let data = if update {
+            rendered.edited(private)
+        } else {
+            rendered.data(private)
+        };
+        self.create(http, kind, data, rendered.files()).await?;
         Ok(Posted::Original(self.id_and_token().1.to_owned(), expired))
     }
 
@@ -289,7 +355,7 @@ impl Surface<'_> {
                 .await?;
             return Ok(Posted::Followup(token.to_owned(), sent.id, expired));
         }
-        http.edit_original_interaction_response(token, &rendered.data(false), files)
+        http.edit_original_interaction_response(token, &rendered.edited(false), files)
             .await?;
         Ok(Posted::Original(token.to_owned(), expired))
     }
@@ -307,7 +373,8 @@ impl Surface<'_> {
             tracing::error!(%error, "command task failed");
             Reply::error(tr!("gateway.command_failed"))
         };
-        let mut task = crate::logging::spawn(work);
+        let spoken = crate::language::spoken().flatten();
+        let mut task = crate::logging::spawn(crate::language::speaking(spoken, work));
         let quick = tokio::time::timeout(ANSWER_WINDOW, &mut task).await;
         let deferred = quick.is_err();
         let reply = match quick {
@@ -315,13 +382,16 @@ impl Surface<'_> {
             Err(_) => {
                 let (kind, data) = match self {
                     Self::Command(_) => {
-                        let flags = if likely_private { 64 } else { 0 };
+                        let flags = render::SILENT | if likely_private { 64 } else { 0 };
                         (DEFERRED_MESSAGE, json!({"flags": flags}))
                     }
                     Self::Component(_) | Self::Modal(_) => (DEFERRED_UPDATE, json!({})),
                 };
                 if let Err(error) = self.create(http, kind, data, Vec::new()).await {
-                    return tracing::warn!(%error, "cannot acknowledge an interaction");
+                    return tracing::warn!(
+                        error = causes(&error),
+                        "cannot acknowledge an interaction"
+                    );
                 }
                 task.await.unwrap_or_else(failed)
             }
@@ -330,6 +400,11 @@ impl Surface<'_> {
         let settling = reply.then.clone();
         let panel = reply.panel && !reply.private && !reply.in_place;
         let (summon, spent, in_place) = (reply.summon, reply.spent, reply.in_place);
+        let aside = reply.aside.clone();
+        let covers = Covers::by(&reply);
+        let covering = caller
+            .filter(|_| covers == Covers::Later)
+            .map(|c| c.text_channel);
         let sent = if deferred {
             self.finish(http, reply, likely_private).await
         } else {
@@ -346,6 +421,13 @@ impl Surface<'_> {
         let replaced = used.filter(|_| in_place && sent.is_ok());
         if let Some(replaced) = replaced {
             app.controls.forget(replaced);
+        }
+        if let Some(caller) = caller.filter(|_| covers == Covers::Now && sent.is_ok()) {
+            app.panel_covered(caller.guild, caller.text_channel);
+        }
+        if let Some(said) = aside.filter(|_| sent.is_ok()) {
+            let token = self.id_and_token().1.to_owned();
+            crate::logging::spawn(say_aside(http.clone(), token, *said));
         }
         match sent {
             Ok(posted) if panel => {
@@ -371,15 +453,36 @@ impl Surface<'_> {
                     if let Some(after) = expiry {
                         let guild = caller.map(|c| c.guild);
                         let key = self.key(&posted, replaced);
-                        retire(http.clone(), app.clone(), (key, posted), guild, after);
+                        let posted = (key, posted);
+                        retire(http.clone(), app.clone(), posted, guild, covering, after);
                     }
                     if let Some(caller) = caller.filter(|_| summon) {
                         summon_panel(http, app, caller).await;
                     }
                 }
             },
-            Err(error) => tracing::warn!(%error, "cannot answer an interaction"),
+            Err(error) => tracing::warn!(error = causes(&error), "cannot answer an interaction"),
         }
+    }
+}
+
+/// Says something next to an answer, and takes it back if it is not to stay.
+async fn say_aside(http: Arc<Http>, token: String, said: Reply) {
+    let after = said.vanish;
+    let private = said.private;
+    let rendered = Rendered::from(said);
+    let (data, files) = (rendered.data(private), rendered.files());
+    let sent = match http.create_followup_message(&token, &data, files).await {
+        Ok(sent) => sent.id,
+        Err(error) => {
+            return tracing::warn!(error = causes(&error), "cannot say what a control did");
+        }
+    };
+    let Some(after) = after else { return };
+    tokio::time::sleep(after).await;
+    // Someone may have deleted it already.
+    if let Err(error) = http.delete_followup_message(&token, sent).await {
+        tracing::debug!(error = causes(&error), "cannot delete a passing reply");
     }
 }
 
@@ -427,6 +530,64 @@ impl Posted {
     }
 }
 
+/// Whether an answer is below the panel, which then has to move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Covers {
+    Never,
+    Now,
+    /// Not while its own controls are in use: the panel would push them out of
+    /// sight. It moves once they are done.
+    Later,
+}
+
+impl Covers {
+    fn by(reply: &Reply) -> Self {
+        if reply.private || reply.summon || reply.panel {
+            Self::Never
+        } else if reply.expires_in().is_some() {
+            Self::Later
+        } else {
+            // Also a choice whose outcome took its place.
+            Self::Now
+        }
+    }
+}
+
+/// How long one attempt may take, and the waits between them. Together they
+/// outlast the usual loss of a connection.
+const ATTEMPT: Duration = Duration::from_secs(15);
+const PATIENCE: [u64; 6] = [1, 2, 4, 8, 16, 30];
+
+/// Whether it may work another time: the request or its answer was lost, or
+/// Discord had a fault of its own.
+fn is_passing(error: &serenity::Error) -> bool {
+    match error {
+        serenity::Error::Http(error) => error.status_code().is_none_or(|s| s.is_server_error()),
+        _ => false,
+    }
+}
+
+/// Repeats what fails while the connection is gone. `None` when it took too
+/// long to the end.
+async fn persistently<T, F>(mut attempt: impl FnMut() -> F) -> Option<serenity::Result<T>>
+where
+    F: Future<Output = serenity::Result<T>>,
+{
+    let mut waits = PATIENCE.into_iter();
+    loop {
+        let done = tokio::time::timeout(ATTEMPT, attempt()).await.ok();
+        if !matches!(&done, None | Some(Err(_)))
+            || matches!(&done, Some(Err(error)) if !is_passing(error))
+        {
+            return done;
+        }
+        let Some(wait) = waits.next() else {
+            return done;
+        };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
 /// The panel's message, edited through the bot's own token so that it
 /// outlives the interaction that created it.
 struct ChannelPanel {
@@ -439,19 +600,28 @@ struct ChannelPanel {
 impl PanelMessage for ChannelPanel {
     fn show(&self, reply: Reply) -> BoxFuture<'_, bool> {
         Box::pin(async move {
-            let mut data = Rendered::from(reply).data(false);
+            let mut data = Rendered::from(reply).edited(false);
             // The flags of a sent message cannot be edited.
             if let Some(fields) = data.as_object_mut() {
                 fields.remove("flags");
             }
-            let edited = self
-                .http
-                .edit_message(self.channel, self.message, &data, Vec::new())
-                .await;
-            if let Err(error) = &edited {
-                tracing::debug!(%error, "the panel can no longer be edited");
+            let edit = || {
+                self.http
+                    .edit_message(self.channel, self.message, &data, Vec::new())
+            };
+            match persistently(edit).await {
+                Some(Ok(_)) => true,
+                Some(Err(error)) if !is_passing(&error) => {
+                    tracing::debug!(error = causes(&error), "the panel can no longer be edited");
+                    false
+                }
+                // It is still there and the next change tries again.
+                lost => {
+                    let error = lost.and_then(Result::err).map(|e| causes(&e));
+                    tracing::warn!(error, "cannot reach the panel");
+                    true
+                }
             }
-            edited.is_ok()
         })
     }
 
@@ -465,13 +635,14 @@ impl PanelMessage for ChannelPanel {
 
     fn remove(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let gone = self
-                .http
-                .delete_message(self.channel, self.message, None)
-                .await;
-            // Someone may have deleted it already.
-            if let Err(error) = gone {
-                tracing::debug!(%error, "cannot delete the old panel");
+            let delete = || self.http.delete_message(self.channel, self.message, None);
+            match persistently(delete).await {
+                Some(Ok(())) => {}
+                // Someone may have deleted it already.
+                Some(Err(error)) => {
+                    tracing::debug!(error = causes(&error), "cannot delete the old panel");
+                }
+                None => tracing::warn!("cannot reach Discord to delete the old panel"),
             }
         })
     }
@@ -483,8 +654,18 @@ async fn send_panel(
     channel: ChannelId,
     reply: Reply,
 ) -> Option<Arc<dyn PanelMessage>> {
-    let data = Rendered::from(reply).data(false);
-    match http.send_message(channel, Vec::new(), &data).await {
+    let mut data = Rendered::from(reply).data(false);
+    // One whose answer was lost may be in the channel all the same. Discord
+    // answers a repeated number with that message instead of a second one.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    data["nonce"] = json!(format!("{:x}", now.unwrap_or_default().as_nanos()));
+    data["enforce_nonce"] = json!(true);
+    let send = || http.send_message(channel, Vec::new(), &data);
+    let Some(sent) = persistently(send).await else {
+        tracing::warn!("cannot reach Discord to post the panel");
+        return None;
+    };
+    match sent {
         Ok(sent) => Some(Arc::new(ChannelPanel {
             http: http.clone(),
             channel,
@@ -492,7 +673,7 @@ async fn send_panel(
             listed: panels.list(sent.id.get()),
         })),
         Err(error) => {
-            tracing::warn!(%error, "cannot post the panel");
+            tracing::warn!(error = causes(&error), "cannot post the panel");
             None
         }
     }
@@ -527,7 +708,7 @@ async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, po
             };
             app.keep_panel(caller, Arc::new(message)).await;
         }
-        Err(error) => tracing::debug!(%error, "cannot keep the panel current"),
+        Err(error) => tracing::debug!(error = causes(&error), "cannot keep the panel current"),
     }
 }
 
@@ -546,33 +727,94 @@ fn settle(
         };
         let expiry = reply.expires_in();
         let rendered = Rendered::from(reply);
-        let (data, expired) = (rendered.data(false), rendered.expired());
-        match posted.edit(&http, &data).await {
+        let (data, expired) = (rendered.edited(false), rendered.expired());
+        // The panel goes below the card, which is there already. Neither needs
+        // to wait for the other.
+        let since = Instant::now();
+        let edit = async { (posted.edit(&http, &data).await, since.elapsed()) };
+        let panel = async {
+            if let Some(caller) = summon {
+                summon_panel(&http, &app, caller).await;
+            }
+            since.elapsed()
+        };
+        let ((edited, card), panel) = tokio::join!(edit, panel);
+        if summon.is_some() {
+            let (card_ms, panel_ms) = (card.as_millis(), panel.as_millis());
+            tracing::info!(guild_id = guild, card_ms, panel_ms, "panel shown");
+        }
+        match edited {
             Ok(()) => {
-                if let Some(caller) = summon {
-                    summon_panel(&http, &app, caller).await;
-                }
                 if let Some(after) = expiry {
-                    retire(http, app, (key, posted.expiring(expired)), guild, after);
+                    let posted = (key, posted.expiring(expired));
+                    retire(http, app, posted, guild, None, after);
                 }
             }
-            Err(error) => tracing::debug!(%error, "cannot finish a loading card"),
+            Err(error) => tracing::debug!(error = causes(&error), "cannot finish a loading card"),
         }
     });
 }
 
+/// Posts a message nobody asked for. What it offers works without a session,
+/// so its controls stay for their whole time after the last song has failed.
+async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card: Reply) {
+    let expiry = card.expires_in();
+    let place = card.place.clone();
+    let rendered = Rendered::from(card);
+    let mut place = match &place {
+        Some(place) => Some(place.0.lock().await),
+        None => None,
+    };
+    if let Some((channel, message)) = place.as_deref().copied().flatten() {
+        let (channel, message) = (ChannelId::new(channel), MessageId::new(message));
+        let edited = http
+            .edit_message(channel, message, &rendered.edited(false), Vec::new())
+            .await;
+        match edited {
+            Ok(_) => return,
+            Err(error) => {
+                tracing::info!(
+                    error = causes(&error),
+                    "cannot edit a notice; posting it anew"
+                );
+            }
+        }
+    }
+    let sent = http
+        .send_message(channel, Vec::new(), &rendered.data(false))
+        .await;
+    match sent {
+        Ok(sent) => {
+            if let Some(place) = place.as_deref_mut() {
+                *place = Some((sent.channel_id.get(), sent.id.get()));
+            }
+            if let (Some(app), Some(after)) = (app, expiry) {
+                let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
+                retire(http, app, (sent.id.get(), posted), None, None, after);
+            }
+        }
+        Err(error) => tracing::warn!(error = causes(&error), "cannot post a notice"),
+    }
+}
+
 /// Once `after` has passed, the session in `guild` has ended or the controls
 /// are used up, releases what they referred to and disables them. The content
-/// stays. A message shown anew is left to its new wait.
+/// stays. A message shown anew is left to its new wait. The panel in the
+/// channel `covering` was kept above the message until then.
 fn retire(
     http: Arc<Http>,
     app: Arc<App>,
     (key, posted): (u64, Posted),
     guild: Option<u64>,
+    covering: Option<u64>,
     after: Duration,
 ) {
     let used_up = app.controls.add(key);
-    crate::logging::spawn(retirement(http, app, posted, guild, after, used_up));
+    // No ID of Discord is zero, which halves what waits here.
+    let guild = guild.and_then(NonZeroU64::new);
+    let covering = covering.and_then(NonZeroU64::new);
+    let until = (after, used_up);
+    crate::logging::spawn(retirement(http, app, posted, guild, covering, until));
 }
 
 /// Every answer with controls waits here for minutes, so what it holds
@@ -581,12 +823,12 @@ async fn retirement(
     http: Arc<Http>,
     app: Arc<App>,
     posted: Posted,
-    guild: Option<u64>,
-    after: Duration,
-    mut used_up: oneshot::Receiver<()>,
+    guild: Option<NonZeroU64>,
+    covering: Option<NonZeroU64>,
+    (after, mut used_up): (Duration, oneshot::Receiver<()>),
 ) {
     let session = match guild {
-        Some(guild) => app.session(guild).await,
+        Some(guild) => app.session(guild.get()).await,
         None => None,
     };
     // Without a session the controls are for starting one.
@@ -602,9 +844,12 @@ async fn retirement(
         return;
     }
     app.forget_expired(std::time::Instant::now());
+    if let Some((guild, channel)) = guild.zip(covering) {
+        app.panel_covered(guild.get(), channel.get());
+    }
     // The message may have been deleted or dismissed meanwhile.
     if let Err(error) = Box::pin(posted.switch_off(&http)).await {
-        tracing::debug!(%error, "cannot disable expired controls");
+        tracing::debug!(error = causes(&error), "cannot disable expired controls");
     }
 }
 
@@ -628,6 +873,8 @@ pub struct Handler {
     words: HashMap<&'static str, Word>,
     registered: AtomicBool,
     admission: Arc<admission::Admission>,
+    /// By shard, for as long as its connection lasts.
+    statuses: Mutex<HashMap<u32, status::Updates>>,
 }
 
 impl Handler {
@@ -646,7 +893,27 @@ impl Handler {
             words: prefix_words()?,
             registered: AtomicBool::new(false),
             admission: Arc::default(),
+            statuses: Mutex::default(),
         })
+    }
+
+    /// A new connection starts without a status.
+    fn keep_status(&self, ctx: &Context) {
+        let config = self.app.config();
+        if !config.bot.status_enabled {
+            return;
+        }
+        let period = Duration::from_secs(60 * config.bot.status_minutes);
+        let (fleet, shard) = (self.fleet.clone(), ctx.shard.clone());
+        let updates = status::keep(
+            period,
+            move || fleet.servers.audience(),
+            move |text| shard.set_activity(Some(ActivityData::custom(text))),
+        );
+        self.statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(ctx.shard_id.0, updates);
     }
 
     fn caller_of(
@@ -714,7 +981,11 @@ impl Handler {
             interaction.channel_id.get(),
             rights,
         );
-        tracing::info!(command = %interaction.data.name, "command received");
+        tracing::info!(
+            command = %interaction.data.name,
+            age_ms = age(interaction.id.get()),
+            "command received"
+        );
         let invocation = commands::invocation(&interaction);
         let surface = Surface::Command(&interaction);
         let app = self.app.clone();
@@ -732,14 +1003,16 @@ impl Handler {
                 let admission = self.admission.clone();
                 let user = interaction.user.id.get();
                 let work = async move {
-                    let ping = invocation.command.path == "ping";
+                    let path = invocation.command.path;
+                    let ping = path == "ping";
                     let mut reply = app.dispatch(caller, invocation).await;
+                    if path == "settings user" {
+                        // It may be shown in the language just changed.
+                        app.panel_changed(caller.guild);
+                    }
                     if ping {
-                        let now = SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default();
-                        let age = interaction_age(received, now.as_millis());
-                        reply.body = format!("{} Interaction: {age} ms.", reply.body);
+                        let (latency, age) = (reply.body, age(received));
+                        reply.body = tr!("system.interaction", latency = latency, age = age);
                     }
                     reply
                 };
@@ -796,13 +1069,19 @@ impl Handler {
         let response = CreateInteractionResponse::Autocomplete(response);
         // Discord drops answers to text that has been typed past; not worth a warning.
         if let Err(error) = interaction.create_response(&ctx.http, response).await {
-            tracing::debug!(%error, "cannot suggest");
+            tracing::debug!(error = causes(&error), "cannot suggest");
         }
     }
 
     async fn press(&self, ctx: Context, interaction: ComponentInteraction) {
-        let Some(guild) = interaction.guild_id else {
-            return;
+        let action = interaction.data.custom_id.clone();
+        let direct = interaction.guild_id.is_none();
+        let named = match interaction.guild_id {
+            Some(guild) => Some((guild, action)),
+            None => from_direct_message(&action),
+        };
+        let Some((guild, action)) = named else {
+            return tracing::warn!("a button outside of a server names none");
         };
         let rights = interaction
             .member
@@ -819,7 +1098,6 @@ impl Handler {
             ComponentInteractionDataKind::StringSelect { values } => values.clone(),
             _ => Vec::new(),
         };
-        let action = interaction.data.custom_id.clone();
         let private = !action.starts_with("pick:");
         let app = self.app.clone();
         let sent = interaction.message.timestamp.unix_timestamp();
@@ -828,7 +1106,7 @@ impl Handler {
             .unwrap_or_default();
         // The panel stays for as long as its session; its controls check
         // the session themselves.
-        let panel = action.starts_with("control:") || action == "advanced:player";
+        let panel = action.starts_with("control:") || action.starts_with(PLAYER_MENU);
         // So may a message that was shown anew: its age says nothing then.
         let open = self.app.controls.find(keys(&interaction.message)).is_some();
         let old = !panel && !open && stale(sent, i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
@@ -836,7 +1114,12 @@ impl Handler {
             if old {
                 return Reply::error(tr!("gateway.these_controls_have_expired"));
             }
-            app.component(caller, &action, &values).await
+            let reply = app.component(caller, &action, &values).await;
+            if direct {
+                for_direct_message(reply, caller.guild)
+            } else {
+                reply
+            }
         });
         Surface::Component(&interaction)
             .answer(&ctx.http, &self.app, Some(caller), private, work)
@@ -943,6 +1226,17 @@ impl Handler {
         let Some(_permit) = self.admission.enter(caller.user).await else {
             return;
         };
+        let answer = self.respond(ctx, message, caller, parsed);
+        self.app.answering(caller.user, answer).await;
+    }
+
+    async fn respond(
+        &self,
+        ctx: Context,
+        message: Message,
+        caller: Caller,
+        parsed: Result<Option<Invocation>, ParseError>,
+    ) {
         let roles = message.member.as_ref().map(|m| m.roles.as_slice());
         let reply = match parsed {
             Ok(Some(invocation)) if self.barred(caller, roles.unwrap_or_default(), &invocation) => {
@@ -950,10 +1244,12 @@ impl Handler {
             }
             Ok(Some(invocation)) => {
                 let path = invocation.command.path;
-                tracing::info!(command = path, "prefix command received");
+                let age_ms = age(message.id.get());
+                tracing::info!(command = path, age_ms, "prefix command received");
                 let reply = self.app.dispatch(caller, invocation).await;
                 if by_dm(path, &reply) {
-                    whisper(&ctx.http, message.author.id, reply).await
+                    let user = message.author.id;
+                    whisper(&ctx.http, &self.app, user, caller.guild, reply).await
                 } else {
                     reply
                 }
@@ -967,14 +1263,28 @@ impl Handler {
         let settles = settling.is_some();
         let panel = reply.panel;
         let summon = reply.summon;
+        // Everybody sees it here, whatever it asked for.
+        let covers = Covers::by(&Reply {
+            private: false,
+            ..reply.clone()
+        });
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.data(false), rendered.expired());
+        let sending = Instant::now();
         match ctx
             .http
             .send_message(message.channel_id, rendered.files(), &data)
             .await
         {
             Ok(sent) => {
+                if summon {
+                    let ms = sending.elapsed().as_millis();
+                    tracing::info!(guild_id = caller.guild, ms, "answer sent");
+                }
+                let covering = (covers == Covers::Later).then(|| sent.channel_id.get());
+                if covers == Covers::Now {
+                    self.app.panel_covered(caller.guild, sent.channel_id.get());
+                }
                 if panel {
                     let message = ChannelPanel {
                         http: ctx.http.clone(),
@@ -989,7 +1299,10 @@ impl Handler {
                         tokio::time::sleep(after).await;
                         // Someone may have deleted it already.
                         if let Err(error) = sent.delete(&http).await {
-                            tracing::debug!(%error, "cannot delete a passing reply");
+                            tracing::debug!(
+                                error = causes(&error),
+                                "cannot delete a passing reply"
+                            );
                         }
                     });
                 } else if let Some(settling) = settling {
@@ -1008,13 +1321,14 @@ impl Handler {
                     let posted = Posted::Message(sent.channel_id, sent.id, expired);
                     let guild = Some(caller.guild);
                     let posted = (sent.id.get(), posted);
-                    retire(ctx.http.clone(), self.app.clone(), posted, guild, after);
+                    let (http, app) = (ctx.http.clone(), self.app.clone());
+                    retire(http, app, posted, guild, covering, after);
                 }
                 if summon && !settles {
                     summon_panel(&ctx.http, &self.app, caller).await;
                 }
             }
-            Err(error) => tracing::warn!(%error, "cannot reply"),
+            Err(error) => tracing::warn!(error = causes(&error), "cannot reply"),
         }
     }
 }
@@ -1036,6 +1350,8 @@ impl EventHandler for Handler {
                 guilds = ready.guilds.len(),
                 "connected to Discord"
             );
+            self.app.new_gateway_session();
+            self.keep_status(&ctx);
             if self.registered.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -1050,7 +1366,7 @@ impl EventHandler for Handler {
                 Err(error) => {
                     // Try again on the next ready event.
                     self.registered.store(false, Ordering::SeqCst);
-                    tracing::error!(%error, "cannot register commands");
+                    tracing::error!(error = causes(&error), "cannot register commands");
                 }
             }
         }
@@ -1061,13 +1377,18 @@ impl EventHandler for Handler {
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
         let span = self.span.clone();
         async move {
-            match interaction {
-                Interaction::Command(command) => self.command(ctx, command).await,
-                Interaction::Component(component) => self.press(ctx, component).await,
-                Interaction::Autocomplete(typed) => self.complete(ctx, typed).await,
-                Interaction::Modal(modal) => self.submit(ctx, modal).await,
-                _ => {}
-            }
+            let (user, answer): (_, BoxFuture<'_, ()>) = match interaction {
+                Interaction::Command(command) => {
+                    (command.user.id, Box::pin(self.command(ctx, command)))
+                }
+                Interaction::Component(component) => {
+                    (component.user.id, Box::pin(self.press(ctx, component)))
+                }
+                Interaction::Modal(modal) => (modal.user.id, Box::pin(self.submit(ctx, modal))),
+                Interaction::Autocomplete(typed) => return self.complete(ctx, typed).await,
+                _ => return,
+            };
+            self.app.answering(user.get(), answer).await;
         }
         .instrument(span)
         .await
@@ -1083,7 +1404,7 @@ impl EventHandler for Handler {
     }
 
     fn observe(&self, event: &Event) {
-        self.fleet.servers.apply(self.index, event);
+        self.fleet.observe(self.index, event);
     }
 
     async fn guild_create(&self, _: Context, _: Guild, _: Option<bool>) {
@@ -1094,6 +1415,7 @@ impl EventHandler for Handler {
         let span = self.span.clone();
         async move {
             self.app.restore_voice().await;
+            self.app.renew_voice().await;
             self.app.return_to_stays().await;
         }
         .instrument(span)
@@ -1104,6 +1426,7 @@ impl EventHandler for Handler {
         let span = self.span.clone();
         async move {
             tracing::info!(account = %self.key, "gateway connection resumed");
+            self.app.renew_voice().await;
         }
         .instrument(span)
         .await
@@ -1157,10 +1480,10 @@ impl EventHandler for Handler {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn interaction_age_comes_from_the_snowflake() {
+    fn age_comes_from_the_snowflake() {
         let id = 5_000 << 22;
-        assert_eq!(super::interaction_age(id, 1_420_070_405_250), 250);
-        assert_eq!(super::interaction_age(id, 0), 0);
+        assert_eq!(super::age_at(id, 1_420_070_405_250), 250);
+        assert_eq!(super::age_at(id, 0), 0);
     }
 
     use super::*;
@@ -1204,6 +1527,31 @@ mod tests {
         let button = Button::new("delete:1", "Delete", ButtonStyle::Danger);
         let asking = own().row(Row::Buttons(vec![button]));
         assert!(!by_dm("playlist delete", &asking));
+        // A list is no less personal for having pages.
+        let next = Button::new("turn:next:1:history", "Next", ButtonStyle::Secondary);
+        assert!(by_dm("history show", &own().row(Row::Buttons(vec![next]))));
+    }
+
+    #[test]
+    fn a_button_in_a_direct_message_names_its_server() {
+        let parsed = from_direct_message("dm:5:next:2:history");
+        assert_eq!(parsed, Some((GuildId::new(5), "dm:next:2:history".into())));
+        for other in [
+            "turn:next:2:history",
+            "dm:0:next:2:history",
+            "dm:x:next",
+            "dm:5",
+        ] {
+            assert_eq!(from_direct_message(other), None, "{other}");
+        }
+        // Discord takes no more than 100 characters.
+        let list = format!("turn:refresh:99999:playlist:{}", "f".repeat(36));
+        let button = Button::new(list, "Refresh", ButtonStyle::Secondary);
+        let reply = Reply::info("mine").row(Row::Buttons(vec![button]));
+        let Row::Buttons(buttons) = &for_direct_message(reply, u64::MAX).rows[0] else {
+            panic!("no buttons");
+        };
+        assert!(buttons[0].action.len() <= 100, "{}", buttons[0].action);
     }
 
     /// Discord as far as a direct message needs it, and what it was sent.
@@ -1271,16 +1619,47 @@ mod tests {
     #[tokio::test]
     async fn a_personal_answer_is_never_said_in_the_channel() {
         for open in [true, false] {
+            let app = crate::app::tests::Rig::new().await.app;
             let (http, seen) = discord(open);
-            let own = Reply::info("my own history").private();
-            let said = whisper(&http, UserId::new(7), own).await;
+            let http = Arc::new(http);
+            let button = |id| Button::new(id, "Next", ButtonStyle::Secondary);
+            let menu = Row::Select {
+                action: "again".into(),
+                placeholder: "Play again".into(),
+                choices: Vec::new(),
+            };
+            let own = Reply::info("my own history")
+                .private()
+                .row(Row::Buttons(vec![button("turn:next:2:history")]))
+                .row(menu);
+            let said = whisper(&http, &app, UserId::new(7), 5, own).await;
             assert!(!said.body.contains("my own history"), "{}", said.body);
             assert_eq!(said.tone == Tone::Warning, !open);
             let calls: Vec<String> = seen.try_iter().collect();
             assert!(calls[0].contains("/users/@me/channels"), "{calls:?}");
             assert!(calls[1].contains("/channels/9/messages"), "{calls:?}");
             assert!(calls[1].contains("my own history"), "{calls:?}");
+            // Its pages can be turned there; what plays in a server is not.
+            assert!(calls[1].contains("dm:5:next:2:history"), "{calls:?}");
+            assert!(!calls[1].contains("again"), "{calls:?}");
+            assert_eq!(app.controls.find([10]).is_some(), open);
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_control_did_is_said_to_everybody_for_a_while() {
+        let (http, seen) = discord(true);
+        http.set_application_id(serenity::all::ApplicationId::new(3));
+        let said = Reply::ok("skipped").vanishing(Duration::from_millis(50));
+        say_aside(Arc::new(http), "token".into(), said).await;
+        let calls: Vec<String> = seen.try_iter().collect();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].starts_with("POST") && calls[0].contains("skipped"));
+        assert!(calls[0].contains("/webhooks/3/token"), "{calls:?}");
+        let (_, body) = calls[0].split_once('{').unwrap();
+        let body: Value = serde_json::from_str(&format!("{{{body}")).unwrap();
+        assert_eq!(body["flags"].as_u64().unwrap() & 64, 0, "{body}");
+        assert!(calls[1].starts_with("DELETE"), "{calls:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1292,7 +1671,7 @@ mod tests {
         let show = |content: &str, after| {
             let off = json!({"content": content}).to_string().into_boxed_str();
             let posted = Posted::Message(ChannelId::new(9), MessageId::new(7), off);
-            retire(http.clone(), app.clone(), (7, posted), None, after);
+            retire(http.clone(), app.clone(), (7, posted), None, None, after);
         };
         // The first page would be due before the second one is.
         show("page one", Duration::from_millis(200));
@@ -1307,6 +1686,189 @@ mod tests {
             "{edit}"
         );
         assert_eq!(app.controls.find([7]), None);
+    }
+
+    #[test]
+    fn the_panel_stays_above_what_is_in_use() {
+        let menu = || Row::Toggles {
+            action: "filters:set:speed".into(),
+            placeholder: "Effects".into(),
+            choices: Vec::new(),
+            most: 1,
+        };
+        let filters = Reply::info("filters").row(menu());
+        assert_eq!(Covers::by(&filters), Covers::Later);
+        assert_eq!(Covers::by(&filters.clone().in_place()), Covers::Later);
+        assert_eq!(Covers::by(&filters.private()), Covers::Never);
+        assert_eq!(Covers::by(&Reply::info("volume")), Covers::Now);
+        // A choice was made, and the menu is gone.
+        assert_eq!(Covers::by(&Reply::info("done").in_place()), Covers::Now);
+        let mut song = Reply::info("added").row(menu());
+        song.summon = true;
+        assert_eq!(Covers::by(&song), Covers::Never);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_connection_is_waited_for_and_a_refusal_is_not() {
+        let lost = || serenity::Error::Http(serenity::http::HttpError::InvalidWebhook);
+        let mut tries = 0;
+        let done = persistently(|| {
+            tries += 1;
+            let now = if tries < 4 { Err(lost()) } else { Ok(tries) };
+            async move { now }
+        });
+        assert_eq!(done.await.unwrap().unwrap(), 4);
+        // An attempt that never ends is given up and made again.
+        let mut tries = 0;
+        let done = persistently(|| {
+            tries += 1;
+            let hangs = tries == 1;
+            async move {
+                if hangs {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            }
+        });
+        assert!(done.await.unwrap().is_ok());
+        let mut tries = 0;
+        let done = persistently(|| {
+            tries += 1;
+            async { Err::<(), _>(serenity::Error::Other("refused")) }
+        });
+        assert!(done.await.unwrap().is_err());
+        assert_eq!(tries, 1);
+    }
+
+    /// Regression: the answer to the new panel was lost with the connection.
+    /// Discord had posted it, nobody knew of it, and it showed a song with
+    /// working buttons long after the bot had left.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_panel_whose_answer_was_lost_is_not_posted_twice() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut request = Vec::new();
+                let mut part = [0; 4_096];
+                while !request.windows(13).any(|w| w == b"enforce_nonce") {
+                    let read = socket.read(&mut part).unwrap();
+                    assert!(read > 0);
+                    request.extend_from_slice(&part[..read]);
+                }
+                let _ = sender.send(String::from_utf8_lossy(&request).into_owned());
+                // Hangs up without a word.
+            }
+        });
+        resonare::net::ensure_crypto_provider();
+        let http = serenity::all::HttpBuilder::new("t")
+            .proxy(proxy)
+            .ratelimiter_disabled(true)
+            .build();
+        let panels = Arc::new(LivePanels::default());
+        let http = Arc::new(http);
+        let posting = tokio::spawn(async move {
+            send_panel(&http, &panels, ChannelId::new(9), Reply::info("song")).await
+        });
+        let nonce = |request: String| {
+            let rest = request.split(r#""nonce":""#).nth(1).unwrap().to_owned();
+            rest.split('"').next().unwrap().to_owned()
+        };
+        let patience = Duration::from_secs(10);
+        let first = nonce(seen.recv_timeout(patience).unwrap());
+        assert_eq!(nonce(seen.recv_timeout(patience).unwrap()), first);
+        assert!((1..=25).contains(&first.len()), "{first}");
+        posting.abort();
+    }
+
+    /// Regression: the music was heard while the message still said that it was
+    /// being prepared, and the panel was only sent once that had been edited.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_panel_does_not_wait_for_the_card_above_it() {
+        use crate::app::tests::{ALICE, Rig, caller};
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let (mut socket, sender) = (socket.unwrap(), sender.clone());
+                std::thread::spawn(move || {
+                    let mut method = [0; 5];
+                    socket.read_exact(&mut method).unwrap();
+                    let edit = method.starts_with(b"PATCH");
+                    // Discord takes its time to edit the card.
+                    if edit {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    let _ = sender.send(if edit { "edited" } else { "posted" });
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    );
+                });
+            }
+        });
+        resonare::net::ensure_crypto_provider();
+        let http = serenity::all::HttpBuilder::new("t")
+            .proxy(proxy)
+            .ratelimiter_disabled(true)
+            .build();
+        let rig = Rig::new().await;
+        rig.queue_paused(ALICE, &["one"]).await;
+        let (started, outcome) = oneshot::channel();
+        let card = |text: &str| Reply::info(text);
+        let settling = Settling::new(outcome, card("started"), card("failed"), card("skipped"));
+        let posted = Posted::Message(ChannelId::new(9), MessageId::new(7), Box::default());
+        let asked = Some(caller(ALICE));
+        settle(
+            Arc::new(http),
+            rig.app.clone(),
+            (7, posted),
+            settling,
+            Some(1),
+            asked,
+        );
+        started.send(true).unwrap();
+        let patience = Duration::from_secs(5);
+        assert_eq!(seen.recv_timeout(patience), Ok("posted"));
+        assert_eq!(seen.recv_timeout(patience), Ok("edited"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_choices_of_a_notice_are_switched_off_when_they_expire() {
+        let app = crate::app::tests::Rig::new().await.app;
+        let (http, seen) = discord(true);
+        let choice = Button::new("exact:youtube:1", "Another", ButtonStyle::Success);
+        let card = Reply::warn("no source has it")
+            .row(Row::Buttons(vec![choice]))
+            .lasting(Duration::from_millis(200));
+        notify(Arc::new(http), Some(app), ChannelId::new(9), card).await;
+        let sent = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            sent.starts_with("POST ") && !sent.contains(r#""disabled":true"#),
+            "{sent}"
+        );
+        let edit = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            edit.starts_with("PATCH ") && edit.contains(r#""disabled":true"#),
+            "{edit}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_notice_that_follows_something_stays_one_message() {
+        let (http, seen) = discord(true);
+        let http = Arc::new(http);
+        let place = crate::ui::reply::Place::default();
+        for (text, method) in [("rough", "POST "), ("calm", "PATCH "), ("again", "PATCH ")] {
+            let card = Reply::info(text).at(place.clone());
+            notify(http.clone(), None, ChannelId::new(9), card).await;
+            let sent = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(sent.starts_with(method) && sent.contains(text), "{sent}");
+        }
     }
 
     #[test]

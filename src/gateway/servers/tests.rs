@@ -3,21 +3,21 @@ use serenity::all::{ChannelId, GuildId, PartialMember, RoleId, UserId};
 
 use super::*;
 
-const GUILD: u64 = 1 << 22;
-const VOICE: u64 = 50;
+pub(in crate::gateway) const GUILD: u64 = 1 << 22;
+pub(in crate::gateway) const VOICE: u64 = 50;
 const TEXT: u64 = 60;
 const THREAD: u64 = 70;
 /// The accounts and two listeners.
 const FIRST: u64 = 1_001;
 const SECOND: u64 = 1_002;
-const ALICE: u64 = 2_001;
+pub(in crate::gateway) const ALICE: u64 = 2_001;
 const BOB: u64 = 2_002;
 
 fn user(id: u64, bot: bool) -> Value {
     json!({"id": id.to_string(), "username": "u", "discriminator": "0", "avatar": null, "bot": bot})
 }
 
-fn member(id: u64, bot: bool) -> Value {
+pub(in crate::gateway) fn member(id: u64, bot: bool) -> Value {
     json!({"user": user(id, bot), "roles": [], "joined_at": null, "deaf": false, "mute": false, "flags": 0})
 }
 
@@ -37,7 +37,7 @@ fn thread(archived: bool) -> Value {
     thread
 }
 
-fn voice(user: u64, channel: Option<u64>, who: Option<Value>) -> Value {
+pub(in crate::gateway) fn voice(user: u64, channel: Option<u64>, who: Option<Value>) -> Value {
     json!({
         "guild_id": GUILD.to_string(), "channel_id": channel.map(|c| c.to_string()),
         "user_id": user.to_string(), "member": who, "session_id": "s", "deaf": false,
@@ -47,11 +47,11 @@ fn voice(user: u64, channel: Option<u64>, who: Option<Value>) -> Value {
 }
 
 /// An event as it comes off the wire.
-fn event(name: &str, data: Value) -> Event {
+pub(in crate::gateway) fn event(name: &str, data: Value) -> Event {
     serde_json::from_value(json!({"t": name, "d": data})).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-fn ready(user_id: u64, guilds: &[u64], shard: [u64; 2]) -> Event {
+pub(in crate::gateway) fn ready(user_id: u64, guilds: &[u64], shard: [u64; 2]) -> Event {
     let guilds: Vec<Value> = guilds
         .iter()
         .map(|id| json!({"id": id.to_string(), "unavailable": true}))
@@ -68,7 +68,7 @@ fn ready(user_id: u64, guilds: &[u64], shard: [u64; 2]) -> Event {
     )
 }
 
-fn create(id: u64, states: Vec<Value>, members: Vec<Value>) -> Event {
+pub(in crate::gateway) fn create(id: u64, states: Vec<Value>, members: Vec<Value>) -> Event {
     let mut guild = serde_json::to_value(Guild::default()).unwrap();
     guild["id"] = id.to_string().into();
     guild["owner_id"] = "9".into();
@@ -484,4 +484,35 @@ fn audit_the_second_account_catching_up_heals_it() {
                 .contains(Permissions::MANAGE_GUILD))
             .unwrap()
     );
+}
+
+#[test]
+fn the_audience_counts_each_person_with_an_account_once() {
+    const ELSEWHERE: u64 = 2 << 22;
+    let servers = Servers::new(2);
+    assert_eq!(servers.audience(), 0);
+    let bot = 3_001;
+    let who = vec![member(ALICE, false), member(BOB, false), member(bot, true)];
+    let alone = vec![
+        voice(ALICE, Some(VOICE), None),
+        voice(bot, Some(VOICE), None),
+    ];
+    let with = |account: u64, others: &[u64]| {
+        let all = std::iter::once(&account).chain(others);
+        let states = all.map(|user| voice(*user, Some(VOICE), None));
+        states.collect::<Vec<_>>()
+    };
+    for (account, user) in [(0, FIRST), (1, SECOND)] {
+        servers.apply(account, &ready(user, &[GUILD, ELSEWHERE], [0, 1]));
+        // Nobody listens where no account is.
+        servers.apply(account, &create(GUILD, alone.clone(), who.clone()));
+    }
+    assert_eq!(servers.audience(), 0);
+
+    servers.apply(0, &create(GUILD, with(FIRST, &[ALICE, bot]), who.clone()));
+    assert_eq!(servers.audience(), 1);
+    // The second account says the same of the same people, and adds Bob.
+    servers.apply(1, &create(GUILD, with(SECOND, &[ALICE, bot]), who.clone()));
+    servers.apply(1, &create(ELSEWHERE, with(SECOND, &[BOB]), who));
+    assert_eq!(servers.audience(), 2);
 }

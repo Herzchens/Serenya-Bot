@@ -8,18 +8,21 @@ use futures_util::future::BoxFuture;
 use serenity::all::{Cache, ChannelId, GetMessages, GuildId, Http, MessageId, ShardManager};
 use serenity::async_trait;
 use songbird::Songbird;
+use songbird::driver::Scheduler;
 use songbird::events::context_data::DisconnectReason;
 use songbird::model::CloseCode;
 use songbird::{Call, CoreEvent, Event, EventContext, EventHandler};
 use std::sync::Weak;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::render::Rendered;
-use super::{Fleet, addressed};
-use crate::app::{App, Cleaned, LivePanels, Platform, Reach};
+use super::{Fleet, addressed, notify};
+use crate::app::{App, Cleaned, LivePanels, Memberships, Platform, Reach};
 use crate::commands::registry::{Word, prefix_words};
 use crate::domain::perms::Presence;
+use crate::logging::causes;
 use crate::player::voice::SongbirdVoice;
 use crate::player::{Announce, Voice};
+use crate::session::quality::Sample;
 use crate::ui::reply::Reply;
 
 /// What exists only once the client has been built.
@@ -38,11 +41,19 @@ pub struct Discord {
     fleet: Arc<Fleet>,
     /// Which of the accounts of the fleet this is.
     index: usize,
+    /// Sends the packets of all calls.
+    scheduler: Scheduler,
 }
 
 impl Discord {
-    pub fn new(songbird: Arc<Songbird>, fleet: Arc<Fleet>, index: usize) -> Self {
+    pub fn new(
+        songbird: Arc<Songbird>,
+        scheduler: Scheduler,
+        fleet: Arc<Fleet>,
+        index: usize,
+    ) -> Self {
         Self {
+            scheduler,
             songbird,
             index,
             fleet,
@@ -62,10 +73,19 @@ impl Discord {
         };
         // Joining again reuses the call; keep one listener of each.
         call.remove_all_global_events();
-        for event in [CoreEvent::DriverReconnect, CoreEvent::DriverDisconnect] {
+        let connections = Arc::new(AtomicU64::new(0));
+        for event in [
+            CoreEvent::DriverConnect,
+            CoreEvent::DriverReconnect,
+            CoreEvent::DriverDisconnect,
+            CoreEvent::DriverHeartbeat,
+            CoreEvent::DriverDelivery,
+        ] {
             let watcher = VoiceWatch {
                 app: app.clone(),
                 guild,
+                scheduler: self.scheduler.clone(),
+                connections: connections.clone(),
             };
             call.add_global_event(Event::Core(event), watcher);
         }
@@ -86,14 +106,49 @@ impl Discord {
 struct VoiceWatch {
     app: Weak<App>,
     guild: u64,
+    scheduler: Scheduler,
+    /// Voice servers reached since the bot joined.
+    connections: Arc<AtomicU64>,
 }
+
+/// How long Discord may take to say where the bot is after ending its voice
+/// connection, or to give it another one.
+const TAKEN_OUT: Duration = Duration::from_secs(10);
 
 #[async_trait]
 impl EventHandler for VoiceWatch {
     async fn act(&self, context: &EventContext<'_>) -> Option<Event> {
         match context {
-            EventContext::DriverReconnect(_) => {
-                tracing::info!(guild_id = self.guild, "voice connection restored");
+            // The first is also what a move brings.
+            EventContext::DriverConnect(_) | EventContext::DriverReconnect(_) => {
+                self.connections.fetch_add(1, Ordering::Relaxed);
+                tracing::info!(guild_id = self.guild, "voice connected");
+                if let Some(app) = self.app.upgrade() {
+                    app.voice_restored(self.guild).await;
+                }
+            }
+            EventContext::DriverHeartbeat(data) => {
+                let late = self.scheduler.late_steps();
+                let sample = Sample {
+                    round_trip: data.round_trip,
+                    woken_late: late.woken,
+                    worked_late: late.worked,
+                    gaps: 0,
+                };
+                if let Some(app) = self.app.upgrade() {
+                    app.voice_heartbeat(self.guild, sample).await;
+                }
+            }
+            EventContext::DriverDelivery(data) => {
+                tracing::warn!(
+                    guild_id = self.guild,
+                    lost = data.lost,
+                    repeating = data.repeating,
+                    "the voice server missed packets"
+                );
+                if let Some(app) = self.app.upgrade() {
+                    app.voice_loss(self.guild, data.lost).await;
+                }
             }
             EventContext::DriverDisconnect(data) => {
                 // No reason, or Discord saying the bot was taken out of the
@@ -108,9 +163,33 @@ impl EventHandler for VoiceWatch {
                 );
                 if !expected {
                     tracing::warn!(guild_id = self.guild, reason = ?data.reason, "voice lost");
-                    if let Some(app) = self.app.upgrade() {
-                        app.voice_lost(self.guild).await;
+                    // Noted here, so that a connection that follows at once is
+                    // not taken for the one that was lost. The repair takes a
+                    // while and ends this connection, whose events wait for
+                    // this handler.
+                    if let Some(app) = self.app.upgrade()
+                        && app.note_voice_lost(self.guild).await
+                    {
+                        let guild = self.guild;
+                        tokio::spawn(async move { app.repair_voice(guild).await });
                     }
+                } else if matches!(data.reason, Some(DisconnectReason::WsClosed(_))) {
+                    // Whoever took the bot out ends the session through the
+                    // voice state, and a move brings another connection. With
+                    // neither, the session would sit in silence.
+                    let (app, guild) = (self.app.clone(), self.guild);
+                    let connections = self.connections.clone();
+                    let before = connections.load(Ordering::Relaxed);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(TAKEN_OUT).await;
+                        if connections.load(Ordering::Relaxed) == before
+                            && Arc::strong_count(&connections) > 1
+                            && let Some(app) = app.upgrade()
+                        {
+                            tracing::warn!(guild_id = guild, "voice ended without a reason");
+                            app.voice_lost(guild).await;
+                        }
+                    });
                 }
             }
             _ => {}
@@ -123,25 +202,44 @@ impl Platform for Discord {
     fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             let (guild, channel) = (GuildId::new(guild), ChannelId::new(channel));
+            let before = match self.songbird.get(guild) {
+                Some(call) => call.lock().await.current_channel(),
+                None => None,
+            };
             match self.songbird.join(guild, channel).await {
                 Ok(call) => {
                     let mut call = call.lock().await;
                     if let Err(error) = call.deafen(true).await {
-                        tracing::warn!(%error, "cannot deafen");
+                        tracing::warn!(error = causes(&error), "cannot deafen");
                     }
                     self.watch(&mut call, guild.get());
                     tracing::info!(guild_id = %guild, channel = %channel, "joined voice");
                     Ok(())
                 }
                 Err(error) => {
+                    // An unanswered move leaves the bot where it plays.
+                    if let Some(call) = self.songbird.get(guild)
+                        && before.is_some_and(|c| c != channel.into())
+                        && call.lock().await.current_channel() == before
+                    {
+                        return Err(crate::tr!("playback.move_unanswered"));
+                    }
                     // A half-open call would block the next attempt.
                     if let Err(error) = self.songbird.remove(guild).await {
-                        tracing::debug!(%error, "nothing to clean up");
+                        tracing::debug!(error = causes(&error), "nothing to clean up");
                     }
                     Err(error.to_string())
                 }
             }
         })
+    }
+
+    fn is_voice_channel(&self, guild: u64, channel: u64) -> bool {
+        let servers = &self.fleet.servers;
+        let known = servers.read_server(self.index, guild, |server| {
+            server.voice_channels().any(|(id, _)| id == channel)
+        });
+        known.unwrap_or(true)
     }
 
     /// Unknown members count as people, so that playback is not held by mistake.
@@ -181,6 +279,22 @@ impl Platform for Discord {
         self.fleet.reach()
     }
 
+    fn joined(&self) -> BoxFuture<'_, Memberships> {
+        Box::pin(self.fleet.joined())
+    }
+
+    fn invite(&self, account: usize, guild: u64) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(self.fleet.invite(account, guild))
+    }
+
+    fn new_invite(
+        &self,
+        account: usize,
+        guild: u64,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(self.fleet.new_invite(account, guild))
+    }
+
     fn account_name(&self) -> String {
         match self.handles() {
             Some(handles) => handles.cache.current_user().name.clone(),
@@ -188,21 +302,20 @@ impl Platform for Discord {
         }
     }
 
+    fn account_picture(&self) -> Option<String> {
+        Some(self.handles()?.cache.current_user().face())
+    }
+
     fn announce(&self, _: u64, text_channel: u64) -> Announce {
         let http = self.handles().map(|h| h.http.clone());
+        let app = self.app.get().cloned();
         Arc::new(move |card: Reply| {
             let Some(http) = http.clone() else {
                 return;
             };
-            crate::logging::spawn(async move {
-                let card = Rendered::from(card);
-                if let Err(error) = http
-                    .send_message(ChannelId::new(text_channel), Vec::new(), &card.data(false))
-                    .await
-                {
-                    tracing::warn!(%error, "cannot post a notice");
-                }
-            });
+            let app = app.as_ref().and_then(Weak::upgrade);
+            let channel = ChannelId::new(text_channel);
+            crate::logging::spawn(notify(http, app, channel, card));
         })
     }
 

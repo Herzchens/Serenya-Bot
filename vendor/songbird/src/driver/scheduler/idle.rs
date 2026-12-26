@@ -1,6 +1,5 @@
 use std::{collections::HashMap, time::Duration};
 
-use nohash_hasher::{BuildNoHashHasher, IntMap};
 use tokio::time::Instant as TokInstant;
 use tracing::info;
 
@@ -13,7 +12,7 @@ const THREAD_CULL_TIMER: Duration = Duration::from_secs(60);
 pub(crate) struct Idle {
     config: Config,
     cull_timer: Duration,
-    tasks: IntMap<TaskId, ParkedMixer>,
+    tasks: HashMap<TaskId, ParkedMixer>,
     // track taskids which are live to prevent their realloc? unlikely w u64 but still
     pub(crate) stats: Arc<StatBlock>,
     rx: Receiver<SchedulerMessage>,
@@ -31,7 +30,7 @@ impl Idle {
         let (tx, rx) = flume::unbounded();
 
         let stats = Arc::default();
-        let tasks = HashMap::with_capacity_and_hasher(128, BuildNoHashHasher::default());
+        let tasks = HashMap::with_capacity(128);
 
         let out = Self {
             config,
@@ -247,7 +246,7 @@ mod test {
     use super::*;
     use crate::{
         constants::test_data::FILE_WEBM_TARGET,
-        driver::{tasks::mixer::Mixer, OutputMessage, OutputMode, TickMessage},
+        driver::{tasks::{message::WsMessage, mixer::Mixer}, OutputMessage, OutputMode, TickMessage},
         events::{Event, EventContext, EventHandler},
         input::File,
         Driver,
@@ -450,6 +449,17 @@ mod test {
             tokio::time::sleep(TIMESTEP_LENGTH).await;
         }
         panic!("the call outlived its driver");
+    }
+
+    /// Otherwise clients go on showing the bot as speaking.
+    #[tokio::test]
+    async fn a_call_that_ends_in_a_track_says_that_it_is_silent() {
+        let ((mut mixer, _listeners), _track) =
+            Mixer::test_with_float_unending(Handle::current(), false);
+        let (gateway, told) = flume::unbounded();
+        mixer.ws = Some(gateway);
+        mixer.handle_message(MixerMessage::DropConn, &mut []);
+        assert!(matches!(told.try_recv(), Ok(WsMessage::Speaking(false))));
     }
 
     #[tokio::test]

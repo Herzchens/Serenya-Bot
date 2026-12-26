@@ -206,6 +206,91 @@ async fn personal_settings_are_private_and_reset() {
     assert_eq!(stored().await.vocal_language, None);
 }
 
+/// Undoing one choice must not cost the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_personal_setting_goes_back_to_automatic() {
+    let rig = Rig::new().await;
+    let stored = || async { rig.app.services.store.user_settings(ALICE).await.unwrap() };
+    let set = "settings user --language vi --provider youtube --quality max --autoplay --mode best";
+    ok(&rig.say(ALICE, set).await);
+    let chosen = stored().await;
+    assert_eq!(chosen.vocal_language.as_deref(), Some("vi"));
+    assert_eq!(chosen.autoplay, Some(true));
+    assert!(chosen.provider.is_some() && chosen.quality.is_some());
+    ok(&rig.say(ALICE, "settings user --autoplay=no").await);
+    assert_eq!(stored().await.autoplay, Some(false));
+    let undo = "settings user --language auto --provider auto --quality auto --autoplay auto";
+    let shown = rig.say(ALICE, undo).await;
+    let automatic = crate::tr!("settings.automatic");
+    assert_eq!(shown.fields[0].1, automatic, "{shown:?}");
+    let now = stored().await;
+    assert_eq!((now.vocal_language, now.provider), (None, None));
+    assert_eq!((now.quality, now.autoplay), (None, None));
+    assert_eq!(now.match_mode, MatchMode::Best);
+    assert_eq!(shown.fields[2].1, crate::tr!("mode.best"));
+    // Only a preference has something to fall back to.
+    let mut play = Invocation::new(find("play").unwrap());
+    let automatic = Value::Text("auto".into());
+    assert!(play.set("language", automatic).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bot_answers_each_person_in_the_language_they_chose() {
+    let vietnamese = crate::language::named("vi");
+    let vi = |key: &str| vietnamese.render(key, &[]);
+    let rig = Rig::new().await;
+    let set = rig.say(ALICE, "settings user --display vi").await;
+    assert_eq!(set.title, Some(vi("settings.your")));
+    refused(&rig.say(ALICE, "skip").await, &vi("body.nothing_playing"));
+    let nothing = crate::tr!("body.nothing_playing");
+    refused(&rig.say(BOB, "skip").await, &nothing);
+    // Buttons answer who pressed them.
+    let press = rig.app.component(caller(ALICE), "control:skip", &[]).await;
+    refused(&press, &vi("body.nothing_playing"));
+    let help = rig.say(ALICE, "help play").await.body;
+    assert!(help.contains(&vi("command.play")), "{help}");
+    assert!(help.contains(&vi("permission.voice_member")), "{help}");
+    let undone = rig.say(ALICE, "settings user --display auto").await;
+    assert_eq!(undone.title, Some(crate::tr!("settings.your")));
+}
+
+/// The panel is in the language of who asked for the song, until somebody asks
+/// for the panel itself, and that only for as long as the song plays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_is_in_the_language_of_who_asked_for_the_song() {
+    let vietnamese = crate::language::named("vi");
+    let hers = vietnamese.render("field.requester", &[]);
+    let common = crate::tr!("field.requester");
+    let rig = Rig::new().await;
+    rig.say(ALICE, "settings user --display vi").await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    rig.queue_paused(BOB, &[]).await;
+    let play = format!("play {}/two.wav", rig.base);
+    rig.say(BOB, &play).await;
+    rig.say(BOB, &play).await;
+    // As the bot draws it, for whoever's message it follows.
+    let drawn = async |user| {
+        let card = rig.app.panel_card(caller(user)).await.expect("a panel");
+        card.fields[0].0.clone()
+    };
+    assert_eq!(drawn(BOB).await, hers);
+    // A button changes what it is there for, not the language.
+    let pressed = rig.app.component(caller(OWNER), "control:loop", &[]).await;
+    assert!(pressed.panel, "{pressed:?}");
+    assert_eq!(pressed.fields[0].0, hers);
+
+    assert_eq!(rig.say(BOB, "np").await.fields[0].0, common);
+    assert_eq!(drawn(ALICE).await, common, "it stays so");
+    assert_eq!(rig.say(ALICE, "np").await.fields[0].0, hers);
+
+    // Hers no longer: the next song is his.
+    rig.say(OWNER, "skip --force").await;
+    assert_eq!(drawn(ALICE).await, common);
+    assert_eq!(rig.say(ALICE, "np").await.fields[0].0, hers);
+    rig.say(OWNER, "skip --force").await;
+    assert_eq!(drawn(ALICE).await, common, "only for one song");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_refuses_new_requests_from_all_but_the_owner() {
     let rig = Rig::new().await;
@@ -252,7 +337,14 @@ async fn system_commands_check_who_asks() {
         "admin",
     );
     ok(&slash(&rig, admin(ALICE), "diagnostics guild", &[]).await);
-    assert!(rig.say(ALICE, "about").await.body.contains("Herzchens"));
+    let about = rig.say(ALICE, "about").await;
+    for part in [
+        "[Herzchens](<https://github.com/Herzchens>)",
+        crate::build::VERSION,
+        crate::build::COMMIT,
+    ] {
+        assert!(about.body.contains(part), "{part}: {}", about.body);
+    }
     refused(
         &slash(&rig, admin(ALICE), "admin preflight", &[]).await,
         "owner",
@@ -362,18 +454,63 @@ async fn configured_emojis_mark_the_source() {
 async fn a_personal_autoplay_preference_applies_to_the_session_one_starts() {
     let rig = Rig::new().await;
     let mut invocation = Invocation::new(find("settings user").unwrap());
-    invocation.set("autoplay", Value::Boolean(true)).unwrap();
+    invocation
+        .set("autoplay", Value::Text("on".into()))
+        .unwrap();
     let set = rig.app.dispatch(caller(ALICE), invocation).await;
     assert!(
         format!("{:?}", set.fields).contains("Autoplay"),
         "{:?}",
         set.fields
     );
-    assert_eq!(rig.say(ALICE, "autoplay").await.body, "Autoplay is on.");
+    assert_eq!(
+        rig.say(ALICE, "autoplay status").await.body,
+        "Autoplay is on."
+    );
     // Others keep the server default until a session says otherwise.
-    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is off.");
+    assert_eq!(
+        rig.say(BOB, "autoplay status").await.body,
+        "Autoplay is off."
+    );
     rig.queue_paused(ALICE, &["one"]).await;
-    assert_eq!(rig.say(BOB, "autoplay").await.body, "Autoplay is on.");
+    assert_eq!(
+        rig.say(BOB, "autoplay status").await.body,
+        "Autoplay is on."
+    );
+}
+
+/// Without a mode these only said what was set, where 24/7 switches over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_without_a_mode_switches_over() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    for (line, state) in [
+        ("autoplay", true),
+        ("autoplay status", true),
+        ("autoplay", false),
+        ("autoplay on", true),
+        ("autoplay on", true),
+    ] {
+        rig.say(ALICE, line).await;
+        let session = rig.app.session(caller(ALICE).guild).await.unwrap();
+        let on = session.run(|s, _| s.autoplay).await.unwrap();
+        assert_eq!(on, state, "{line}");
+    }
+    let mut said = Vec::new();
+    for line in ["loop", "loop status", "loop", "loop", "loop"] {
+        said.push(rig.say(ALICE, line).await.body);
+    }
+    // One song, the queue, off, and one song again.
+    assert_eq!(said[0], said[1]);
+    assert_eq!(said[0], said[4]);
+    assert!(said[1] != said[2] && said[2] != said[3] && said[3] != said[1]);
+
+    let maintenance = || {
+        let invocation = Invocation::new(find("admin maintenance").unwrap());
+        rig.app.dispatch(caller(OWNER), invocation)
+    };
+    let (first, second) = (maintenance().await.body, maintenance().await.body);
+    assert_ne!(first, second);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -438,4 +575,46 @@ async fn deleting_a_playlist_asks_first() {
     ok(&rig.app.component(caller(ALICE), action, &[]).await);
     let gone = rig.say(ALICE, "playlist info mix").await;
     assert_eq!(gone.tone, Tone::Warning, "{}", gone.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owner_sees_where_the_bot_is_and_makes_invites_one_by_one() {
+    let rig = Rig::new().await;
+    refused(
+        &slash(&rig, admin(ALICE), "server list", &[]).await,
+        "owner",
+    );
+    for action in ["servers:same:1", "servers:1:2"] {
+        let press = rig.app.component(admin(ALICE), action, &[]).await;
+        refused(&press, "owner");
+    }
+
+    let list = slash(&rig, caller(OWNER), "server list", &[]).await;
+    assert!(list.private);
+    for part in [
+        "6 servers",
+        "Three",
+        "99 members",
+        "One, Two",
+        "<https://discord.gg/known>",
+        "Manage Server",
+        "Create Invite",
+    ] {
+        assert!(list.body.contains(part), "{part}: {}", list.body);
+    }
+    assert!(!list.body.contains("Server\\_6"), "{}", list.body);
+    let ids = |reply: &Reply, row: usize| match &reply.rows[row] {
+        Row::Buttons(buttons) => buttons.iter().map(|b| b.action.clone()).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    // Not for the one that has an invite, nor where none may be made.
+    assert_eq!(ids(&list, 0), ["servers:1:2", "servers:1:3", "servers:1:5"]);
+    let next = ids(&list, 1).pop().unwrap();
+    let second = rig.app.component(caller(OWNER), &next, &[]).await;
+    assert!(second.in_place && second.body.contains("Server\\_6"));
+
+    let made = rig.app.component(caller(OWNER), "servers:1:2", &[]).await;
+    assert!(made.private && made.body.contains("https://discord.gg/made"));
+    let none = rig.app.component(caller(OWNER), "servers:1:5", &[]).await;
+    refused(&none, "any channel");
 }

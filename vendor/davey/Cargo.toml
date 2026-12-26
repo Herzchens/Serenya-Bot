@@ -34,7 +34,9 @@ repository = "https://github.com/Snazzah/davey"
 resolver = "2"
 
 [features]
-default = []
+default = ["fingerprint"]
+# Pairwise fingerprints and the verification codes made from them.
+fingerprint = ["dep:scrypt"]
 napi = [
     "dep:napi",
     "dep:napi-derive",
@@ -49,9 +51,16 @@ path = "src/lib.rs"
 version = "0.11.1"
 features = [
     "aes",
+    "alloc",
     "hazmat",
 ]
 default-features = false
+
+[dependencies.getrandom]
+version = "0.4"
+
+[dependencies.hkdf]
+version = "0.13"
 
 [dependencies.hmac]
 version = "0.13"
@@ -71,17 +80,20 @@ version = "0.4.2"
 version = "0.2.19"
 
 [dependencies.openmls]
-version = "=0.10.0-rc.1"
-features = ["js"]
+version = "=0.10.0"
 
-[dependencies.openmls_basic_credential]
-version = "=0.7.0-rc.1"
-
-[dependencies.openmls_rust_crypto]
-version = "=0.7.0-rc.1"
+[dependencies.openmls_traits]
+version = "=0.7.0"
 
 [dependencies.p256]
 version = "0.14"
+features = [
+    "ecdh",
+    "ecdsa",
+    "precomputed-tables",
+    "std",
+]
+default-features = false
 
 [dependencies.pyo3]
 version = "0.29.3"
@@ -89,7 +101,14 @@ optional = true
 
 [dependencies.scrypt]
 version = "0.12.0"
+optional = true
 default-features = false
+
+[dependencies.serde]
+version = "1"
+
+[dependencies.serde_json]
+version = "1"
 
 [dependencies.sha2]
 version = "0.11"
@@ -103,18 +122,22 @@ version = "0.1.41"
 [dependencies.zeroize]
 version = "1.8"
 
+[target.'cfg(target_arch = "wasm32")'.dependencies.openmls]
+version = "=0.10.0"
+features = ["js"]
+
 [[test]]
 name = "dave_group"
 path = "tests/dave_group.rs"
 
 [dev-dependencies.openmls]
-version = "=0.10.0-rc.1"
+version = "=0.10.0"
 
 [dev-dependencies.openmls_basic_credential]
-version = "=0.7.0-rc.1"
+version = "=0.7.0"
 
 [dev-dependencies.openmls_rust_crypto]
-version = "=0.7.0-rc.1"
+version = "=0.7.0"
 
 [dev-dependencies.openmls_traits]
-version = "=0.7.0-rc.1"
+version = "=0.7.0"

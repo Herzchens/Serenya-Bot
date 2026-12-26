@@ -1,6 +1,9 @@
 //! Real resolver, engine, store and session against a local HTTP server. Only
 //! the voice connection is replaced.
 
+mod segments;
+
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -14,9 +17,11 @@ use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 
+use super::autoplay::{another_lead, first_unheard};
+use super::timings::Stage;
 use super::{Player, Playing, Services, Voice};
 use crate::domain::perms::{Actor, Presence};
-use crate::domain::queue::NewEntry;
+use crate::domain::queue::{LoopMode, NewEntry};
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionSettings, Status};
 
@@ -28,13 +33,26 @@ const OPUS: &[u8] = include_bytes!("../../crates/serenya-audio/tests/fixtures/to
 pub(crate) fn serve() -> String {
     let long = Arc::new(silence(14));
     let beats = Arc::new(drums(70));
+    // From the 50th second on 3 dB less every second.
+    let mut faded = drums(70);
+    for (n, sample) in faded[44 + 50 * 16_000..]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let gain = 10.0_f64.powf(-3.0 * n as f64 / 8_000.0 / 20.0);
+        *sample = ((f64::from(i16::from_le_bytes(*sample)) * gain) as i16).to_le_bytes();
+    }
+    let faded = Arc::new(faded);
+    let longer = Arc::new(drums(100));
     let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().flatten() {
             let long = long.clone();
-            let beats = beats.clone();
+            let (beats, faded, longer) = (beats.clone(), faded.clone(), longer.clone());
             let gone = gone.clone();
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
@@ -51,6 +69,13 @@ pub(crate) fn serve() -> String {
                     .split_whitespace()
                     .nth(1)
                     .is_some_and(|path| path.ends_with(".opus"));
+                if request.contains("get /page") {
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 6\r\n\
+                          Connection: close\r\n\r\n<html>",
+                    );
+                    return;
+                }
                 if !found {
                     let _ = socket.write_all(
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -73,6 +98,10 @@ pub(crate) fn serve() -> String {
                     &silence(0)
                 } else if opus {
                     OPUS
+                } else if request.contains("/beats-faded") {
+                    &faded
+                } else if request.contains("/beats-long") {
+                    &longer
                 } else if beats_wanted {
                     &beats
                 } else if long_wanted {
@@ -125,7 +154,8 @@ fn silence(seconds: u32) -> Vec<u8> {
     wav
 }
 
-/// [`silence`] with a decaying low thump twice a second, every fourth louder.
+/// A decaying low thump twice a second, every fourth louder, on a level far too
+/// low to hear that tells it from the silence of a pipeline that is behind.
 fn drums(seconds: u32) -> Vec<u8> {
     let mut wav = silence(seconds);
     let samples = &mut wav[44..];
@@ -137,7 +167,7 @@ fn drums(seconds: u32) -> Vec<u8> {
             8_000.0
         };
         let tone = (into * 60.0 * std::f32::consts::TAU).sin();
-        *bytes = ((level * tone * (-into * 25.0).exp()) as i16).to_le_bytes();
+        *bytes = ((level * tone * (-into * 25.0).exp()) as i16 + 1).to_le_bytes();
     }
     wav
 }
@@ -147,17 +177,26 @@ pub(crate) struct Heard {
     /// Bytes consumed per played input.
     pub(crate) inputs: Vec<usize>,
     stops: usize,
+    /// What was read of all inputs, where a test listens to it.
+    sound: Option<Vec<u8>>,
     /// Bytes of an input that are consumed more slowly.
     unhurried: Option<Range<usize>>,
+    /// Wait for a pipeline that is behind, and leave out the silence it gives
+    /// meanwhile. The tracks must have none of their own.
+    patient: bool,
     /// Consume one 20 ms frame every 20 ms, as a voice connection does.
     realtime: bool,
     frames: u64,
     /// Read a little of an input, then nothing for a while.
-    stalled: bool,
+    pub(crate) stalled: bool,
     /// There is no voice connection to play on.
     no_call: bool,
+    /// Whatever plays next panics.
+    broken: bool,
     /// Frames that arrived more than a frame after they were due.
     late: u64,
+    /// When a silence between others ended, and how many frames it had.
+    gaps: Vec<(Instant, u64)>,
 }
 
 /// Consumes each input far faster than a mixer would, except where a test
@@ -174,6 +213,8 @@ impl Playing for Silent {
 impl Voice for FakeVoice {
     fn play(&self, input: Input, _: bool, _: u32) -> BoxFuture<'_, Option<Box<dyn Playing>>> {
         let heard = self.0.clone();
+        let broken = std::mem::take(&mut heard.lock().unwrap().broken);
+        assert!(!broken, "the voice connection is broken");
         if heard.lock().unwrap().no_call {
             return Box::pin(async { None });
         }
@@ -181,6 +222,13 @@ impl Voice for FakeVoice {
             let mut heard = heard.lock().unwrap();
             heard.inputs.push(0);
             heard.inputs.len() - 1
+        };
+        let input = match input {
+            Input::Live(LiveInput::Parsed(parsed), _) if heard.lock().unwrap().realtime => {
+                std::thread::spawn(move || play_packets(parsed, &heard, index));
+                return Box::pin(async { Some(Box::new(Silent) as Box<dyn Playing>) });
+            }
+            input => input,
         };
         let mut stream: Box<dyn Read + Send> = match input {
             Input::Live(LiveInput::Raw(stream), _) => Box::new(stream.input),
@@ -203,7 +251,15 @@ impl Voice for FakeVoice {
             while let Ok(read @ 1..) = stream.read(&mut buffer) {
                 let pause = {
                     let mut heard = heard.lock().unwrap();
+                    if heard.patient && buffer[..read].iter().all(|byte| *byte == 0) {
+                        drop(heard);
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
                     heard.inputs[index] += read;
+                    if let Some(sound) = &mut heard.sound {
+                        sound.extend_from_slice(&buffer[..read]);
+                    }
                     let at = heard.inputs[index];
                     let slow = heard.unhurried.as_ref().is_some_and(|r| r.contains(&at));
                     if slow { 15 } else { 1 }
@@ -235,14 +291,13 @@ struct Packets {
 impl Read for Packets {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.cursor == self.pending.len() {
-            let Ok(packet) = self.parsed.format.next_packet() else {
+            let Ok(Some(packet)) = self.parsed.format.next_packet() else {
                 return Ok(0);
             };
             self.pending.clear();
-            let length =
-                i16::try_from(packet.buf().len()).expect("an Opus packet fits a DCA frame");
+            let length = i16::try_from(packet.data.len()).expect("an Opus packet fits a DCA frame");
             self.pending.extend_from_slice(&length.to_le_bytes());
-            self.pending.extend_from_slice(packet.buf());
+            self.pending.extend_from_slice(&packet.data);
             self.cursor = 0;
         }
         let n = buf.len().min(self.pending.len() - self.cursor);
@@ -253,6 +308,36 @@ impl Read for Packets {
 }
 
 const FRAME: Duration = Duration::from_millis(20);
+
+/// One packet every 20 ms, as a connection sends what needs no mixing.
+fn play_packets(mut parsed: Parsed, heard: &Mutex<Heard>, index: usize) {
+    const NOTHING: &[u8] = &[0xf8, 0xff, 0xfe];
+    let mut due = Instant::now();
+    let (mut heard_any, mut silent) = (false, 0);
+    loop {
+        let began = Instant::now();
+        let Ok(Some(packet)) = parsed.format.next_packet() else {
+            return;
+        };
+        let took = began.elapsed();
+        let mut heard = heard.lock().unwrap();
+        heard.inputs[index] += packet.data.len();
+        heard.frames += 1;
+        heard.late += u64::from(took > FRAME);
+        if &*packet.data == NOTHING {
+            silent += u64::from(heard_any);
+        } else {
+            heard_any = true;
+            let gap = std::mem::take(&mut silent);
+            if gap > 0 {
+                heard.gaps.push((Instant::now(), gap));
+            }
+        }
+        drop(heard);
+        due += FRAME;
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+}
 
 fn consume_as_a_connection_would(input: &mut impl Read, heard: &Mutex<Heard>, index: usize) {
     let mut buffer = [0u8; 7_680];
@@ -298,8 +383,8 @@ pub(crate) async fn services() -> Arc<Services> {
         emojis: Default::default(),
         owned_emojis: Default::default(),
         dsp: true,
-        smart_mix: true,
         history: true,
+        segments: None,
         timings: Default::default(),
         playing_from: Default::default(),
         recovery: Default::default(),
@@ -318,7 +403,12 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        let services = services().await;
+        Self::with(|_| ()).await
+    }
+
+    async fn with(change: impl FnOnce(&mut Services)) -> Self {
+        let mut services = services().await;
+        change(Arc::get_mut(&mut services).unwrap());
         let voice = FakeVoice::default();
         let heard = voice.0.clone();
         let notices = Arc::new(Mutex::new(Vec::new()));
@@ -461,6 +551,48 @@ async fn a_filter_profile_is_applied_and_released() {
     }
 }
 
+/// The panel says that it is on, so somebody has to say that it is not heard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filter_change_the_host_has_no_room_for_is_reported() {
+    let rig = Rig::with(|services| services.budget = Budget::new(10)).await;
+    let choose = async |filters: &'static str| {
+        let settings = rig.services.store.update_user_settings(USER, move |s| {
+            s.filter_profile = Some(filters.into());
+        });
+        settings.await.unwrap();
+        rig.session
+            .run(|state, _| state.filters_changed(USER))
+            .await
+            .unwrap();
+    };
+    choose(r#"["bassboost"]"#).await;
+    rig.heard.lock().unwrap().stalled = true;
+    rig.play(&["long"]).await;
+    while rig.session.run(|s, _| s.status()).await.unwrap() != Status::Playing {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(rig.services.budget.used(), 2);
+    let refused = || {
+        let notices = rig.notices.lock().unwrap();
+        let wanted = crate::tr!("notice.filters_failed");
+        notices.iter().filter(|n| n.contains(&wanted)).count()
+    };
+    choose(r#"["trebleboost"]"#).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(refused(), 0, "there is room for that");
+    rig.heard.lock().unwrap().stalled = false;
+    choose(r#"["16d"]"#).await;
+    // The listener reads on ten seconds after it began.
+    let told = tokio::time::timeout(Duration::from_secs(30), async {
+        while refused() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(told.await.is_ok(), "nobody was told");
+    assert_eq!(refused(), 1);
+    assert!(rig.services.budget.used() <= 10);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tracks_are_announced_unless_the_server_turned_it_off() {
     for announce in [true, false] {
@@ -485,6 +617,57 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
             .filter(|n| n.contains("Now playing") && n.contains("anthem"))
             .count();
         assert_eq!(announced, usize::from(announce), "{notices:?}");
+    }
+}
+
+/// It used to be announced once, however often it was played.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_song_that_repeats_is_announced_each_time_in_the_language_of_its_requester() {
+    let rig = Rig::new().await;
+    rig.services
+        .store
+        .update_user_settings(USER, |s| s.display_language = Some("vi".into()))
+        .await
+        .unwrap();
+    rig.session
+        .run(|state, _| state.queue.loop_mode = LoopMode::Track)
+        .await
+        .unwrap();
+    rig.play(&["anthem"]).await;
+    let post = crate::language::named("vi");
+    let words = post.render("notice.now_playing", &[]);
+    let words = words.split("{tag}").last().unwrap();
+    let words = words.split("{track}").next().unwrap().trim();
+    let announced = || {
+        let notices = rig.notices.lock().unwrap();
+        notices.iter().filter(|n| n.contains(words)).count()
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while announced() < 3 {
+        assert!(Instant::now() < deadline, "{:?}", rig.notices.lock());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // One play is one post, however often it is opened.
+    let plays = rig.session.run(|state, _| state.play_number()).await;
+    assert!(announced() as u64 <= plays.unwrap());
+}
+
+/// What the session says by itself is for who was heard last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_the_queue_is_told_in_the_language_of_the_last_requester() {
+    let rig = Rig::new().await;
+    rig.services
+        .store
+        .update_user_settings(USER, |s| s.display_language = Some("vi".into()))
+        .await
+        .unwrap();
+    rig.play(&["anthem"]).await;
+    rig.history_once_idle().await;
+    let ended = crate::language::named("vi").render("notice.queue_ended", &[]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rig.notices.lock().unwrap().contains(&ended) {
+        assert!(Instant::now() < deadline, "{:?}", rig.notices.lock());
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -598,9 +781,10 @@ async fn a_transition_needs_both_owners_to_have_it() {
 async fn smart_mix_overlaps_two_tracks_with_a_beat() {
     let rig = Rig::new().await;
     transition_for(&rig, USER, r#"["smart-mix"]"#).await;
-    // The next track is opened and analysed from 38 s of the first one on, and
+    // The next track is opened and analysed from 8 s of the first one on, and
     // the mix lined up from 48 s: slow that stretch down to give both time.
     rig.heard.lock().unwrap().unhurried = Some(36 * SECOND_BYTES..52 * SECOND_BYTES);
+    rig.heard.lock().unwrap().patient = true;
     rig.play(&["beats-one", "beats-two"]).await;
     let mut played = rig.history_once_idle().await;
     played.sort();
@@ -608,6 +792,103 @@ async fn smart_mix_overlaps_two_tracks_with_a_beat() {
     let heard = rig.heard.lock().unwrap().inputs.clone();
     assert_eq!(heard.len(), 1, "{heard:?}");
     assert_eq!(rig.services.budget.used(), 0);
+}
+
+/// Regression: the overlap was at the end of the file, where nothing was left
+/// of a track that fades out for the next one to be mixed with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_comes_before_a_fade_out() {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, r#"["smart-mix"]"#).await;
+    // As above: opened from 8 s on, lined up from 32 s, mixed from 50 s. Both
+    // need time, and opening waits a second for its source.
+    rig.heard.lock().unwrap().unhurried = Some(20 * SECOND_BYTES..44 * SECOND_BYTES);
+    rig.heard.lock().unwrap().patient = true;
+    rig.play(&["beats-faded", "beats-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["beats-faded", "beats-two"]);
+    let heard = rig.heard.lock().unwrap().inputs.clone();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    // The music is over after about 55 s, in the middle of the overlap, and
+    // the file after 70.
+    let seconds = heard[0] as f64 / SECOND_BYTES as f64;
+    assert!((110.0..121.0).contains(&seconds), "{seconds}");
+}
+
+/// When each beat of [`drums`] is heard, in seconds.
+fn beats_in(sound: &[u8]) -> Vec<f64> {
+    const WINDOW: usize = 240;
+    let samples: Vec<f32> = sound
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    let levels: Vec<f32> = samples
+        .chunks(2 * WINDOW)
+        .map(|w| w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32)
+        .collect();
+    let mut beats: Vec<f64> = Vec::new();
+    for n in 4..levels.len() {
+        let before = levels[n - 4..n].iter().sum::<f32>() / 4.0;
+        let at = (n * WINDOW) as f64 / 48_000.0;
+        let new = beats.last().is_none_or(|last| at - last > 0.06);
+        if levels[n] > 2.0e-4 && levels[n] > 6.0 * before && new {
+            beats.push(at);
+        }
+    }
+    beats
+}
+
+/// Smart Mix and a changed speed excluded each other. The beats are timed as
+/// they are heard, and the overlap placed in a track that passes faster or
+/// more slowly than that. `beats` are heard of both; `slow` are the seconds in
+/// which the mix is prepared.
+async fn mixes_in_time(profile: &'static str, speed: f64, beats: f64, slow: Range<usize>) {
+    let rig = Rig::new().await;
+    transition_for(&rig, USER, profile).await;
+    {
+        let mut heard = rig.heard.lock().unwrap();
+        heard.unhurried = Some(slow.start * SECOND_BYTES..slow.end * SECOND_BYTES);
+        heard.patient = true;
+        heard.sound = Some(Vec::new());
+    }
+    rig.play(&["beats-long-one", "beats-long-two"]).await;
+    let mut played = rig.history_once_idle().await;
+    played.sort();
+    assert_eq!(played, ["beats-long-one", "beats-long-two"]);
+    let sound = rig.heard.lock().unwrap().sound.take().unwrap();
+    let seconds = sound.len() as f64 / SECOND_BYTES as f64;
+    // Up to a bar earlier, and a little less at both ends.
+    let mixed = (200.0 - beats * 0.5) / speed;
+    assert!(
+        (mixed - 4.5..mixed + 1.0).contains(&seconds),
+        "{seconds} s instead of {mixed}"
+    );
+    let heard = beats_in(&sound);
+    assert!(heard.len() > 350, "{} beats", heard.len());
+    for pair in heard.windows(2) {
+        let apart = (pair[1] - pair[0]) * speed;
+        assert!((apart - 0.5).abs() < 0.03, "{apart} s at {pair:?}");
+    }
+    assert_eq!(rig.services.budget.used(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_keeps_the_beat_of_faster_tracks() {
+    mixes_in_time(r#"["nightcore","smart-mix"]"#, 1.25, 16.0, 12..62).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_keeps_the_beat_of_slower_tracks() {
+    mixes_in_time(r#"["slowed","smart-mix"]"#, 0.85, 16.0, 50..100).await;
+}
+
+/// 180 beats a minute are taken for 90.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn smart_mix_keeps_the_beat_at_a_speed_of_ones_own() {
+    mixes_in_time(r#"["tempo=150","smart-mix"]"#, 1.5, 32.0, 0..50).await;
 }
 
 /// Silence has no beat, so the smooth transition is used instead.
@@ -623,7 +904,7 @@ async fn smart_mix_without_a_beat_falls_back() {
 
 /// Resident bytes and accumulated CPU milliseconds of this process.
 #[cfg(feature = "measurements")]
-fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
+pub(crate) fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
     let pid = sysinfo::Pid::from_u32(std::process::id());
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::Some(&[pid]),
@@ -741,7 +1022,7 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
         opens.spawn(async move {
             let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
             let request = start_request(track, MatchMode::Exact);
-            super::open(&services, guild, &request, None).await
+            super::open(&services, guild, &request, &Default::default(), None).await
         });
     }
     // The pipelines stay alive until all of them have been decided.
@@ -780,11 +1061,11 @@ async fn leaving_forgets_where_the_audio_came_from() {
 
 /// SoundCloud finds the recording and hands out an address for it, which may
 /// live for a while only; Spotify only describes it.
-struct Stale(
-    ProviderId,
-    Arc<std::sync::atomic::AtomicUsize>,
-    String,
-    Option<Duration>,
+pub(crate) struct Stale(
+    pub(crate) ProviderId,
+    pub(crate) Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) String,
+    pub(crate) Option<Duration>,
 );
 
 #[async_trait::async_trait]
@@ -815,6 +1096,7 @@ impl resonare::Provider for Stale {
     }
     async fn resolve_audio(&self, _: &TrackInfo) -> resonare::Result<resonare::MediaSource> {
         self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(!self.2.is_empty(), "the source is broken");
         let mut source = resonare::MediaSource::progressive(self.0, self.2.clone());
         source.expires_at = self.3.map(|left| std::time::SystemTime::now() + left);
         Ok(source)
@@ -848,9 +1130,86 @@ async fn a_dead_substitute_stream_is_not_served_again() {
         Resonare::with_providers(config, providers).unwrap();
     let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
     for _ in 0..2 {
-        assert!(super::open(&services, 1, &request, None).await.is_err());
+        assert!(
+            super::open(&services, 1, &request, &Default::default(), None)
+                .await
+                .is_err()
+        );
     }
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// Spotify names the song; what SoundCloud has lasts a little longer.
+struct Near;
+
+#[async_trait::async_trait]
+impl resonare::Provider for Near {
+    fn id(&self) -> ProviderId {
+        ProviderId::SoundCloud
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        let mut can = resonare::Capabilities::default();
+        can.search = true;
+        can.audio = true;
+        can
+    }
+    fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
+        None
+    }
+    async fn search(
+        &self,
+        _: &resonare::provider::SearchRequest,
+    ) -> resonare::Result<Vec<resonare::provider::SearchHit>> {
+        let mut near = recording(self.id(), "near");
+        near.duration = Some(Duration::from_secs(211));
+        Ok(vec![resonare::provider::SearchHit::track(near)])
+    }
+    async fn track(&self, id: &str) -> resonare::Result<TrackInfo> {
+        Ok(recording(self.id(), id))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_song_without_its_recording_says_what_can_be_done() {
+    use crate::ui::reply::Row;
+    let spotify = Stale(ProviderId::Spotify, Arc::default(), String::new(), None);
+    let providers: Vec<Arc<dyn resonare::Provider>> = vec![Arc::new(spotify), Arc::new(Near)];
+    let mut config = ResonareConfig::default();
+    config.audio_order = vec![ProviderId::SoundCloud];
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, providers).unwrap();
+    let refused = async |mode| {
+        let request = start_request(recording(ProviderId::Spotify, "asked"), mode);
+        let failure = super::open(&services, 1, &request, &Default::default(), None)
+            .await
+            .err();
+        failure.unwrap().why
+    };
+    // The nearest one is offered, never played unasked.
+    let exact = refused(MatchMode::Exact).await;
+    assert!(exact.text.starts_with(&crate::tr!("reason.only_similar")));
+    assert!(exact.text.contains("Quiet Harbour") && exact.text.contains("3:31"));
+    let [
+        Row::Select {
+            action, choices, ..
+        },
+    ] = exact.rows.as_slice()
+    else {
+        panic!("{exact:?}");
+    };
+    assert_eq!(action, "exact:similar");
+    assert_eq!(choices[0].value, "soundcloud:near");
+    // The mode is what stands in the way here.
+    let strict = refused(MatchMode::Strict).await;
+    assert_eq!(strict.text, crate::tr!("reason.strict"));
+    let [Row::Buttons(buttons)] = strict.rows.as_slice() else {
+        panic!("{strict:?}");
+    };
+    assert_eq!(buttons[0].action, "exact:spotify:asked");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -952,6 +1311,77 @@ async fn a_missing_voice_connection_does_not_leave_the_session_loading() {
     assert!(paused.is_ok(), "still waiting for audio nobody plays");
 }
 
+/// Regression: nothing came back from a load that panicked, and the session
+/// waited for it for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panic_while_opening_is_a_failure_like_any_other() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let broken = Stale(ProviderId::SoundCloud, asked.clone(), String::new(), None);
+    let mut config = ResonareConfig::default();
+    config.audio_order = vec![ProviderId::SoundCloud];
+    let resolver = Resonare::with_providers(config, vec![Arc::new(broken)]).unwrap();
+    let rig = Rig::with(|services| services.resolver = resolver).await;
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    let track = recording(ProviderId::SoundCloud, "asked");
+    let entry = NewEntry::by(USER, track, MatchMode::Exact);
+    rig.session
+        .run(move |state, _| state.play(actor, vec![entry]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        until_status(&rig, Status::Idle).await,
+        "still waiting for it"
+    );
+    let notices = rig.notices.lock().unwrap().join(" ");
+    assert!(notices.contains("Quiet Harbour"), "{notices}");
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst) < 10);
+}
+
+/// Regression: a panic ended the task that owns the sound. The session went on
+/// without it, and every later command was lost without a word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_player_outlives_a_panic() {
+    let rig = Rig::new().await;
+    rig.heard.lock().unwrap().broken = true;
+    rig.play(&["long"]).await;
+    assert!(
+        until_status(&rig, Status::Paused).await,
+        "still waiting for audio nobody plays"
+    );
+    // The first says that the track starts, which is said before it is heard.
+    let notices = rig.notices.lock().unwrap().clone();
+    let failed = notices
+        .iter()
+        .filter(|n| n.contains("something went wrong"));
+    assert_eq!(failed.count(), 1, "{notices:?}");
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.resume(actor))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(until_status(&rig, Status::Playing).await, "it stays silent");
+}
+
+async fn until_status(rig: &Rig, wanted: Status) -> bool {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while rig.session.run(|s, _| s.status()).await.unwrap() != wanted {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_filter_that_cannot_be_reopened_leaves_the_audio_playing() {
     let rig = filtered_while_playing("fleeting", true).await;
@@ -1031,7 +1461,7 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
     let url = format!("{}/long.wav", serve());
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
     let request = start_request(track, MatchMode::Exact);
-    let Ok(loaded) = super::open(&services, 1, &request, None).await else {
+    let Ok(loaded) = super::open(&services, 1, &request, &Default::default(), None).await else {
         panic!("the track should open");
     };
     let pipeline = loaded.pipeline.into_pipeline();
@@ -1064,13 +1494,89 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
 async fn a_looped_track_without_audio_is_given_up() {
     let rig = Rig::new().await;
     rig.session
-        .run(|state, _| state.queue.loop_mode = crate::domain::queue::LoopMode::Track)
+        .run(|state, _| state.queue.loop_mode = LoopMode::Track)
         .await
         .unwrap();
     rig.play(&["empty"]).await;
     tokio::time::timeout(Duration::from_secs(10), rig.history_once_idle())
         .await
         .expect("it is not tried for ever");
+}
+
+/// What a skip used to wait for was the whole search for the next song.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_skip_early_in_a_song_needs_no_new_search() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut rig = Rig::new().await;
+    let url = format!("{}/beats.wav", rig.base);
+    let providers: Vec<Arc<dyn resonare::Provider>> = vec![
+        Arc::new(Stale(ProviderId::SoundCloud, asked.clone(), url, None)),
+        Arc::new(Stale(
+            ProviderId::Spotify,
+            Arc::default(),
+            String::new(),
+            None,
+        )),
+    ];
+    let mut config = ResonareConfig::default();
+    config.allow_private_networks = true;
+    config.audio_order = vec![ProviderId::SoundCloud];
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        Resonare::with_providers(config, providers).unwrap();
+    rig.replace(services).await;
+    rig.heard.lock().unwrap().realtime = true;
+
+    let mut nowhere = recording(ProviderId::Spotify, "nowhere");
+    nowhere.title = "Something Else Entirely".into();
+    let first = recording(ProviderId::SoundCloud, "a");
+    let last = recording(ProviderId::SoundCloud, "b");
+    let entries = [first, nowhere, last].map(|t| NewEntry::by(USER, t, MatchMode::Exact));
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.play(actor, entries.into()))
+        .await
+        .unwrap()
+        .unwrap();
+    // The song after the one that is nowhere is known within seconds.
+    let began = Instant::now();
+    while asked.load(Ordering::SeqCst) < 2 && began.elapsed() < Duration::from_secs(8) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // `/benchmark` tells how long the searches took, not how long the wait.
+    let searched = rig.services.timings.summary(Stage::Resolve);
+    assert_eq!(searched.unwrap().count, 2);
+    // From here on nothing is found any more.
+    rig.services
+        .resolver
+        .take_offline(ProviderId::SoundCloud, "test");
+    rig.services.resolver.clear_caches();
+    let skipped = Instant::now();
+    rig.session
+        .run(move |state, _| state.skip(actor, 1, false))
+        .await
+        .unwrap()
+        .unwrap();
+    let playing = || async {
+        let now = rig.session.run(|s, _| {
+            let id = s.queue.current().map(|e| e.track.id.clone());
+            (s.status() == Status::Playing).then_some(id).flatten()
+        });
+        now.await.unwrap()
+    };
+    while playing().await.as_deref() != Some("b") && skipped.elapsed() < Duration::from_secs(8) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(playing().await.as_deref(), Some("b"));
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    let searched = rig.services.timings.summary(Stage::Resolve);
+    assert_eq!(searched.unwrap().count, 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1117,4 +1623,226 @@ async fn the_next_song_is_looked_up_before_this_one_ends() {
         assert_eq!(asked.load(Ordering::SeqCst), 2, "{file}");
         assert_eq!(current().await.as_deref(), Some("a"), "{file}");
     }
+}
+
+/// Regression: a song played from Spotify came back as its YouTube recording.
+#[test]
+fn autoplay_does_not_repeat_a_song_under_another_address() {
+    let song = |provider, id: &str, title: &str| {
+        let mut track = TrackInfo::new(provider, id, "https://example.com/", title);
+        track.artists = vec!["Artist".into()];
+        track.duration = Some(Duration::from_secs(200));
+        track
+    };
+    let nobody = HashSet::new();
+    let heard = [song(ProviderId::Spotify, "s", "Song")];
+    let radio = || {
+        vec![
+            song(ProviderId::YouTubeMusic, "same", "Song"),
+            song(ProviderId::YouTubeMusic, "new", "Next"),
+        ]
+    };
+    assert_eq!(first_unheard(radio(), &heard, &nobody).unwrap().id, "new");
+    let heard = [&heard[..], &radio()[1..]].concat();
+    assert!(first_unheard(radio(), &heard, &nobody).is_none());
+
+    // The music video, with a story around the song, was heard before.
+    let mut video = song(ProviderId::YouTube, "video", "Song (Official Music Video)");
+    video.duration = Some(Duration::from_secs(293));
+    assert_eq!(first_unheard(radio(), &[video], &nobody).unwrap().id, "new");
+    let live = song(ProviderId::YouTube, "live", "Song (Live at Wembley)");
+    assert_eq!(first_unheard(radio(), &[live], &nobody).unwrap().id, "same");
+}
+
+/// Who listened to fast music all day and turned to calm music got fast music.
+#[test]
+fn autoplay_stays_with_the_mood_of_the_newest_song() {
+    let song = |title: &str, artist: &str| {
+        let mut track = TrackInfo::new(ProviderId::YouTubeMusic, title, "https://y/", title);
+        track.artists = vec![artist.into()];
+        track.duration = Some(Duration::from_secs(200));
+        track
+    };
+    let own = [
+        song("calm 2", "Quiet"),
+        song("calm 1", "Soft"),
+        song("fast 2", "Loud"),
+        song("fast 1", "Racer"),
+    ];
+    let around = || ["Hush", "Still", "SOFT ", "Low", "Mild", "Loud Later"];
+    let around: Vec<_> = around()
+        .into_iter()
+        .map(|a| song(&format!("by {a}"), a))
+        .collect();
+    let leads: Vec<_> = (0..4)
+        .map(|turn| another_lead(&own, turn, &around).map(|song| song.title.as_str()))
+        .collect();
+    // None is the newest one itself.
+    assert_eq!(leads, [None, Some("calm 1"), None, Some("calm 1")]);
+    assert!(another_lead(&[], 1, &around).is_none());
+
+    // A history only decides between those that fit about as well.
+    let next = |liked: &[&str]| {
+        let liked = liked.iter().map(|name| (*name).to_owned()).collect();
+        first_unheard(around.clone(), &own, &liked).unwrap().title
+    };
+    assert_eq!(next(&[]), "by Hush");
+    assert_eq!(next(&["racer", "loud"]), "by Hush");
+    assert_eq!(next(&["low"]), "by Low");
+    assert_eq!(next(&["loud later"]), "by Hush", "too far down");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_history_leads_autoplay_only_for_those_who_keep_one() {
+    let rig = Rig::new().await;
+    let services = &rig.services;
+    let store = &services.store;
+    let ids = |songs: Vec<TrackInfo>| songs.into_iter().map(|s| s.id).collect::<Vec<_>>();
+    let seeds = async |user, turn, but: &[_]| {
+        let known = services.listened(user).await;
+        services.history_seeds(known, turn, but).await
+    };
+    assert!(seeds(USER, 0, &[]).await.is_empty());
+    for id in ["a", "b", "c", "b"] {
+        let song = TrackInfo::new(ProviderId::YouTube, id, format!("https://y/{id}"), id);
+        store
+            .add_history(
+                USER,
+                serenya_store::Entry::from_track(&song, MatchMode::Exact),
+            )
+            .await
+            .unwrap();
+    }
+    // The newest first, each once, and another one each turn.
+    assert_eq!(ids(seeds(USER, 0, &[]).await), ["b", "c"]);
+    assert_eq!(ids(seeds(USER, 1, &[]).await), ["c", "a"]);
+    let tired = [(ProviderId::YouTube, "b".to_owned())];
+    assert_eq!(ids(seeds(USER, 0, &tired).await), ["c", "a"]);
+    assert!(seeds(USER + 1, 0, &[]).await.is_empty());
+
+    let off = |settings: &mut serenya_store::UserSettings| settings.history_enabled = false;
+    store.update_user_settings(USER, off).await.unwrap();
+    assert!(seeds(USER, 0, &[]).await.is_empty());
+}
+
+/// Many rooms play in real time while the server their music comes from falls
+/// silent, stops halfway, hangs up and refuses, two times out of three.
+///
+/// `cargo test --release --features measurements --lib storm -- --nocapture --test-threads 1`,
+/// with `SERENYA_GUILDS` to choose how many.
+#[cfg(feature = "measurements")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_music_goes_on_through_a_storm() {
+    use serenya_testkit::audio::{Reply, Request, Server};
+    type Asked = Arc<Mutex<Vec<(Instant, Request, String)>>>;
+    fn answer(music: &[u8], request: &Request) -> Reply {
+        let whole = Reply::ranged(music, request);
+        let mix = request.path.bytes().fold(request.hit * 7_919, |sum, b| {
+            sum.wrapping_mul(31).wrapping_add(usize::from(b))
+        });
+        let cut_after = Some(100_000 + mix % 150_000);
+        // The start is always there: a link that does not open is another matter.
+        let starts = request.range.is_none_or(|(first, _)| first == 0);
+        match mix % 4 {
+            // Whoever asks a third time in a row is served, for a while.
+            _ if starts || request.hit % 3 == 2 => Reply { cut_after, ..whole },
+            0 => Reply {
+                silent: true,
+                ..Reply::default()
+            },
+            1 => Reply {
+                stall: true,
+                cut_after,
+                ..whole
+            },
+            2 => Reply::status(503),
+            _ => Reply { cut_after, ..whole },
+        }
+    }
+    let guilds: u64 = std::env::var("SERENYA_GUILDS").map_or(4, |v| v.parse().unwrap());
+    let music = drums(60);
+    let asked = Asked::default();
+    let log = asked.clone();
+    let server = Server::start(move |request| {
+        let reply = answer(&music, request);
+        let (silent, stall, cut) = (reply.silent, reply.stall, reply.cut_after);
+        let what = format!("{} silent {silent} stall {stall} cut {cut:?}", reply.status);
+        log.lock()
+            .unwrap()
+            .push((Instant::now(), request.clone(), what));
+        reply
+    })
+    .await;
+    let mut services = services().await;
+    let host = Arc::get_mut(&mut services).unwrap();
+    host.budget = Budget::new(1_000_000);
+    host.streams = Arc::new(tokio::sync::Semaphore::new(guilds as usize * 2));
+    let mut sessions = Vec::new();
+    let mut rooms = Vec::new();
+    let from = Instant::now();
+    for guild in 1..=guilds {
+        let heard = Arc::new(Mutex::new(Heard {
+            realtime: true,
+            ..Heard::default()
+        }));
+        rooms.push((format!("/{guild}.wav"), heard.clone()));
+        let voice = Arc::new(FakeVoice(heard.clone()));
+        let player = Player::spawn(services.clone(), voice, guild, 0, Arc::new(|_| {}));
+        let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
+            state.on_connected(1);
+            state.on_presence(Presence([USER].into()), Duration::ZERO);
+        });
+        let url = format!("{}/{guild}.wav", server.base);
+        let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "drums");
+        let actor = Actor {
+            user: USER,
+            in_channel: true,
+            ..Actor::default()
+        };
+        session
+            .run(move |state, _| {
+                state.play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)])
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        sessions.push(session);
+    }
+    let until = Instant::now() + Duration::from_secs(150);
+    for session in &sessions {
+        while session.run(|s, _| s.status()).await.unwrap() != Status::Idle {
+            assert!(Instant::now() < until, "a room is stuck");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let requests = asked.lock().unwrap();
+    let (mut inputs, mut frames, mut late, mut broken) = (0, 0, 0, Vec::new());
+    for (path, heard) in &rooms {
+        let heard = heard.lock().unwrap();
+        inputs += heard.inputs.len() as u64;
+        frames += heard.frames;
+        late += heard.late;
+        if !heard.gaps.is_empty() {
+            broken.push(path);
+            for (at, gap) in &heard.gaps {
+                println!(
+                    "{path} gap of {gap} ended at {:.2}",
+                    (*at - from).as_secs_f64()
+                );
+            }
+            for (at, request, what) in requests.iter().filter(|r| &r.1.path == path) {
+                let at = (*at - from).as_secs_f64();
+                println!("{path}   {at:.2} {:?}: {what}", request.range);
+            }
+        }
+    }
+    println!(
+        "{guilds} rooms, {} requests | inputs {inputs}, frames {frames} of {}, late {late}, broken {}",
+        requests.len(),
+        guilds * 3_000,
+        broken.len(),
+    );
+    assert_eq!(inputs, guilds, "a song was opened again");
+    assert!(broken.is_empty(), "the music stopped in {broken:?}");
+    assert!(frames >= guilds * 2_990, "{frames} frames");
 }

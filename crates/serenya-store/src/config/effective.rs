@@ -59,6 +59,8 @@ impl Config {
             "support-url": bot.support_url,
             "language": bot.language,
             "language-dir": bot.language_dir,
+            "status-enabled": bot.status_enabled,
+            "status-minutes": bot.status_minutes,
         });
         bot_section.extend(rest.as_object().cloned().unwrap_or_default());
 
@@ -117,10 +119,11 @@ impl Config {
                 "autoplay": features.autoplay,
                 "dsp": features.dsp,
                 "dsp-effects": features.dsp_effects,
-                "smart-mix-experimental": features.smart_mix_experimental,
                 "history": features.history,
                 "playlists": features.playlists,
                 "import": features.import,
+                "skip-segments": features.skip_segments,
+                "segments-server": features.segments_server,
             },
             "resolver": {
                 "providers": names(&resolver.providers),

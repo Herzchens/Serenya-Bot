@@ -38,10 +38,17 @@ bot:
   public-instances: []
   support-url: ""
   # Language of the bot's messages. "en" and "vi" are built in; for another,
-  # or to reword one, put a copy of language/en.toml from the repository in
-  # language-dir and give its name without ".toml".
+  # or to reword one, put a file with the messages to change, taken from
+  # language/en.toml in the repository, in language-dir and give its name
+  # without ".toml". Leave out the rest, so that updates still reach them.
   language: "en"
   language-dir: "language"
+  # Shows under the bot's name how many people are in voice channels with it,
+  # counted over all accounts, or how to start when there is nobody. To reword
+  # it, change status.idle and count.listening in a language file.
+  status-enabled: true
+  # Minutes between two updates, 1 to 1440.
+  status-minutes: 5
 
 logging:
   # trace | debug | info | warn | error
@@ -66,15 +73,17 @@ features:
   autoplay: true
   dsp: true
   # Effect keys to offer, for example ["8d", "bassboost", "nightcore"].
-  # Empty means every effect that has been validated.
+  # Empty means every effect.
   dsp-effects: []
-  # Lets users turn on "smart-mix" (beat-matched transitions). Experimental: not
-  # yet validated on real music.
-  smart-mix-experimental: false
   history: true
   playlists: true
   # Playlist import; requires playlists.
   import: true
+  # Leaves out what is not music in YouTube videos, where SponsorBlock knows it.
+  # Its data is under CC BY-NC-SA 4.0: turn this off, or ask its authors, when you
+  # run the bot commercially. Each server can turn it off for itself.
+  skip-segments: true
+  segments-server: "https://sponsor.ajay.app"
 
 resolver:
   # Every supported provider. jamendo and audiomack stay inactive until their
@@ -113,7 +122,7 @@ resolver:
   request-timeout-ms: 8000
   # Time given to each provider during a multi-provider search.
   search-timeout-ms: 3500
-  max-concurrent-requests: 16
+  max-concurrent-requests: 64
   # Requests a second to a provider, after a burst of as many. A provider that is
   # not listed has no limit, and neither has one set to 0.
   requests-per-second:

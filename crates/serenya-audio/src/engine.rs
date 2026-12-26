@@ -7,12 +7,12 @@ use std::time::Duration;
 use resonare::MediaSource;
 use songbird::input::codecs::get_codec_registry;
 use songbird::input::{AudioStream, Input, LiveInput, Parsed, RawAdapter};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::probe::ProbedMetadata;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::cuts::Cuts;
 use crate::demux::OUTPUT_RATE;
 use crate::error::AudioError;
 use crate::http::{Counters, Fetcher, header_map, parse_url};
@@ -33,7 +33,8 @@ pub struct EngineConfig {
     pub read_timeout: Duration,
     /// Consecutive attempts without progress before giving up.
     pub max_retries: u32,
-    /// First retry delay, doubled for each further attempt.
+    /// Delay of the second retry, doubled for each further one. The first comes
+    /// after a tenth of it.
     pub retry_backoff: Duration,
     /// Decoded audio queued ahead; also the delay of a processor change.
     pub buffer: Duration,
@@ -47,10 +48,10 @@ impl Default for EngineConfig {
             allow_private_network: false,
             connect_timeout: Duration::from_secs(10),
             read_timeout: Duration::from_secs(15),
-            max_retries: 4,
+            max_retries: 5,
             retry_backoff: Duration::from_millis(200),
             buffer: Duration::from_secs(1),
-            passthrough_buffer: Duration::from_secs(4),
+            passthrough_buffer: Duration::from_secs(2),
         }
     }
 }
@@ -66,6 +67,8 @@ pub struct OpenOptions {
     /// Bits per second at which what is transcoded is also encoded:
     /// [`Mode::Encode`] instead of [`Mode::Transcode`].
     pub encode: Option<u32>,
+    /// Parts of the source that are not played.
+    pub cuts: Cuts,
 }
 
 pub struct Pipeline {
@@ -167,7 +170,8 @@ impl Prepared {
             }
             Mode::Passthrough | Mode::Encode => {
                 let params = OpusFeed::codec_params();
-                match get_codec_registry().make(&params, &DecoderOptions::default()) {
+                let options = AudioDecoderOptions::default();
+                match get_codec_registry().make_audio_decoder(&params, &options) {
                     Ok(decoder) => Input::Live(
                         LiveInput::Parsed(Parsed {
                             format: Box::new(OpusFeed::new(
@@ -176,7 +180,6 @@ impl Prepared {
                             )),
                             decoder,
                             track_id: 0,
-                            meta: ProbedMetadata::default(),
                             supports_backseek: false,
                         }),
                         None,
@@ -213,6 +216,7 @@ impl Drop for Prepared {
 #[derive(Clone)]
 pub struct Engine {
     client: reqwest::Client,
+    apart: crate::http::Apart,
     config: EngineConfig,
     runtime: Handle,
     active: Arc<AtomicUsize>,
@@ -235,7 +239,7 @@ impl Drop for Abandon {
 pub(crate) struct Active(Arc<AtomicUsize>);
 
 impl Active {
-    fn new(count: &Arc<AtomicUsize>) -> Self {
+    pub fn new(count: &Arc<AtomicUsize>) -> Self {
         count.fetch_add(1, Ordering::SeqCst);
         Self(count.clone())
     }
@@ -279,6 +283,7 @@ impl Engine {
             Handle::try_current().map_err(|_| AudioError::Internal("no tokio runtime".into()))?;
         Ok(Self {
             client,
+            apart: crate::http::Apart::default(),
             config,
             runtime,
             active: Arc::new(AtomicUsize::new(0)),
@@ -307,6 +312,8 @@ impl Engine {
         let url = parse_url(&source.url, config.allow_private_network)?;
         let fetch = Fetcher {
             client: self.client.clone(),
+            apart: self.apart.clone(),
+            parted: Arc::default(),
             handle: self.runtime.clone(),
             headers: header_map(&source.headers)?,
             origin: url.origin(),
@@ -320,6 +327,7 @@ impl Engine {
             counters,
             read_ahead_kib: Arc::new(crate::http::read_ahead_kib(source.bitrate_bps).into()),
             large_bodies: self.large_bodies.clone(),
+            piece: crate::http::piece(source.provider),
         };
         Ok(SourceSpec::new(source, fetch, url))
     }
@@ -358,19 +366,18 @@ impl Engine {
         let (shared, events) = Shared::new(cancel.clone(), counters, to_frames(options.start));
         shared.counters.supply.set_reader(Arc::downgrade(&shared));
         let floor = u64::from(OUTPUT_RATE) / 25;
+        let start = options.start;
         let worker = Worker::new(
             shared.clone(),
             spec,
-            options.mode,
-            options.processor,
-            options.encode,
+            options,
             to_frames(self.config.buffer).max(floor),
             to_frames(self.config.passthrough_buffer).max(floor),
         );
         let (ready, opened) = oneshot::channel();
         let mut abandon = Abandon(Some(shared.clone()));
         let guard = Guard::new(shared.clone(), Active::new(&self.active), permit);
-        Run::new(worker, options.start, ready, self.pool.clone(), guard).submit();
+        Run::new(worker, start, ready, self.pool.clone(), guard).submit();
         let info = match opened
             .await
             .map_err(|_| AudioError::Internal("decoder exited while opening".into()))

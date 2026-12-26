@@ -1,4 +1,4 @@
-//! Numerical behaviour of every validated effect through the public API.
+//! Numerical behaviour of every effect through the public API.
 
 use serenya_dsp::{Category, Effect, TransitionMixer};
 use serenya_testkit::dsp::*;
@@ -8,7 +8,7 @@ use Effect::*;
 fn processed() -> impl Iterator<Item = Effect> {
     Effect::ALL
         .into_iter()
-        .filter(|e| e.validated() && e.category() != Category::Transition)
+        .filter(|e| e.category() != Category::Transition)
 }
 
 #[test]
@@ -145,7 +145,9 @@ fn reported_latency_matches_the_direct_path() {
         // The wow of lo-fi and the measured responses move the peak a little.
         let tolerance = match effect {
             Lofi => 40,
-            Surround => 24,
+            Surround => 4,
+            // The way around the head.
+            SixteenD => 6,
             _ => 3,
         };
         assert!(
@@ -283,33 +285,32 @@ fn gain_db(effect: Effect, hz: f64, amplitude: f32, anti_phase: bool) -> f64 {
 
 #[test]
 fn enhancement_frequency_responses() {
-    // EN01: flat below the shelves, +5 dB far above them.
-    assert!(gain_db(TrebleBoost, 100.0, 0.1, false).abs() < 0.1);
+    // EN01: flat below the shelves, +7.5 dB far above them, 1 dB of headroom.
+    assert!((gain_db(TrebleBoost, 100.0, 0.1, false) + 1.0).abs() < 0.1);
     let top = gain_db(TrebleBoost, 20000.0, 0.1, false);
-    assert!((top - 5.0).abs() < 0.3, "{top}");
+    assert!((top - 6.5).abs() < 0.3, "{top}");
     // A pure 7 kHz tone is all band energy, so the de-esser cuts 4 dB from the
     // static response there.
     let ess = gain_db(TrebleBoost, 7000.0, 0.1, false);
     let reference = gain_db(TrebleBoost, 3500.0, 0.1, false);
     assert!(ess < reference + 0.5, "{ess} {reference}");
 
-    // Bass shelf with 2 dB headroom trim.
-    let low = gain_db(BassBoost, 30.0, 0.1, false);
+    // The bass stands out by 8 dB, and what lies above it is not muddied.
+    let bass = gain_db(BassBoost, 50.0, 0.1, false);
     let high = gain_db(BassBoost, 5000.0, 0.1, false);
-    assert!((low - 4.0).abs() < 0.3, "{low}");
-    assert!((high + 2.0).abs() < 0.1, "{high}");
+    assert!((7.0..9.0).contains(&(bass - high)), "{bass} {high}");
+    assert!(gain_db(BassBoost, 320.0, 0.1, false) < high - 0.5);
 
     // EN03 static cuts and boosts.
     assert!(gain_db(Clarity, 260.0, 0.1, false) < -2.0);
     assert!(gain_db(Clarity, 18000.0, 0.1, false) > 1.5);
 
-    // EN02: centred material gets the coherence gain on top of the Mid EQ,
-    // anti-phase material only the quarter-strength Side EQ.
-    let centre = gain_db(VocalBoost, 2055.0, 0.1, false);
-    let side = gain_db(VocalBoost, 2055.0, 0.1, true);
-    assert!(centre > 4.0 && centre < 6.5, "{centre}");
-    assert!(side < 1.0, "{side}");
-    assert!(gain_db(VocalBoost, 280.0, 0.1, false) < -1.2);
+    // EN02: more presence and less boxiness in the middle, where voices are.
+    let presence = gain_db(VocalBoost, 2800.0, 0.1, false);
+    let boxiness = gain_db(VocalBoost, 280.0, 0.1, false);
+    assert!((2.0..3.0).contains(&presence), "{presence}");
+    assert!((-4.5..-3.0).contains(&boxiness), "{boxiness}");
+    assert!((gain_db(VocalBoost, 280.0, 0.1, true) + 1.0).abs() < 0.1);
 }
 
 #[test]
@@ -337,9 +338,16 @@ fn stereo_effects() {
     check(Swap, &|l, r| [r, l]);
     check(Mono, &|l, r| [0.5 * (l + r); 2]);
     check(Narrower, &|l, r| [0.75 * l + 0.25 * r, 0.25 * l + 0.75 * r]);
-    check(Widener, &|l, r| {
-        [0.9 * (1.25 * l - 0.25 * r), 0.9 * (1.25 * r - 0.25 * l)]
-    });
+    // Wider, but the same in mono, and the bass stays in the middle.
+    let (wide, _) = get(Widener);
+    let trim = 10.0_f32.powf(-1.5 / 20.0);
+    let latency = processor(&[Widener]).latency();
+    for n in 1000..frames - latency {
+        let mono = |x: &[f32], n: usize| x[2 * n] + x[2 * n + 1];
+        assert!((mono(&wide, n + latency) - trim * mono(&input, n)).abs() < 1e-5);
+    }
+    let sides = gain_db(Widener, 3000.0, 0.1, true) - gain_db(Widener, 40.0, 0.1, true);
+    assert!((5.0..7.0).contains(&sides), "{sides}");
 
     let centred = sine(24000, 800.0, 0.2);
     for (effect, louder) in [(LeftPan, 0), (RightPan, 1)] {
@@ -350,6 +358,14 @@ fn stereo_effects() {
         let total = (level(0).powi(2) + level(1).powi(2)).sqrt();
         let reference = rms(&centred) * 2.0_f64.sqrt();
         assert!((total / reference - 1.0).abs() < 0.02);
+        // An instrument on the other side moves over and is not lost.
+        let mut far = sine(24000, 800.0, 0.2);
+        far.iter_mut()
+            .skip(louder)
+            .step_by(2)
+            .for_each(|v| *v = 0.0);
+        let out = run(&mut processor(&[effect]), &far, 960, false);
+        assert!(rms(&out) > 0.7 * rms(&far), "{}", effect.key());
     }
 
     // ST01 keeps the mid signal and narrows low-frequency side content.
@@ -519,4 +535,229 @@ fn transition_mixer_crossfades_and_compensates() {
     };
     assert!((measure(&mut smooth) - 0.4).abs() < 0.01);
     assert!((measure(&mut plain) - 0.4 * std::f64::consts::SQRT_2).abs() < 0.01);
+}
+
+/// Level of the wide-band parts of `out` against `reference`, in dB.
+fn level_db(out: &[f32], reference: &[f32]) -> f64 {
+    20.0 * (rms(out) / rms(reference)).log10()
+}
+
+#[test]
+fn voices_keep_their_colour_in_spatial_effects() {
+    for effect in [ThreeD, Surround] {
+        let gains: Vec<f64> = (0..36)
+            .map(|step| 120.0 * 2.0_f64.powf(f64::from(step) / 6.0))
+            .map(|hz| gain_db(effect, hz, 0.1, false))
+            .collect();
+        // Reflections ripple a little; averaged over an octave nothing is left.
+        let octave: Vec<f64> = gains
+            .windows(6)
+            .map(|w| w.iter().sum::<f64>() / 6.0)
+            .collect();
+        let (low, high) = octave
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+        assert!(high - low < 4.0, "{}: {low:.1} to {high:.1}", effect.key());
+    }
+}
+
+#[test]
+fn effects_are_about_as_loud_as_the_music() {
+    // Noise that falls towards the treble as music does.
+    let mut state = [0.0_f32; 2];
+    let input: Vec<f32> = (0..3 * 48000)
+        .flat_map(|n| {
+            let middle = noise_value(n);
+            for (c, v) in state.iter_mut().enumerate() {
+                let x = middle + 0.4 * noise_value(n + 777_777 * (c + 1));
+                *v += 0.06 * (x - *v);
+            }
+            state.map(|v| 0.5 * v)
+        })
+        .collect();
+    for effect in processed() {
+        // The echo of 8D is quieter by design, and these two filter the noise.
+        if matches!(effect, EightD | Lofi | Gated) {
+            continue;
+        }
+        let out = run(&mut processor(&[effect]), &input, 960, false);
+        let db = level_db(&out[96_000..], &input[96_000..]);
+        assert!((-3.5..3.5).contains(&db), "{}: {db:.1} dB", effect.key());
+    }
+}
+
+#[test]
+fn changing_the_pitch_keeps_the_stereo_image() {
+    let input: Vec<f32> = (0..3 * 48000)
+        .flat_map(|n| {
+            let t = n as f64 / FS;
+            let tone = |hz: f64, phase: f64| (std::f64::consts::TAU * hz * t + phase).sin();
+            let both = 0.2 * tone(440.0, 0.0) + 0.1 * tone(987.0, 0.0);
+            [
+                (both + 0.05 * tone(701.0, 0.0)) as f32,
+                (both + 0.05 * tone(1163.0, 0.0)) as f32,
+            ]
+        })
+        .collect();
+    let correlation = |x: &[f32]| {
+        let (mut both, mut left, mut right) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for f in x.as_chunks::<2>().0 {
+            both += f64::from(f[0]) * f64::from(f[1]);
+            left += f64::from(f[0]).powi(2);
+            right += f64::from(f[1]).powi(2);
+        }
+        both / (left * right).sqrt()
+    };
+    let before = correlation(&input);
+    for effect in [Pitch, Slowed, SpedUp] {
+        let out = run(&mut processor(&[effect]), &input, 960, false);
+        let after = correlation(&out[48_000..]);
+        assert!((after - before).abs() < 0.03, "{}: {after}", effect.key());
+    }
+}
+
+#[test]
+fn vocal_boost_makes_room_for_the_voice() {
+    // A voice in the middle, a guitar at the sides in the same range.
+    let input: Vec<f32> = (0..3 * 48000)
+        .flat_map(|n| {
+            let tone = |hz: f64| (std::f64::consts::TAU * hz * n as f64 / FS).sin() as f32;
+            let (voice, guitar) = (0.2 * tone(1000.0), 0.1 * tone(1400.0));
+            [voice + guitar, voice - guitar]
+        })
+        .collect();
+    let out = run(&mut processor(&[VocalBoost]), &input, 960, false);
+    let level = |x: &[f32], hz: f64| tone_level(&left(x)[48_000..144_000], hz);
+    let gain = |hz: f64| 20.0 * (level(&out, hz) / level(&input, hz)).log10();
+    let (voice, guitar) = (gain(1000.0), gain(1400.0));
+    assert!(voice - guitar > 4.0, "{voice:.1} {guitar:.1}");
+}
+
+#[test]
+fn noise_reduction_takes_the_hiss_and_leaves_the_music() {
+    let seconds = 14;
+    // Notes of half a second with pauses, as an old recording would have.
+    let music = stereo(seconds * 48000, |n| {
+        let t = n % 36_000;
+        if t >= 24_000 {
+            return 0.0;
+        }
+        let fade = (t.min(24_000 - t) as f32 / 2_400.0).min(1.0);
+        let tone = |hz: f64| (std::f64::consts::TAU * hz * n as f64 / FS).sin() as f32;
+        fade * (0.12 * tone(440.0) + 0.06 * tone(1320.0) + 0.03 * tone(3520.0))
+    });
+    // About -48 dBFS.
+    let noisy: Vec<f32> = music
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v + 0.014 * noise_value(i + 5_000_000))
+        .collect();
+    let mut p = processor(&[Denoise]);
+    let latency = 2 * p.latency();
+    let out = run(&mut p, &noisy, 960, false);
+    let clean = run(&mut processor(&[Denoise]), &music, 960, false);
+    let settled = 10 * 2 * 48_000;
+    let error = |x: &[f32], range: &dyn Fn(usize) -> bool| -> f64 {
+        let kept: Vec<f32> = (settled..x.len() - latency)
+            .filter(|&i| range(i / 2 % 36_000))
+            .map(|i| x[i + latency] - music[i])
+            .collect();
+        rms(&kept)
+    };
+    let hiss = rms(&noisy[2 * 24_500..2 * 35_500]);
+    let pause = |n: usize| (27_000..33_000).contains(&n);
+    let left_over = 20.0 * (error(&out, &pause) / hiss).log10();
+    assert!(left_over < -15.0, "{left_over:.1} dB");
+    let changed = 20.0 * (error(&clean, &|_| true) / rms(&music)).log10();
+    assert!(changed < -35.0, "{changed:.1} dB");
+    // While a note plays the hiss goes down too, and the note does not.
+    let playing = |n: usize| (4_000..20_000).contains(&n);
+    let during = 20.0 * (error(&out, &playing) / hiss).log10();
+    assert!(during < -6.0, "{during:.1} dB");
+}
+
+#[test]
+fn sixteen_d_moves_the_middle_and_the_rest_apart() {
+    let balance = |out: &[f32], from: usize| {
+        let part = &out[2 * from..2 * (from + 24_000)];
+        let ear = |c: usize| {
+            let x: Vec<f32> = part.iter().skip(c).step_by(2).copied().collect();
+            rms(&x)
+        };
+        20.0 * (ear(1) / ear(0)).log10()
+    };
+    let turn = (FS / 0.07) as usize;
+    let middle = stereo(turn, |n| 0.3 * noise_value(n));
+    let sides: Vec<f32> = middle
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|f| [f[0], 0.0])
+        .collect();
+    let quarter = turn / 4 - 12_000;
+    let middle = run(&mut processor(&[SixteenD]), &middle, 960, false);
+    assert!(balance(&middle, quarter) > 3.0, "to the right first");
+    assert!(balance(&middle, 3 * turn / 4 - 12_000) < -3.0, "then left");
+    // A sound of the left channel starts there.
+    let sides = run(&mut processor(&[SixteenD]), &sides, 960, false);
+    assert!(balance(&sides, 0) < -1.0, "{}", balance(&sides, 0));
+}
+
+/// Regression: 8D cut off whatever an effect before it had lifted above full
+/// scale, instead of leaving that to the limiter.
+#[test]
+fn eight_d_does_not_distort_what_was_boosted() {
+    // Three periods in the echo of 40 ms, which then adds to it.
+    let hz = 75.0;
+    let input = sine(48_000 * 4, hz, 0.75);
+    let out = left(&run(
+        &mut processor(&[BassBoost, EightD]),
+        &input,
+        960,
+        false,
+    ));
+    // The left side is loudest after a quarter of the turn of 12.5 s.
+    let part = &out[48_000 * 13 / 5..48_000 * 18 / 5];
+    let level = |hz: f64| {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (n, x) in part.iter().enumerate() {
+            let turn = std::f64::consts::TAU * hz * n as f64 / FS;
+            re += f64::from(*x) * turn.cos();
+            im += f64::from(*x) * turn.sin();
+        }
+        (re * re + im * im).sqrt()
+    };
+    let third = 20.0 * (level(3.0 * hz) / level(hz)).log10();
+    assert!(third < -40.0, "third harmonic at {third:.1} dB");
+}
+
+/// Any two that are allowed together leave music that is about as loud.
+#[test]
+fn effects_that_go_together_do_not_run_away() {
+    let mut state = [0.0_f32; 2];
+    let input: Vec<f32> = (0..2 * 48_000)
+        .flat_map(|n| {
+            for (c, v) in state.iter_mut().enumerate() {
+                let x = noise_value(n) + 0.4 * noise_value(n + 777_777 * (c + 1));
+                *v += 0.06 * (x - *v);
+            }
+            state.map(|v| 0.5 * v)
+        })
+        .collect();
+    let all: Vec<Effect> = processed().collect();
+    for (n, &a) in all.iter().enumerate() {
+        for &b in &all[n + 1..] {
+            if a.conflicts_with(b) || [a, b].iter().any(|e| matches!(e, Lofi | Gated)) {
+                continue;
+            }
+            let out = run(&mut processor(&[a, b]), &input, 960, false);
+            let db = level_db(&out[48_000..], &input[48_000..]);
+            let what = format!("{} and {}: {db:.1} dB", a.key(), b.key());
+            assert!(
+                out.iter().all(|v| v.is_finite() && v.abs() <= 1.0),
+                "{what}"
+            );
+            assert!((-9.0..7.0).contains(&db), "{what}");
+        }
+    }
 }

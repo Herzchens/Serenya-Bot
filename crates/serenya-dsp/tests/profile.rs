@@ -10,10 +10,20 @@ use Effect::*;
 #[test]
 fn keys_match_the_command_specification() {
     let expected: [(Category, &[&str]); 6] = [
-        (Category::Spatial, &["3d", "8d", "surround", "autopan"]),
+        (
+            Category::Spatial,
+            &["3d", "8d", "16d", "surround", "autopan"],
+        ),
         (
             Category::Enhanced,
-            &["bassboost", "trebleboost", "vocalboost", "clarity", "lofi"],
+            &[
+                "bassboost",
+                "trebleboost",
+                "vocalboost",
+                "clarity",
+                "denoise",
+                "lofi",
+            ],
         ),
         (
             Category::Reverb,
@@ -73,14 +83,13 @@ fn keys_match_the_command_specification() {
             index += 1;
         }
     }
-    assert_eq!(index, 48);
+    assert_eq!(index, 50);
     let unique: HashSet<_> = Effect::ALL.iter().map(|e| e.key()).collect();
-    assert_eq!(unique.len(), 48);
+    assert_eq!(unique.len(), 50);
     for e in Effect::ALL {
         assert!(!e.display_name().is_empty());
         assert!(!e.claims().is_empty());
         assert!(e.cost_units() > 0);
-        assert_eq!(e.validated(), e != SmartMix);
     }
 }
 
@@ -89,21 +98,31 @@ fn spec_conflict(a: Effect, b: Effect) -> bool {
     if a == b {
         return false;
     }
-    let fades = |x: Effect, y: Effect| x == FadeIn && y == FadeOut;
+    // What two effects of one category do has to be the same thing.
+    let both = |x: Effect, y: Effect| (a, b) == (x, y) || (a, b) == (y, x);
     if a.category() == b.category() {
-        return !(fades(a, b) || fades(b, a));
+        return match a.category() {
+            Category::Spatial | Category::Reverb => true,
+            Category::Enhanced => {
+                both(VocalBoost, Clarity)
+                    || both(TrebleBoost, Clarity)
+                    || both(TrebleBoost, Lofi)
+                    || both(Clarity, Lofi)
+            }
+            Category::Stereo => a != Swap && b != Swap,
+            Category::Speed => a != Pitch && b != Pitch,
+            Category::Transition => !both(FadeIn, FadeOut),
+        };
     }
     let one_way = |x: Effect, y: Effect| {
         let spatial = y.category() == Category::Spatial;
         let panner = matches!(y, LeftPan | RightPan);
         match x {
-            // 8D consumes spatial, pan and reverb.
-            EightD => panner || y == Mono || y.category() == Category::Reverb || y == SlowedReverb,
+            EightD | SixteenD => panner || y == Mono,
             SlowedReverb => y.category() == Category::Reverb,
             Mono => spatial,
-            Surround => y.category() == Category::Stereo,
+            Surround => y.category() == Category::Stereo && y != Swap,
             AutoPan => panner,
-            SmartMix => y.category() == Category::Speed,
             _ => false,
         }
     };
@@ -127,19 +146,23 @@ fn conflict_matrix_follows_the_rules() {
 
 #[test]
 fn conflicts_report_and_never_remove_silently() {
-    let mut p = profile(&[BassBoost, Chamber, LeftPan]);
+    let mut p = profile(&[BassBoost, Clarity, AutoPan]);
     let before = p;
     assert_eq!(
         p.on(EightD),
         Err(ProfileError::Conflict {
             effect: EightD,
-            replaces: vec![Chamber, LeftPan],
+            replaces: vec![AutoPan],
         })
     );
     assert!(p.toggle(TrebleBoost).is_err());
     assert_eq!(p, before);
-    assert_eq!(p.replace(EightD), Ok(vec![Chamber, LeftPan]));
-    assert_eq!(p.effects().collect::<Vec<_>>(), vec![EightD, BassBoost]);
+    assert_eq!(p.replace(EightD), [AutoPan]);
+    assert_eq!(p.replace(TrebleBoost), [Clarity]);
+    assert_eq!(
+        p.effects().collect::<Vec<_>>(),
+        vec![EightD, BassBoost, TrebleBoost]
+    );
 }
 
 #[test]
@@ -162,14 +185,16 @@ fn toggle_on_off_and_reset() {
 }
 
 #[test]
-fn unvalidated_effects_cannot_be_enabled() {
+fn smart_mix_is_an_effect_like_any_other() {
     let mut p = Profile::new();
-    assert_eq!(p.on(SmartMix), Err(ProfileError::Unvalidated(SmartMix)));
-    assert_eq!(
-        p.replace(SmartMix),
-        Err(ProfileError::Unvalidated(SmartMix))
-    );
-    assert!(p.is_empty());
+    assert_eq!(p.on(SmartMix), Ok(true));
+    assert!(matches!(
+        p.on(Crossfade),
+        Err(ProfileError::Conflict { .. })
+    ));
+    assert_eq!(p.replace(Crossfade), [SmartMix]);
+    let keys = ["smart-mix", "crossfade", "bassboost"];
+    assert_eq!(Profile::from_keys(&keys), profile(&[SmartMix, BassBoost]));
 }
 
 #[test]
@@ -179,9 +204,8 @@ fn serde_uses_keys_and_ignores_unknown_entries() {
     assert_eq!(json, r#"["8d","bassboost","fade-in"]"#);
     assert_eq!(serde_json::from_str::<Profile>(&json).unwrap(), p);
     let loaded: Profile =
-        serde_json::from_str(r#"["future-effect","smart-mix","8d","chamber","bassboost"]"#)
-            .unwrap();
-    // chamber conflicts with the earlier 8d.
+        serde_json::from_str(r#"["future-effect","8d","3d","bassboost"]"#).unwrap();
+    // 3d conflicts with the earlier 8d.
     assert_eq!(loaded, profile(&[EightD, BassBoost]));
 }
 
@@ -243,19 +267,14 @@ fn reservation_follows_the_profile_after_a_swap() {
 }
 
 #[test]
-fn experimental_effects_need_the_host_to_opt_in() {
+fn the_speed_of_a_profile_is_that_of_its_processor() {
+    let budget = Budget::new(1_000);
+    for effect in Effect::ALL {
+        let p = profile(&[effect]);
+        let rate = Processor::new(&p, &budget).unwrap().rate();
+        assert!((p.speed() - rate).abs() < 1e-12, "{}", effect.key());
+    }
     let mut p = Profile::new();
-    assert_eq!(
-        p.enable(SmartMix, false),
-        Err(ProfileError::Unvalidated(SmartMix))
-    );
-    assert_eq!(p.enable(SmartMix, true), Ok(true));
-    let keys = ["smart-mix", "8d"];
-    assert!(Profile::from_keys(&keys, true).is_active(SmartMix));
-    assert!(!Profile::from_keys(&keys, false).is_active(SmartMix));
-    // The usual conflicts still apply.
-    assert!(matches!(
-        p.enable(Crossfade, true),
-        Err(ProfileError::Conflict { .. })
-    ));
+    p.set_tempo(175).unwrap();
+    assert!((p.speed() - 1.75).abs() < 1e-12);
 }

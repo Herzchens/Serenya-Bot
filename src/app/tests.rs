@@ -14,12 +14,12 @@ use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::perms::Presence;
 use crate::domain::queue::SteerPosition;
-use crate::player::tests::{FakeVoice, serve, services};
+use crate::player::tests::{FakeVoice, Stale, serve, services};
 use crate::player::{Announce, Voice};
 use crate::ui::reply::{Button, Reply, Row, Tone};
 
 const OWNER: u64 = 42;
-const ALICE: u64 = 7;
+pub(crate) const ALICE: u64 = 7;
 const BOB: u64 = 8;
 const CAROL: u64 = 9;
 const ROOM: u64 = 100;
@@ -42,11 +42,19 @@ impl Platform for FakePlatform {
         })
     }
 
+    fn is_voice_channel(&self, _: u64, channel: u64) -> bool {
+        // Channel 96 is one of text.
+        channel != 96
+    }
+
     fn listeners(&self, _: u64, _: u64) -> Presence {
         Presence([ALICE, BOB, CAROL].into())
     }
 
-    fn voice(&self, _: u64) -> Arc<dyn Voice> {
+    fn voice(&self, guild: u64) -> Arc<dyn Voice> {
+        if stay::PARTY.contains(&guild) {
+            return Arc::new(stay::LeavesWithTheOthers::default());
+        }
         Arc::new(FakeVoice::default())
     }
 
@@ -63,6 +71,9 @@ impl Platform for FakePlatform {
         self.1
     }
 
+    fn account_picture(&self) -> Option<String> {
+        None
+    }
     fn account_name(&self) -> String {
         "Test Bot".into()
     }
@@ -77,6 +88,37 @@ impl Platform for FakePlatform {
             servers: 1,
             calls: 1,
         }
+    }
+
+    fn joined(&self) -> BoxFuture<'_, super::Memberships> {
+        // The first says who may do what; the last fills a second page.
+        let servers = (1..=6).map(|id| super::Joined {
+            id,
+            name: format!("Server_{id}"),
+            members: Some(100 - id),
+            accounts: vec![(7, "One".into()), (8, "Two".into())],
+            reader: (id != 3).then_some(0),
+            inviter: (id != 4).then_some(1),
+        });
+        let all = super::Memberships {
+            servers: servers.collect(),
+            unknown: vec!["Three".into()],
+        };
+        Box::pin(async { all })
+    }
+
+    fn invite(&self, account: usize, guild: u64) -> BoxFuture<'_, Result<Option<String>, String>> {
+        assert_eq!(account, 0);
+        Box::pin(async move { Ok((guild == 1).then(|| "known".into())) })
+    }
+
+    fn new_invite(
+        &self,
+        account: usize,
+        guild: u64,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        assert_eq!(account, 1);
+        Box::pin(async move { Ok((guild == 2).then(|| "made".into())) })
     }
 
     fn latency(&self, _: u64) -> Option<Duration> {
@@ -151,7 +193,7 @@ impl Rig {
     }
 
     /// Queues files slow enough not to matter: playback is paused at once.
-    async fn queue_paused(&self, user: u64, names: &[&str]) {
+    pub(crate) async fn queue_paused(&self, user: u64, names: &[&str]) {
         for (index, name) in names.iter().enumerate() {
             let reply = self
                 .say(user, &format!("play {}/{name}.wav", self.base))
@@ -168,7 +210,7 @@ impl Rig {
     }
 }
 
-fn caller(user: u64) -> Caller {
+pub(crate) fn caller(user: u64) -> Caller {
     Caller {
         user,
         guild: 1,
@@ -214,6 +256,116 @@ async fn playing_queues_and_shows_tracks() {
     assert_eq!(now.title.as_deref(), Some("one"));
 }
 
+/// A direct link or a file on Google Drive does not say how long it plays: that
+/// is known once it is open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_shows_a_length_that_only_the_opened_file_told() {
+    let rig = Rig::new().await;
+    rig.say(ALICE, &format!("play {}/long.wav", rig.base)).await;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    while !seen.iter().any(|body: &String| body.contains(" / 0:14")) {
+        assert!(std::time::Instant::now() < until, "{seen:?}");
+        seen.push(rig.say(BOB, "np").await.body);
+        seen.dedup();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_cannot_play_is_explained_in_plain_words() {
+    let rig = Rig::new().await;
+    for (path, why) in [
+        ("page", crate::tr!("reason.not_playable")),
+        ("missing.wav", crate::tr!("reason.not_found")),
+    ] {
+        let reply = rig.say(ALICE, &format!("play {}/{path}", rig.base)).await;
+        refused(&reply, &why);
+        assert!(!reply.body.contains("Direct"), "{}", reply.body);
+    }
+}
+
+/// A service whose playlists nobody else can see.
+struct Hidden;
+
+#[async_trait::async_trait]
+impl resonare::Provider for Hidden {
+    fn id(&self) -> ProviderId {
+        ProviderId::Spotify
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        resonare::Capabilities::default()
+    }
+    fn parse_url(&self, url: &reqwest::Url) -> Option<resonare::provider::Link> {
+        use resonare::{EntityKind, provider::Link};
+        let (kind, id) = url.path().trim_start_matches('/').split_once('/')?;
+        let kind = match kind {
+            "playlist" => EntityKind::Playlist,
+            _ => EntityKind::Track,
+        };
+        Some(Link::new(kind, id))
+    }
+    async fn collection(
+        &self,
+        _: &resonare::provider::Link,
+        _: usize,
+    ) -> resonare::Result<resonare::Collection> {
+        Err(resonare::Error::NotFound("Spotify: HTTP 404".into()))
+    }
+    async fn track(&self, _: &str) -> resonare::Result<resonare::TrackInfo> {
+        Err(resonare::Error::NotFound("Spotify: HTTP 404".into()))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        Ok(())
+    }
+}
+
+/// The services say the same of a private playlist and of none at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_playlist_that_is_not_found_may_be_private() {
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().resolver =
+        resonare::Resonare::with_providers(Default::default(), vec![Arc::new(Hidden)]).unwrap();
+    let rig = Rig::with(services).await;
+    let playlist = "https://open.spotify.com/playlist/abc";
+    let private = crate::tr!("reason.playlist_hidden");
+    refused(&rig.say(ALICE, &format!("play {playlist}")).await, &private);
+    let track = rig.say(ALICE, "play https://open.spotify.com/track/abc");
+    refused(&track.await, &crate::tr!("reason.not_found"));
+}
+
+/// The entry it was offered for has left the queue by then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_similar_recording_plays_once_it_is_picked() {
+    let mut services = services().await;
+    let mut config = resonare::ResonareConfig::default();
+    config.allow_private_networks = true;
+    let audio = format!("{}/long.wav", serve());
+    let provider = Stale(ProviderId::SoundCloud, Arc::default(), audio, None);
+    Arc::get_mut(&mut services).unwrap().resolver =
+        resonare::Resonare::with_providers(config, vec![Arc::new(provider)]).unwrap();
+    let rig = Rig::with(services).await;
+    let press = async |action: &str, values: &[String]| {
+        let reply = rig.app.component(caller(ALICE), action, values).await;
+        match &reply.then {
+            Some(settling) => settling.wait().await.unwrap_or(reply),
+            None => reply,
+        }
+    };
+    let reply = press("exact:similar", &["soundcloud:near".into()]).await;
+    assert!(reply.body.contains("Quiet Harbour"), "{reply:?}");
+    let now = rig.say(BOB, "np").await;
+    assert_eq!(now.title.as_deref(), Some("Quiet Harbour"));
+    // One from an older version, or for a source that is not there any more.
+    for item in ["exact:nothing", "exact:spotify:asked"] {
+        let reply = press(item, &[]).await;
+        assert!(
+            matches!(reply.tone, Tone::Warning | Tone::Error),
+            "{reply:?}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_users_cannot_take_over_the_session() {
     let rig = Rig::new().await;
@@ -238,10 +390,6 @@ async fn filters_are_per_user_and_conflicts_ask_first() {
     refused(
         &rig.say(ALICE, "filter reverb bassboost on").await,
         "not a reverb",
-    );
-    refused(
-        &rig.say(ALICE, "filter transition smart-mix on").await,
-        "not available",
     );
 
     rig.say(ALICE, "filter speed nightcore on").await;
@@ -349,11 +497,15 @@ async fn a_steered_search_keeps_its_position_when_a_result_is_picked() {
 }
 
 mod filter_panel;
+mod garbage;
 mod instances;
 mod library;
 mod radio;
 mod spotify;
 mod stay;
+#[cfg(feature = "measurements")]
+mod storm;
+mod unruly;
 
 #[tokio::test]
 async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {
@@ -413,6 +565,11 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
     // A change made from the panel redraws the panel.
     let looped = rig.app.component(caller(ALICE), "control:loop", &[]).await;
     assert!(looped.embed && looped.in_place, "{looped:?}");
+    // And everybody hears of it, and who it was.
+    let said = looped.aside.as_deref().expect("nobody was told");
+    assert!(!said.private && said.vanish.is_some(), "{said:?}");
+    assert!(said.title.is_some(), "{said:?}");
+    assert!(said.body.contains(&format!("<@{ALICE}>")), "{}", said.body);
 
     // A button is the command: the same permissions apply.
     refused(
@@ -701,7 +858,32 @@ async fn added_tracks_get_a_compact_card_with_their_place() {
     );
     assert!(second.body.contains("Estimated Wait"), "{}", second.body);
     let queue = rig.app.component(caller(ALICE), "view:queue", &[]).await;
-    assert!(queue.private && queue.body.contains("two"), "{queue:?}");
+    assert!(!queue.private && queue.body.contains("two"), "{queue:?}");
+}
+
+/// What was opened or done with the panel used to be shown to nobody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_panel_opens_is_for_everybody() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two", "three"]).await;
+    let press = async |who, action: &str| rig.app.component(caller(who), action, &[]).await;
+    for action in ["control:queue", "control:songinfo"] {
+        let opened = press(BOB, action).await;
+        assert!(!opened.private, "{action}: {opened:?}");
+    }
+    let sleep = ["15".to_owned()];
+    let sleep = rig.app.component(caller(ALICE), "advanced:sleep", &sleep);
+    assert!(!sleep.await.private);
+    let start = ["0".to_owned()];
+    let sought = rig.app.component(caller(ALICE), "modal:seek", &start).await;
+    assert!(sought.aside.is_some(), "{sought:?}");
+    // What only concerns whoever pressed it stays with them.
+    for (who, action) in [(BOB, "control:stop"), (ALICE, "control:favorite")] {
+        let own = press(who, action).await;
+        assert!(own.private && own.aside.is_none(), "{action}: {own:?}");
+    }
+    let menu = press(ALICE, "control:sleep").await;
+    assert!(menu.private, "{menu:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -846,6 +1028,148 @@ async fn the_panel_follows_changes_made_elsewhere() {
     let mut ended = drawn(&mut second).await.unwrap();
     while !ended.rows.is_empty() {
         ended = drawn(&mut second).await.unwrap();
+    }
+}
+
+/// Discord keeps what was picked in a menu, and says nothing when it is picked
+/// again. After a time that made no sense, or a window that was closed, nobody
+/// could ask for the window a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_choice_of_the_panel_can_be_made_again() {
+    /// The menu of the next panel that has one. A panel that moves is removed
+    /// first, and waits without controls between two songs.
+    async fn menu(from: &mut tokio::sync::mpsc::UnboundedReceiver<Option<Reply>>) -> String {
+        loop {
+            let rows = drawn(from).await.map_or_else(Vec::new, |card| card.rows);
+            let menu = rows.into_iter().find_map(|row| match row {
+                Row::Select { action, .. } => Some(action),
+                _ => None,
+            });
+            if let Some(action) = menu {
+                return action;
+            }
+        }
+    }
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .await;
+    rig.say(ALICE, "loop track").await;
+    let mut shown = menu(&mut panel).await;
+    let mut seen = std::collections::HashSet::from([shown.clone()]);
+    for value in ["seek", "seek", "history", "seek"] {
+        // The one that takes its place was drawn while it was still there.
+        if value == "history" {
+            let (sender, next) = tokio::sync::mpsc::unbounded_channel();
+            let next_panel = Arc::new(Shown(sender));
+            rig.app.keep_panel(caller(ALICE), next_panel).await;
+            panel = next;
+        }
+        let picked = [value.to_owned()];
+        let answer = rig.app.component(caller(ALICE), &shown, &picked).await;
+        assert_eq!(answer.modal.is_some(), value == "seek", "{answer:?}");
+        // A menu of another name is a new one, with nothing picked.
+        let another = async {
+            loop {
+                let next = menu(&mut panel).await;
+                if next != shown {
+                    return next;
+                }
+            }
+        };
+        let next = tokio::time::timeout(Duration::from_secs(5), another).await;
+        shown = next.expect("a new menu");
+        assert!(seen.insert(shown.clone()), "{shown} was there before");
+    }
+}
+
+/// Only `play` took the panel along; the answers to all other commands were
+/// left below it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_moves_below_the_answers_to_commands() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    // The test files are short, and without a song there is no panel to move.
+    rig.say(ALICE, "loop track").await;
+    // Each repeat would move it below its announcement.
+    let store = &rig.app.services.store;
+    let quiet = store.update_guild_settings(1, |s| s.announce = false).await;
+    quiet.unwrap();
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    let asked = caller(ALICE);
+    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+
+    // Another channel does not concern it; answers in a row move it once.
+    rig.app.panel_covered(asked.guild, asked.text_channel + 1);
+    rig.app.panel_covered(asked.guild, asked.text_channel);
+    rig.app.panel_covered(asked.guild, asked.text_channel);
+    // It may have been redrawn in place before.
+    let removed = async { while drawn(&mut panel).await.is_some() {} };
+    tokio::time::timeout(Duration::from_secs(10), removed)
+        .await
+        .expect("the panel moves");
+    assert!(drawn(&mut panel).await.unwrap().panel);
+    let more = tokio::time::timeout(Duration::from_secs(2), async {
+        while panel.recv().await.is_some_and(|seen| seen.is_some()) {}
+    });
+    assert!(more.await.is_err(), "it moved twice");
+}
+
+/// The old one was about to move below an answer when `play` posted another. It
+/// still moved, and stayed at the bottom with nobody to update it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panel_that_was_replaced_is_not_posted_again() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    // The test files are short, and without a song there is no panel to move.
+    rig.say(ALICE, "loop track").await;
+    let store = &rig.app.services.store;
+    let quiet = store.update_guild_settings(1, |s| s.announce = false).await;
+    quiet.unwrap();
+    let asked = caller(ALICE);
+    let (sender, mut old) = tokio::sync::mpsc::unbounded_channel();
+    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    rig.app.panel_covered(asked.guild, asked.text_channel);
+    // It waits for more answers before it moves.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (sender, _new) = tokio::sync::mpsc::unbounded_channel();
+    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    let seen = async {
+        while drawn(&mut old).await.is_some() {}
+        old.recv().await
+    };
+    let after = tokio::time::timeout(Duration::from_secs(3), seen).await;
+    assert!(!matches!(after, Ok(Some(_))), "it was posted again");
+}
+
+/// Neither is part of the session, and nothing else happens while paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_follows_the_choices_of_the_listener() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
+        .await;
+    for (said, field, value) in [
+        ("filter spatial 16d on", "Active Filters", "16d"),
+        (
+            "filter transition smart-mix on",
+            "Active Filters",
+            "smart-mix",
+        ),
+        ("quality max", "Audio Quality", "Max"),
+    ] {
+        rig.say(ALICE, said).await;
+        loop {
+            let card = drawn(&mut panel).await.unwrap();
+            let fields = &card.fields;
+            if fields.iter().any(|(n, v)| n == field && v.contains(value)) {
+                break;
+            }
+        }
     }
 }
 
@@ -1043,10 +1367,144 @@ async fn a_gateway_reconnect_keeps_the_session_and_joins_again() {
     refused(&rig.say(ALICE, "skip").await, "no track currently playing");
 }
 
+/// The bot once posted a notice and waited for somebody to type `reconnect`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_voice_connection_is_joined_again_without_being_asked() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+
+    // The connection says twice that it is gone; that is one repair.
+    tokio::join!(rig.app.voice_lost(1), rig.app.voice_lost(1));
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    let queue = rig.say(ALICE, "queue").await;
+    for name in ["one", "two"] {
+        assert!(queue.body.contains(name), "{}", queue.body);
+    }
+    let again = rig.say(ALICE, "join").await;
+    assert!(again.body.contains("Already"), "{}", again.body);
+}
+
+/// Whoever drags the bot out of a channel ends the call there, and Discord sends
+/// it to another voice server by itself. The bot left the channel it had just
+/// come to all the same, and joined it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_that_discord_replaces_is_not_joined_again() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+
+    assert!(rig.app.note_voice_lost(1).await);
+    rig.app.voice_restored(1).await;
+    rig.app.repair_voice(1).await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined);
+
+    // The next loss is one again.
+    rig.app.voice_lost(1).await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+}
+
+/// Discord gave the bot a new gateway session, and its voice was gone. The bot
+/// stayed silent, or took the late news of that for a removal and dropped the
+/// queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_gateway_session_does_not_cost_the_music() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+    let kept = async |what: &str| {
+        let queue = rig.say(ALICE, "queue").await;
+        assert!(queue.body.contains("two"), "{what}: {}", queue.body);
+    };
+
+    rig.app.renew_voice().await;
+    let joins = || rig.joins.load(Ordering::SeqCst) - joined;
+    assert_eq!(joins(), 0, "the session is the same");
+
+    // Discord ends the voice of the old session whenever it likes. The bot does
+    // not wait for that.
+    rig.app.new_gateway_session();
+    rig.app.renew_voice().await;
+    assert_eq!(joins(), 1);
+    kept("renewed").await;
+    rig.app.renew_voice().await;
+    assert_eq!(joins(), 1, "it belongs to the new session now");
+
+    // It once ended before the bot had got round to it.
+    rig.app.new_gateway_session();
+    rig.app.bot_voice(1, None).await;
+    assert_eq!(joins(), 2);
+    kept("ended by Discord").await;
+
+    // A person who removes the bot right after is taken at their word.
+    rig.app.bot_voice(1, None).await;
+    assert_eq!(joins(), 2);
+    refused(&rig.say(ALICE, "skip").await, "no track currently playing");
+}
+
+/// After a longer outage the bot had used up its attempts, and stayed silent in
+/// its channel although everything worked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn voice_given_up_during_an_outage_is_joined_when_the_gateway_is_back() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+    let session = rig.app.session(1).await.unwrap();
+    let given_up = session.run(|s, _| {
+        s.on_voice_lost();
+        (0..9).any(|_| s.next_repair(std::time::Instant::now()).is_none())
+    });
+    assert!(given_up.await.unwrap());
+    rig.app.renew_voice().await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    let queue = rig.say(ALICE, "queue").await;
+    assert!(queue.body.contains("two"), "{}", queue.body);
+}
+
+/// `join` once answered that the bot is there already, though it was not heard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_mend_a_voice_connection_that_is_gone() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    for line in ["join", "play one"] {
+        let session = rig.app.session(1).await.unwrap();
+        session.run(|s, _| s.on_voice_lost()).await.unwrap();
+        let joined = rig.joins.load(Ordering::SeqCst);
+        let line = line.replace("one", &format!("{}/one.wav", rig.base));
+        let reply = rig.say(ALICE, &line).await;
+        assert_ne!(reply.tone, Tone::Error, "{line}: {}", reply.body);
+        assert!(!reply.body.contains("Already"), "{line}: {}", reply.body);
+        assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1, "{line}");
+        let queue = rig.say(ALICE, "queue").await;
+        assert!(queue.body.contains("two"), "{}", queue.body);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_to_what_is_no_voice_channel_moves_nothing() {
+    let rig = Rig::new().await;
+    rig.say(ALICE, "join").await;
+    let joined = rig.joins.load(Ordering::SeqCst);
+    for user in [ALICE, OWNER] {
+        for line in ["join <#96>", "j https://discord.com/channels/1/96"] {
+            let reply = rig.say(user, line).await;
+            assert_ne!(reply.tone, Tone::Success, "{line}");
+        }
+    }
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined);
+    let session = rig.app.session(1).await.unwrap();
+    assert_eq!(session.run(|s, _| s.channel).await.unwrap(), Some(ROOM));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_in_no_channel_does_not_stay() {
     let rig = Rig::new().await;
-    assert_ne!(rig.say(ALICE, "join 98").await.tone, Tone::Success);
+    assert_ne!(rig.say(ALICE, "join <#98>").await.tone, Tone::Success);
     assert!(rig.app.session(1).await.is_none());
 
     rig.say(ALICE, "join").await;
@@ -1091,4 +1549,74 @@ async fn a_requested_song_is_listed_once_on_the_request_webhook() {
         .unwrap();
     let line = format!("<@{ALICE}> {}/one.wav", rig.base);
     assert_eq!(received.matches(&line).count(), 1, "{received}");
+}
+
+/// The history said "Page 1/10" and had nothing to press.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_history_is_browsed_and_played_from() {
+    let rig = Rig::new().await;
+    let store = &rig.app.services.store;
+    let add = async |n: usize| {
+        let url = format!("{}/one.wav", rig.base);
+        let title = format!("song {n}");
+        let track = resonare::TrackInfo::new(resonare::ProviderId::Direct, &url, &url, title);
+        let entry = serenya_store::Entry::from_track(&track, resonare::MatchMode::default());
+        store.add_history(ALICE, entry).await.unwrap();
+    };
+    for n in 1..=25 {
+        add(n).await;
+    }
+    let shown = rig.say(ALICE, "history show").await;
+    let pressed = |reply: &Reply, at: usize| {
+        let Some(Row::Buttons(buttons)) = reply.rows.first() else {
+            panic!("no buttons: {reply:?}");
+        };
+        (buttons[at].action.clone(), buttons[at].disabled)
+    };
+    assert!(shown.body.contains("song 25"), "{}", shown.body);
+    assert!(pressed(&shown, 1).1 && !pressed(&shown, 3).1);
+
+    let press = async |id: String| rig.app.component(caller(ALICE), &id, &[]).await;
+    let second = press(pressed(&shown, 3).0).await;
+    assert!(second.in_place && second.private);
+    assert!(second.body.contains("song 15"), "{}", second.body);
+    assert_eq!(second.title, shown.title);
+    // In a direct message no server closes a channel to it.
+    let guild = caller(ALICE).guild;
+    let only = async |channels: Vec<u64>| {
+        let change = move |settings: &mut serenya_store::GuildSettings| {
+            settings.allowed_text_channels = channels;
+        };
+        store.update_guild_settings(guild, change).await.unwrap();
+    };
+    only(vec![1]).await;
+    let direct = press("dm:next:2:history".into()).await;
+    assert_eq!((&direct.body, &direct.title), (&second.body, &second.title));
+    let refused = press(pressed(&shown, 3).0).await;
+    assert_ne!(refused.body, second.body);
+    only(Vec::new()).await;
+    let last = press(pressed(&second, 4).0).await;
+    assert!(last.body.contains("song 5"), "{}", last.body);
+    assert!(pressed(&last, 3).1, "nothing after the last page");
+    // A list that has become shorter ends where it ends.
+    let beyond = press("turn:next:9:history".into()).await;
+    assert_eq!(beyond.body, last.body);
+
+    // Someone listened on before a song was chosen.
+    let Some(Row::Select {
+        action, choices, ..
+    }) = second.rows.get(1)
+    else {
+        panic!("no menu: {second:?}");
+    };
+    assert!(choices[0].label.contains("song 15"), "{}", choices[0].label);
+    add(26).await;
+    let value = choices[0].value.clone();
+    let queued = rig.app.component(caller(ALICE), action, &[value]).await;
+    assert_eq!(queued.tone, Tone::Success, "{}", queued.body);
+    let gone = rig
+        .app
+        .component(caller(ALICE), action, &["999999".into()])
+        .await;
+    assert_eq!(gone.tone, Tone::Warning);
 }

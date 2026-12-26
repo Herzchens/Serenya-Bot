@@ -1,3 +1,4 @@
+pub mod delivery;
 pub mod mix_logic;
 mod pool;
 mod result;
@@ -32,7 +33,13 @@ use flume::{Receiver, SendError, Sender, TryRecvError};
 use opus2::{Application as CodingMode, Bitrate, Encoder as OpusEncoder, SoftClip};
 use rand::random;
 #[cfg(feature = "resample")]
-use rubato::{FftFixedOut, Resampler};
+use rubato::{
+    audioadapter_buffers::direct::{SequentialSliceOfSlices, SequentialSliceOfVecs},
+    Fft,
+    FixedSync,
+    Resampler,
+    WindowFunction,
+};
 use std::{
     io::Write,
     result::Result as StdResult,
@@ -40,11 +47,18 @@ use std::{
     time::{Duration, Instant},
 };
 use symphonia_core::{
-    audio::{AudioBuffer, AudioBufferRef, Layout, SampleBuffer, Signal, SignalSpec},
-    codecs::CODEC_TYPE_OPUS,
-    conv::IntoSample,
+    audio::{
+        conv::IntoSample,
+        layouts::CHANNEL_LAYOUT_STEREO,
+        sample::Sample,
+        Audio,
+        AudioBuffer,
+        AudioMut,
+        AudioSpec,
+        GenericAudioBufferRef,
+    },
+    codecs::audio::well_known::CODEC_ID_OPUS,
     formats::SeekTo,
-    sample::Sample,
     units::Time,
 };
 use tokio::runtime::Handle;
@@ -78,6 +92,8 @@ pub struct Mixer {
 
     pub tracks: Vec<InternalTrack>,
     track_handles: Vec<TrackHandle>,
+    /// Whether a track may have a command that was not applied yet.
+    commanded: bool,
 
     /// Built, like the encoder, for the first frame that is mixed.
     buffers: Option<Box<MixBuffers>>,
@@ -96,19 +112,18 @@ pub struct MixBuffers {
     /// Samples of one track on their way to its resampler.
     scratch: AudioBuffer<f32>,
     /// `mix` as libopus takes it, interleaved.
-    interleaved: SampleBuffer<f32>,
+    interleaved: Vec<f32>,
 }
 
 impl MixBuffers {
     fn new(mode: MixMode) -> Self {
-        let frames = MONO_FRAME_SIZE as u64;
-        let spec = |layout| SignalSpec::new_with_layout(SAMPLE_RATE_RAW as u32, layout);
-        let mut mix = AudioBuffer::new(frames, spec(mode.symph_layout()));
-        mix.render_reserved(Some(MONO_FRAME_SIZE));
+        let spec = |layout| AudioSpec::new(SAMPLE_RATE_RAW as u32, layout);
+        let mut mix = AudioBuffer::new(spec(mode.symph_layout()), MONO_FRAME_SIZE);
+        mix.render_silence(Some(MONO_FRAME_SIZE));
         Self {
             mix,
-            scratch: AudioBuffer::new(frames, spec(Layout::Stereo)),
-            interleaved: SampleBuffer::new(frames, spec(mode.symph_layout())),
+            scratch: AudioBuffer::new(spec(CHANNEL_LAYOUT_STEREO), MONO_FRAME_SIZE),
+            interleaved: vec![0.0; mode.sample_count_in_frame()],
         }
     }
 }
@@ -164,6 +179,7 @@ impl Mixer {
 
             tracks,
             track_handles,
+            commanded: false,
 
             buffers: None,
 
@@ -282,6 +298,8 @@ impl Mixer {
                 Ok(())
             },
             MixerMessage::DropConn => {
+                // A track that is cut off here has no last frames to say so.
+                self.send_gateway_not_speaking();
                 self.conn_active = None;
                 Ok(())
             },
@@ -334,8 +352,10 @@ impl Mixer {
 
                 Ok(())
             },
-            // It is awake by now.
-            MixerMessage::Wake => Ok(()),
+            MixerMessage::Wake => {
+                self.commanded = true;
+                Ok(())
+            },
             MixerMessage::RebuildEncoder => {
                 self.encoder = None;
                 Ok(())
@@ -403,7 +423,9 @@ impl Mixer {
     pub fn add_track(&mut self, track: TrackContext) -> Result<()> {
         let (track, evts, state, handle) = InternalTrack::decompose_track(track);
         self.tracks.push(track);
+        // A command from before this woke no one.
         handle.wakes(&self.interconnect.mixer);
+        self.commanded = true;
         self.track_handles.push(handle.clone());
         self.interconnect
             .events
@@ -443,14 +465,14 @@ impl Mixer {
     #[inline]
     pub(crate) fn is_quiet(&self) -> bool {
         self.silence_frames == 0
-            && self
-                .tracks
-                .iter()
-                .all(|track| !track.should_check_input() && track.commands.is_empty())
+            && !self.commanded
+            && self.tracks.iter().all(|track| !track.should_check_input())
     }
 
     /// Applies what was asked of the tracks, and lets go of those that are over.
     pub(crate) fn apply_commands(&mut self) -> Result<()> {
+        self.commanded = false;
+
         // Apply user commands.
         for (i, track) in self.tracks.iter_mut().enumerate() {
             // This causes fallible event system changes,
@@ -586,11 +608,11 @@ impl Mixer {
             // Not for an Opus frame that passes through: it has no samples.
             if let (MixType::MixedPcm(n), Some(buffers)) = (mix_len, &mut self.buffers) {
                 // The mix is planar, and libopus wants it interleaved.
-                buffers.interleaved.copy_interleaved_typed(&buffers.mix);
+                buffers.mix.copy_to_slice_interleaved(&mut buffers.interleaved);
 
                 if self.config.use_softclip {
                     self.soft_clip.apply(
-                        &mut buffers.interleaved.samples_mut()
+                        &mut buffers.interleaved
                             [..n * self.config.mix_mode.channels()],
                     );
                 }
@@ -617,7 +639,7 @@ impl Mixer {
                 MixType::MixedPcm(_) => {
                     let mixed = self.buffers.as_ref().expect("a mixed frame has its buffers");
                     let len = self.config.mix_mode.sample_count_in_frame();
-                    OutputMessage::Mixed(mixed.interleaved.samples()[..len].to_vec())
+                    OutputMessage::Mixed(mixed.interleaved[..len].to_vec())
                 },
             };
 
@@ -633,7 +655,7 @@ impl Mixer {
 
         // Zero out all planes of the mix buffer if any audio was written.
         if let (MixType::MixedPcm(1..), Some(buffers)) = (mix_len, &mut self.buffers) {
-            for plane in buffers.mix.planes_mut().planes() {
+            for plane in buffers.mix.iter_planes_mut() {
                 plane.fill(0.0);
             }
         }
@@ -671,25 +693,25 @@ impl Mixer {
                     return Ok(0);
                 };
                 encoder.encode_float(
-                    &buffers.interleaved.samples()[..self.config.mix_mode.sample_count_in_frame()],
+                    &buffers.interleaved[..self.config.mix_mode.sample_count_in_frame()],
                     &mut payload[first_payload_byte..total_payload_space],
                 )?
             },
         };
 
         // Once a call has negotiated DAVE, a frame leaves end-to-end encrypted or
-        // not at all: without a ready session, or with a lock poisoned by a panic
-        // elsewhere, the frame is dropped, as libdave's encryptor does.
+        // not at all: without a key, or with a lock poisoned by a panic
+        // elsewhere, the frame is dropped, as libdave's encryptor does. The
+        // session itself may be busy with the keys of the next group for long.
         if conn.dave_protocol_version.load(Ordering::Relaxed) != 0 {
-            let Ok(mut session) = conn.dave_session.write() else {
+            if conn.dave_session.is_poisoned() {
                 return Ok(0);
+            }
+            let frame = &payload[first_payload_byte..first_payload_byte + payload_len];
+            let encrypted = match conn.dave_sender.encrypt_opus(frame) {
+                Err(davey::errors::EncryptError::NotReady) => return Ok(0),
+                encrypted => encrypted?.into_owned(),
             };
-            let Some(dave_session) = session.as_mut().filter(|s| s.is_ready()) else {
-                return Ok(0);
-            };
-            let encrypted = dave_session
-                .encrypt_opus(&payload[first_payload_byte..first_payload_byte + payload_len])?
-                .into_owned();
             payload_len = encrypted.len();
 
             payload[first_payload_byte..first_payload_byte + payload_len]
@@ -715,7 +737,7 @@ impl Mixer {
     }
 
     #[inline]
-    pub(crate) fn send_packet(&self, packet: &[u8]) -> Result<()> {
+    pub(crate) fn send_packet(&mut self, packet: &[u8]) -> Result<()> {
         #[cfg(test)]
         let send_status = if let Some(OutputMode::Raw(tx)) = &self.config.override_connection {
             // This case has been handled before buffer clearing in `mix_and_build_packet`.
@@ -735,10 +757,10 @@ impl Mixer {
     }
 
     #[inline]
-    fn send_packet_(&self, packet: &[u8]) -> Result<()> {
+    fn send_packet_(&mut self, packet: &[u8]) -> Result<()> {
         let conn = self
             .conn_active
-            .as_ref()
+            .as_mut()
             .expect("Shouldn't be mixing packets without access to a cipher + UDP dest.");
 
         #[cfg(test)]
@@ -747,12 +769,14 @@ impl Mixer {
             drop(tx.send(packet.to_vec().into()));
         } else {
             conn.udp_tx.send(packet)?;
+            conn.delivery.repeat(&conn.udp_tx, packet)?;
         }
 
         #[cfg(not(test))]
         {
             // Normal operation: send encrypted payload to UDP Tx task.
             conn.udp_tx.send(packet)?;
+            conn.delivery.repeat(&conn.udp_tx, packet)?;
         }
 
         Ok(())
@@ -767,6 +791,12 @@ impl Mixer {
                 // Not a step from the old deadline: a connection that was made long
                 // after the mixer would owe every packet of the time before it.
                 self.keepalive_deadline = now + UDP_KEEPALIVE_GAP;
+            }
+            // With "receive", the task that hears the others takes what arrives.
+            #[cfg(not(feature = "receive"))]
+            if let Some(data) = conn.delivery.look(now, &conn.udp_tx, &conn.cipher)? {
+                let context = crate::events::CoreContext::DriverDelivery(data);
+                self.fire_event(EventMessage::FireCoreEvent(context))?;
             }
         }
 
@@ -962,6 +992,26 @@ mod dave_tests {
         assert_eq!(prepared_len(&mut mixer), 0, "frame left without E2EE");
     }
 
+    /// Whoever came or went, the call stood still for as long as it took to work
+    /// out the keys of the new group, and the other calls of its thread with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_packet_does_not_wait_for_a_key_change() {
+        let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
+        set_dave(&mut mixer, 1, Some(pending_session()));
+        let lock = Arc::clone(&mixer.conn_active.as_ref().unwrap().dave_session);
+        let (held, holds) = std::sync::mpsc::channel();
+        let change = std::thread::spawn(move || {
+            let _guard = lock.write().unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        holds.recv().unwrap();
+        let began = Instant::now();
+        prepared_len(&mut mixer);
+        assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+        change.join().unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn transport_only_call_still_sends() {
         let (mut mixer, _listeners) = Mixer::mock(Handle::current(), false);
@@ -979,7 +1029,7 @@ mod dave_tests {
 
         let mut packet = vec![0u8; VOICE_PACKET_MAX];
         let mut buffers = MixBuffers::new(mixer.config.mix_mode);
-        buffers.interleaved.copy_interleaved_typed(&buffers.mix);
+        buffers.mix.copy_to_slice_interleaved(&mut buffers.interleaved);
         mixer.buffers = Some(Box::new(buffers));
         let silence = MixType::MixedPcm(MONO_FRAME_SIZE);
         assert!(mixer.prep_packet(silence, &mut packet).unwrap() > 0);

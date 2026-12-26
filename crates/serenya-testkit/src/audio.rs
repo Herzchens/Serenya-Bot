@@ -9,9 +9,8 @@ use resonare::{Container, Delivery, MediaSource, ProviderId};
 use serenya_audio::{Engine, EngineConfig, PipelineEvent, PipelineHandle};
 use songbird::input::codecs::{get_codec_registry, get_probe};
 use songbird::input::{Input, LiveInput, Parsed};
-use symphonia::core::audio::SampleBuffer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -108,6 +107,11 @@ impl Drop for Server {
     }
 }
 
+/// Waits until the other side has had enough.
+async fn left(socket: &mut TcpStream) {
+    while !matches!(socket.read(&mut [0; 64]).await, Ok(0) | Err(_)) {}
+}
+
 impl Server {
     pub async fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -151,8 +155,7 @@ impl Server {
                     seen.lock().unwrap().push(request.clone());
                     let reply = handler(&request);
                     if reply.silent {
-                        tokio::time::sleep(Duration::from_secs(600)).await;
-                        return;
+                        return left(&mut socket).await;
                     }
                     let mut head = format!(
                         "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -181,7 +184,8 @@ impl Server {
                     }
                     let _ = socket.flush().await;
                     if reply.stall {
-                        tokio::time::sleep(Duration::from_secs(600)).await;
+                        drop(reply);
+                        left(&mut socket).await;
                     }
                     let _ = socket.shutdown().await;
                 });
@@ -263,12 +267,16 @@ impl Consumer {
     /// One packet as the mixer would take it: raw bytes and decoded stereo.
     pub async fn packet(&mut self) -> Option<(Vec<u8>, Vec<f32>)> {
         self.ready().await;
-        let packet = self.parsed.format.next_packet().ok()?;
-        let raw = packet.buf().to_vec();
+        self.due().await
+    }
+
+    /// The same without waiting for a pipeline that is behind.
+    pub async fn due(&mut self) -> Option<(Vec<u8>, Vec<f32>)> {
+        let packet = self.parsed.format.next_packet().ok()??;
         let audio = self.parsed.decoder.decode(&packet).expect("decodable");
-        let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
-        samples.copy_interleaved_ref(audio);
-        Some((raw, samples.samples().to_vec()))
+        let mut samples = Vec::new();
+        audio.copy_to_vec_interleaved(&mut samples);
+        Some((packet.data.into_vec(), samples))
     }
 
     /// At least `seconds` of stereo audio, or less at the end of the stream.

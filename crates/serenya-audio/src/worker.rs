@@ -7,11 +7,13 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use resonare::Codec;
-use symphonia::core::formats::Packet;
+use symphonia::core::packet::Packet;
 use tokio::sync::oneshot;
 
+use crate::cuts::Cuts;
 use crate::demux::{Media, OUTPUT_RATE};
 use crate::engine::Active;
+use crate::engine::OpenOptions;
 use crate::error::AudioError;
 use crate::pipeline::{
     CHUNK_FRAMES, Chunk, Command, Item, PCM_CHUNK_BYTES, Parked, Shared, StreamInfo, to_duration,
@@ -28,6 +30,12 @@ const PREROLL: Duration = Duration::from_millis(80);
 /// Packets inspected before committing to passthrough.
 const PASSTHROUGH_PROBE_PACKETS: usize = 25;
 const PREBUFFER_FRAMES: u64 = OUTPUT_RATE as u64 / 5;
+/// From this far ahead of a cut, that much more is queued: the source is asked
+/// for another part of the track there, which takes a moment.
+const CUT_NEAR: u64 = 6 * OUTPUT_RATE as u64;
+const CUT_RESERVE: u64 = 3 * OUTPUT_RATE as u64;
+/// Decoded audio fades out before a cut, and in after it.
+const CUT_FADE: u64 = OUTPUT_RATE as u64 / 100;
 
 type Reply = oneshot::Sender<Result<(), AudioError>>;
 
@@ -37,9 +45,9 @@ struct Dsp {
     processor: Box<dyn Processor>,
     fed: u64,
     produced: u64,
-    /// Input index and source position where the current timeline began.
-    segment_input: u64,
-    segment_source: Option<u64>,
+    /// Input index and source position where each part of the timeline began,
+    /// those between two cuts. Empty until there is input after a jump.
+    parts: VecDeque<(u64, u64)>,
 }
 
 impl Dsp {
@@ -48,13 +56,33 @@ impl Dsp {
             processor,
             fed: 0,
             produced: 0,
-            segment_input: 0,
-            segment_source: None,
+            parts: VecDeque::new(),
         }
     }
 
     fn source_of(&self, input_frame: u64) -> u64 {
-        self.segment_source.unwrap_or(0) + input_frame.saturating_sub(self.segment_input)
+        let part = self.parts.iter().rev().find(|part| part.0 <= input_frame);
+        let (input, source) = part.or(self.parts.front()).copied().unwrap_or((0, 0));
+        source + input_frame.saturating_sub(input)
+    }
+
+    /// The next input frame is `source` of the track.
+    fn continue_at(&mut self, source: u64) {
+        if self.parts.is_empty() {
+            self.processor.begin(source);
+        } else {
+            let left_out = source.saturating_sub(self.source_of(self.fed));
+            if left_out == 0 {
+                return;
+            }
+            self.processor.skipped(left_out);
+            // What is heard by now needs no older part.
+            let heard = self.processor.source_frame(self.produced);
+            while self.parts.get(1).is_some_and(|part| part.0 <= heard) {
+                self.parts.pop_front();
+            }
+        }
+        self.parts.push_back((self.fed, source));
     }
 
     /// Drains the processor into `out`.
@@ -70,6 +98,53 @@ impl Dsp {
 struct PacketEncoder {
     encoder: opus2::Encoder,
     clip: opus2::SoftClip,
+    /// What the library chose for itself.
+    usual: i32,
+    effort: Effort,
+    /// The track has had something in reserve since it started or was sought.
+    had_reserve: bool,
+}
+
+/// How much the encoder does for a packet. The bitrate is always the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Effort {
+    Usual,
+    /// Without analysing the music first: a third cheaper. Recordings encoded
+    /// both ways differed by 0.4 dB of noise, but a pure tone by 10 dB, so this
+    /// is only for a machine that would otherwise leave out music.
+    Thrifty,
+    /// All the encoder can do without, for less than half the usual cost.
+    /// Recordings lose another 0.3 dB. Better than silence, and only used
+    /// instead of it.
+    Least,
+}
+
+impl Effort {
+    fn complexity(self, usual: i32) -> i32 {
+        match self {
+            Self::Usual => usual,
+            Self::Thrifty => usual.min(6),
+            Self::Least => 0,
+        }
+    }
+
+    /// For the next packet of a track that has `queued` of `capacity` left. On
+    /// a machine that cannot keep up, all tracks stay near the first limit, so
+    /// it leaves enough to outlast a moment in which nothing gets done. Below
+    /// the second, that was not enough. Each effort lasts until there is a
+    /// reserve again, so that it does not change at every packet.
+    fn next(self, crowded: bool, had_reserve: bool, queued: u64, capacity: u64) -> Self {
+        let below = |quarters| queued < capacity / 4 * quarters;
+        if !crowded {
+            Self::Usual
+        } else if had_reserve && below(if self == Self::Least { 2 } else { 1 }) {
+            Self::Least
+        } else if below(if self == Self::Usual { 2 } else { 3 }) {
+            Self::Thrifty
+        } else {
+            Self::Usual
+        }
+    }
 }
 
 impl PacketEncoder {
@@ -81,9 +156,23 @@ impl PacketEncoder {
         let bitrate = opus2::Bitrate::Bits(i32::try_from(bitrate).unwrap_or(i32::MAX));
         encoder.set_bitrate(bitrate).map_err(failed)?;
         Ok(Self {
+            usual: encoder.get_complexity().map_err(failed)?,
             encoder,
             clip: opus2::SoftClip::new(stereo),
+            effort: Effort::Usual,
+            had_reserve: false,
         })
+    }
+
+    fn set_effort(&mut self, effort: Effort) -> Result<(), AudioError> {
+        if effort == self.effort {
+            return Ok(());
+        }
+        self.encoder
+            .set_complexity(effort.complexity(self.usual))
+            .map_err(|e| AudioError::Internal(e.to_string()))?;
+        self.effort = effort;
+        Ok(())
     }
 
     /// Appends the packet to `out` behind its length, as in a DCA stream.
@@ -118,6 +207,14 @@ pub(crate) struct Worker {
     anchor: Option<i64>,
     produced: u64,
     skip_until: i64,
+    cuts: Cuts,
+    /// Where to go on, once a cut is reached.
+    crossing: Option<u64>,
+    /// Nothing from behind the last cut has arrived. It is asked for only when
+    /// it is read, so the worker must not rest before.
+    landing: bool,
+    /// Where decoded audio fades in.
+    fade_in_at: Option<u64>,
     resampler: Option<To48k>,
     dsp: Option<Dsp>,
     decoded: Vec<f32>,
@@ -145,12 +242,17 @@ impl Worker {
     pub fn new(
         shared: Arc<Shared>,
         spec: SourceSpec,
-        mode: Mode,
-        processor: Option<Box<dyn Processor>>,
-        encode: Option<u32>,
+        options: OpenOptions,
         capacity: u64,
         passthrough_capacity: u64,
     ) -> Self {
+        let OpenOptions {
+            start: _,
+            mode,
+            processor,
+            encode,
+            cuts,
+        } = options;
         Self {
             shared,
             spec,
@@ -169,6 +271,10 @@ impl Worker {
             anchor: None,
             produced: 0,
             skip_until: 0,
+            cuts,
+            crossing: None,
+            landing: false,
+            fade_in_at: None,
             resampler: None,
             dsp: processor.map(Dsp::new),
             decoded: Vec::new(),
@@ -231,6 +337,7 @@ impl Worker {
             self.mode = Mode::Encode;
         }
         self.drop_unused();
+        self.cuts.from(to_frames(start));
         let media = self.media.as_ref().ok_or(AudioError::Stopped)?;
         let info = StreamInfo {
             mode: self.mode,
@@ -241,7 +348,7 @@ impl Worker {
             seekable: !self.live,
         };
         if !start.is_zero() && !self.live {
-            self.seek(to_frames(start))?;
+            self.go_to(to_frames(start))?;
         }
         Ok(info)
     }
@@ -258,7 +365,7 @@ impl Worker {
             let Some(packet) = media.next_packet()? else {
                 break;
             };
-            let samples = opus2::packet::get_nb_samples(packet.buf(), OUTPUT_RATE);
+            let samples = opus2::packet::get_nb_samples(&packet.data, OUTPUT_RATE);
             self.peeked.push_back(packet);
             if samples.ok() != Some(CHUNK_FRAMES) {
                 return Ok(false);
@@ -274,10 +381,23 @@ impl Worker {
         let Some(media) = &mut self.media else {
             return Err(AudioError::Stopped);
         };
-        let packet = media.next_packet()?;
+        let mut packet = media.next_packet()?;
+        while packet.is_none()
+            && let Some(mut next) = self.spec.next_part()?
+        {
+            if self.mode == Mode::Passthrough {
+                if next.details.codec != Codec::Opus {
+                    let reason = "the stream changes its codec".into();
+                    return Err(AudioError::Unsupported(reason));
+                }
+                next.drop_decoder();
+            }
+            *media = next;
+            packet = media.next_packet()?;
+        }
         if let Some(packet) = &packet {
             let (read, _) = self.shared.counters.supply.last_read();
-            self.last_packet = packet.buf().len() as u64;
+            self.last_packet = packet.data.len() as u64;
             self.unpacked = match read == self.read {
                 true => self.unpacked + self.last_packet,
                 false => 0,
@@ -308,6 +428,58 @@ impl Worker {
         if self.live {
             return Err(AudioError::NotSeekable);
         }
+        self.go_to(target48)?;
+        // Whoever goes into a cut wants to hear it.
+        self.cuts.from(target48 + 1);
+        Ok(())
+    }
+
+    /// Source position of what is decoded next.
+    fn decoded_to(&self) -> u64 {
+        let decoded = self
+            .anchor
+            .map_or(0, |a| a.saturating_add_unsigned(self.produced));
+        decoded.max(self.skip_until).max(0) as u64
+    }
+
+    /// How much is queued before the worker rests.
+    fn wanted(&self) -> u64 {
+        let near = self
+            .cuts
+            .next()
+            .is_some_and(|cut| cut.start.saturating_sub(self.decoded_to()) <= CUT_NEAR);
+        let near = near || self.crossing.is_some() || self.landing;
+        self.capacity + if near { CUT_RESERVE } else { 0 }
+    }
+
+    /// Goes on at the end of a cut, as if nothing had been there.
+    fn cross(&mut self, target48: u64) -> Result<(), AudioError> {
+        self.resampler = None;
+        if target48 == Cuts::END {
+            return self.drain();
+        }
+        self.move_source(target48)?;
+        self.landing = true;
+        self.fade_in_at = Some(target48);
+        Ok(())
+    }
+
+    fn go_to(&mut self, target48: u64) -> Result<(), AudioError> {
+        self.move_source(target48)?;
+        self.crossing = None;
+        self.landing = false;
+        self.fade_in_at = None;
+        self.pending.clear();
+        self.pending_start = target48;
+        self.pending_end = target48;
+        if let Some(dsp) = &mut self.dsp {
+            dsp.flush(&mut self.processed);
+            dsp.parts.clear();
+        }
+        Ok(())
+    }
+
+    fn move_source(&mut self, target48: u64) -> Result<(), AudioError> {
         let from = to_duration(target48).saturating_sub(PREROLL);
         let decoded_to = self
             .anchor
@@ -316,12 +488,11 @@ impl Worker {
             self.reopen(from)?;
         } else if self.jumpable {
             let jumped = self.media.as_mut().is_some_and(|media| {
-                let pre_skip = u64::from(media.details.pre_skip);
                 // Landing past the target itself, not past the pre-rolled
                 // request, means the demuxer could not go back.
                 media
-                    .seek(from + to_duration(pre_skip))
-                    .is_ok_and(|landed| landed <= (target48 + pre_skip) as i64)
+                    .seek(from)
+                    .is_ok_and(|landed| landed <= target48 as i64)
             });
             if jumped {
                 self.reset_timeline();
@@ -334,14 +505,6 @@ impl Worker {
         }
         self.skip_until = target48 as i64;
         self.drained = false;
-        self.pending.clear();
-        self.pending_start = target48;
-        self.pending_end = target48;
-        if let Some(dsp) = &mut self.dsp {
-            dsp.flush(&mut self.processed);
-            dsp.segment_input = dsp.fed;
-            dsp.segment_source = None;
-        }
         Ok(())
     }
 
@@ -349,7 +512,7 @@ impl Worker {
         if let Some(mut old) = self.dsp.take() {
             old.flush(&mut self.processed);
             self.pending.extend_from_slice(&self.processed);
-            if old.segment_source.is_some() {
+            if !old.parts.is_empty() {
                 self.pending_end = self.pending_end.max(old.source_of(old.fed));
             }
         }
@@ -368,10 +531,7 @@ impl Worker {
             self.pending_end = end;
             return;
         };
-        if dsp.segment_source.is_none() {
-            dsp.segment_source = Some(start);
-            dsp.processor.begin(start);
-        }
+        dsp.continue_at(start);
         self.processed.clear();
         dsp.processor.process(block, &mut self.processed);
         dsp.fed += block.len() as u64 / 2;
@@ -383,7 +543,8 @@ impl Worker {
 
     fn emit_resampled(&mut self) {
         let frames = self.resampled.len() / 2;
-        let Some(anchor) = self.anchor else {
+        // What follows the start of a cut is not heard.
+        let (Some(anchor), None) = (self.anchor, self.crossing) else {
             return;
         };
         let start = anchor.saturating_add_unsigned(self.produced);
@@ -392,8 +553,44 @@ impl Worker {
             .skip_until
             .saturating_sub(start)
             .clamp(0, frames as i64);
-        if (skip as usize) < frames {
-            self.feed(skip as usize, (start + skip).max(0) as u64);
+        if (skip as usize) >= frames {
+            return;
+        }
+        let first = (start + skip).max(0) as u64;
+        let mut left = frames - skip as usize;
+        if let Some(cut) = self.cuts.reached(first + left as u64) {
+            self.crossing = Some(cut.end);
+            left = cut.start.saturating_sub(first) as usize;
+            self.resampled.truncate((skip as usize + left) * 2);
+        }
+        let ends = self.crossing.map(|_| first + left as u64);
+        let ends = ends.or(self.cuts.next().map(|cut| cut.start));
+        self.fade(skip as usize, first, ends);
+        if left > 0 {
+            self.landing = false;
+            self.feed(skip as usize, first);
+        }
+    }
+
+    /// Fades `resampled[from..]`, which starts at source position `start`, at
+    /// the edges of cuts.
+    fn fade(&mut self, from: usize, start: u64, ends: Option<u64>) {
+        let frames = self.resampled[from * 2..].as_chunks_mut::<2>().0;
+        let end = start + frames.len() as u64;
+        let fades_in = self.fade_in_at.is_some_and(|at| start < at + CUT_FADE);
+        if !fades_in && ends.is_none_or(|at| at > end + CUT_FADE) {
+            self.fade_in_at = None;
+            return;
+        }
+        for (frame, position) in frames.iter_mut().zip(start..) {
+            let since = self
+                .fade_in_at
+                .map_or(CUT_FADE, |at| position.saturating_sub(at));
+            let until = ends.map_or(CUT_FADE, |at| at.saturating_sub(position));
+            let gain = since.min(until).min(CUT_FADE) as f32 / CUT_FADE as f32;
+            for sample in frame {
+                *sample *= gain;
+            }
         }
     }
 
@@ -402,7 +599,6 @@ impl Worker {
             return Err(AudioError::Stopped);
         };
         let timestamp = media.timestamp48(packet);
-        let pre_skip = i64::from(media.details.pre_skip);
         let rate = match media.decode(packet, &mut self.decoded)? {
             Some(rate) => rate,
             // Conceal a damaged packet with silence to keep the timeline.
@@ -423,7 +619,7 @@ impl Worker {
         self.resampled.clear();
         if self.resampler.as_ref().is_none_or(|r| r.rate() != rate) {
             if let Some(mut old) = self.resampler.take() {
-                old.finish(&mut self.resampled)?;
+                old.finish(&mut self.resampled);
                 self.emit_resampled();
                 self.resampled.clear();
                 self.anchor = self
@@ -433,10 +629,9 @@ impl Worker {
             }
             self.resampler = Some(To48k::new(rate)?);
         }
-        self.anchor
-            .get_or_insert(self.base48 + timestamp - pre_skip);
+        self.anchor.get_or_insert(self.base48 + timestamp);
         if let Some(resampler) = &mut self.resampler {
-            resampler.push(&self.decoded, &mut self.resampled)?;
+            resampler.push(&self.decoded, &mut self.resampled);
         }
         self.emit_resampled();
         Ok(())
@@ -445,13 +640,13 @@ impl Worker {
     fn drain(&mut self) -> Result<(), AudioError> {
         self.resampled.clear();
         if let Some(mut resampler) = self.resampler.take() {
-            resampler.finish(&mut self.resampled)?;
+            resampler.finish(&mut self.resampled);
             self.emit_resampled();
         }
         if let Some(dsp) = &mut self.dsp {
             dsp.flush(&mut self.processed);
             self.pending.extend_from_slice(&self.processed);
-            if dsp.segment_source.is_some() {
+            if !dsp.parts.is_empty() {
                 self.pending_end = self.pending_end.max(dsp.source_of(dsp.fed));
             }
         }
@@ -470,6 +665,9 @@ impl Worker {
             return;
         }
         if let Some((target48, reply)) = swap {
+            if let Some(encoder) = &mut self.encoder {
+                encoder.had_reserve = false;
+            }
             while let Some(old) = state.queue.pop_front() {
                 if let Item::Audio(chunk) = old {
                     state.recycle(chunk.data);
@@ -528,6 +726,24 @@ impl Worker {
         Ok(())
     }
 
+    /// Encodes with less effort while there is no time for more.
+    fn spare_effort(&mut self, queued: u64, pool: &Pool) -> Result<(), AudioError> {
+        let Some(encoder) = &mut self.encoder else {
+            return Ok(());
+        };
+        encoder.had_reserve |= queued >= self.capacity / 2;
+        let next = |crowded| {
+            let had = encoder.had_reserve;
+            encoder.effort.next(crowded, had, queued, self.capacity)
+        };
+        // Asked of the pool, which all workers share, only when it matters.
+        let effort = match next(true) {
+            Effort::Usual => Effort::Usual,
+            _ => next(pool.is_crowded()),
+        };
+        encoder.set_effort(effort)
+    }
+
     /// Does a bounded step of work. `Ok(None)` once the source is exhausted,
     /// `Some(true)` when a chunk was queued.
     fn produce_pcm(&mut self) -> Result<Option<bool>, AudioError> {
@@ -535,6 +751,10 @@ impl Worker {
         if full || (self.drained && !self.pending.is_empty()) {
             self.push_pcm()?;
             return Ok(Some(true));
+        }
+        if let Some(target48) = self.crossing.take() {
+            self.cross(target48)?;
+            return Ok(Some(false));
         }
         if self.drained {
             return Ok(None);
@@ -550,29 +770,36 @@ impl Worker {
         let Some(packet) = self.next_packet()? else {
             return Ok(None);
         };
-        let Ok(samples) = opus2::packet::get_nb_samples(packet.buf(), OUTPUT_RATE) else {
+        let Ok(samples) = opus2::packet::get_nb_samples(&packet.data, OUTPUT_RATE) else {
             return Ok(Some(false));
         };
-        let Ok(length) = i16::try_from(packet.buf().len()) else {
+        let Ok(length) = i16::try_from(packet.data.len()) else {
             return Ok(Some(false));
         };
         let Some(media) = &self.media else {
             return Err(AudioError::Stopped);
         };
         let timestamp = media.timestamp48(&packet);
-        let pre_skip = i64::from(media.details.pre_skip);
-        let anchor = *self
-            .anchor
-            .get_or_insert(self.base48 + timestamp - pre_skip);
+        let anchor = *self.anchor.get_or_insert(self.base48 + timestamp);
         let start = anchor.saturating_add_unsigned(self.produced);
         self.produced += samples as u64;
         let end = start.saturating_add_unsigned(samples as u64);
         if end <= self.skip_until {
             return Ok(Some(false));
         }
+        // Whole packets only: one that is mostly before the cut is still heard.
+        if let Some(cut) = self.cuts.reached(start.max(0) as u64 + samples as u64 / 2) {
+            if cut.end == Cuts::END {
+                return Ok(None);
+            }
+            self.move_source(cut.end)?;
+            self.landing = true;
+            return Ok(Some(false));
+        }
+        self.landing = false;
         let mut data = self.buffer();
         data.extend_from_slice(&length.to_le_bytes());
-        data.extend_from_slice(packet.buf());
+        data.extend_from_slice(&packet.data);
         self.push(Item::Audio(Chunk {
             data,
             end48: end.max(0) as u64,
@@ -584,6 +811,10 @@ impl Worker {
     fn handle(&mut self, command: Command, failure: &mut Option<AudioError>, done: &mut bool) {
         match command {
             Command::Processor(processor) => self.set_processor(processor),
+            Command::Cuts(cuts) => {
+                self.cuts = cuts;
+                self.cuts.from(self.decoded_to());
+            }
             Command::Seek { target48, reply } => {
                 if let Some(error) = failure {
                     let _ = reply.send(Err(error.clone()));
@@ -633,7 +864,11 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         // Dropping pending seek replies reports `Stopped`.
-        let commands = std::mem::take(&mut self.shared.lock().commands);
+        let commands = {
+            let mut state = self.shared.lock();
+            state.ended = true;
+            std::mem::take(&mut state.commands)
+        };
         drop(commands);
         drop(self.held.take());
         self.shared.exited.send_replace(true);
@@ -717,7 +952,15 @@ impl Run {
     /// Hands the worker to a thread.
     pub fn submit(self: Box<Self>) {
         let pool = self.pool.clone();
-        pool.submit(self);
+        let reserve = {
+            let state = self.worker.shared.lock();
+            // After a seek nothing of what is queued will be heard.
+            match self.worker.swap.is_some() || !state.commands.is_empty() {
+                true => Duration::ZERO,
+                false => to_duration(state.queued_frames),
+            }
+        };
+        pool.submit(self, reserve);
     }
 
     /// Ends the pipeline: buffered audio plays out, then the error is reported.
@@ -739,7 +982,7 @@ impl Run {
     fn park(self: Box<Self>) -> Option<Box<Self>> {
         let shared = self.worker.shared.clone();
         let mut state = shared.lock();
-        let capacity = self.worker.capacity;
+        let capacity = self.worker.wanted();
         // Looked at with the state locked: what arrives from here on finds the
         // worker parked.
         let starved = !self.done && self.ready.is_none() && self.worker.starved();
@@ -795,17 +1038,17 @@ impl Run {
                 }
                 since = Instant::now();
             }
-            let command = {
+            let (command, queued) = {
                 let mut state = worker.shared.lock();
                 if state.closed || state.consumed_end || worker.shared.cancel.is_cancelled() {
                     return Pause::Over;
                 }
                 let command = state.commands.pop_front();
-                let wanted = worker.swap.is_some() || state.queued_frames < worker.capacity;
+                let wanted = worker.swap.is_some() || state.queued_frames < worker.wanted();
                 if command.is_none() && (self.done || !wanted) {
                     return Pause::Waiting;
                 }
-                command
+                (command, state.queued_frames)
             };
             if let Some(command) = command {
                 worker.handle(command, &mut self.failure, &mut self.done);
@@ -815,7 +1058,10 @@ impl Run {
                 return Pause::Waiting;
             }
             let produced = match worker.mode {
-                Mode::Transcode | Mode::Encode => worker.produce_pcm(),
+                Mode::Encode => worker
+                    .spare_effort(queued, &self.pool)
+                    .and_then(|()| worker.produce_pcm()),
+                Mode::Transcode => worker.produce_pcm(),
                 Mode::Passthrough => worker.produce_opus(),
             };
             match produced {
@@ -857,5 +1103,143 @@ impl Run {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::pipeline::PipelineHandle;
+
+    /// Presses a button in the moment the worker lets go of everything.
+    struct Late {
+        handle: PipelineHandle,
+        answer: std::sync::mpsc::Sender<tokio::task::JoinHandle<Result<(), AudioError>>>,
+    }
+
+    impl Drop for Late {
+        fn drop(&mut self) {
+            let handle = self.handle.clone();
+            let (asked, seen) = std::sync::mpsc::channel();
+            let task = tokio::spawn(async move {
+                let mut seek = std::pin::pin!(handle.seek(Duration::from_secs(1)));
+                let first = std::future::poll_fn(|cx| {
+                    let first = seek.as_mut().poll(cx);
+                    let _ = asked.send(());
+                    std::task::Poll::Ready(first)
+                });
+                match first.await {
+                    std::task::Poll::Ready(result) => result,
+                    std::task::Poll::Pending => seek.await,
+                }
+            });
+            seen.recv().unwrap();
+            self.answer.send(task).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_a_track_that_runs_out_on_a_busy_machine_is_encoded_with_less_effort() {
+        use Effort::{Least, Thrifty, Usual};
+        const FULL: u64 = 5 * OUTPUT_RATE as u64;
+        const QUARTER: u64 = FULL / 4;
+        // A machine with time to spare fills the queue as usual.
+        for effort in [Usual, Thrifty, Least] {
+            assert_eq!(effort.next(false, true, 0, FULL), Usual);
+        }
+        let next = |effort: Effort, queued| effort.next(true, true, queued, FULL);
+        assert_eq!(next(Usual, 2 * QUARTER), Usual);
+        assert_eq!(next(Usual, 2 * QUARTER - 1), Thrifty);
+        assert_eq!(next(Thrifty, QUARTER), Thrifty);
+        assert_eq!(next(Thrifty, QUARTER - 1), Least);
+        // Until there is a reserve, not until the first packet of it.
+        assert_eq!(next(Least, 2 * QUARTER - 1), Least);
+        assert_eq!(next(Least, 2 * QUARTER), Thrifty);
+        assert_eq!(next(Thrifty, 3 * QUARTER - 1), Thrifty);
+        assert_eq!(next(Thrifty, 3 * QUARTER), Usual);
+        // A track that has just started is no sign of a machine in need.
+        assert_eq!(Usual.next(true, false, 0, FULL), Thrifty);
+        assert_eq!(Thrifty.next(true, false, QUARTER - 1, FULL), Thrifty);
+    }
+
+    #[test]
+    fn nothing_is_heard_of_a_change_of_effort() {
+        let tone = |at: usize| {
+            let t = at as f32 / OUTPUT_RATE as f32;
+            0.3 * (t * 440.0 * std::f32::consts::TAU).sin()
+        };
+        let play = |effort: &dyn Fn(usize) -> Effort| {
+            let mut encoder = PacketEncoder::new(128_000).unwrap();
+            let usual = encoder.encoder.get_complexity().unwrap();
+            let mut decoder = opus2::Decoder::new(OUTPUT_RATE, opus2::Channels::Stereo).unwrap();
+            let mut heard = Vec::new();
+            for packet in 0..100 {
+                let effort = effort(packet);
+                encoder.set_effort(effort).unwrap();
+                let complexity = encoder.encoder.get_complexity().unwrap();
+                assert_eq!(complexity, effort.complexity(usual));
+                let first = packet * CHUNK_FRAMES;
+                let mut samples: Vec<f32> = (first..first + CHUNK_FRAMES)
+                    .flat_map(|at| [tone(at); 2])
+                    .collect();
+                let mut data = Vec::new();
+                encoder.encode(&mut samples, &mut data).unwrap();
+                let mut out = vec![0.0; CHUNK_FRAMES * 2];
+                let frames = decoder.decode_float(&data[2..], &mut out, false).unwrap();
+                assert_eq!(frames, CHUNK_FRAMES);
+                heard.extend(out);
+            }
+            heard
+        };
+        // How far each packet is from the tone, after what the encoder holds
+        // back and the first packets, in which it finds its level.
+        let worst = |heard: Vec<f32>| {
+            let held = 312;
+            let off = (10 * CHUNK_FRAMES..99 * CHUNK_FRAMES)
+                .map(|at| (heard[at * 2] - tone(at - held)).abs());
+            off.fold(0.0, f32::max)
+        };
+        let steady = worst(play(&|_| Effort::Usual));
+        assert!(steady < 0.02, "{steady}");
+        for less in [Effort::Thrifty, Effort::Least] {
+            let alone = worst(play(&|_| less));
+            let changed = worst(play(&|packet| match packet / 10 % 2 {
+                0 => Effort::Usual,
+                _ => less,
+            }));
+            // The change itself adds nothing to what the lower effort costs.
+            assert!(changed < alone * 1.2, "{less:?}: {changed} against {alone}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_seek_while_the_worker_ends_is_answered() {
+        let (shared, _events) = Shared::new(CancellationToken::new(), Arc::default(), 0);
+        let info = Arc::new(StreamInfo {
+            mode: Mode::Transcode,
+            codec: Codec::Mp3,
+            channels: 2,
+            duration: None,
+            live: false,
+            seekable: true,
+        });
+        let handle = PipelineHandle {
+            shared: shared.clone(),
+            info,
+        };
+        let (answer, answers) = std::sync::mpsc::channel();
+        let late = Late {
+            handle: handle.clone(),
+            answer,
+        };
+        let active = Active::new(&Arc::<AtomicUsize>::default());
+        drop(Guard::new(shared, active, late));
+        let answered = tokio::time::timeout(Duration::from_secs(5), answers.recv().unwrap());
+        let answered = answered.await.expect("the seek waits for ever");
+        assert_eq!(answered.unwrap(), Err(AudioError::Stopped));
     }
 }

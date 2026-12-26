@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use super::registry::{self, Command, Kind, Positional, Word};
+use super::registry::{self, Command, Kind, OWN_SWITCH, Positional, Word};
 use crate::domain::input::{self, Unit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,14 +41,23 @@ pub enum ParseError {
     Invalid { option: String, value: String },
     #[error("{}", crate::tr!("syntax.missing", option = .0))]
     Missing(&'static str),
+    #[error("{}", either(.0, .1))]
+    MissingEither(&'static str, &'static str),
     #[error("{}", crate::tr!("syntax.unexpected", argument = .0))]
     Unexpected(String),
     #[error("{}", crate::tr!("syntax.quote"))]
     Quote,
     #[error("{}", crate::tr!("syntax.subcommand", choices = .0))]
     Subcommand(String),
+    #[error("{}", crate::tr!("syntax.bare_channel"))]
+    BareChannel,
     #[error("{0}")]
     Input(#[from] input::InputError),
+}
+
+fn either(one: &str, other: &str) -> String {
+    let option = crate::tr!("syntax.either", one = one, other = other);
+    crate::tr!("syntax.missing", option = option)
 }
 
 impl Invocation {
@@ -180,18 +189,18 @@ impl Invocation {
         {
             return Err(ParseError::Missing(missing.name));
         }
-        let one_of = |a: &str, b: &str, label: &'static str| match (
+        let one_of = |a: &'static str, b: &'static str| match (
             self.values.contains_key(a),
             self.values.contains_key(b),
         ) {
-            (false, false) => Err(ParseError::Missing(label)),
+            (false, false) => Err(ParseError::MissingEither(a, b)),
             (true, true) => Err(ParseError::Unexpected(b.to_owned())),
             _ => Ok(()),
         };
         match self.command.path {
-            "play" | "playlist add" => one_of("query", "attachment", "query or attachment"),
-            "playlist import" => one_of("link", "attachment", "link or attachment"),
-            "remove" => one_of("positions", "owner", "positions or owner"),
+            "play" | "playlist add" => one_of("query", "attachment"),
+            "playlist import" => one_of("link", "attachment"),
+            "remove" => one_of("positions", "owner"),
             _ => Ok(()),
         }
     }
@@ -253,15 +262,19 @@ fn typed(command: &Command, name: &str, raw: &str) -> Result<Value, ParseError> 
         .ok_or_else(|| ParseError::UnknownFlag(name.to_owned()))?;
     Ok(match option.kind {
         Kind::Integer => Value::Integer(raw.parse().map_err(|_| invalid())?),
-        Kind::Boolean => Value::Boolean(match raw.to_ascii_lowercase().as_str() {
-            "true" | "yes" | "on" | "1" => true,
-            "false" | "no" | "off" | "0" => false,
-            _ => return Err(invalid()),
-        }),
+        Kind::Boolean => Value::Boolean(switch(&raw.to_ascii_lowercase()).ok_or_else(invalid)?),
         Kind::User => Value::User(parse_user(raw).ok_or_else(invalid)?),
         Kind::Attachment => return Err(invalid()),
         Kind::Text => Value::Text(canonical_alias(command.path, name, raw)),
     })
+}
+
+fn switch(word: &str) -> Option<bool> {
+    match word {
+        "true" | "yes" | "on" | "1" => Some(true),
+        "false" | "no" | "off" | "0" => Some(false),
+        _ => None,
+    }
 }
 
 /// Prefix-only argument aliases.
@@ -279,6 +292,7 @@ fn canonical_alias(path: &str, option: &str, raw: &str) -> String {
             "bal" => Some("balanced"),
             _ => None,
         },
+        ("settings user", "autoplay") => switch(&lower).map(|on| if on { "on" } else { "off" }),
         ("sleep set", "unit") => Unit::parse(&lower).map(|u| match u {
             Unit::Second => "second",
             Unit::Minute => "minute",
@@ -388,7 +402,9 @@ pub fn parse_prefix(
             }
             None => iter
                 .next_if(|(t, q)| *q || !t.starts_with("--"))
-                .map(|(t, _)| t),
+                .map(|(t, _)| t)
+                // Bare, it means on like any other switch.
+                .or_else(|| (option.choices == OWN_SWITCH).then(|| "on".to_owned())),
         };
         let value = value.ok_or_else(|| ParseError::MissingValue(name.clone()))?;
         invocation.set(&name, typed(command, &name, &value)?)?;
@@ -442,6 +458,14 @@ pub fn parse_prefix(
         && command.option("attachment").is_some()
     {
         invocation.set("attachment", Value::Attachment(attachment))?;
+    }
+    // A bare number is more likely a song in the queue than a channel: "j 114".
+    let channel = (command.path == "join").then(|| invocation.text("channel"));
+    if channel
+        .flatten()
+        .is_some_and(|c| c.trim().parse::<u64>().is_ok())
+    {
+        return Err(ParseError::BareChannel);
     }
     invocation.validate()?;
     Ok(Some(invocation))

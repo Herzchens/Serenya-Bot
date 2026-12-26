@@ -1,5 +1,5 @@
 use crate::tracks::{ReadyState, SeekRequest};
-use std::result::Result as StdResult;
+use std::{result::Result as StdResult, sync::mpsc};
 use symphonia_core::errors::Error as SymphError;
 
 use super::*;
@@ -11,7 +11,7 @@ pub struct InternalTrack {
     pub(crate) mix_state: DecodeState,
     pub(crate) position: Duration,
     pub(crate) play_time: Duration,
-    pub(crate) commands: Receiver<TrackCommand>,
+    pub(crate) commands: mpsc::Receiver<TrackCommand>,
     pub(crate) loops: LoopState,
     pub(crate) callbacks: Callbacks,
 }
@@ -245,13 +245,13 @@ impl<'a> InternalTrack {
                     Ok(MixerInputResultMessage::Seek(parsed, rec, seek_res)) => {
                         match seek_res {
                             Ok(pos) => {
-                                if let Some(time_base) = parsed.decoder.codec_params().time_base {
+                                if let Some(time_base) = parsed.time_base() {
                                     // Update track's position to match the actual timestamp the
                                     // seek landed at.
-                                    let new_time = time_base.calc_time(pos.actual_ts);
-                                    let time_in_float = new_time.seconds as f64 + new_time.frac;
+                                    // Before the start counts as the start.
+                                    let new_time = time_base.calc_time_saturating(pos.actual_ts);
                                     self.position =
-                                        std::time::Duration::from_secs_f64(time_in_float);
+                                        Duration::from_secs_f64(new_time.as_secs_f64().max(0.0));
 
                                     self.callbacks.seeked(self.position);
                                     self.callbacks.playable();
@@ -342,7 +342,10 @@ impl<'a> InternalTrack {
 
         let backseek_needed = time < self.position;
 
-        let time = Time::from(time.as_secs_f64());
+        let time = i64::try_from(time.as_secs())
+            .ok()
+            .and_then(|secs| Time::try_new(secs, time.subsec_nanos()))
+            .unwrap_or(Time::MAX);
         let mut ts = SeekTo::Time {
             time,
             track_id: None,

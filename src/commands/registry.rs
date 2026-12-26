@@ -233,10 +233,29 @@ const LANGUAGE_CODES: &[&str] = &{
     }
     codes
 };
+/// The value of a preference that leaves it to the bot or to the server.
+pub const AUTO: &str = "auto";
+const fn or_auto<const N: usize>(choices: &[&'static str]) -> [&'static str; N] {
+    assert!(choices.len() + 1 == N);
+    let mut all = [AUTO; N];
+    let mut i = 0;
+    while i < choices.len() {
+        all[i + 1] = choices[i];
+        i += 1;
+    }
+    all
+}
+/// The languages the bot itself speaks.
+const DISPLAY_LANGUAGES: &[&str] = &[AUTO, "en", "vi"];
+const OWN_LANGUAGES: &[&str] = &or_auto::<{ LANGUAGE_CODES.len() + 1 }>(LANGUAGE_CODES);
+const OWN_PROVIDERS: &[&str] = &or_auto::<{ PROVIDERS.len() + 1 }>(PROVIDERS);
+const OWN_QUALITIES: &[&str] = &or_auto::<{ QUALITIES.len() + 1 }>(QUALITIES);
+/// A preference that is on, off or left to the server.
+pub const OWN_SWITCH: &[&str] = &[AUTO, "on", "off"];
 pub const MODES: &[&str] = &["strict", "exact", "best"];
 pub const SELECTS: &[&str] = &["auto", "manual"];
 pub const UNITS: &[&str] = &["second", "minute", "hour"];
-pub const LOOPS: &[&str] = &["off", "track", "queue", "all"];
+pub const LOOPS: &[&str] = &["off", "track", "queue", "all", "status"];
 pub const QUALITIES: &[&str] = &[
     "performance",
     "turbo",
@@ -251,10 +270,17 @@ pub const VISIBILITY: &[&str] = &["private", "unlisted", "public"];
 
 /// Filter categories and their effect keys (COMMAND_SPEC section 6).
 pub const FILTERS: &[(&str, &[&str])] = &[
-    ("spatial", &["3d", "8d", "surround", "autopan"]),
+    ("spatial", &["3d", "8d", "16d", "surround", "autopan"]),
     (
         "enhanced",
-        &["bassboost", "trebleboost", "vocalboost", "clarity", "lofi"],
+        &[
+            "bassboost",
+            "trebleboost",
+            "vocalboost",
+            "clarity",
+            "denoise",
+            "lofi",
+        ],
     ),
     (
         "reverb",
@@ -438,7 +464,7 @@ commands! {
         &[opt("query", "Search text or link", Kind::Text).required(), opt("position", "now, next or a queue number", Kind::Text).required(), PROVIDER, LANGUAGE, VERSION, MODE, SELECT],
         greedy(&["position", "query"]), "Queue rights";
     "join", Voice, "Join or move to a voice channel",
-        &[opt("channel", "Channel name, ID or link", Kind::Text), opt("keep_session", "Keep the queue when moving", Kind::Boolean)], greedy(&["channel"]), "Voice member; move is bot owner only";
+        &[opt("channel", "Channel, picked with # or given as a link", Kind::Text), opt("keep_session", "Keep the queue when moving", Kind::Boolean)], greedy(&["channel"]), "Voice member; move is bot owner only";
     "leave", Voice, "Disconnect and clear the session", &[], named(&[]), "Session owner, admin";
     "reconnect", Voice, "Reconnect the voice session", &[], named(&[]), "Session owner, admin";
     "247", Voice, "Stay connected when idle", &[opt("mode", "on, off or status; switches over without it", Kind::Text).choices(SWITCH)], named(&["mode"]), "Admin to change";
@@ -449,7 +475,7 @@ commands! {
     "jump", Queue, "Play a queued track now", &[opt("position", "Queue position", Kind::Integer).required()], named(&["position"]), "Owner of all passed tracks, admin";
     "clear", Queue, "Clear waiting tracks", &[], named(&[]), "Session owner, admin";
     "shuffle", Queue, "Shuffle waiting tracks", &[], named(&[]), "Session owner, admin";
-    "loop", Queue, "Set looping", &[opt("mode", "off, track, queue or all", Kind::Text).choices(LOOPS)], named(&["mode"]), "Session owner, admin";
+    "loop", Queue, "Set looping", &[opt("mode", "off, track, queue, all or status; the next one without it", Kind::Text).choices(LOOPS)], named(&["mode"]), "Session owner, admin";
     "deduplicate", Queue, "Remove identical recordings", &[], named(&[]), "Session owner, admin";
     "search", Discovery, "Search without queueing",
         &[opt("query", "Search text", Kind::Text).required(), PROVIDER, LANGUAGE, opt("type", "Result type", Kind::Text).choices(&["track", "album", "artist", "playlist", "video"]), VERSION],
@@ -489,11 +515,11 @@ commands! {
     "nowplaying", Information, "Show the current track", &[], named(&[]), "Everyone";
     "songinfo", Information, "Recording details", &[QUERY], greedy(&["query"]), "Everyone";
     "lyrics", Information, "Show lyrics", &[QUERY, opt("provider", "Lyrics provider", Kind::Text), opt("format", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"])], greedy(&["query"]), "Everyone";
-    "autoplay", Automation, "Continue with related tracks", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Session owner, admin";
+    "autoplay", Automation, "Continue with related tracks", &[opt("mode", "on, off or status; switches over without it", Kind::Text).choices(SWITCH)], named(&["mode"]), "Session owner, admin";
     "sleep set", Automation, "Stop after a timer", &[opt("amount", "Duration", Kind::Integer).required(), opt("unit", "Unit", Kind::Text).choices(UNITS)], Positional::Time, "Session owner, admin";
     "sleep cancel", Automation, "Cancel the sleep timer", &[], named(&[]), "Session owner, admin";
-    "settings user", Settings, "Your preferences", &[opt("language", "Preferred vocal language", Kind::Text).choices(LANGUAGE_CODES), PROVIDER, MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(QUALITIES), opt("autoplay", "Autoplay preference", Kind::Boolean)], named(&[]), "Everyone";
-    "settings guild", Settings, "Server settings", &[opt("prefix", "Command prefix", Kind::Text), opt("announce", "Announce tracks", Kind::Boolean), opt("vote_percent", "Votes needed, percent", Kind::Integer), opt("allowed_channels", "Text channel IDs, or `all`", Kind::Text), opt("queue_limit", "Maximum queue length", Kind::Integer), opt("voice_timeout", "Idle seconds before leaving", Kind::Integer), opt("quality", "Default quality", Kind::Text).choices(QUALITIES), opt("autoplay", "Default autoplay", Kind::Boolean)], named(&[]), "Admin";
+    "settings user", Settings, "Your preferences", &[opt("display", "Language the bot answers you in", Kind::Text).choices(DISPLAY_LANGUAGES), opt("language", "Preferred vocal language", Kind::Text).choices(OWN_LANGUAGES), opt("provider", "Source provider", Kind::Text).choices(OWN_PROVIDERS), MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(OWN_QUALITIES), opt("autoplay", "Autoplay preference", Kind::Text).choices(OWN_SWITCH)], named(&[]), "Everyone";
+    "settings guild", Settings, "Server settings", &[opt("prefix", "Command prefix", Kind::Text), opt("announce", "Announce tracks", Kind::Boolean), opt("vote_percent", "Votes needed, percent", Kind::Integer), opt("allowed_channels", "Text channel IDs, or `all`", Kind::Text), opt("queue_limit", "Maximum queue length", Kind::Integer), opt("voice_timeout", "Idle seconds before leaving", Kind::Integer), opt("quality", "Default quality", Kind::Text).choices(QUALITIES), opt("autoplay", "Default autoplay", Kind::Boolean), opt("music_only", "Leave out what is not music in YouTube videos", Kind::Boolean)], named(&[]), "Admin";
     "settings reset", Settings, "Reset settings", &[opt("scope", "user or guild", Kind::Text).choices(&["user", "guild"])], named(&["scope"]), "Own, or admin for guild";
     "provider list", Provider, "Enabled providers", &[], named(&[]), "Everyone";
     "provider status", Provider, "Provider health", &[PROVIDER], named(&["provider"]), "Everyone";
@@ -513,7 +539,8 @@ commands! {
     "admin cache", Administration, "Cache status or clear", &[opt("action", "status or clear", Kind::Text).choices(&["status", "clear"])], named(&["action"]), "Bot owner", slash_only;
     "admin sessions", Administration, "Active sessions", &[], named(&[]), "Bot owner", slash_only;
     "admin preflight", Administration, "Run capability checks", &[], named(&[]), "Bot owner", slash_only;
-    "admin maintenance", Administration, "Maintenance mode", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Bot owner", slash_only;
+    "admin maintenance", Administration, "Maintenance mode", &[opt("mode", "on, off or status; switches over without it", Kind::Text).choices(SWITCH)], named(&["mode"]), "Bot owner", slash_only;
+    "server list", Administration, "Servers the bot is in", &[PAGE], named(&["page"]), "Bot owner", slash_only;
     "benchmark", Administration, "Measure memory, CPU and speed", &[opt("seconds", "How long to measure, 1-300", Kind::Integer).required(), opt("probes", "Then test the providers and audio processing", Kind::Boolean)], named(&["seconds"]), "Bot owner", slash_only;
 }
 

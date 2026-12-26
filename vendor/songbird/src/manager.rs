@@ -10,7 +10,6 @@ use crate::{
 };
 #[cfg(feature = "serenity")]
 use async_trait::async_trait;
-use dashmap::DashMap;
 #[cfg(feature = "serenity")]
 use futures::channel::mpsc::UnboundedSender as Sender;
 use parking_lot::RwLock as PRwLock;
@@ -22,7 +21,10 @@ use serenity::{
         voice::VoiceState,
     },
 };
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 use tokio::sync::Mutex;
 #[cfg(feature = "serenity")]
 use tracing::debug;
@@ -44,7 +46,7 @@ struct ClientData {
 #[derive(Debug)]
 pub struct Songbird {
     client_data: OnceLock<ClientData>,
-    calls: DashMap<GuildId, Arc<Mutex<Call>>>,
+    calls: PRwLock<HashMap<GuildId, Arc<Mutex<Call>>>>,
     sharder: Sharder,
     config: PRwLock<Config>,
 }
@@ -71,7 +73,7 @@ impl Songbird {
     pub fn serenity_from_config(config: Config) -> Arc<Self> {
         Arc::new(Self {
             client_data: OnceLock::new(),
-            calls: DashMap::new(),
+            calls: PRwLock::default(),
             sharder: Sharder::Serenity(SerenitySharder::default()),
             config: config.initialise_disposer().into(),
         })
@@ -113,7 +115,7 @@ impl Songbird {
                 shard_count: sender_map.shard_count(),
                 user_id: user_id.into(),
             }),
-            calls: DashMap::new(),
+            calls: PRwLock::default(),
             sharder: Sharder::Twilight(sender_map),
             config: config.initialise_disposer().into(),
         }
@@ -138,9 +140,7 @@ impl Songbird {
     ///
     /// [`Call`]: Call
     pub fn get<G: Into<GuildId>>(&self, guild_id: G) -> Option<Arc<Mutex<Call>>> {
-        self.calls
-            .get(&guild_id.into())
-            .map(|mapref| Arc::clone(&mapref))
+        self.calls.read().get(&guild_id.into()).map(Arc::clone)
     }
 
     /// Retrieves a [`Call`] for the given guild, creating a new one if
@@ -159,6 +159,7 @@ impl Songbird {
 
     fn get_or_insert_inner(&self, guild_id: GuildId) -> Arc<Mutex<Call>> {
         self.calls
+            .write()
             .entry(guild_id)
             .or_insert_with(|| {
                 let info = self
@@ -184,10 +185,12 @@ impl Songbird {
             .clone()
     }
 
-    /// Creates an iterator for all [`Call`]s currently managed.
-    pub fn iter(&self) -> Iter<'_> {
+    /// Creates an iterator for all [`Call`]s managed at this moment.
+    pub fn iter(&self) -> Iter {
+        let calls = self.calls.read();
+        let calls: Vec<_> = calls.iter().map(|(id, call)| (*id, Arc::clone(call))).collect();
         Iter {
-            inner: self.calls.iter().map(|x| (*x.key(), Arc::clone(x.value()))),
+            inner: calls.into_iter(),
         }
     }
 
@@ -250,7 +253,15 @@ impl Songbird {
         };
 
         match stage_1 {
-            Ok(chan) => chan.await.map(|()| call),
+            Ok(chan) => match chan.await {
+                Ok(()) => Ok(call),
+                Err(e) => {
+                    if matches!(e, JoinError::TimedOut) {
+                        call.lock().await.stay(channel_id);
+                    }
+                    Err(e)
+                },
+            },
             Err(e) => Err(e),
         }
     }
@@ -345,15 +356,15 @@ impl Songbird {
 
     async fn remove_inner(&self, guild_id: GuildId) -> JoinResult<()> {
         self.leave(guild_id).await?;
-        self.calls.remove(&guild_id);
+        self.calls.write().remove(&guild_id);
         Ok(())
     }
 }
 
-impl<'a> IntoIterator for &'a Songbird {
-    type Item = <Iter<'a> as Iterator>::Item;
+impl IntoIterator for &Songbird {
+    type Item = <Iter as Iterator>::Item;
 
-    type IntoIter = Iter<'a>;
+    type IntoIter = Iter;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -464,18 +475,12 @@ impl VoiceGatewayManager for Songbird {
     }
 }
 
-type DashMapIter<'a> = dashmap::iter::Iter<'a, GuildId, Arc<Mutex<Call>>>;
-type InnerIter<'a> = std::iter::Map<
-    DashMapIter<'a>,
-    fn(<DashMapIter<'a> as Iterator>::Item) -> (GuildId, Arc<Mutex<Call>>),
->;
-
 /// An iterator over all [`Call`]s currently stored in the manager instance.
-pub struct Iter<'a> {
-    inner: InnerIter<'a>,
+pub struct Iter {
+    inner: std::vec::IntoIter<(GuildId, Arc<Mutex<Call>>)>,
 }
 
-impl Iterator for Iter<'_> {
+impl Iterator for Iter {
     type Item = (GuildId, Arc<Mutex<Call>>);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -502,4 +507,108 @@ impl Iterator for Iter<'_> {
 #[inline]
 fn shard_id(guild_id: u64, shard_count: u64) -> u64 {
     (guild_id >> 22) % shard_count
+}
+
+#[cfg(all(test, feature = "driver", feature = "serenity"))]
+mod tests {
+    use super::*;
+    use crate::driver::Scheduler;
+    use crate::shards::{Shard, VoiceUpdate};
+    use std::time::Duration;
+
+    const GUILD: GuildId = GuildId(std::num::NonZeroU64::MIN);
+
+    /// A gateway that takes every request and answers none.
+    struct Silent;
+
+    #[async_trait]
+    impl VoiceUpdate for Silent {
+        async fn update_voice_state(
+            &self,
+            _: GuildId,
+            _: Option<ChannelId>,
+            _: bool,
+            _: bool,
+        ) -> JoinResult<()> {
+            Ok(())
+        }
+    }
+
+    fn channel(id: u64) -> ChannelId {
+        ChannelId(id.try_into().unwrap())
+    }
+
+    /// In channel 1 as far as Discord is concerned.
+    async fn connected() -> Arc<Songbird> {
+        // The scheduler all tests share ends with the first test that used it.
+        let config = Config::default()
+            .scheduler(Scheduler::default())
+            .driver_timeout(Some(Duration::from_millis(50)))
+            .gateway_timeout(Some(Duration::from_millis(50)));
+        let songbird = Songbird::serenity_from_config(config.clone());
+        let user = UserId(std::num::NonZeroU64::MIN);
+        let mut call = Call::from_config(GUILD, Shard::Generic(Arc::new(Silent)), user, config);
+        drop(call.join(channel(1)).await.unwrap());
+        call.update_state("session".into(), Some(channel(1)));
+        call.update_server("127.0.0.1:1".into(), "token".into());
+        songbird
+            .calls
+            .write()
+            .insert(GUILD, Arc::new(Mutex::new(call)));
+        songbird
+    }
+
+    #[tokio::test]
+    async fn a_move_that_discord_ignores_keeps_the_call() {
+        let songbird = connected().await;
+        let moved = songbird.join(GUILD, channel(2)).await;
+        assert!(matches!(moved, Err(JoinError::TimedOut)), "{moved:?}");
+
+        let call = songbird.get(GUILD).unwrap();
+        let mut call = call.lock().await;
+        assert_eq!(call.current_channel(), Some(channel(1)));
+        assert!(call.current_connection().is_some());
+
+        // An answer that comes late is still followed.
+        call.update_state("session".into(), Some(channel(2)));
+        call.update_server("127.0.0.1:2".into(), "token".into());
+        let now = call.current_connection().unwrap();
+        assert_eq!((now.channel_id, now.endpoint.as_str()), (channel(2), "127.0.0.1:2"));
+    }
+
+    #[tokio::test]
+    async fn a_move_that_discord_began_is_not_taken_back() {
+        let songbird = connected().await;
+        let moving = songbird.join(GUILD, channel(2));
+        let answer = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let call = songbird.get(GUILD).unwrap();
+            // Being muted meanwhile is no answer.
+            call.lock().await.update_state("session".into(), Some(channel(1)));
+            call.lock().await.update_state("session".into(), Some(channel(2)));
+        };
+        let (moved, ()) = tokio::join!(moving, answer);
+        assert!(matches!(moved, Err(JoinError::TimedOut)), "{moved:?}");
+        let call = songbird.get(GUILD).unwrap();
+        let call = call.lock().await;
+        assert_eq!(call.current_channel(), Some(channel(2)));
+        assert!(call.current_connection().is_none());
+    }
+
+    #[tokio::test]
+    async fn news_of_the_old_channel_does_not_end_a_move() {
+        let songbird = connected().await;
+        let moving = songbird.join(GUILD, channel(2));
+        let answer = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let call = songbird.get(GUILD).unwrap();
+            let mut call = call.lock().await;
+            call.update_state("session".into(), Some(channel(1)));
+            call.update_server("127.0.0.1:2".into(), "token".into());
+            call.update_state("session".into(), Some(channel(2)));
+            assert_eq!(call.current_channel(), Some(channel(2)));
+            assert!(call.current_connection().is_some());
+        };
+        let (_, ()) = tokio::join!(moving, answer);
+    }
 }

@@ -3,27 +3,68 @@
 use crate::tr;
 use resonare::{ProviderId, Resolution, TrackInfo};
 use serenya_store::{
-    Entry, ExportFormat, MAX_IMPORT_BYTES, MatchMode, Playlist, PlaylistId, PlaylistRef,
-    Visibility, parse_playlist_json,
+    Entry, Error, ExportFormat, MAX_IMPORT_BYTES, MatchMode, Page, Playlist, PlaylistId,
+    PlaylistRef, Visibility, parse_playlist_json,
 };
 
 use super::playback::Purpose;
-use super::{App, Caller, Failed, Outcome, refuse};
+use super::{App, Caller, Failed, Outcome, refuse, warn};
 use crate::commands::invocation::Invocation;
 use crate::commands::registry::COMMANDS;
 use crate::domain::input::{format_time, parse_positions};
 use crate::domain::queue::NewEntry;
+use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, FileOut, Reply, Row, counted, escape, truncate,
 };
-use crate::ui::views::name;
+use crate::ui::views::{link_label, name};
 
 const PER_PAGE: usize = 10;
+
+/// A list that is read page by page. Its name is part of the control ids.
+#[derive(Clone, Copy)]
+enum Paged {
+    History,
+    Favorites,
+    /// The playlists of a user.
+    Playlists(u64),
+    Playlist(PlaylistId),
+}
+
+impl Paged {
+    fn id(self) -> String {
+        match self {
+            Self::History => "history".into(),
+            Self::Favorites => "favorites".into(),
+            Self::Playlists(owner) => format!("playlists:{owner}"),
+            Self::Playlist(id) => format!("playlist:{id}"),
+        }
+    }
+
+    fn parse(id: &str) -> Option<Self> {
+        match id.split_once(':') {
+            None if id == "history" => Some(Self::History),
+            None if id == "favorites" => Some(Self::Favorites),
+            Some(("playlists", owner)) => owner.parse().ok().map(Self::Playlists),
+            Some(("playlist", id)) => id.parse().ok().map(Self::Playlist),
+            _ => None,
+        }
+    }
+}
 /// Discord allows this many options in one menu.
 const MENU_LIMIT: usize = 25;
 
 fn shown(playlist: &Playlist) -> String {
     escape(&truncate(&playlist.name, 100))
+}
+
+/// Who sees a playlist, in the language spoken.
+fn visibility_name(visibility: Visibility) -> String {
+    match visibility {
+        Visibility::Private => tr!("value.private"),
+        Visibility::Unlisted => tr!("value.unlisted"),
+        Visibility::Public => tr!("value.public"),
+    }
 }
 
 impl App {
@@ -38,7 +79,7 @@ impl App {
         } else {
             format!(" · {}", escape(&truncate(&artists, 60)))
         };
-        let title = escape(&truncate(name(&track), 80));
+        let title = link_label(name(&track), 80);
         // Spotify asks for its mark and a link wherever it is the source.
         let title = if entry.provider == ProviderId::Spotify {
             format!(
@@ -213,12 +254,7 @@ impl App {
                 .collect()
         };
         Ok(
-            match self
-                .services
-                .resolver
-                .resolve(&request.query, &request.options)
-                .await?
-            {
+            match self.look_up(&request.query, &request.options).await? {
                 Resolution::Track(track) => Ok(entries(vec![*track])),
                 Resolution::Collection(collection) => Ok(entries(collection.tracks)),
                 Resolution::Choices(tracks) => Err(self.offer(caller, tracks, mode, purpose)),
@@ -316,50 +352,11 @@ impl App {
             }
             "list" => {
                 let owner = invocation.user("user").unwrap_or(user);
-                let all = store.list_playlists(user, owner).await?;
-                let (page, pages, skip) = crate::ui::views::page_bounds(all.len(), page);
-                let lines: Vec<String> = all
-                    .iter()
-                    .skip(skip)
-                    .take(PER_PAGE)
-                    .map(|p| {
-                        tr!(
-                            "library.list_line",
-                            name = shown(p),
-                            tracks = counted(p.entry_count as u64, "track"),
-                            visibility = p.visibility.key(),
-                            id = p.id
-                        )
-                    })
-                    .collect();
-                let body = if lines.is_empty() {
-                    tr!("library.no_playlists")
-                } else {
-                    lines.join("\n")
-                };
-                Ok(Reply::info(body)
-                    .title(tr!("library.playlists"))
-                    .footer(tr!("page", page = page, pages = pages))
-                    .private())
+                self.playlist_list(caller, owner, page).await
             }
             "info" => {
                 let playlist = self.named(caller, invocation).await?;
-                let (playlist, mut items) = store
-                    .playlist_page(user, playlist.id.into(), page, PER_PAGE)
-                    .await?;
-                self.name_entries(&mut items.items).await;
-                Ok(
-                    Reply::info(self.listing(&items.items, items.page, items.per_page))
-                        .title(truncate(&playlist.name, 100))
-                        .footer(tr!(
-                            "library.info_footer",
-                            page = items.page,
-                            pages = items.total_pages,
-                            tracks = counted(items.total_items as u64, "track"),
-                            visibility = playlist.visibility.key(),
-                            id = playlist.id
-                        )),
-                )
+                self.playlist_info(caller, playlist.id, page).await
             }
             "delete" => {
                 let playlist = self.named(caller, invocation).await?;
@@ -480,7 +477,7 @@ impl App {
                         return Ok(Reply::info(tr!(
                             "library.visibility_is",
                             name = shown(&playlist),
-                            visibility = playlist.visibility.key()
+                            visibility = visibility_name(playlist.visibility)
                         )));
                     }
                 };
@@ -490,7 +487,7 @@ impl App {
                 Ok(Reply::ok(tr!(
                     "library.visibility_now",
                     name = shown(&playlist),
-                    visibility = visibility.key()
+                    visibility = visibility_name(visibility)
                 )))
             }
             "import" => self.import(caller, invocation).await,
@@ -540,11 +537,7 @@ impl App {
             if !link.starts_with("https://") && !link.starts_with("http://") {
                 return refuse(tr!("library.give_a_playlist_link"));
             }
-            let Resolution::Collection(found) = self
-                .services
-                .resolver
-                .resolve(link, &Default::default())
-                .await?
+            let Resolution::Collection(found) = self.look_up(link, &Default::default()).await?
             else {
                 return refuse(tr!("library.that_link_is_not_a"));
             };
@@ -596,16 +589,7 @@ impl App {
             }
             "list" => {
                 let page = invocation.integer("page").unwrap_or(1).max(1);
-                let (_, mut items) = store
-                    .playlist_page(caller.user, favorites.id.into(), page, PER_PAGE)
-                    .await?;
-                self.name_entries(&mut items.items).await;
-                Ok(
-                    Reply::info(self.listing(&items.items, items.page, items.per_page))
-                        .title(tr!("library.favorites"))
-                        .footer(tr!("page", page = items.page, pages = items.total_pages))
-                        .private(),
-                )
+                self.favorite_list(caller, favorites.id, page).await
             }
             _ => {
                 let (_, entries) = store
@@ -626,29 +610,7 @@ impl App {
         match invocation.command.sub().unwrap_or_default() {
             "show" => {
                 let page = invocation.integer("page").unwrap_or(1).max(1);
-                let mut items = store.history_page(caller.user, page, PER_PAGE).await?;
-                self.name_entries(items.items.iter_mut().map(|i| &mut i.entry))
-                    .await;
-                let lines: Vec<String> = items
-                    .items
-                    .iter()
-                    .map(|i| {
-                        format!(
-                            "{} · <t:{}:R>",
-                            self.line(i.position, &i.entry),
-                            i.played_at
-                        )
-                    })
-                    .collect();
-                let body = if lines.is_empty() {
-                    tr!("library.nothing_yet")
-                } else {
-                    lines.join("\n")
-                };
-                Ok(Reply::info(body)
-                    .title(tr!("settings.history"))
-                    .footer(tr!("page", page = items.page, pages = items.total_pages))
-                    .private())
+                self.history_list(caller, page).await
             }
             "replay" => {
                 let position = invocation.integer("position").unwrap_or(0);
@@ -670,5 +632,199 @@ impl App {
                 .private())
             }
         }
+    }
+
+    async fn playlist_list(&self, caller: Caller, owner: u64, page: usize) -> Outcome {
+        let all = self
+            .services
+            .store
+            .list_playlists(caller.user, owner)
+            .await?;
+        let (page, pages, skip) = crate::ui::views::page_bounds(all.len(), page);
+        let lines: Vec<String> = all
+            .iter()
+            .skip(skip)
+            .take(PER_PAGE)
+            .map(|p| {
+                tr!(
+                    "library.list_line",
+                    name = shown(p),
+                    tracks = counted(p.entry_count as u64, "track"),
+                    visibility = visibility_name(p.visibility),
+                    id = p.id
+                )
+            })
+            .collect();
+        let body = if lines.is_empty() {
+            tr!("library.no_playlists")
+        } else {
+            lines.join("\n")
+        };
+        let reply = Reply::info(body)
+            .title(tr!("library.playlists"))
+            .footer(tr!("page", page = page, pages = pages))
+            .private();
+        Ok(self.turnable(reply, Paged::Playlists(owner), page, pages))
+    }
+
+    /// A page of a playlist, or its last one when it has become shorter.
+    async fn stored_page(
+        &self,
+        caller: Caller,
+        id: PlaylistId,
+        page: usize,
+    ) -> Result<(Playlist, Page<Entry>), Error> {
+        let store = &self.services.store;
+        let read = |page| store.playlist_page(caller.user, id.into(), page, PER_PAGE);
+        match read(page).await {
+            Err(Error::InvalidPosition { len, .. }) => read(len).await,
+            found => found,
+        }
+    }
+
+    async fn playlist_info(&self, caller: Caller, id: PlaylistId, page: usize) -> Outcome {
+        let (playlist, mut items) = self.stored_page(caller, id, page).await?;
+        self.name_entries(&mut items.items).await;
+        let reply = Reply::info(self.listing(&items.items, items.page, items.per_page))
+            .title(truncate(&playlist.name, 100))
+            .footer(tr!(
+                "library.info_footer",
+                page = items.page,
+                pages = items.total_pages,
+                tracks = counted(items.total_items as u64, "track"),
+                visibility = visibility_name(playlist.visibility),
+                id = playlist.id
+            ));
+        Ok(self.turnable(reply, Paged::Playlist(id), items.page, items.total_pages))
+    }
+
+    async fn favorite_list(&self, caller: Caller, id: PlaylistId, page: usize) -> Outcome {
+        let (_, mut items) = self.stored_page(caller, id, page).await?;
+        self.name_entries(&mut items.items).await;
+        let reply = Reply::info(self.listing(&items.items, items.page, items.per_page))
+            .title(tr!("library.favorites"))
+            .footer(tr!("page", page = items.page, pages = items.total_pages))
+            .private();
+        Ok(self.turnable(reply, Paged::Favorites, items.page, items.total_pages))
+    }
+
+    async fn history_list(&self, caller: Caller, page: usize) -> Outcome {
+        let store = &self.services.store;
+        let mut items = match store.history_page(caller.user, page, PER_PAGE).await {
+            // It may have become shorter since the button was made.
+            Err(Error::InvalidPosition { len, .. }) => {
+                store.history_page(caller.user, len, PER_PAGE).await?
+            }
+            items => items?,
+        };
+        self.name_entries(items.items.iter_mut().map(|i| &mut i.entry))
+            .await;
+        let lines: Vec<String> = items
+            .items
+            .iter()
+            .map(|i| {
+                format!(
+                    "{} · <t:{}:R>",
+                    self.line(i.position, &i.entry),
+                    i.played_at
+                )
+            })
+            .collect();
+        let body = if lines.is_empty() {
+            tr!("library.nothing_yet")
+        } else {
+            lines.join("\n")
+        };
+        let reply = Reply::info(body)
+            .title(tr!("settings.history"))
+            .footer(tr!("page", page = items.page, pages = items.total_pages))
+            .private();
+        let mut reply = self.turnable(reply, Paged::History, items.page, items.total_pages);
+        if !items.items.is_empty() {
+            let choices = items.items.iter().map(|i| {
+                let track = i.entry.to_track_info();
+                Choice {
+                    value: i.id.to_string(),
+                    label: truncate(&format!("{}. {}", i.position, name(&track)), 100),
+                    selected: false,
+                    emoji: None,
+                }
+            });
+            reply = reply.row(Row::Select {
+                action: "again".into(),
+                placeholder: tr!("library.play_again"),
+                choices: choices.collect(),
+            });
+        }
+        Ok(reply)
+    }
+
+    /// Adds the buttons that turn the pages, if there is more than one.
+    fn turnable(&self, reply: Reply, list: Paged, page: usize, pages: usize) -> Reply {
+        if pages < 2 {
+            return reply;
+        }
+        let button = |verb: &str, icon: &str, to: usize, disabled| {
+            let label = super::queue_panel::button_label(verb);
+            let id = format!("turn:{verb}:{to}:{}", list.id());
+            let mut button = Button::new(id, label, ButtonStyle::Secondary);
+            button.emoji = self.icon(icon);
+            button.disabled = disabled;
+            button
+        };
+        let (first, last) = (page <= 1, page >= pages);
+        reply.row(Row::Buttons(vec![
+            button("first", "q_first", 1, first),
+            button("prev", "q_prev", page.saturating_sub(1).max(1), first),
+            button("refresh", "adv_refresh", page, false),
+            button("next", "q_next", page + 1, last),
+            button("last", "q_last", pages, last),
+        ]))
+    }
+
+    /// Another page of a list; it replaces the one shown.
+    pub(super) async fn turn_page(&self, caller: Caller, rest: &str) -> Outcome {
+        let mut parts = rest.splitn(3, ':');
+        // The verb only tells the buttons of one message apart.
+        let (_, page, list) = (parts.next(), parts.next(), parts.next());
+        let page = page.and_then(|p| p.parse::<usize>().ok());
+        let (Some(page), Some(list)) = (page, list.and_then(Paged::parse)) else {
+            return warn(Event::Expired, tr!("body.expired"));
+        };
+        let store = &self.services.store;
+        let features = &self.config().features;
+        let reply = match list {
+            Paged::History if !features.history => {
+                return refuse(tr!("library.history_is_disabled_on_this"));
+            }
+            Paged::History => self.history_list(caller, page).await?,
+            _ if !features.playlists => {
+                return refuse(tr!("library.playlists_are_disabled_on_this"));
+            }
+            Paged::Favorites => {
+                let favorites = store.favorites(caller.user).await?;
+                self.favorite_list(caller, favorites.id, page).await?
+            }
+            Paged::Playlists(owner) => self.playlist_list(caller, owner, page).await?,
+            Paged::Playlist(id) => self.playlist_info(caller, id, page).await?,
+        };
+        Ok(reply.in_place())
+    }
+
+    /// Queues what was chosen in the history.
+    pub(super) async fn play_again(&self, caller: Caller, values: &[String]) -> Outcome {
+        let Some(id) = values.first().and_then(|value| value.parse().ok()) else {
+            return warn(Event::Expired, tr!("body.expired"));
+        };
+        if !self.config().features.history {
+            return refuse(tr!("library.history_is_disabled_on_this"));
+        }
+        self.accepting(caller)?;
+        let store = &self.services.store;
+        let Some(entry) = store.history_entry(caller.user, id).await? else {
+            return warn(Event::Expired, tr!("body.expired"));
+        };
+        let label = tr!("library.your_history");
+        self.play_stored(caller, vec![entry], false, &label).await
     }
 }

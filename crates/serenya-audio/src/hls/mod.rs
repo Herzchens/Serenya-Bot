@@ -1,11 +1,12 @@
 //! HLS delivery: playlists and segments presented as one continuous,
 //! forward-only elementary or fragmented-MP4 stream.
 
+mod kind;
 mod playlist;
 mod ts;
 
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use aes::Aes128;
@@ -15,6 +16,7 @@ use reqwest::Url;
 use symphonia::core::io::MediaSource as SymphoniaSource;
 use tokio::task::JoinHandle;
 
+use self::kind::Kind;
 pub(crate) use self::playlist::Resource;
 use self::playlist::{Init, Key, MediaPlaylist, Playlist, Segment};
 use self::ts::TsDemuxer;
@@ -84,7 +86,11 @@ impl HlsSource {
         let mut start = 0.0;
         let mut index = 0;
         while let Some(segment) = self.media.segments.get(index) {
-            if index + 1 == self.media.segments.len() || at.as_secs_f64() < start + segment.duration
+            // A segment may claim to last no time at all.
+            let at = at.as_secs_f64();
+            if index + 1 == self.media.segments.len()
+                || at < start + segment.duration
+                || at <= start
             {
                 break;
             }
@@ -130,6 +136,11 @@ pub(crate) struct HlsStream {
     silent: u32,
     demuxer: TsDemuxer,
     init: Option<Arc<Init>>,
+    /// What the last segment held, as far as that was to be seen.
+    kind: Option<Kind>,
+    /// The buffer holds audio of another kind, which takes another demuxer.
+    /// Until there is one, this is the end.
+    cut: bool,
     /// The last key fetched, by address.
     key: Option<(Url, [u8; 16])>,
     prefetch: Option<(Resource, Prefetch)>,
@@ -169,6 +180,8 @@ impl HlsStream {
             silent: 0,
             demuxer: TsDemuxer::default(),
             init: None,
+            kind: None,
+            cut: false,
             key: None,
             prefetch: None,
             last_progress: Instant::now(),
@@ -275,7 +288,7 @@ impl HlsStream {
         let task = self.fetch.handle.spawn(async move {
             tokio::select! {
                 () = fetch.cancel.cancelled() => Err(AudioError::Stopped),
-                result = fetch.get_all_once(&wanted, MAX_SEGMENT_BYTES) => result,
+                result = fetch.get_all_ahead(&wanted, MAX_SEGMENT_BYTES) => result,
             }
         });
         self.prefetch = Some((resource, task));
@@ -307,11 +320,6 @@ impl HlsStream {
         self.buffer.charge(body);
         if let Some(init) = &segment.init {
             if self.init.as_ref() != Some(init) {
-                if self.init.is_some() {
-                    return Err(AudioError::Unsupported(
-                        "HLS initialisation segment changes mid-stream".into(),
-                    ));
-                }
                 let mut body = self.download(&init.resource)?;
                 let mut head = std::mem::take(&mut body.bytes);
                 if let Some(key) = &init.key {
@@ -333,6 +341,17 @@ impl HlsStream {
             }
             self.buffer.bytes.extend_from_slice(audio);
         }
+        let kind = match &segment.init {
+            Some(init) => Some(Kind::Mp4(init.clone())),
+            None => {
+                self.init = None;
+                Kind::of(&self.buffer.bytes)
+            }
+        };
+        if kind.is_some() && self.kind != kind {
+            self.cut = self.kind.is_some();
+            self.kind = kind;
+        }
         if self.buffer.bytes.is_empty() {
             self.silent += 1;
             if self.silent >= MAX_SILENT_SEGMENTS {
@@ -347,15 +366,52 @@ impl HlsStream {
     }
 }
 
+/// The stream as one demuxer after the other reads it, each to the end of what
+/// is of one kind.
+pub(crate) struct HlsPart(Arc<Mutex<HlsStream>>);
+
+/// The stream behind an [`HlsPart`], for as long as somebody reads that.
+pub(crate) type HlsRest = Weak<Mutex<HlsStream>>;
+
+impl HlsPart {
+    pub fn first(stream: HlsStream) -> (Self, HlsRest) {
+        let stream = Arc::new(Mutex::new(stream));
+        let rest = Arc::downgrade(&stream);
+        (Self(stream), rest)
+    }
+
+    /// What follows a part that was read to its end, and its container.
+    pub fn after(rest: &HlsRest) -> Option<(Self, &'static str, Fault)> {
+        let stream = rest.upgrade()?;
+        let mut open = stream.lock().unwrap_or_else(PoisonError::into_inner);
+        if !std::mem::take(&mut open.cut) {
+            return None;
+        }
+        let (kind, fault) = (open.extension(), open.fault.clone());
+        drop(open);
+        Some((Self(stream), kind, fault))
+    }
+}
+
+impl Read for HlsPart {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut stream = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        stream.read(buf)
+    }
+}
+
 impl Read for HlsStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.fault.check().map_err(|e| self.fault.set(e))?;
-        while self.cursor >= self.buffer.bytes.len() {
+        while self.cursor >= self.buffer.bytes.len() && !self.cut {
             match self.advance() {
                 Ok(true) => {}
                 Ok(false) => return Ok(0),
                 Err(e) => return Err(self.fault.set(e)),
             }
+        }
+        if self.cut {
+            return Ok(0);
         }
         let left = &self.buffer.bytes[self.cursor..];
         let n = buf.len().min(left.len());
@@ -365,13 +421,13 @@ impl Read for HlsStream {
     }
 }
 
-impl Seek for HlsStream {
+impl Seek for HlsPart {
     fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }
 
-impl SymphoniaSource for HlsStream {
+impl SymphoniaSource for HlsPart {
     fn is_seekable(&self) -> bool {
         false
     }

@@ -1,0 +1,3 @@
+# The TLS library, the one thing a build takes from crates.io. See sources.sh.
+aws-lc-rs
+aws-lc-sys

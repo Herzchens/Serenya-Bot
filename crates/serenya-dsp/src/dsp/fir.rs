@@ -16,12 +16,26 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
-/// Kaiser window at `t` in `[-1, 1]`.
-pub(crate) fn kaiser(t: f64, beta: f64) -> f64 {
-    if t.abs() >= 1.0 {
-        0.0
-    } else {
-        bessel_i0(beta * (1.0 - t * t).sqrt()) / bessel_i0(beta)
+/// Kaiser window over `[-1, 1]`.
+pub(crate) struct Kaiser {
+    beta: f64,
+    peak: f64,
+}
+
+impl Kaiser {
+    pub(crate) fn new(beta: f64) -> Self {
+        Self {
+            beta,
+            peak: bessel_i0(beta),
+        }
+    }
+
+    pub(crate) fn at(&self, t: f64) -> f64 {
+        if t.abs() >= 1.0 {
+            0.0
+        } else {
+            bessel_i0(self.beta * (1.0 - t * t).sqrt()) / self.peak
+        }
     }
 }
 
@@ -37,10 +51,11 @@ pub(crate) fn sinc(x: f64) -> f64 {
 /// fraction of the sample rate (0.5 = Nyquist).
 pub(crate) fn lowpass(len: usize, cutoff: f64, beta: f64) -> Vec<f64> {
     let half = (len - 1) as f64 / 2.0;
+    let window = Kaiser::new(beta);
     let mut h: Vec<f64> = (0..len)
         .map(|n| {
             let t = n as f64 - half;
-            2.0 * cutoff * sinc(2.0 * cutoff * t) * kaiser(t / (half + 1.0), beta)
+            2.0 * cutoff * sinc(2.0 * cutoff * t) * window.at(t / (half + 1.0))
         })
         .collect();
     let sum: f64 = h.iter().sum();
@@ -84,11 +99,5 @@ impl Fir {
             .zip(&self.taps)
             .map(|(x, h)| x * h)
             .sum()
-    }
-
-    #[inline]
-    pub(crate) fn tick(&mut self, x: f64) -> f64 {
-        self.push(x);
-        self.output()
     }
 }

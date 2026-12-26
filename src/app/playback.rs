@@ -103,6 +103,28 @@ impl App {
         Ok(Request { query, options })
     }
 
+    /// Finds what a person asked for. The services answer the same for a
+    /// playlist that is private as for one that is not there.
+    pub(super) async fn look_up(
+        &self,
+        query: &str,
+        options: &ResolveOptions,
+    ) -> Result<Resolution, super::Failed> {
+        let resolver = &self.services.resolver;
+        let error = match resolver.resolve(query, options).await {
+            Ok(found) => return Ok(found),
+            Err(error) => error,
+        };
+        if matches!(error, resonare::Error::NotFound(_))
+            && let Ok((_, link)) = resolver.identify(query).await
+            && link.kind == EntityKind::Playlist
+        {
+            tracing::info!(cause = %error, "the resolver refused");
+            return refuse(tr!("reason.playlist_hidden"));
+        }
+        Err(error.into())
+    }
+
     /// Connects to the caller's channel when the session is not in one yet and
     /// checks that the caller may queue.
     pub(super) async fn enter(&self, caller: Caller) -> Result<SessionHandle, super::Failed> {
@@ -111,25 +133,22 @@ impl App {
         };
         let session = self.open_session(caller).await?;
         let moving = session.moving().await;
-        let current = session.run(|s, _| s.channel).await?;
+        let (current, lost) = session.run(|s, _| (s.channel, s.voice_lost)).await?;
+        if lost && current == Some(channel) {
+            self.mend(&session, caller.guild).await?;
+        }
         if current.is_some_and(|c| c != channel)
             && self.platform.all_accounts_busy(caller.guild, channel)
         {
             return refuse(tr!("playback.all_busy")).map_err(|e| self.offer_another(caller, e));
         }
         if current.is_none() {
-            if let Err(error) = self.platform.join(caller.guild, channel).await {
+            if let Err(error) = self.join_voice(caller.guild, channel).await {
                 drop(session);
                 self.discard_unused(caller.guild).await;
                 return refuse(tr!("playback.join_failed", error = error));
             }
-            let presence = self.platform.listeners(caller.guild, channel);
-            session
-                .run(move |state, position| {
-                    state.on_connected(channel);
-                    state.on_presence(presence, position);
-                })
-                .await?;
+            self.arrived(&session, caller.guild, channel, false).await?;
             self.note_stay(caller.guild, Some(caller.text_channel))
                 .await;
         }
@@ -141,6 +160,14 @@ impl App {
                 _ => refused,
             })?;
         Ok(session)
+    }
+
+    /// Joins its channel again, whose connection is gone.
+    async fn mend(&self, session: &SessionHandle, guild: u64) -> Result<(), super::Failed> {
+        match self.rejoin_held(session, guild).await {
+            Ok(()) => Ok(()),
+            Err(error) => refuse(tr!("playback.join_failed", error = error)),
+        }
     }
 
     /// Ends a session that is in no channel and holds nothing, unless somebody
@@ -195,18 +222,12 @@ impl App {
     }
 
     /// Has the resolver find the audio of a track that is about to play. The
-    /// player's own request for it then joins this one or finds its answer. A
-    /// track that needs a substitute is left to the player, since two searches
-    /// for one would not share their work.
-    fn look_up_audio(&self, track: &TrackInfo) {
+    /// player's own request for it then joins this one or finds its answer.
+    fn look_up_audio(&self, track: &TrackInfo, mode: MatchMode) {
         let resolver = self.services.resolver.clone();
-        let own = resolver.provider(track.provider);
-        if !own.is_ok_and(|p| p.capabilities().audio) {
-            return;
-        }
         let track = track.clone();
         crate::logging::spawn(async move {
-            let found = resolver.resolve_audio(&track, MatchMode::Strict, &[]);
+            let found = resolver.resolve_audio(&track, mode, &[]);
             if let Err(error) = found.await {
                 tracing::debug!(%error, "cannot look up the audio early");
             }
@@ -217,8 +238,7 @@ impl App {
         let mode = request.options.mode;
         let find = async {
             let asked = Instant::now();
-            let resolver = &self.services.resolver;
-            let resolved = resolver.resolve(&request.query, &request.options).await;
+            let resolved = self.look_up(&request.query, &request.options).await;
             // Neither the query nor the result is logged.
             tracing::info!(ms = asked.elapsed().as_millis(), "query resolved");
             self.services.timings.record(Stage::Query, asked.elapsed());
@@ -234,7 +254,7 @@ impl App {
             }
             Either::Right((resolved, enter)) => {
                 if let Ok(Resolution::Track(track)) = &resolved {
-                    self.look_up_audio(track);
+                    self.look_up_audio(track, mode);
                 }
                 enter.await?;
                 resolved
@@ -395,6 +415,18 @@ impl App {
             self.pending().items.extend(used);
         }
         result.map(Reply::spending)
+    }
+
+    /// Plays what was offered in place of a song that could not be played, or
+    /// that song from any source that has the same recording.
+    pub(super) async fn play_exact(&self, caller: Caller, item: &str) -> Outcome {
+        let Some((provider, id)) = item.split_once(':') else {
+            return super::warn(Event::Expired, tr!("body.expired"));
+        };
+        let resolver = &self.services.resolver;
+        let track = resolver.track(super::provider_id(provider)?, id).await?;
+        let reply = self.play_found(caller, track, MatchMode::Exact).await?;
+        Ok(reply.spending())
     }
 
     async fn play_found(&self, caller: Caller, track: TrackInfo, mode: MatchMode) -> Outcome {
@@ -591,12 +623,7 @@ impl App {
         })
         .await?;
         let mode = request.options.mode;
-        let track = match self
-            .services
-            .resolver
-            .resolve(&request.query, &request.options)
-            .await?
-        {
+        let track = match self.look_up(&request.query, &request.options).await? {
             Resolution::Track(track) => *track,
             Resolution::Choices(tracks) => {
                 return Ok(self.offer(caller, tracks, mode, Purpose::Steer(position)));
@@ -722,6 +749,10 @@ impl App {
     pub(super) async fn join(&self, caller: Caller, invocation: &Invocation) -> Outcome {
         let channel = match invocation.text("channel") {
             Some(text) => match channel_id(text) {
+                // Discord does not answer a request for any other.
+                Some(id) if !self.platform.is_voice_channel(caller.guild, id) => {
+                    return refuse(tr!("playback.no_such_voice_channel"));
+                }
                 Some(id) => id,
                 None => return refuse(tr!("playback.give_a_voice_channel_id")),
             },
@@ -732,10 +763,14 @@ impl App {
         };
         let session = self.open_session(caller).await?;
         let _moving = session.moving().await;
-        let (current, active) = session
-            .run(|s, _| (s.channel, s.is_session_active()))
+        let (current, active, lost) = session
+            .run(|s, _| (s.channel, s.is_session_active(), s.voice_lost))
             .await?;
         if current == Some(channel) {
+            if lost {
+                self.mend(&session, caller.guild).await?;
+                return Ok(Event::Joined.card(tr!("body.joined", channel = channel)));
+            }
             return Ok(Event::Joined
                 .card(tr!("playback.already_there"))
                 .toned(Tone::Info));
@@ -758,22 +793,15 @@ impl App {
                 .await?
                 .map_err(|refused| self.offer_another(caller, refused.into()))?;
         }
-        if let Err(error) = self.platform.join(caller.guild, channel).await {
+        if let Err(error) = self.join_voice(caller.guild, channel).await {
             drop(session);
             self.discard_unused(caller.guild).await;
             return refuse(tr!("playback.join_failed", error = error));
         }
-        let presence = self.platform.listeners(caller.guild, channel);
         // Without `keep_session` a move starts over.
         let keep = invocation.boolean("keep_session").unwrap_or(false);
-        session
-            .run(move |state, position| {
-                if current.is_some() && !keep {
-                    state.reset();
-                }
-                state.on_connected(channel);
-                state.on_presence(presence, position);
-            })
+        let afresh = current.is_some() && !keep;
+        self.arrived(&session, caller.guild, channel, afresh)
             .await?;
         self.note_stay(caller.guild, Some(caller.text_channel))
             .await;

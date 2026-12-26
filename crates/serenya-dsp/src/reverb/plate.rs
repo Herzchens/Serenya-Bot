@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use super::{mix, tail_frames};
+use super::{Send, mix, tail_frames};
 use crate::calibration::reverb as cal;
 use crate::dsp::biquad::FirstOrder;
 use crate::dsp::delay::{AllPass, Delay};
@@ -65,7 +65,7 @@ impl Half {
 
 /// Mono-in, stereo-out plate (wet signal).
 pub(crate) struct Plate {
-    bandwidth: FirstOrder,
+    send: Send,
     input: [AllPass; 4],
     a: Half,
     b: Half,
@@ -76,7 +76,7 @@ pub(crate) struct Plate {
 impl Plate {
     pub(crate) fn new() -> Self {
         Self {
-            bandwidth: FirstOrder::lowpass(cal::PLATE_BANDWIDTH_HZ),
+            send: Send::new(cal::PLATE_SEND),
             input: [(142, -0.75), (107, -0.75), (379, -0.625), (277, -0.625)]
                 .map(|(d, a)| AllPass::new(scale(d), a)),
             a: Half::new(672, 4453, 1800, 3720),
@@ -88,7 +88,7 @@ impl Plate {
 
     #[inline]
     pub(crate) fn wet(&mut self, x: f64) -> [f64; 2] {
-        let mut x = self.bandwidth.tick(x);
+        let [mut x, _] = self.send.tick([x, 0.0]);
         for ap in &mut self.input {
             x = ap.tick(x);
         }

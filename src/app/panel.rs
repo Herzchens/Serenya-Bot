@@ -1,7 +1,7 @@
 //! The Now Playing panel (section 1 of the response specification).
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -14,13 +14,14 @@ use crate::commands::invocation::parse_prefix;
 use crate::commands::registry::prefix_words;
 use crate::domain::input::format_time;
 use crate::domain::queue::{Entry, LoopMode};
+use crate::language;
 use crate::session::state::Status;
 use crate::tr;
 use crate::ui::events::Event;
 use crate::ui::reply::{
     Button, ButtonStyle, Choice, Modal, Reply, Row, Tone, counted, escape, truncate,
 };
-use crate::ui::views::{ascii_bar, name, spoken};
+use crate::ui::views::{ascii_bar, link_label, name, spoken};
 
 /// Everything the panel shows about the session, read at one instant.
 struct Snapshot {
@@ -33,6 +34,7 @@ struct Snapshot {
     sleeping: bool,
     seekable: bool,
     on_air: Option<String>,
+    left_out: Duration,
     has_previous: bool,
     channel: Option<u64>,
     listeners: usize,
@@ -102,25 +104,36 @@ pub(crate) struct Panel {
     caller: Caller,
     /// A redraw is already waiting to run.
     queued: AtomicBool,
+    /// Something was posted below it, so it has to move.
+    covered: AtomicBool,
+    /// How often something was picked in its menu.
+    picked: AtomicU32,
     /// Held while drawing, so that edits go out in order.
     drawing: tokio::sync::Mutex<Drawn>,
 }
 
-/// The message in the channel and the queue entry it was posted for.
+/// The message in the channel and the play of a queue entry it was posted for.
 struct Drawn {
     message: Arc<dyn PanelMessage>,
-    entry: Option<u64>,
+    play: Option<(u64, u64)>,
 }
 
 /// Lets the announcement of a new track arrive before the panel moves
 /// below it.
 const AFTER_ANNOUNCEMENT: Duration = Duration::from_millis(1200);
 
+/// How long an answer to a press on the panel stays. The panel goes on
+/// showing what came of it.
+const SAID: Duration = Duration::from_secs(20);
+
 /// Sleep choices offered by the panel, in minutes.
 const SLEEP_MINUTES: [u32; 4] = [15, 30, 60, 120];
 
 /// Segments of the progress bar, both ends included.
 const SEGMENTS: usize = 12;
+
+/// The menu of the panel, followed by how often it was used.
+pub const PLAYER_MENU: &str = "advanced:player:";
 
 /// The advanced actions, in the order of the specification.
 const ADVANCED: [(&str, &str); 8] = [
@@ -150,6 +163,15 @@ fn on_off(on: bool) -> String {
         tr!("value.on")
     } else {
         tr!("value.off")
+    }
+}
+
+/// A loop mode in the language spoken.
+pub(super) fn loop_mode(mode: LoopMode) -> String {
+    match mode {
+        LoopMode::Off => tr!("value.loop_off"),
+        LoopMode::Track => tr!("value.loop_track"),
+        LoopMode::Queue => tr!("value.loop_queue"),
     }
 }
 
@@ -249,7 +271,7 @@ impl App {
         reply
     }
 
-    fn controls(&self, now: &Snapshot) -> Vec<Row> {
+    fn controls(&self, now: &Snapshot, picked: u32) -> Vec<Row> {
         use ButtonStyle::{Danger, Secondary, Success};
         let toggle = match now.status {
             Status::Paused | Status::Held => self.button("resume", "btn_resume", Secondary),
@@ -304,7 +326,7 @@ impl App {
                 self.button("songinfo", "btn_songinfo", Secondary),
             ]),
             Row::Select {
-                action: "advanced:player".into(),
+                action: format!("{PLAYER_MENU}{picked}"),
                 placeholder: tr!("advanced.placeholder"),
                 choices: advanced,
             },
@@ -339,6 +361,7 @@ impl App {
                     vote: state.skip_vote(),
                     seekable: state.is_seekable() && !entry.track.live,
                     on_air: state.on_air().map(str::to_owned),
+                    left_out: state.left_out(),
                     channel: state.channel,
                     listeners: state.presence.0.len(),
                     owner: state.session_owner,
@@ -353,8 +376,38 @@ impl App {
 
     pub(super) async fn now_playing(&self, caller: Caller) -> Outcome {
         let Some(now) = self.snapshot(caller).await? else {
-            return Ok(Event::NothingPlaying.card(tr!("body.nothing_playing")));
+            let nothing = || Event::NothingPlaying.card(tr!("body.nothing_playing"));
+            if language::spoken().is_some() {
+                return Ok(nothing());
+            }
+            // The panel says it on its own, after the last track.
+            let last = match self.session(caller.guild).await {
+                Some(session) => session.run(|state, _| state.tongue.clone()).await?,
+                None => None,
+            };
+            return Ok(language::spoken_in(last, nothing));
         };
+        // Everyone in the channel has this one before them, so it is not for
+        // the one who pressed a button on it.
+        let asker = self.askers().get(&caller.guild).copied();
+        let reader = match asker {
+            Some((entry, user)) if entry == now.entry.id.0 => user,
+            _ => now.entry.requester,
+        };
+        let tongue = self.services.tongue_of(reader).await;
+        language::speaking(tongue, self.playing_card(caller, now)).await
+    }
+
+    /// The panel for somebody who asks for it: in their language until the
+    /// track changes.
+    pub(super) async fn asked_playing(&self, caller: Caller) -> Outcome {
+        if let Some((entry, _)) = self.playing(caller.guild).await {
+            self.askers().insert(caller.guild, (entry.0, caller.user));
+        }
+        self.now_playing(caller).await
+    }
+
+    async fn playing_card(&self, caller: Caller, now: Snapshot) -> Outcome {
         let track = &now.entry.track;
         let source = self
             .services
@@ -374,10 +427,14 @@ impl App {
             body.push_str(&tr!("radio.on_air", title = title));
         }
         // An unknown length is not the same as a live stream.
-        let progress = match track.duration {
+        let mut progress = match track.duration {
             None if !track.live => format_time(now.position),
             duration => self.progress(now.position, duration.filter(|_| !track.live)),
         };
+        let left_out = now.left_out.as_secs_f64().round() as u64;
+        if left_out > 0 {
+            progress.push_str(&tr!("panel.left_out", seconds = left_out));
+        }
         let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
             .title(truncate(name(track), 200))
             .thumbnail(track.artwork.clone())
@@ -437,7 +494,7 @@ impl App {
         if let Some(isrc) = &track.isrc {
             fields.push((tr!("field.isrc"), escape(isrc)));
         }
-        fields.push((tr!("field.loop"), capital(now.repeat.label())));
+        fields.push((tr!("field.loop"), loop_mode(now.repeat)));
         let autoplay = on_off(now.autoplay);
         fields.push((tr!("field.autoplay"), marked("autoplay", autoplay)));
         if let Some(channel) = now.channel {
@@ -470,7 +527,7 @@ impl App {
             ));
         }
         if let Some(next) = &now.next {
-            let title = escape(&truncate(name(next), 100));
+            let title = link_label(name(next), 100);
             let title = if linkable(&next.url) {
                 format!("{}[{title}]({})", self.source_icon(next.provider), next.url)
             } else {
@@ -484,7 +541,7 @@ impl App {
             waiting = counted(now.waiting as u64, "waiting_track"),
             time = spoken(now.waiting_time)
         ));
-        for row in self.controls(&now) {
+        for row in self.controls(&now, self.picked(caller.guild)) {
             card = card.row(row);
         }
         Ok(card)
@@ -498,13 +555,15 @@ impl App {
             .filter(|card| card.panel)
     }
 
-    /// The queue entry being heard, and whether it is ready to be shown.
-    async fn playing(&self, guild: u64) -> Option<(u64, bool)> {
+    /// The queue entry being heard and which play it is, and whether that is
+    /// ready to be shown.
+    async fn playing(&self, guild: u64) -> Option<((u64, u64), bool)> {
         let session = self.session(guild).await?;
         session
             .run(|state, _| {
                 let id = state.queue.current()?.id.0;
-                Some((id, state.status() != Status::Loading))
+                let play = (id, state.play_number());
+                Some((play, state.status() != Status::Loading))
             })
             .await
             .ok()?
@@ -512,11 +571,15 @@ impl App {
 
     /// Makes `message` the panel of its server and removes the one before it.
     pub async fn keep_panel(self: &Arc<Self>, caller: Caller, message: Arc<dyn PanelMessage>) {
-        let entry = self.playing(caller.guild).await.map(|(id, _)| id);
+        let play = self.playing(caller.guild).await.map(|(play, _)| play);
+        // The card of `message` was drawn with the menu of the panel before it.
+        let picked = self.picked(caller.guild);
         let panel = Arc::new(Panel {
             caller,
             queued: AtomicBool::new(false),
-            drawing: tokio::sync::Mutex::new(Drawn { message, entry }),
+            covered: AtomicBool::new(false),
+            picked: AtomicU32::new(picked),
+            drawing: tokio::sync::Mutex::new(Drawn { message, play }),
         });
         let old = self.panels().insert(caller.guild, panel);
         if let Some(old) = old {
@@ -539,8 +602,21 @@ impl App {
         }
     }
 
+    /// A command was answered in `channel`. A panel there moves below the
+    /// answer; several answers in a row move it once.
+    pub fn panel_covered(self: &Arc<Self>, guild: u64, channel: u64) {
+        let covered = self
+            .panels()
+            .get(&guild)
+            .filter(|panel| panel.caller.text_channel == channel)
+            .map(|panel| panel.covered.store(true, Ordering::Release));
+        if covered.is_some() {
+            self.panel_changed(guild);
+        }
+    }
+
     /// Asks for one redraw; changes that arrive before it runs share it.
-    fn panel_changed(self: &Arc<Self>, guild: u64) {
+    pub fn panel_changed(self: &Arc<Self>, guild: u64) {
         let Some(panel) = self.panels().get(&guild).cloned() else {
             return;
         };
@@ -551,25 +627,69 @@ impl App {
         crate::logging::spawn(async move { app.redraw(guild, panel).await });
     }
 
+    /// How often something was picked in the menu of the panel.
+    fn picked(&self, guild: u64) -> u32 {
+        match self.panels().get(&guild) {
+            Some(panel) => panel.picked.load(Ordering::Acquire),
+            None => 0,
+        }
+    }
+
+    /// Something was picked in the menu of the panel. Discord goes on showing it
+    /// as picked and says nothing when it is picked again, so the panel gets a
+    /// menu of another name, with nothing picked.
+    pub(super) fn menu_used(self: &Arc<Self>, guild: u64) {
+        if let Some(panel) = self.panels().get(&guild) {
+            panel.picked.fetch_add(1, Ordering::AcqRel);
+        }
+        self.panel_changed(guild);
+    }
+
+    /// Whether `panel` is still the one of `guild`.
+    fn is_kept(&self, guild: u64, panel: &Arc<Panel>) -> bool {
+        let panels = self.panels();
+        panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, panel))
+    }
+
     async fn redraw(&self, guild: u64, panel: Arc<Panel>) {
         let mut drawn = panel.drawing.lock().await;
+        // The one that replaced it removes its message. Posted again after
+        // that, it would stay for good.
+        if !self.is_kept(guild, &panel) {
+            return;
+        }
         // Cleared before anything is read, so that a later change is not lost.
         panel.queued.store(false, Ordering::Release);
         let mut playing = self.playing(guild).await;
-        let moves = matches!(playing, Some((id, true)) if drawn.entry != Some(id));
-        if moves {
+        let mut moves = matches!(playing, Some((play, true)) if drawn.play != Some(play));
+        // A song that repeats covers the panel only where that is announced.
+        if moves && drawn.play.map(|p| p.0) == playing.map(|(p, _)| p.0) {
+            let settings = self.services.store.guild_settings(guild).await;
+            moves = settings.is_ok_and(|s| s.announce);
+        }
+        let covered = panel.covered.load(Ordering::Acquire);
+        if moves || covered {
             tokio::time::sleep(AFTER_ANNOUNCEMENT).await;
+            if !self.is_kept(guild, &panel) {
+                return;
+            }
             playing = self.playing(guild).await;
         }
+        // Read again: what was posted while this waited is above the panel too.
+        let moves = moves | panel.covered.swap(false, Ordering::AcqRel);
         let over = self.session(guild).await.is_none();
         let shown = match self.now_playing(panel.caller).await {
-            Ok(card) if card.embed && moves => match drawn.message.repost(card).await {
+            Ok(card) if card.embed && moves => match drawn.message.repost(card.clone()).await {
                 Some(message) => {
                     drawn.message = message;
-                    drawn.entry = playing.map(|(id, _)| id);
+                    // One still loading is announced below the panel later.
+                    if let Some((play, true)) = playing {
+                        drawn.play = Some(play);
+                    }
                     true
                 }
-                None => false,
+                // Then it stays current where it is.
+                None => drawn.message.show(card).await,
             },
             Ok(card) if card.embed => drawn.message.show(card).await,
             // Nothing playing: the panel waits, without controls, for the
@@ -577,6 +697,9 @@ impl App {
             Ok(card) => drawn.message.show(card.embed()).await,
             Err(_) => false,
         };
+        if over {
+            self.askers().remove(&guild);
+        }
         if over || !shown {
             let mut panels = self.panels();
             if panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, &panel)) {
@@ -595,15 +718,21 @@ impl App {
         }
     }
 
-    /// After a change made from the panel, the panel itself is the answer.
+    /// After a change made from the panel, the panel shows it at once. What was
+    /// done and by whom is said to everybody, for a while.
     async fn changed(&self, caller: Caller, line: &str) -> Outcome {
-        let reply = self.run_line(caller, line).await?;
-        // Votes and refusals are said on their own.
+        let reply = by(caller, self.run_line(caller, line).await?);
+        // A vote is said on its own, and stays for the others to see.
         if reply.tone != Tone::Success {
-            return Ok(reply.private());
+            return Ok(reply);
         }
         let panel = self.now_playing(caller).await?;
-        Ok(if panel.embed { panel.in_place() } else { reply })
+        if !panel.embed {
+            return Ok(reply);
+        }
+        let command = line.split(' ').next().unwrap_or(line);
+        let said = Self::dress(command, reply).vanishing(SAID);
+        Ok(panel.in_place().aside(said))
     }
 
     pub(super) async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
@@ -615,10 +744,10 @@ impl App {
                 let mode = self
                     .control(caller, |state, _, _| Ok(state.queue.loop_mode))
                     .await?;
-                let next = match mode {
-                    LoopMode::Off => "loop track",
-                    LoopMode::Track => "loop queue",
-                    LoopMode::Queue => "loop off",
+                let next = match mode.next() {
+                    LoopMode::Off => "loop off",
+                    LoopMode::Track => "loop track",
+                    LoopMode::Queue => "loop queue",
                 };
                 self.changed(caller, next).await
             }
@@ -651,7 +780,7 @@ impl App {
             }
             "favorite" => Ok(self.run_line(caller, "favorite add").await?.private()),
             "filters" => Ok(self.run_line(caller, "filter panel").await?.private()),
-            "queue" | "lyrics" | "songinfo" => Ok(self.run_line(caller, name).await?.private()),
+            "queue" | "lyrics" | "songinfo" => self.run_line(caller, name).await,
             _ => warn(Event::Expired, tr!("body.expired")),
         }
     }
@@ -663,7 +792,7 @@ impl App {
         if menu == "sleep" {
             let minutes: u32 = value.parse()?;
             let line = format!("sleep set {minutes}");
-            return Ok(self.run_line(caller, &line).await?.spending());
+            return Ok(by(caller, self.run_line(caller, &line).await?).spending());
         }
         if menu == "save" {
             return self
@@ -694,7 +823,11 @@ impl App {
             "refresh" => return Ok(self.now_playing(caller).await?.in_place()),
             _ => return warn(Event::Expired, tr!("body.expired")),
         };
-        Ok(self.run_line(caller, line).await?.private())
+        let reply = self.run_line(caller, line).await?;
+        Ok(match value.as_str() {
+            "quality" | "history" => reply.private(),
+            _ => by(caller, reply),
+        })
     }
 
     /// What the seek form was filled with.
@@ -706,6 +839,13 @@ impl App {
         }
         self.changed(caller, &format!("seek {time}")).await
     }
+}
+
+/// Names who pressed the button: unlike a command, a press leaves no trace of
+/// that.
+fn by(caller: Caller, mut reply: Reply) -> Reply {
+    reply.body = format!("{}\n-# <@{}>", reply.body, caller.user);
+    reply
 }
 
 #[cfg(test)]

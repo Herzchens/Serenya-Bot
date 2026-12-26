@@ -38,15 +38,16 @@ required-features = ["live-tests"]
 [dependencies]
 base64 = "0.23"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
-tokio-tungstenite = { version = "0.26.2", default-features = false, features = ["handshake"] }
-toml_edit = "0.25"
-qrcode = { version = "0.14", default-features = false }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+toml_parser = { version = "1.1", default-features = false, features = ["alloc"] }
+qrcode = { version = "0.15", default-features = false }
 rpassword = "7"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
 rand = "0.10.4"
+sha2 = { version = "0.11", default-features = false }
 resonare = { workspace = true, features = ["all-providers", "http-client", "lyrics"] }
 serenya-audio = { path = "crates/serenya-audio" }
 serenya-dsp = { path = "crates/serenya-dsp" }
@@ -68,12 +69,9 @@ libc = "0.2.191"
 [dev-dependencies]
 serenya-testkit = { path = "crates/serenya-testkit" }
 async-trait = "0.1.92"
-# tests/dave_group.rs; the versions are those of vendor/davey.
+# tests/dave_group.rs; the version is that of vendor/davey.
 davey = "0.2.0"
-openmls = "=0.10.0-rc.1"
-openmls_basic_credential = "=0.7.0-rc.1"
-openmls_rust_crypto = "=0.7.0-rc.1"
-openmls_traits = "=0.7.0-rc.1"
+openmls = "=0.10.0"
 proptest = "1.12"
 tokio = { workspace = true, features = ["full", "test-util"] }
 
@@ -94,19 +92,318 @@ debug = 0
 [profile.test]
 debug = 0
 
-# Unoptimised DSP tests run for minutes.
+# Unoptimised DSP tests run for minutes, and an unoptimised decoder is too slow
+# for the time limits of a transition on a busy machine.
 [profile.dev.package.serenya-dsp]
 opt-level = 2
 
-# serenity 0.13.0 with tokio-tungstenite 0.26, which drops the vulnerable
-# rustls 0.22 and rustls-webpki 0.102. See vendor/README.md.
+[profile.dev.package.serenya-audio]
+opt-level = 2
+
+# Everything a build takes in is ours to read and change: the crates under
+# vendor/ are changed, the rest are copies in Arsenal, listed by its
+# `scripts/mirror.py patches <commit>`. Only aws-lc and what the tests alone
+# need come from crates.io.
 [patch.crates-io]
 serenity = { path = "vendor/serenity" }
 davey = { path = "vendor/davey" }
-hax-lib-macros = { path = "vendor/hax-lib-macros" }
 songbird = { path = "vendor/songbird" }
+rayon = { path = "vendor/rayon" }
 reqwest = { path = "vendor/reqwest" }
-symphonia-codec-aac = { path = "vendor/symphonia-codec-aac" }
-symphonia-core = { path = "vendor/symphonia-core" }
-symphonia-format-isomp4 = { path = "vendor/symphonia-format-isomp4" }
-tungstenite = { path = "vendor/tungstenite" }
+adler2 = { version = "2.0.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+aead = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+aes = { version = "0.9.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+aes-gcm = { version = "0.11.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+alloc-no-stdlib = { version = "3.0.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+alloc-stdlib = { version = "0.3.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+allocator-api2 = { version = "0.2.22", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+annotate-snippets = { version = "0.12.18", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+anstyle = { version = "1.0.15", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+arrayvec = { version = "0.7.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+async-compression = { version = "0.4.54", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+async-trait = { version = "0.1.92", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+atomic-waker = { version = "1.1.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+autocfg = { version = "1.5.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+base16ct = { version = "1.0.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+base64 = { version = "0.23.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+bitflags = { version = "2.13.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+block-buffer = { version = "0.12.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+block-padding = { version = "0.4.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+brotli = { version = "9.1.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+brotli-decompressor = { version = "6.4.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+bytemuck = { version = "1.25.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+byteorder = { version = "1.5.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+bytes = { version = "1.12.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cbc = { version = "0.2.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cc = { version = "1.15.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cfg-if = { version = "1.0.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+chacha20 = { version = "0.10.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+chacha20poly1305 = { version = "0.11.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cipher = { version = "0.5.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cmake = { version = "0.1.58", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cmov = { version = "0.5.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+compression-codecs = { version = "0.4.49", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+compression-core = { version = "0.4.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+const-oid = { version = "0.10.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+core-foundation = { version = "0.10.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+core-foundation-sys = { version = "0.8.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+core_detect = { version = "1.0.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cpubits = { version = "0.1.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+cpufeatures = { version = "0.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+crc32fast = { version = "1.5.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+crossbeam-utils = { version = "0.8.23", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+crypto-bigint = { version = "0.7.12", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+crypto-common = { version = "0.2.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ctr = { version = "0.10.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ctutils = { version = "0.4.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+dashmap = { version = "6.2.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+data-encoding = { version = "2.11.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+der = { version = "0.8.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+digest = { version = "0.11.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+discortp = { version = "0.6.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+displaydoc = { version = "0.2.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+dunce = { version = "1.0.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ecdsa = { version = "0.17.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+elliptic-curve = { version = "0.14.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+equivalent = { version = "1.0.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+errno = { version = "0.3.15", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+extended = { version = "0.1.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+fallible-iterator = { version = "0.3.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+fallible-streaming-iterator = { version = "0.1.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ff = { version = "0.14.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+find-msvc-tools = { version = "0.1.18", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+flate2 = { version = "1.1.11", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+flume = { version = "0.12.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+fnv = { version = "1.0.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+foldhash = { version = "0.2.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+form_urlencoded = { version = "1.2.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+fs_extra = { version = "1.3.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-channel = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-core = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-io = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-macro = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-sink = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-task = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+futures-util = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+getrandom = { version = "0.4.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ghash = { version = "0.6.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+granit-parser = { version = "3.1.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+graviola = { version = "0.4.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+group = { version = "0.14.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+h2 = { version = "0.4.21", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hashbrown-0-14-5 = { package = "hashbrown", version = "0.14.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hashbrown-0-17-2 = { package = "hashbrown", version = "0.17.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hashlink = { version = "0.12.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hkdf = { version = "0.13.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hmac = { version = "0.13.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+http = { version = "1.6.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+http-body = { version = "1.1.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+http-body-util = { version = "0.1.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+httparse = { version = "1.10.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hybrid-array = { version = "0.4.16", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hyper = { version = "1.13.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hyper-rustls = { version = "0.27.11", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+hyper-util = { version = "0.1.22", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_collections = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_locale_core = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_normalizer = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_normalizer_data = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_properties = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_properties_data = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+icu_provider = { version = "2.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+idna = { version = "1.1.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+idna_adapter = { version = "1.2.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+indexmap = { version = "2.15.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+inout = { version = "0.2.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ipnet = { version = "2.12.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+itoa = { version = "1.0.19", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+jobserver = { version = "0.1.36", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+lazy_static = { version = "1.5.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+libc = { version = "0.2.192", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+libopus_sys = { version = "0.3.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+libsqlite3-sys = { version = "0.41.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+litemap = { version = "0.8.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+lock_api = { version = "0.4.14", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+log = { version = "0.4.35", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+maybe-async = { version = "0.2.11", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+md-5 = { version = "0.11.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+memchr = { version = "2.8.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+mime = { version = "0.3.18", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+miniz_oxide = { version = "0.9.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+mio = { version = "1.2.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+nonmax = { version = "0.5.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ntapi = { version = "0.4.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+nu-ansi-term = { version = "0.50.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+num-complex = { version = "0.4.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+num-derive = { version = "0.4.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+num-integer = { version = "0.1.47", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+num-traits = { version = "0.2.19", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+objc2-core-foundation = { version = "0.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+objc2-io-kit = { version = "0.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+once_cell = { version = "1.21.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+openmls = { version = "0.10.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+openmls_serialization_helpers = { version = "0.1.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+openmls_traits = { version = "0.7.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+openssl-probe = { version = "0.2.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+opus2 = { version = "0.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+p256 = { version = "0.14.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+parking_lot = { version = "0.12.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+parking_lot_core = { version = "0.9.12", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+percent-encoding = { version = "2.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+pin-project = { version = "1.2.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+pin-project-internal = { version = "1.2.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+pin-project-lite = { version = "0.2.19", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+pkg-config = { version = "0.3.34", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+poly1305 = { version = "0.9.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+polyval = { version = "0.7.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+potential_utf = { version = "0.1.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+primal-check = { version = "0.3.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+primefield = { version = "0.14.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+primeorder = { version = "0.14.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+proc-macro2 = { version = "1.0.107", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+qrcode = { version = "0.15.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+quote = { version = "1.0.47", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rand = { version = "0.10.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rand_core = { version = "0.10.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+realfft = { version = "3.5.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+regex-lite = { version = "0.1.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+regex-syntax = { version = "0.8.12", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rfc6979 = { version = "0.6.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ringbuf = { version = "0.6.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rpassword = { version = "7.5.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rquickjs = { version = "0.15.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rquickjs-core = { version = "0.15.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rquickjs-sys = { version = "0.15.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rtoolbox = { version = "0.0.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rusqlite = { version = "0.44.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustc-hash = { version = "2.1.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustfft = { version = "6.4.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustls = { version = "0.23.49", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustls-graviola = { version = "0.4.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustls-native-certs = { version = "0.8.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustls-pki-types = { version = "1.16.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustls-platform-verifier = { version = "0.7.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustls-webpki = { version = "0.103.17", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+rustversion = { version = "1.0.23", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+ryu = { version = "1.0.23", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+scopeguard = { version = "1.2.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+sec1 = { version = "0.8.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+secrecy = { version = "0.8.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+security-framework = { version = "3.7.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+security-framework-sys = { version = "2.17.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde = { version = "1.0.230", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde-saphyr = { version = "3.1.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_bytes = { version = "0.11.19", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_core = { version = "1.0.230", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_cow = { version = "0.1.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_derive = { version = "1.0.230", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_json = { version = "1.0.157", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_repr = { version = "0.1.21", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serde_urlencoded = { version = "0.7.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+serenity-voice-model = { version = "0.3.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+sha1 = { version = "0.11.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+sha2 = { version = "0.11.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+sharded-slab = { version = "0.1.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+shlex = { version = "2.0.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+signal-hook-registry = { version = "1.4.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+signature = { version = "3.0.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+simd-adler32 = { version = "0.3.10", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+simdutf8 = { version = "0.1.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+slab = { version = "0.4.12", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+smallvec = { version = "1.16.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+socket2 = { version = "0.6.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+spin = { version = "0.9.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+spki = { version = "0.8.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+stable_deref_trait = { version = "1.2.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+strength_reduce = { version = "0.2.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+strsim = { version = "0.11.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+subtle = { version = "2.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-bundle-flac = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-bundle-mp3 = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-codec-aac = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-codec-adpcm = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-codec-alac = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-codec-pcm = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-codec-vorbis = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-common = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-core = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-format-caf = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-format-isomp4 = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-format-mkv = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-format-ogg = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-format-riff = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+symphonia-metadata = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+syn-2-0-119 = { package = "syn", version = "2.0.119", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+syn-3-0-10 = { package = "syn", version = "3.0.10", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+sync_wrapper = { version = "1.0.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+synstructure = { version = "0.14.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+sysinfo = { version = "0.40.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+thiserror = { version = "2.0.24", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+thiserror-impl = { version = "2.0.24", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+thread_local = { version = "1.1.10", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tinystr = { version = "0.8.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tinyvec = { version = "1.13.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tls_codec = { version = "0.5.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tls_codec_derive = { version = "0.5.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tokio = { version = "1.55.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tokio-macros = { version = "2.7.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tokio-rustls = { version = "0.26.6", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tokio-tungstenite = { version = "0.30.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tokio-util = { version = "0.7.20", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+toml_datetime = { version = "1.1.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+toml_edit = { version = "0.25.22", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+toml_parser = { version = "1.1.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tower = { version = "0.5.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tower-http = { version = "0.7.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tower-layer = { version = "0.3.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tower-service = { version = "0.3.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tracing = { version = "0.1.45", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tracing-attributes = { version = "0.1.32", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tracing-core = { version = "0.1.37", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tracing-log = { version = "0.2.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tracing-subscriber = { version = "0.3.24", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+transpose = { version = "0.2.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+try-lock = { version = "0.2.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+tungstenite = { version = "0.30.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+typemap_rev = { version = "0.4.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+typenum = { version = "1.20.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+unicode-ident = { version = "1.0.27", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+unicode-normalization = { version = "0.1.26", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+unicode-width = { version = "0.2.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+universal-hash = { version = "0.6.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+untrusted = { version = "0.9.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+url = { version = "2.5.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+utf8_iter = { version = "1.1.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+utf_types = { version = "1.0.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+uuid = { version = "1.30.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+vcpkg = { version = "0.2.15", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+want = { version = "0.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+webpki-roots = { version = "1.0.12", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+winapi = { version = "0.3.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows = { version = "0.62.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-collections = { version = "0.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-core = { version = "0.62.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-future = { version = "0.3.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-implement = { version = "0.60.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-interface = { version = "0.59.3", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-link-0-101-0 = { package = "windows-link", version = "0.101.0", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-link-0-2-1 = { package = "windows-link", version = "0.2.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-numerics = { version = "0.3.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-result = { version = "0.4.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-strings = { version = "0.5.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-sys = { version = "0.61.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+windows-threading = { version = "0.2.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+winnow = { version = "1.0.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+wnaf = { version = "0.14.1", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+writeable = { version = "0.6.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+yoke = { version = "0.8.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+yoke-derive = { version = "0.8.4", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zerofrom = { version = "0.1.8", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zerofrom-derive = { version = "0.1.8", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zeroize = { version = "1.9.2", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zerotrie = { version = "0.2.5", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zerovec = { version = "0.11.9", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zerovec-derive = { version = "0.11.7", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }
+zmij = { version = "1.0.23", git = "https://github.com/Herzchens/Arsenal", rev = "23fb58f14d20fccee415357fd7aa74c95a93a019" }

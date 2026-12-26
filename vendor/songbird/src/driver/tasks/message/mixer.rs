@@ -5,7 +5,7 @@ use super::UdpRxMessage;
 use super::{Interconnect, TrackContext, WsMessage};
 
 use crate::{
-    driver::{crypto::Cipher, Bitrate, Config, CryptoState},
+    driver::{crypto::Cipher, tasks::mixer::delivery::Delivery, Bitrate, Config, CryptoState},
     input::{AudioStreamError, Compose, Parsed},
 };
 use flume::Sender;
@@ -19,10 +19,13 @@ pub struct MixerConnection {
     pub cipher: Cipher,
     pub crypto_state: CryptoState,
     pub dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
+    /// Encrypts for the session, whichever it is at the time.
+    pub dave_sender: davey::FrameSender,
     pub dave_protocol_version: Arc<AtomicU16>,
     #[cfg(feature = "receive")]
     pub udp_rx: Sender<UdpRxMessage>,
     pub udp_tx: UdpSocket,
+    pub delivery: Delivery,
 }
 
 pub enum MixerMessage {

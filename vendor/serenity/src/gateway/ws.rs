@@ -117,8 +117,6 @@ const GATEWAY_READ_BUFFER: usize = 8 * 1024;
 pub struct WsClient(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 #[cfg(feature = "client")]
-const TIMEOUT: Duration = Duration::from_millis(500);
-#[cfg(feature = "client")]
 const DECOMPRESSION_MULTIPLIER: usize = 3;
 
 impl WsClient {
@@ -133,11 +131,13 @@ impl WsClient {
     }
 
     #[cfg(feature = "client")]
-    pub(crate) async fn recv_json(&mut self) -> Result<Option<GatewayEvent>> {
-        let message = match timeout(TIMEOUT, self.0.next()).await {
+    pub(crate) async fn recv_json(&mut self, wait: Duration) -> Result<Option<GatewayEvent>> {
+        let message = match timeout(wait, self.0.next()).await {
             Ok(Some(Ok(msg))) => msg,
             Ok(Some(Err(e))) => return Err(e.into()),
-            Ok(None) | Err(_) => return Ok(None),
+            // The stream has ended and would say so again at once, forever.
+            Ok(None) => return Err(Error::Gateway(GatewayError::Closed(None))),
+            Err(_) => return Ok(None),
         };
 
         let value = match message {
@@ -164,8 +164,8 @@ impl WsClient {
 
                 why
             })?,
-            Message::Close(Some(frame)) => {
-                return Err(Error::Gateway(GatewayError::Closed(Some(frame))));
+            Message::Close(frame) => {
+                return Err(Error::Gateway(GatewayError::Closed(frame)));
             },
             _ => return Ok(None),
         };

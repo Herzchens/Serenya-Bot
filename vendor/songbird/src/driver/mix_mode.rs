@@ -1,5 +1,8 @@
 use opus2::Channels;
-use symphonia_core::audio::Layout;
+use symphonia_core::audio::{
+    layouts::{CHANNEL_LAYOUT_MONO, CHANNEL_LAYOUT_STEREO},
+    Channels as Layout,
+};
 
 use crate::constants::{MONO_FRAME_SIZE, STEREO_FRAME_SIZE};
 
@@ -40,8 +43,8 @@ impl MixMode {
 
     pub(crate) const fn symph_layout(self) -> Layout {
         match self {
-            Self::Mono => Layout::Mono,
-            Self::Stereo => Layout::Stereo,
+            Self::Mono => CHANNEL_LAYOUT_MONO,
+            Self::Stereo => CHANNEL_LAYOUT_STEREO,
         }
     }
 }

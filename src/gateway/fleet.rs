@@ -5,10 +5,10 @@
 //! configuration (`bot-token`, then the instance slots).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use serenity::all::{Cache, GuildId};
+use serenity::all::{Cache, Event, GuildId, Http};
 
 use super::servers::Servers;
 use crate::app::Reach;
@@ -27,19 +27,28 @@ const RESERVED: Duration = Duration::from_secs(10);
 /// otherwise the voice channel it is in, if any.
 type Standing = Option<Option<u64>>;
 
+/// (server, account) to the channel it is about to join.
+type Reservations = HashMap<(u64, usize), (Instant, u64)>;
+
 #[derive(Default)]
 struct Claims {
     by_message: HashMap<u64, usize>,
     order: VecDeque<(Instant, u64)>,
 }
 
+/// What an account that is connected is reached by.
+#[derive(Clone)]
+pub(super) struct Client {
+    pub cache: Arc<Cache>,
+    pub http: Arc<Http>,
+}
+
 pub struct Fleet {
-    /// The cache of each account that is connected right now.
-    members: Vec<RwLock<Option<Arc<Cache>>>>,
+    /// Each account that is connected right now.
+    members: Vec<RwLock<Option<Client>>>,
     /// Message to the account that answers it.
     claims: Mutex<Claims>,
-    /// (server, account) to the channel it is about to join.
-    reserved: Mutex<HashMap<(u64, usize), (Instant, u64)>>,
+    reserved: Mutex<Reservations>,
     pub(super) servers: Servers,
 }
 
@@ -69,8 +78,8 @@ impl Fleet {
         }
     }
 
-    pub fn attach(&self, index: usize, cache: Arc<Cache>) {
-        self.set(index, Some(cache));
+    pub fn attach(&self, index: usize, cache: Arc<Cache>, http: Arc<Http>) {
+        self.set(index, Some(Client { cache, http }));
     }
 
     /// An account that is down is not chosen to answer or to join.
@@ -78,19 +87,26 @@ impl Fleet {
         self.set(index, None);
     }
 
-    fn set(&self, index: usize, cache: Option<Arc<Cache>>) {
+    fn set(&self, index: usize, client: Option<Client>) {
         if let Some(member) = self.members.get(index) {
-            *member.write().unwrap_or_else(PoisonError::into_inner) = cache;
+            *member.write().unwrap_or_else(PoisonError::into_inner) = client;
         }
     }
 
     fn connected(&self) -> impl Iterator<Item = Option<Arc<Cache>>> {
         self.members.iter().map(|member| {
-            member
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            let client = member.read().unwrap_or_else(PoisonError::into_inner);
+            client.as_ref().map(|c| c.cache.clone())
         })
+    }
+
+    pub(super) fn clients(&self) -> Vec<(usize, Client)> {
+        let member = |member: &RwLock<Option<Client>>| {
+            let client = member.read().unwrap_or_else(PoisonError::into_inner);
+            client.clone()
+        };
+        let all = self.members.iter().map(member).enumerate();
+        all.filter_map(|(at, client)| Some((at, client?))).collect()
     }
 
     /// The user ids of the accounts.
@@ -110,6 +126,23 @@ impl Fleet {
         }
     }
 
+    /// Takes in what `account` was told. Must be called in the order of arrival.
+    pub(super) fn observe(&self, account: usize, event: &Event) {
+        self.servers.apply(account, event);
+        // It has arrived, so that it is free as soon as it leaves.
+        if let Event::VoiceStateUpdate(event) = event
+            && let Some(guild) = event.voice_state.guild_id
+            && event.voice_state.user_id.get() == self.servers.user(account)
+            && event.voice_state.channel_id.is_some()
+        {
+            self.reservations().remove(&(guild.get(), account));
+        }
+    }
+
+    fn reservations(&self) -> MutexGuard<'_, Reservations> {
+        self.reserved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn standing(&self, guild: GuildId) -> Vec<Standing> {
         self.connected()
             .enumerate()
@@ -117,9 +150,12 @@ impl Fleet {
             .collect()
     }
 
-    /// Counts accounts that are on their way as already there.
-    fn expected(&self, guild: u64, mut accounts: Vec<Standing>) -> Vec<Standing> {
-        let mut reserved = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Counts accounts that are on their way as already there. An arrival ends
+    /// the reservation, so `standing` is asked only once none can end any more:
+    /// otherwise an account could seem free that is just coming in.
+    fn expected(&self, guild: u64, standing: impl FnOnce() -> Vec<Standing>) -> Vec<Standing> {
+        let mut reserved = self.reservations();
+        let mut accounts = standing();
         reserved.retain(|_, (made, _)| made.elapsed() < RESERVED);
         for (index, account) in accounts.iter_mut().enumerate() {
             if *account == Some(None)
@@ -132,9 +168,7 @@ impl Fleet {
     }
 
     fn reserve(&self, guild: u64, index: usize, channel: u64) {
-        self.reserved
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.reservations()
             .insert((guild, index), (Instant::now(), channel));
     }
 
@@ -142,11 +176,11 @@ impl Fleet {
     fn choose(
         &self,
         guild: u64,
-        accounts: Vec<Standing>,
+        standing: impl FnOnce() -> Vec<Standing>,
         caller: Option<u64>,
         joins: bool,
     ) -> Option<usize> {
-        let accounts = self.expected(guild, accounts);
+        let accounts = self.expected(guild, standing);
         let chosen = elect(&accounts, caller)?;
         if joins
             && let Some(channel) = caller
@@ -162,7 +196,7 @@ impl Fleet {
     pub(super) fn all_busy(&self, guild: u64, caller: u64) -> bool {
         self.members.len() > 1
             && exhausted(
-                &self.expected(guild, self.standing(GuildId::new(guild))),
+                &self.expected(guild, || self.standing(GuildId::new(guild))),
                 caller,
             )
     }
@@ -208,7 +242,7 @@ impl Fleet {
     ) -> bool {
         self.members.len() < 2
             || self.claim(message, || {
-                self.choose(guild.get(), self.standing(guild), caller, joins)
+                self.choose(guild.get(), || self.standing(guild), caller, joins)
                     .unwrap_or(index)
             }) == index
     }
@@ -216,6 +250,7 @@ impl Fleet {
 
 #[cfg(test)]
 mod tests {
+    use super::super::servers::tests::{ALICE, GUILD, create, event, member, ready, voice};
     use super::*;
 
     const ABSENT: Standing = None;
@@ -275,21 +310,109 @@ mod tests {
         let busy = |channel| Some(Some(channel));
         // A is in channel 1; B and C are free.
         let now = vec![busy(1), FREE, FREE];
-        assert_eq!(fleet.choose(5, now.clone(), Some(2), true), Some(1));
+        assert_eq!(fleet.choose(5, || now.clone(), Some(2), true), Some(1));
         // Before Discord shows B anywhere, the next channel still gets C.
-        assert_eq!(fleet.choose(5, now.clone(), Some(3), true), Some(2));
+        assert_eq!(fleet.choose(5, || now.clone(), Some(3), true), Some(2));
         // Someone else in B's channel is B's.
-        assert_eq!(fleet.choose(5, now.clone(), Some(2), true), Some(1));
+        assert_eq!(fleet.choose(5, || now.clone(), Some(2), true), Some(1));
         // Nobody is left for a fourth channel.
-        assert!(exhausted(&fleet.expected(5, now), 4));
+        assert!(exhausted(&fleet.expected(5, || now), 4));
         // A left while B is playing: A is next again.
         assert_eq!(
-            fleet.choose(6, vec![FREE, busy(2), FREE], Some(9), true),
+            fleet.choose(6, || vec![FREE, busy(2), FREE], Some(9), true),
             Some(0)
         );
         // A command that does not join holds nothing.
         let idle = vec![FREE, FREE];
-        assert_eq!(fleet.choose(7, idle.clone(), Some(1), false), Some(0));
-        assert_eq!(fleet.choose(7, idle, Some(2), true), Some(0));
+        assert_eq!(fleet.choose(7, || idle.clone(), Some(1), false), Some(0));
+        assert_eq!(fleet.choose(7, || idle, Some(2), true), Some(0));
+    }
+
+    /// Each account hears of every message and of its own moves on a thread of
+    /// its own, in another order than the others.
+    #[test]
+    fn a_hundred_accounts_share_out_as_many_rooms_again_and_again() {
+        const ACCOUNTS: usize = 120;
+        const ROUNDS: u64 = 12;
+        let user = |account: usize| 10_000 + account as u64;
+        let fleet = Fleet::new(ACCOUNTS);
+        for account in 0..ACCOUNTS {
+            fleet.attach(account, Arc::default(), Arc::new(Http::new("t")));
+            fleet.observe(account, &ready(user(account), &[GUILD], [0, 1]));
+            fleet.observe(account, &create(GUILD, vec![], vec![]));
+        }
+        let moved = |who: u64, room: Option<u64>| {
+            event(
+                "VOICE_STATE_UPDATE",
+                voice(who, room, Some(member(who, who >= 10_000))),
+            )
+        };
+        let guild = GuildId::new(GUILD);
+        for round in 0..ROUNDS {
+            // Another room for each account than in the round before.
+            let room = |at: usize| 1_000 + (at as u64 * 7 + round * 11) % ACCOUNTS as u64;
+            let message = |at: usize| round * 1_000 + at as u64;
+            let start = std::sync::Barrier::new(ACCOUNTS + 1);
+            let answered: Vec<(usize, u64)> = std::thread::scope(|scope| {
+                let accounts: Vec<_> = (0..ACCOUNTS)
+                    .map(|account| {
+                        let (fleet, start) = (&fleet, &start);
+                        scope.spawn(move || {
+                            start.wait();
+                            let mut mine = Vec::new();
+                            for step in 0..ACCOUNTS {
+                                let at = (account * 31 + step * 7) % ACCOUNTS;
+                                if fleet.answers(account, message(at), guild, Some(room(at)), true)
+                                {
+                                    mine.push((account, room(at)));
+                                    fleet.observe(account, &moved(user(account), Some(room(at))));
+                                }
+                            }
+                            mine
+                        })
+                    })
+                    .collect();
+                // Somebody walks about meanwhile.
+                start.wait();
+                for step in 0..200 {
+                    let to = (step % 3 != 0).then_some(1_000 + step % 5);
+                    fleet.observe(step as usize % ACCOUNTS, &moved(ALICE, to));
+                }
+                accounts
+                    .into_iter()
+                    .flat_map(|a| a.join().unwrap())
+                    .collect()
+            });
+            assert_eq!(
+                answered.len(),
+                ACCOUNTS,
+                "round {round}: one answer to each"
+            );
+            let of = |pick: fn(&(usize, u64)) -> u64| {
+                answered
+                    .iter()
+                    .map(pick)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+            };
+            assert_eq!(
+                of(|a| a.0 as u64),
+                ACCOUNTS,
+                "round {round}: an account has two rooms"
+            );
+            assert_eq!(
+                of(|a| a.1),
+                ACCOUNTS,
+                "round {round}: a room has two accounts"
+            );
+            assert!(fleet.all_busy(GUILD, 9), "round {round}");
+            for account in 0..ACCOUNTS {
+                fleet.observe(account, &moved(user(account), None));
+            }
+            assert!(
+                !fleet.all_busy(GUILD, 9),
+                "round {round}: gone, and still busy"
+            );
+        }
     }
 }

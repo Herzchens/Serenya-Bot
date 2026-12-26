@@ -31,9 +31,10 @@ fn registry_has_every_group_and_command_count() {
     assert_eq!(count(Group::Settings), 3);
     assert_eq!(count(Group::Provider), 3);
     assert_eq!(count(Group::System), 6);
-    // The 10 of COMMAND_SPEC and `benchmark`, added at the owner's request.
-    assert_eq!(count(Group::Administration), 11);
-    assert_eq!(FILTERS.iter().map(|(_, e)| e.len()).sum::<usize>(), 48);
+    // The 10 of COMMAND_SPEC, and `benchmark` and `server list`, added at the
+    // owner's request.
+    assert_eq!(count(Group::Administration), 12);
+    assert_eq!(FILTERS.iter().map(|(_, e)| e.len()).sum::<usize>(), 50);
 }
 
 #[test]
@@ -169,4 +170,28 @@ fn slash_time_pairs_validate_order() {
     assert!(inv.duration(Unit::Second).is_err(), "unit2 is required");
     inv.set("unit2", Value::Text("hour".into())).unwrap();
     assert!(inv.duration(Unit::Second).is_err(), "units must descend");
+}
+
+/// "j 114" was meant to jump to a song, and took the bot out of its channel.
+#[test]
+fn a_channel_is_picked_with_its_sign_and_not_by_a_number() {
+    let parse = |line: &str| parse_prefix(&prefix_words().unwrap(), line, None);
+    for line in [
+        "j 114",
+        "join 929418213593342036",
+        "join --channel 114",
+        "join \"114\"",
+    ] {
+        assert!(
+            matches!(parse(line), Err(ParseError::BareChannel)),
+            "{line}"
+        );
+    }
+    let link = "https://discord.com/channels/1/929418213593342036";
+    for channel in ["<#929418213593342036>", link] {
+        let line = format!("j {channel}");
+        let found = parse(&line).unwrap().unwrap();
+        assert_eq!(found.text("channel"), Some(channel));
+    }
+    assert_eq!(parse("j").unwrap().unwrap().text("channel"), None);
 }

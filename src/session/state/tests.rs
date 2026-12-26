@@ -20,6 +20,28 @@ fn entry(title: &str, owner: UserId) -> NewEntry {
     NewEntry::by(owner, track, MatchMode::Exact)
 }
 
+/// What autoplay found by `seed`.
+fn suggested(title: &str, seed: &str) -> Suggestion {
+    let mut entry = entry(title, ALICE);
+    entry.autoplay = true;
+    Suggestion {
+        entry,
+        seed: (ProviderId::YouTube, seed.into()),
+    }
+}
+
+/// The last request for a suggestion.
+fn wanted(effects: &[Effect]) -> Option<(Taste, u64)> {
+    effects.iter().rev().find_map(|e| match e {
+        Effect::Autoplay { from, token, .. } => Some((Taste::clone(from), *token)),
+        _ => None,
+    })
+}
+
+fn titles(tracks: &[TrackInfo]) -> Vec<&str> {
+    tracks.iter().map(|t| t.title.as_str()).collect()
+}
+
 fn session(users: &[UserId]) -> SessionState {
     let mut s = SessionState::new(SessionSettings::default());
     s.on_connected(1);
@@ -356,8 +378,7 @@ fn autoplay_only_when_empty_and_enabled() {
             _ => None,
         })
         .unwrap();
-    let mut auto = entry("related", 0);
-    auto.autoplay = true;
+    let auto = suggested("related", "a");
     s.on_autoplay(token, Some(auto.clone()));
     assert_eq!(current(&s), "related");
     // A user addition made meanwhile invalidates the pending suggestion.
@@ -366,6 +387,207 @@ fn autoplay_only_when_empty_and_enabled() {
     s.play(actor(ALICE), vec![entry("mine", ALICE)]).unwrap();
     s.on_autoplay(token + 1, Some(auto));
     assert_eq!((current(&s), s.queue.len()), ("mine", 0));
+}
+
+/// The token of the suggestion asked for.
+fn asked(effects: &[Effect]) -> Option<u64> {
+    effects.iter().find_map(|e| match e {
+        Effect::Autoplay { token, .. } => Some(*token),
+        _ => None,
+    })
+}
+
+/// It was only noted, and somebody had to add a song by hand.
+#[test]
+fn autoplay_switched_on_after_the_queue_ended_goes_on_from_there() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_finished(s.generation());
+    assert_eq!(asked(&s.take_effects()), None, "it is off");
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    let (taste, token) = wanted(&s.take_effects()).expect("a song is asked for");
+    assert_eq!(taste.last.title, "a");
+    s.on_autoplay(token, Some(suggested("related", "a")));
+    assert_eq!(current(&s), "related");
+
+    // Somebody who ended the music does not want it back.
+    s.stop(actor(ALICE)).unwrap();
+    s.set_autoplay(actor(ALICE), false).unwrap();
+    s.take_effects();
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
+#[test]
+fn autoplay_has_its_song_before_the_last_one_ends() {
+    let mut s = session(&[ALICE]);
+    s.autoplay = true;
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    assert_eq!(asked(&s.take_effects()), None, "nothing plays yet");
+    s.on_started(s.generation(), true);
+    let token = asked(&s.take_effects()).unwrap();
+    // Without one there is still time to ask again.
+    s.on_autoplay(token, None);
+    assert!(notices(&s.take_effects()).is_empty());
+
+    let auto = suggested("related", "a");
+    s.on_autoplay(token, Some(auto.clone()));
+    assert_eq!((current(&s), s.queue.len()), ("a", 1));
+    s.take_effects();
+    // One that is not wanted is not suggested again.
+    s.remove(actor(ALICE), &[1]).unwrap();
+    let effects = s.take_effects();
+    let (taste, token) = wanted(&effects).unwrap();
+    assert!(titles(&taste.heard).contains(&"related"));
+    s.on_autoplay(token, Some(auto));
+    // It goes first when autoplay does, and gives way to any other song.
+    s.set_autoplay(actor(ALICE), false).unwrap();
+    assert_eq!(s.queue.len(), 0);
+    s.on_finished(s.generation());
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
+/// Regression: one suggestion that could not be played ended autoplay.
+#[test]
+fn autoplay_goes_on_after_a_song_that_does_not_play() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    s.on_finished(s.generation());
+    let mut tried = Vec::new();
+    for name in ["x", "y", "z"] {
+        let (taste, token) = wanted(&s.take_effects()).expect("autoplay gave up");
+        assert_eq!(taste.last.title, "a", "what played, not what did not");
+        for old in &tried {
+            assert!(titles(&taste.heard).contains(old), "{old} again");
+        }
+        s.on_autoplay(token, Some(suggested(name, "a")));
+        assert_eq!(current(&s), name);
+        s.take_effects();
+        s.on_failed(
+            s.generation(),
+            FailureKind::Unmatched,
+            None,
+            Duration::ZERO,
+            "none",
+        );
+        tried.push(name);
+    }
+    // It does not go on for ever when nothing plays.
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
+#[test]
+fn autoplay_goes_by_the_newest_songs_anybody_added() {
+    let songs = [("a1", ALICE), ("b1", BOB), ("a2", ALICE), ("b2", BOB)];
+    let mut s = playing(&[ALICE, BOB], &songs);
+    s.autoplay = true;
+    for _ in songs {
+        s.on_started(s.generation(), true);
+        s.on_finished(s.generation());
+    }
+    for (turn, name) in ["x", "y", "z"].into_iter().enumerate() {
+        let (taste, token) = wanted(&s.take_effects()).unwrap();
+        assert_eq!((taste.owner, taste.turn), (Some(ALICE), turn));
+        // What autoplay found is not taken for a wish.
+        assert_eq!(titles(&taste.own), ["b2", "a2", "b1", "a1"]);
+        s.on_autoplay(token, Some(suggested(name, "b2")));
+        s.take_effects();
+        s.on_started(s.generation(), true);
+        s.on_finished(s.generation());
+    }
+}
+
+#[test]
+fn a_song_whose_followers_are_skipped_leads_no_more() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.autoplay = true;
+    s.on_finished(s.generation());
+    let (_, mut token) = wanted(&s.take_effects()).unwrap();
+    let mut skipped_after = |played: Duration, name: &str| {
+        s.on_autoplay(token, Some(suggested(name, "a")));
+        s.on_started(s.generation(), true);
+        s.begun = Instant::now().checked_sub(played);
+        s.skip(actor(ALICE), 1, false).unwrap();
+        let (taste, next) = wanted(&s.take_effects()).unwrap();
+        token = next;
+        taste.own.len()
+    };
+    // Heard for a while and then skipped says nothing against it.
+    assert_eq!(skipped_after(Duration::from_secs(90), "w"), 1);
+    assert_eq!(skipped_after(Duration::from_secs(90), "x"), 1);
+    assert_eq!(skipped_after(Duration::from_secs(5), "y"), 1);
+    assert_eq!(skipped_after(Duration::from_secs(5), "z"), 0);
+}
+
+#[test]
+fn the_first_to_add_a_song_after_the_owner_left_owns_the_session() {
+    let present = |s: &mut SessionState, users: &[UserId]| {
+        s.on_presence(Presence(users.iter().copied().collect()), Duration::ZERO);
+    };
+    let mut s = playing(&[ALICE, BOB, CAROL], &[("a", ALICE)]);
+    s.play(actor(BOB), vec![entry("b", BOB)]).unwrap();
+    assert_eq!(s.session_owner, Some(ALICE), "still here");
+    // Nobody takes over by staying, and who comes back in time stays the owner.
+    present(&mut s, &[BOB, CAROL]);
+    assert_eq!(s.session_owner, Some(ALICE));
+    present(&mut s, &[ALICE, BOB, CAROL]);
+    s.play(actor(CAROL), vec![entry("c", CAROL)]).unwrap();
+    assert_eq!(s.session_owner, Some(ALICE));
+
+    present(&mut s, &[BOB, CAROL]);
+    s.play(actor(CAROL), vec![entry("d", CAROL)]).unwrap();
+    assert_eq!(s.session_owner, Some(CAROL));
+    present(&mut s, &[ALICE, BOB, CAROL]);
+    s.play(actor(ALICE), vec![entry("e", ALICE)]).unwrap();
+    assert_eq!(s.session_owner, Some(CAROL), "it does not go back");
+}
+
+#[test]
+fn a_loop_repeats_no_suggestion() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    let token = asked(&s.take_effects()).unwrap();
+    let auto = suggested("related", "a");
+    s.on_autoplay(token, Some(auto));
+    s.set_loop(actor(ALICE), LoopMode::Queue).unwrap();
+    assert_eq!(s.queue.len(), 0);
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
+#[test]
+fn what_plays_next_is_looked_at_once_for_each_change() {
+    let ahead = |s: &mut SessionState| {
+        let effects = s.take_effects();
+        let looks = effects.iter().filter(|e| matches!(e, Effect::LookAhead(_)));
+        looks.count()
+    };
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    assert_eq!(ahead(&mut s), 0, "nothing plays yet");
+    s.on_started(s.generation(), true);
+    assert_eq!(ahead(&mut s), 0, "nothing follows");
+    let more = ["b", "c", "d"].map(|title| entry(title, ALICE));
+    s.play(actor(ALICE), more.into()).unwrap();
+    assert_eq!(ahead(&mut s), 1);
+    s.play(actor(ALICE), vec![entry("e", ALICE)]).unwrap();
+    assert_eq!(ahead(&mut s), 0, "the next one is the same");
+    s.move_entry(actor(ALICE), 2, 1).unwrap();
+    assert_eq!(ahead(&mut s), 1);
+    let next = s.following(s.generation(), 2);
+    let next: Vec<&str> = next.iter().map(|e| e.track.title.as_str()).collect();
+    assert_eq!(next, ["c", "b"]);
+}
+
+#[test]
+fn a_song_that_is_nowhere_is_not_asked_for_again() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    s.on_failed(
+        s.generation(),
+        FailureKind::Unmatched,
+        Some(ProviderId::Spotify),
+        Duration::ZERO,
+        "none",
+    );
+    assert_eq!(starts(&s.take_effects()), [("b", Duration::ZERO)]);
 }
 
 #[test]
@@ -515,11 +737,40 @@ fn what_the_bot_does_on_its_own_is_announced() {
 }
 
 #[test]
-fn a_lost_voice_connection_is_reported_and_keeps_the_queue() {
+fn a_lost_voice_connection_is_repaired_and_reported_only_when_that_fails() {
     let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
-    s.on_voice_lost();
+    let start = Instant::now();
+    assert!(s.on_voice_lost());
+    assert!(!s.on_voice_lost(), "two repairs at once");
+    let mut now = start;
+    let mut waits = 0;
+    while let Some(wait) = s.next_repair(now) {
+        assert!(notices(&s.take_effects()).is_empty());
+        now += wait;
+        waits += 1;
+    }
+    assert_eq!(waits, 4);
     told(&mut s, "notice.voice_lost");
     assert_eq!(current(&s), "a");
+
+    // One that breaks at once after each repair does not go on for ever.
+    s.on_connected(10);
+    assert!(s.on_voice_lost());
+    assert_eq!(s.next_repair(now), None);
+    // Later it is a new loss, and a repair that worked says nothing.
+    let later = now + Duration::from_secs(600);
+    s.take_effects();
+    assert!(s.on_voice_lost());
+    assert!(s.next_repair(later).is_some());
+    s.reconnected(Duration::ZERO);
+    assert_eq!(s.next_repair(later), None);
+    assert!(notices(&s.take_effects()).is_empty());
+
+    // Nothing is left to repair once the bot has been told to leave.
+    assert!(s.on_voice_lost());
+    s.on_disconnected(Departure::Left);
+    assert_eq!(s.next_repair(later), None);
+    assert!(!s.on_voice_lost());
 }
 
 #[test]
@@ -623,4 +874,67 @@ fn a_new_title_on_air_is_shown() {
     let shown = s.fingerprint();
     s.on_title(s.generation, "Some Song".into());
     assert!(s.fingerprint() != shown);
+}
+
+/// Listeners heard the music break up for minutes, and the bot said nothing.
+#[test]
+fn a_bad_path_to_discord_is_told_while_music_plays() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    let missing = Sample::default();
+    let answered = Sample {
+        round_trip: Some(Duration::from_millis(40)),
+        ..missing
+    };
+    for sample in [answered, missing] {
+        s.on_heartbeat(sample);
+        assert!(notices(&s.take_effects()).is_empty());
+    }
+    s.on_heartbeat(missing);
+    told(&mut s, "notice.unstable_network");
+    // A pause between two bursts of losses is not their end.
+    for _ in 0..8 {
+        s.on_heartbeat(answered);
+        assert!(notices(&s.take_effects()).is_empty());
+    }
+    s.on_heartbeat(answered);
+    told(&mut s, "notice.calm");
+    assert_eq!(current(&s), "a");
+}
+
+#[test]
+fn one_message_follows_the_losses_until_it_is_too_old_to_be_seen() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    let answered = Sample {
+        round_trip: Some(Duration::from_millis(40)),
+        ..Sample::default()
+    };
+    let place = |s: &mut SessionState| {
+        let effects = s.take_effects();
+        let places: Vec<_> = effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Notice(card) => card.place.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(places.len(), 1);
+        places[0].clone()
+    };
+    s.on_loss(0.25);
+    let first = place(&mut s);
+    for _ in 0..10 {
+        s.on_heartbeat(answered);
+    }
+    assert_eq!(place(&mut s), first);
+    s.on_loss(0.25);
+    assert_eq!(place(&mut s), first);
+    for _ in 0..10 {
+        s.on_heartbeat(answered);
+    }
+    place(&mut s);
+    if let Some((_, last)) = &mut s.condition {
+        *last = last.checked_sub(CONDITION_FOLLOWED).unwrap();
+    }
+    s.on_loss(0.25);
+    assert_ne!(place(&mut s), first);
 }

@@ -20,6 +20,7 @@
 //! deliberately forward-only.
 
 mod check;
+mod cuts;
 mod demux;
 mod engine;
 mod error;
@@ -29,6 +30,7 @@ mod icy;
 mod pipeline;
 mod plan;
 mod pool;
+mod probe;
 mod processor;
 mod resample;
 mod source;
@@ -36,6 +38,7 @@ mod supply;
 mod worker;
 
 pub use check::{DeliveryReport, SelfTestReport, self_test};
+pub use cuts::Cuts;
 pub use engine::{Engine, EngineConfig, OpenOptions, Pipeline, Prepared};
 pub use error::AudioError;
 pub use pipeline::{Mixer, PipelineEvent, PipelineHandle, StreamInfo};

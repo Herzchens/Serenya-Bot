@@ -230,6 +230,7 @@ fn resolver(
     limits.stream = cache.stream.over(limits.stream);
     limits.negative = cache.negative.over(limits.negative);
     if let Some(margin) = cache.stream_expiry_margin_seconds {
+        problems.range("cache.stream-expiry-margin-seconds", margin, 0, 24 * 3600);
         limits.stream_expiry_margin_seconds = margin;
     }
     let cache = limits;
@@ -248,6 +249,12 @@ fn resolver(
             settings.capacity,
             0,
             1_000_000,
+        );
+        problems.range(
+            &format!("cache.{name}.memory-budget-bytes"),
+            settings.memory_budget_bytes,
+            0,
+            1 << 30,
         );
         problems.range(
             &format!("cache.{name}.ttl-seconds"),
@@ -389,6 +396,8 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         language: raw_bot.language,
         selected: Vec::new(),
         language_dir: raw_bot.language_dir,
+        status_enabled: raw_bot.status_enabled,
+        status_minutes: raw_bot.status_minutes,
     };
     // A file name inside language_dir, never a path.
     p.check(
@@ -402,6 +411,10 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
     p.check(
         !bot.language_dir.trim().is_empty(),
         "bot.language-dir must not be empty",
+    );
+    p.check(
+        (1..=1440).contains(&bot.status_minutes),
+        "bot.status-minutes must be 1 to 1440",
     );
     if let Err(message) = validate_prefix(&bot.prefix) {
         p.check(false, format!("bot.prefix: {message}"));
@@ -481,6 +494,10 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         features.import != Some(true) || features.playlists,
         "features.import requires features.playlists",
     );
+    p.check(
+        is_web_url(&features.segments_server, false),
+        "features.segments-server must be an http or https URL",
+    );
     let features = Features {
         lyrics: features.lyrics,
         autoplay: features.autoplay,
@@ -489,7 +506,8 @@ pub(super) fn build(raw: RawConfig) -> Result<Config, ConfigError> {
         playlists: features.playlists,
         import: features.import.unwrap_or(features.playlists),
         dsp_effects: features.dsp_effects,
-        smart_mix_experimental: features.smart_mix_experimental,
+        skip_segments: features.skip_segments,
+        segments_server: features.segments_server,
     };
 
     let resolver = resolver(raw_resolver, cache, providers.credentials, p);

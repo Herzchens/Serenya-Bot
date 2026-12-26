@@ -24,6 +24,13 @@ use crate::model::gateway::{GatewayIntents, ShardInfo};
 use crate::model::id::{ApplicationId, GuildId};
 use crate::model::user::OnlineStatus;
 
+/// How long the gateway may take to say Hello.
+const HELLO_TIMEOUT: StdDuration = StdDuration::from_secs(15);
+
+/// How long a connection may take to open. A network that drops everything gives
+/// no error for minutes.
+const CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+
 /// A Shard is a higher-level handler for a websocket connection to Discord's gateway.
 ///
 /// The shard allows for sending and receiving messages over the websocket, such as setting the
@@ -67,6 +74,8 @@ pub struct Shard {
     last_heartbeat_acknowledged: bool,
     seq: u64,
     session_id: Option<String>,
+    /// Where Discord wants the session to be resumed.
+    resume_url: Option<String>,
     info: ShardInfo,
     stage: ConnectionStage,
     /// Instant of when the shard was started.
@@ -151,6 +160,7 @@ impl Shard {
             started: Instant::now(),
             token: token.to_string(),
             session_id,
+            resume_url: None,
             info,
             ws_url,
             intents,
@@ -287,6 +297,7 @@ impl Shard {
                 debug!("[{:?}] Received Ready", self.info);
 
                 self.session_id = Some(ready.ready.session_id.clone());
+                self.resume_url = Some(ready.ready.resume_gateway_url.clone());
                 self.stage = ConnectionStage::Connected;
 
                 if let Some(callback) = self.application_id_callback.take() {
@@ -487,7 +498,7 @@ impl Shard {
     pub async fn do_heartbeat(&mut self) -> bool {
         let Some(heartbeat_interval) = self.heartbeat_interval else {
             // No Hello received yet
-            return self.started.elapsed() < StdDuration::from_secs(15);
+            return self.started.elapsed() < HELLO_TIMEOUT;
         };
 
         // If a duration of time less than the heartbeat_interval has passed, then don't perform a
@@ -515,6 +526,18 @@ impl Shard {
 
             true
         }
+    }
+
+    /// How long [`Self::do_heartbeat`] has nothing to do.
+    #[cfg(feature = "client")]
+    pub(crate) fn until_heartbeat(&self) -> StdDuration {
+        let (since, wait) = match (self.heartbeat_interval, self.last_heartbeat_sent) {
+            (None, _) => (self.started, HELLO_TIMEOUT),
+            (Some(interval), Some(sent)) => (sent, interval),
+            (Some(_), None) => return StdDuration::ZERO,
+        };
+        // It is due once more time than that has passed.
+        (wait + StdDuration::from_millis(1)).saturating_sub(since.elapsed())
     }
 
     /// Calculates the heartbeat latency between the shard and the gateway.
@@ -694,6 +717,11 @@ impl Shard {
     /// Errors if unable to establish a websocket connection.
     #[instrument(skip(self))]
     pub async fn initialize(&mut self) -> Result<WsClient> {
+        let url = self.ws_url.lock().await.clone();
+        self.initialize_at(&url).await
+    }
+
+    async fn initialize_at(&mut self, url: &str) -> Result<WsClient> {
         debug!("[{:?}] Initializing.", self.info);
 
         // We need to do two, sort of three things here:
@@ -705,7 +733,6 @@ impl Shard {
         // Hello is received.
         self.stage = ConnectionStage::Connecting;
         self.started = Instant::now();
-        let url = &self.ws_url.lock().await.clone();
         let client = connect(url).await?;
         self.stage = ConnectionStage::Handshake;
 
@@ -719,6 +746,7 @@ impl Shard {
         self.heartbeat_interval = None;
         self.last_heartbeat_acknowledged = true;
         self.session_id = None;
+        self.resume_url = None;
         self.stage = ConnectionStage::Disconnected;
         self.seq = 0;
     }
@@ -730,8 +758,14 @@ impl Shard {
     pub async fn resume(&mut self) -> Result<()> {
         debug!("[{:?}] Attempting to resume", self.info);
 
-        self.client = self.initialize().await?;
+        self.client = match self.resume_url.clone().filter(|url| !url.is_empty()) {
+            Some(url) => self.initialize_at(&url).await?,
+            None => self.initialize().await?,
+        };
         self.stage = ConnectionStage::Resuming;
+        // What the old connection still owed says nothing about this one.
+        self.last_heartbeat_sent = Some(Instant::now());
+        self.last_heartbeat_acknowledged = true;
 
         match &self.session_id {
             Some(session_id) => {
@@ -771,5 +805,61 @@ async fn connect(base_url: &str) -> Result<WsClient> {
             Error::Gateway(GatewayError::BuildingUrl)
         })?;
 
-    WsClient::connect(url).await
+    match tokio::time::timeout(CONNECT_TIMEOUT, WsClient::connect(url)).await {
+        Ok(connected) => connected,
+        Err(late) => Err(Error::Io(late.into())),
+    }
+}
+
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use super::*;
+    use crate::model::id::ShardId;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_says_nothing_is_given_up() {
+        // Accepted by the system, but nobody answers the request.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let connecting = tokio::time::timeout(CONNECT_TIMEOUT * 2, connect(&url));
+        let failed = connecting.await.expect("still waiting");
+        assert!(matches!(failed, Err(Error::Io(_))));
+    }
+
+    #[tokio::test]
+    async fn a_heartbeat_is_due_when_the_wait_for_it_is_over() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut shard = Shard::new(
+            Arc::new(Mutex::new(url)),
+            "",
+            ShardInfo::new(ShardId(0), 1),
+            GatewayIntents::empty(),
+            None,
+        )
+        .await
+        .unwrap();
+        let wait = shard.until_heartbeat();
+        assert!(wait > HELLO_TIMEOUT / 2 && wait <= HELLO_TIMEOUT * 2, "{wait:?}");
+
+        shard.heartbeat_interval = Some(StdDuration::from_millis(300));
+        assert_eq!(shard.until_heartbeat(), StdDuration::ZERO, "Hello asks for one at once");
+        for _ in 0..3 {
+            assert!(shard.do_heartbeat().await);
+            shard.last_heartbeat_acknowledged = true;
+            let sent = shard.last_heartbeat_sent.unwrap();
+            let wait = shard.until_heartbeat();
+            assert!(wait > StdDuration::from_millis(100), "{wait:?}");
+            tokio::time::sleep(wait).await;
+            assert!(shard.do_heartbeat().await);
+            shard.last_heartbeat_acknowledged = true;
+            assert!(shard.last_heartbeat_sent.unwrap() > sent, "none was due");
+        }
+        server.abort();
+    }
 }

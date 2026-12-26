@@ -1,19 +1,25 @@
-//! Shared reverb engine: FDN-16, image-source early reflections, diffusion.
+//! Shared reverb engine: sixteen channels are diffused in three steps and then
+//! circulate in a feedback delay network.
 
 pub(crate) mod plate;
 pub(crate) mod special;
 pub(crate) mod spring;
 
+use std::f64::consts::TAU;
+
 use crate::calibration::reverb as cal;
+use crate::calibration::reverb::Space;
 use crate::dsp::biquad::{Biquad, Coeffs, FirstOrder};
-use crate::dsp::delay::{AllPass, Delay};
-use crate::dsp::{FS, Frame, Lfo};
+use crate::dsp::delay::{Delay, lagrange3};
+use crate::dsp::{FS, Frame, Rng};
 use crate::nodes::Node;
 
 pub(crate) const LINES: usize = 16;
+type Lines = [f32; LINES];
 
 /// Normalised Hadamard `H16 / 4` by the fast Walsh-Hadamard transform.
-pub(crate) fn hadamard(v: &mut [f64; LINES]) {
+#[inline]
+pub(crate) fn hadamard(v: &mut Lines) {
     let mut h = 1;
     while h < LINES {
         for block in v.chunks_exact_mut(2 * h) {
@@ -34,24 +40,20 @@ fn is_prime(n: usize) -> bool {
             .all(|d| !n.is_multiple_of(d))
 }
 
-/// Nearest prime; the smaller one wins a tie.
-pub(crate) fn nearest_prime(n: usize) -> usize {
-    (0..)
-        .find_map(|d| {
-            if n > d && is_prime(n - d) {
-                Some(n - d)
-            } else if is_prime(n + d) {
-                Some(n + d)
-            } else {
-                None
-            }
-        })
-        .unwrap_or(2)
-}
-
-/// `m_i = P(round(k m_i0))`.
-pub(crate) fn scaled_delays(k: f64) -> [usize; LINES] {
-    cal::BASE_DELAYS.map(|m| nearest_prime((k * m as f64).round() as usize))
+/// Lengths spread evenly in ratio from `longest` down to `longest / 2.5`, each
+/// a different prime. Lengths at equal distances would repeat a pattern that
+/// is heard as a pitch.
+pub(crate) fn line_lengths(longest: usize) -> [usize; LINES] {
+    let mut limit = longest + 1;
+    std::array::from_fn(|i| {
+        let ideal = longest as f64 * 2.5_f64.powf(-(i as f64) / (LINES - 1) as f64);
+        let mut m = (ideal.round() as usize).min(limit - 1);
+        while m > 2 && !is_prime(m) {
+            m -= 1;
+        }
+        limit = m;
+        m
+    })
 }
 
 /// `g = 10^(-3 m / (Fs T60))`.
@@ -59,143 +61,251 @@ pub(crate) fn loop_gain(m: f64, t60: f64) -> f64 {
     10.0_f64.powf(-3.0 * m / (FS * t60))
 }
 
-struct Line {
-    delay: Delay,
-    m: usize,
-    low: FirstOrder,
-    high: FirstOrder,
-    mid: f64,
-    /// `r^m` of the exponential window, 1 otherwise.
-    window: f64,
+/// Past values of all lines, one write per sample.
+struct Ring {
+    data: Vec<Lines>,
+    mask: usize,
+    at: usize,
 }
 
-/// Feedback delay network `v = u[n - m]`, `u = B x + A G v`, `y = C v`.
+impl Ring {
+    fn new(longest: usize) -> Self {
+        let len = (longest + 4).next_power_of_two();
+        Self {
+            data: vec![[0.0; LINES]; len],
+            mask: len - 1,
+            at: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, mut x: Lines) {
+        // Too quiet to matter, and slow to compute with.
+        for v in &mut x {
+            *v = if v.abs() < 1.0e-20 { 0.0 } else { *v };
+        }
+        self.at = (self.at + 1) & self.mask;
+        self.data[self.at] = x;
+    }
+
+    /// Value of `line` pushed `d` samples before the latest.
+    #[inline]
+    fn read(&self, line: usize, d: usize) -> f32 {
+        self.data[self.at.wrapping_sub(d) & self.mask][line]
+    }
+}
+
+/// One first-order section per line.
+struct Sections {
+    b0: Lines,
+    b1: Lines,
+    a1: Lines,
+    z: Lines,
+}
+
+impl Sections {
+    fn new(section: impl Fn(usize) -> FirstOrder) -> Self {
+        let all: [FirstOrder; LINES] = std::array::from_fn(section);
+        Self {
+            b0: all.map(|f| f.b0 as f32),
+            b1: all.map(|f| f.b1 as f32),
+            a1: all.map(|f| f.a1 as f32),
+            z: [0.0; LINES],
+        }
+    }
+
+    #[inline]
+    fn tick(&mut self, x: &mut Lines) {
+        for i in 0..LINES {
+            let y = self.b0[i] * x[i] + self.z[i];
+            let z = self.b1[i] * x[i] - self.a1[i] * y;
+            self.z[i] = if z.abs() < 1.0e-20 { 0.0 } else { z };
+            x[i] = y;
+        }
+    }
+}
+
+/// Slow change of the length of some lines, which keeps their resonances from
+/// standing still and ringing.
+struct Drift {
+    /// Every how many lines, and by how many samples either way.
+    every: usize,
+    depth: f64,
+    phase: f64,
+    read: [(usize, [f32; 4]); LINES],
+    countdown: usize,
+}
+
+/// The lengths follow the oscillators at this distance.
+const DRIFT_BLOCK: usize = 16;
+
+/// Feedback delay network `v = u[n - m]`, `u = x + H G v`.
 pub(crate) struct Fdn {
-    lines: Vec<Line>,
-    modulation: Vec<(Lfo, f64)>,
-    output_gain: f64,
+    ring: Ring,
+    m: [usize; LINES],
+    low: Sections,
+    high: Sections,
+    mid: Lines,
+    drift: Drift,
+    /// Keeps the loudness of the tail independent of its length.
+    gain: f32,
 }
 
 impl Fdn {
-    pub(crate) fn new(scale: f64, t60: [f64; 3]) -> Self {
-        Self::windowed(scale, t60, 1.0)
-    }
-
-    /// `H(z / r)`: every delay of length `d` is scaled by `r^d` and every
-    /// filter coefficient `i` by `r^i`.
-    pub(crate) fn windowed(scale: f64, t60: [f64; 3], r: f64) -> Self {
-        let [t_low, t_mid, t_high] = t60;
-        let mut mean_square = 0.0;
-        let lines = scaled_delays(scale)
-            .iter()
-            .map(|&m| {
-                let (gl, gm, gh) = (
-                    loop_gain(m as f64, t_low),
-                    loop_gain(m as f64, t_mid),
-                    loop_gain(m as f64, t_high),
-                );
-                mean_square += gm * gm / LINES as f64;
-                Line {
-                    delay: Delay::new(m + 32),
-                    m,
-                    low: FirstOrder::shelf(gl / gm, 1.0, cal::SHELF_LOW_HZ).windowed(r),
-                    high: FirstOrder::shelf(1.0, gh / gm, cal::SHELF_HIGH_HZ).windowed(r),
-                    mid: gm,
-                    window: r.powi(m as i32),
-                }
-            })
-            .collect();
+    /// Lines of up to `longest` samples that decay by 60 dB in `t60` seconds
+    /// (low, mid, high); every `every`th line drifts by `depth` samples.
+    pub(crate) fn new(longest: usize, t60: [f64; 3], (every, depth): (usize, f64)) -> Self {
+        let m = line_lengths(longest);
+        let g = |i: usize, band: usize| loop_gain(m[i] as f64, t60[band]);
+        let mean_square = (0..LINES).map(|i| g(i, 1).powi(2)).sum::<f64>() / LINES as f64;
         Self {
-            lines,
-            modulation: Vec::new(),
-            // Part of C: keeps the tail loudness independent of RT60.
-            output_gain: (1.0 - mean_square).sqrt(),
+            ring: Ring::new(longest + depth.ceil() as usize + 4),
+            low: Sections::new(|i| FirstOrder::shelf(g(i, 0) / g(i, 1), 1.0, cal::SHELF_LOW_HZ)),
+            high: Sections::new(|i| FirstOrder::shelf(1.0, g(i, 2) / g(i, 1), cal::SHELF_HIGH_HZ)),
+            mid: std::array::from_fn(|i| g(i, 1) as f32),
+            drift: Drift {
+                every,
+                depth,
+                phase: 0.0,
+                read: [(1, [0.0; 4]); LINES],
+                countdown: 0,
+            },
+            gain: (1.0 - mean_square).sqrt() as f32,
+            m,
         }
     }
 
-    /// RV11 delay modulation.
-    pub(crate) fn modulated(mut self) -> Self {
-        self.modulation = (0..LINES)
-            .map(|i| {
-                let depth = cal::MOD_DEPTH_S.0 + cal::MOD_DEPTH_S.1 * i as f64;
-                let hz = cal::MOD_RATE_HZ.0 + cal::MOD_RATE_HZ.1 * i as f64;
-                (Lfo::new(hz, i as f64 / LINES as f64), FS * depth)
-            })
-            .collect();
-        self
+    fn follow_drift(&mut self) {
+        let d = &mut self.drift;
+        for i in (0..LINES).step_by(d.every) {
+            // Rates from 0.31 to 0.9 Hz without a common period.
+            let turns = d.phase * (cal::DRIFT_HZ + cal::DRIFT_HZ_STEP * i as f64);
+            let at = self.m[i] as f64 + d.depth * (TAU * (turns + i as f64 / LINES as f64)).sin();
+            let whole = at.floor();
+            d.read[i] = (whole as usize, lagrange3(at - whole).map(|h| h as f32));
+        }
+        d.phase += DRIFT_BLOCK as f64 / FS;
+        d.countdown = DRIFT_BLOCK;
     }
 
-    #[inline]
-    pub(crate) fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
-        self.tick_frozen(x, 0.0)
-    }
-
-    /// One sample with the attenuation blended towards identity:
+    /// The lines after `x` went in, with the attenuation blended towards identity:
     /// `G(q) = (1 - q) G + q`. At `q = 1` the filter states are held.
     #[inline]
-    pub(crate) fn tick_frozen(&mut self, x: [f64; 2], q: f64) -> [f64; 2] {
-        let mut v = [0.0; LINES];
-        if self.modulation.is_empty() {
-            for (v, line) in v.iter_mut().zip(&self.lines) {
-                *v = line.window * line.delay.read(line.m - 1);
+    pub(crate) fn tick(&mut self, x: &Lines, q: f32) -> Lines {
+        let mut v: Lines = std::array::from_fn(|i| self.ring.read(i, self.m[i] - 1));
+        // A length that changes loses a little energy, so not while frozen.
+        if self.drift.depth > 0.0 && q < 1.0 {
+            if self.drift.countdown == 0 {
+                self.follow_drift();
             }
-        } else {
-            for ((v, line), (lfo, depth)) in v.iter_mut().zip(&self.lines).zip(&mut self.modulation)
-            {
-                let d = line.m as f64 + *depth * lfo.sin();
-                *v = line.delay.read_frac(d - 1.0);
+            self.drift.countdown -= 1;
+            for i in (0..LINES).step_by(self.drift.every) {
+                let (d, h) = self.drift.read[i];
+                let moved = h[0] * self.ring.read(i, d - 2)
+                    + h[1] * self.ring.read(i, d - 1)
+                    + h[2] * self.ring.read(i, d)
+                    + h[3] * self.ring.read(i, d + 1);
+                v[i] = (1.0 - q) * moved + q * v[i];
             }
         }
-        let mut y = [0.0; 2];
-        for (i, &v) in v.iter().enumerate() {
-            y[0] += if (i / 2) % 2 == 0 { v } else { -v };
-            y[1] += if (i / 4) % 2 == 0 { v } else { -v };
+        let mut u = v;
+        if q < 1.0 {
+            self.low.tick(&mut u);
+            self.high.tick(&mut u);
+            for i in 0..LINES {
+                u[i] = (1.0 - q) * u[i] * self.mid[i] + q * v[i];
+            }
         }
-        let mut feedback = [0.0; LINES];
-        for ((f, line), &v) in feedback.iter_mut().zip(&mut self.lines).zip(&v) {
-            *f = if q >= 1.0 {
-                v
-            } else {
-                let g = line.high.tick(line.low.tick(v)) * line.mid;
-                (1.0 - q) * g + q * v
-            };
+        hadamard(&mut u);
+        for (u, x) in u.iter_mut().zip(x) {
+            *u += x;
         }
-        hadamard(&mut feedback);
-        // B: even lines take the left input, odd lines the right one.
-        const B: f64 = 0.353_553_390_593_273_8;
-        for (i, (line, &f)) in self.lines.iter_mut().zip(&feedback).enumerate() {
-            line.delay.push(B * x[i % 2] + f);
-        }
-        let c = 0.25 * self.output_gain;
-        [y[0] * c, y[1] * c]
+        self.ring.push(u);
+        v.map(|v| v * self.gain)
     }
 
     /// State energy `sum_i sum_{l=1}^{m_i} u_i[n - l]^2`.
     #[cfg(test)]
     pub(crate) fn line_energy(&self) -> f64 {
-        self.lines
-            .iter()
-            .map(|l| (0..l.m).map(|k| l.delay.read(k).powi(2)).sum::<f64>())
+        (0..LINES)
+            .flat_map(|i| (0..self.m[i]).map(move |k| (i, k)))
+            .map(|(i, k)| f64::from(self.ring.read(i, k)).powi(2))
             .sum()
-    }
-
-    /// Energy including the attenuation filter states.
-    #[cfg(test)]
-    pub(crate) fn total_energy(&self) -> f64 {
-        self.line_energy()
-            + self
-                .lines
-                .iter()
-                .map(|l| l.low.state().powi(2) + l.high.state().powi(2))
-                .sum::<f64>()
     }
 }
 
-/// One early reflection of a common mono delay line.
-pub(crate) struct Tap {
+/// Two outputs from sixteen lines by orthogonal signs, so that they have
+/// little in common.
+#[inline]
+pub(crate) fn listen(v: &Lines) -> [f32; 2] {
+    let mut y = [0.0_f32; 2];
+    for (i, &v) in v.iter().enumerate() {
+        y[0] += if (i / 2) % 2 == 0 { v } else { -v };
+        y[1] += if (i / 4) % 2 == 0 { v } else { -v };
+    }
+    y
+}
+
+/// Delays each line by its own length and mixes all of them: every step
+/// multiplies the number of echoes by sixteen.
+struct Step {
+    ring: Ring,
+    delay: [usize; LINES],
+    sign: Lines,
+}
+
+pub(crate) struct Diffuser {
+    steps: [Step; 3],
+}
+
+impl Diffuser {
+    /// Spreads a sample over `seconds`. Each step takes twice as long as the
+    /// one before it.
+    pub(crate) fn new(seconds: f64) -> Self {
+        let mut rng = Rng::new(0x51_7C_C1_B7_27_22_0A_95);
+        let mut length = seconds * FS / 7.0;
+        Self {
+            steps: std::array::from_fn(|_| {
+                // One delay in each sixteenth of the range, in random order.
+                let mut delay: [usize; LINES] = std::array::from_fn(|i| {
+                    ((i as f64 + rng.uniform()) / LINES as f64 * length) as usize + 1
+                });
+                for i in (1..LINES).rev() {
+                    delay.swap(i, (rng.uniform() * (i + 1) as f64) as usize);
+                }
+                let step = Step {
+                    ring: Ring::new(length.ceil() as usize + 1),
+                    delay,
+                    sign: std::array::from_fn(|_| if rng.uniform() < 0.5 { -1.0 } else { 1.0 }),
+                };
+                length *= 2.0;
+                step
+            }),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn tick(&mut self, mut x: Lines) -> Lines {
+        for step in &mut self.steps {
+            step.ring.push(x);
+            x = std::array::from_fn(|i| step.sign[i] * step.ring.read(i, step.delay[i]));
+            hadamard(&mut x);
+        }
+        x
+    }
+}
+
+/// Even lines take the left input, odd lines the right one.
+#[inline]
+pub(crate) fn spread(x: [f64; 2]) -> Lines {
+    const SHARE: f32 = 0.353_553_4;
+    std::array::from_fn(|i| SHARE * x[i % 2] as f32)
+}
+
+/// A distinct echo of a common mono delay line.
+struct Tap {
     delay: usize,
     filter: FirstOrder,
-    allpass: Option<AllPass>,
     gain: [f64; 2],
 }
 
@@ -207,135 +317,26 @@ pub(crate) fn lateral_pan(gain: f64, p: f64) -> [f64; 2] {
     ]
 }
 
-/// An image source: relative delay, gains at low/high frequency and `sin theta`.
-#[derive(Debug)]
-pub(crate) struct Image {
-    pub delay_s: f64,
-    pub low: f64,
-    pub high: f64,
-    pub pan: f64,
-}
-
-const SOUND_SPEED: f64 = 343.0;
-
-pub(crate) fn image_sources(room: &cal::Room) -> Vec<Image> {
-    let distance = |a: [f64; 3]| {
-        (0..3)
-            .map(|x| (a[x] - room.listener[x]).powi(2))
-            .sum::<f64>()
-            .sqrt()
-    };
-    let d0 = distance(room.source);
-    let order = room.order as i32;
-    let beta = [room.absorption.0, room.absorption.1].map(|a| (1.0 - a).sqrt());
-    let mut images = Vec::new();
-    for nx in -order..=order {
-        for ny in -order..=order {
-            for nz in -order..=order {
-                for p in 0..8 {
-                    let n = [nx, ny, nz];
-                    let p = [p & 1, (p >> 1) & 1, (p >> 2) & 1];
-                    let bounces: i32 = (0..3).map(|x| (n[x] - p[x]).abs() + n[x].abs()).sum();
-                    if bounces == 0 || bounces > order {
-                        continue;
-                    }
-                    let position: [f64; 3] = std::array::from_fn(|x| {
-                        let sign = if p[x] == 0 { 1.0 } else { -1.0 };
-                        2.0 * n[x] as f64 * room.size[x] + sign * room.source[x]
-                    });
-                    let d = distance(position);
-                    let gain =
-                        |beta: f64, air: f64| d0 / d * (-air * (d - d0)).exp() * beta.powi(bounces);
-                    let dx = position[0] - room.listener[0];
-                    let dy = position[1] - room.listener[1];
-                    images.push(Image {
-                        delay_s: (d - d0) / SOUND_SPEED,
-                        low: gain(beta[0], cal::AIR_LOW),
-                        high: gain(beta[1], cal::AIR_HIGH),
-                        pan: dx.atan2(dy).sin(),
-                    });
-                }
-            }
-        }
-    }
-    images
-}
-
-fn samples(seconds: f64) -> usize {
-    ((seconds * FS).round() as usize).max(1)
-}
-
-fn room_taps(room: &cal::Room) -> Vec<Tap> {
-    image_sources(room)
-        .iter()
-        .map(|image| Tap {
-            delay: samples(image.delay_s),
-            filter: FirstOrder::shelf(1.0, image.high / image.low, cal::REFLECTION_SHELF_HZ),
-            allpass: None,
-            gain: lateral_pan(image.low, image.pan),
-        })
-        .collect()
-}
-
-/// RV03: `g_j F_j z^-d_j` with `|F_j| = exp(-alpha(f) c tau_j)`.
-fn arena_taps() -> Vec<Tap> {
-    cal::ARENA_REFLECTIONS
-        .iter()
-        .map(|&(ms, gain, pan)| {
-            let path = SOUND_SPEED * ms / 1000.0;
-            Tap {
-                delay: samples(ms / 1000.0),
-                filter: FirstOrder::shelf(
-                    (-cal::AIR_LOW * path).exp(),
-                    (-cal::AIR_HIGH * path).exp(),
-                    cal::REFLECTION_SHELF_HZ,
-                ),
-                allpass: None,
-                gain: lateral_pan(gain, pan),
-            }
-        })
-        .collect()
-}
-
-/// RV04 cut-off: `max(1200, 6500 exp(-tau / 0.14))`.
-pub(crate) fn cave_cutoff(tau_s: f64) -> f64 {
-    (6500.0 * (-tau_s / 0.14).exp()).max(1200.0)
-}
-
-fn cave_taps() -> Vec<Tap> {
-    cal::CAVE_REFLECTIONS
-        .iter()
-        .map(|&(ms, gain, pan, d)| Tap {
-            delay: samples(ms / 1000.0),
-            filter: FirstOrder::lowpass(cave_cutoff(ms / 1000.0)),
-            allpass: Some(AllPass::new(d, cal::CAVE_ALLPASS)),
-            gain: lateral_pan(gain, pan),
-        })
-        .collect()
-}
-
-/// Reflections of one preset with their delay line, energy normalised.
-pub(crate) struct EarlyReflections {
+struct Echoes {
     line: Delay,
     taps: Vec<Tap>,
 }
 
-impl EarlyReflections {
-    fn new(mut taps: Vec<Tap>) -> Self {
-        let energy: f64 = taps
+impl Echoes {
+    fn new(table: &[(f64, f64, f64, f64)]) -> Option<Self> {
+        let taps: Vec<Tap> = table
             .iter()
-            .map(|t| t.gain[0].powi(2) + t.gain[1].powi(2))
-            .sum::<f64>()
-            / 2.0;
-        let scale = 1.0 / energy.sqrt().max(1.0e-9);
-        for t in &mut taps {
-            t.gain = t.gain.map(|g| g * scale);
-        }
-        let longest = taps.iter().map(|t| t.delay).max().unwrap_or(1);
-        Self {
+            .map(|&(ms, gain, pan, hz)| Tap {
+                delay: (ms / 1000.0 * FS) as usize,
+                filter: FirstOrder::lowpass(hz),
+                gain: lateral_pan(gain, pan),
+            })
+            .collect();
+        let longest = taps.iter().map(|t| t.delay).max()?;
+        Some(Self {
             line: Delay::new(longest),
             taps,
-        }
+        })
     }
 
     #[inline]
@@ -343,10 +344,7 @@ impl EarlyReflections {
         self.line.push(x);
         let mut y = [0.0; 2];
         for t in &mut self.taps {
-            let mut v = t.filter.tick(self.line.read(t.delay));
-            if let Some(ap) = &mut t.allpass {
-                v = ap.tick(v);
-            }
+            let v = t.filter.tick(self.line.read(t.delay));
             y[0] += t.gain[0] * v;
             y[1] += t.gain[1] * v;
         }
@@ -354,112 +352,98 @@ impl EarlyReflections {
     }
 }
 
-/// `count` series all-passes `(z^-d - a) / (1 - a z^-d)`.
-#[derive(Clone)]
-pub(crate) struct Diffuser {
-    stages: Vec<AllPass>,
-}
+/// What goes into a reverb: no bass, which would only blur, and no more
+/// treble than the room returns.
+pub(crate) struct Send([[Biquad; 2]; 2]);
 
-impl Diffuser {
-    /// `offset` decorrelates the two channels; `r` applies `H(z / r)`.
-    pub(crate) fn new(count: usize, offset: usize, r: f64) -> Self {
-        Self {
-            stages: cal::DIFFUSION_DELAYS[..count]
-                .iter()
-                .map(|&d| AllPass::new(d + offset, cal::DIFFUSION_COEFFICIENT).windowed(r))
-                .collect(),
-        }
+impl Send {
+    pub(crate) fn new((high_pass, low_pass): (f64, f64)) -> Self {
+        let q = std::f64::consts::FRAC_1_SQRT_2;
+        Self(
+            [[
+                Biquad::new(Coeffs::highpass(high_pass, q)),
+                Biquad::new(Coeffs::lowpass(low_pass, q)),
+            ]; 2],
+        )
     }
 
     #[inline]
-    pub(crate) fn tick(&mut self, mut x: f64) -> f64 {
-        for s in &mut self.stages {
-            x = s.tick(x);
+    pub(crate) fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let mut x = x;
+        for (v, filters) in x.iter_mut().zip(&mut self.0) {
+            for f in filters {
+                *v = f.tick(*v);
+            }
         }
         x
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Room,
-    Arena,
-    Cave,
-    Modulated,
+/// Gains of the dry and the wet signal for a wet signal `db` below the dry
+/// one, which together are as loud as the input.
+pub(crate) fn balance(db: f64) -> [f32; 2] {
+    let ratio = 10.0_f64.powf(db / 10.0);
+    let dry = (1.0 + ratio).sqrt().recip();
+    [dry as f32, (dry * ratio.sqrt()) as f32]
 }
 
-/// Early reflections plus diffused FDN tail.
 pub(crate) struct RoomReverb {
-    band: [Vec<Biquad>; 2],
-    early: Option<EarlyReflections>,
+    send: Send,
     pre_delay: [Delay; 2],
     pre_delay_len: usize,
-    diffusers: [Diffuser; 2],
+    echoes: Option<Echoes>,
+    diffuser: Diffuser,
     fdn: Fdn,
-    preset: cal::Preset,
+    space: Space,
+    /// Weights of the first echoes and of the tail.
+    early: f32,
+    late: f32,
+    gains: [f32; 2],
 }
 
 impl RoomReverb {
-    pub(crate) fn new(preset: cal::Preset, kind: Kind) -> Self {
-        let taps = match kind {
-            Kind::Room => preset.room.as_ref().map(room_taps),
-            Kind::Arena => Some(arena_taps()),
-            Kind::Cave => Some(cave_taps()),
-            Kind::Modulated => None,
-        };
-        let mut band = Vec::new();
-        let (high_pass, low_pass) = preset.input_band;
-        if high_pass > 0.0 {
-            band.push(Biquad::new(Coeffs::highpass(high_pass, 0.707)));
-        }
-        if low_pass > 0.0 {
-            band.push(Biquad::new(Coeffs::lowpass(low_pass, 0.707)));
-        }
-        let fdn = Fdn::new(preset.scale, preset.t60);
-        let fdn = if kind == Kind::Modulated {
-            fdn.modulated()
-        } else {
-            fdn
-        };
-        let pre_delay_len = (preset.pre_delay_ms / 1000.0 * FS) as usize;
+    pub(crate) fn new(space: Space) -> Self {
+        let pre_delay_len = (space.pre_delay_ms / 1000.0 * FS) as usize;
+        // The parts have nothing in common, so their energies add up.
+        let echoes: f64 = space.echoes.iter().map(|e| e.1 * e.1 / 2.0).sum();
+        let early = f64::from(space.early);
+        let late = (1.0 + early * early + echoes).sqrt().recip();
         Self {
-            band: [band.clone(), band],
-            early: taps.map(EarlyReflections::new),
+            early: (early * late) as f32,
+            late: late as f32,
+            send: Send::new(space.send),
             pre_delay: [Delay::new(pre_delay_len), Delay::new(pre_delay_len)],
             pre_delay_len,
-            diffusers: [
-                Diffuser::new(preset.diffusers, 0, 1.0),
-                Diffuser::new(preset.diffusers, 23, 1.0),
-            ],
-            fdn,
-            preset,
+            echoes: Echoes::new(space.echoes),
+            diffuser: Diffuser::new(space.diffusion_ms / 1000.0),
+            fdn: Fdn::new(space.longest, space.t60, space.drift),
+            space,
+            gains: balance(space.wet_db),
         }
     }
 
-    /// Wet signal only: `early ER + late FDN`.
+    /// Wet signal only, as loud as the part of the input it is made from.
     #[inline]
     pub(crate) fn wet(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let mut x = x;
-        for (v, filters) in x.iter_mut().zip(&mut self.band) {
-            for f in filters {
-                *v = f.tick(*v);
-            }
-        }
-        let early = match &mut self.early {
-            Some(er) => er.tick(0.5 * (x[0] + x[1])),
+        self.wet_frozen(x, 0.0)
+    }
+
+    /// The same with the network frozen by the amount `q`, see [`Fdn`].
+    #[inline]
+    pub(crate) fn wet_frozen(&mut self, x: [f64; 2], q: f64) -> [f64; 2] {
+        let mut x = self.send.tick(x);
+        let echoes = match &mut self.echoes {
+            Some(echoes) => echoes.tick(0.5 * (x[0] + x[1])),
             None => [0.0; 2],
         };
-        let mut late_in = x;
-        for (v, line) in late_in.iter_mut().zip(&mut self.pre_delay) {
-            *v = line.process(*v, self.pre_delay_len);
+        for (v, line) in x.iter_mut().zip(&mut self.pre_delay) {
+            *v = (1.0 - q) * line.process(*v, self.pre_delay_len);
         }
-        let diffused = [
-            self.diffusers[0].tick(late_in[0]),
-            self.diffusers[1].tick(late_in[1]),
-        ];
-        let late = self.fdn.tick(diffused);
-        let (e, l) = (self.preset.early as f64, self.preset.late as f64);
-        [e * early[0] + l * late[0], e * early[1] + l * late[1]]
+        let diffused = self.diffuser.tick(spread(x));
+        let tail = listen(&self.fdn.tick(&diffused, q as f32));
+        let first = listen(&diffused);
+        let (early, late) = (self.early, self.late);
+        std::array::from_fn(|c| f64::from(late * (tail[c] + echoes[c] as f32) + early * first[c]))
     }
 }
 
@@ -476,14 +460,15 @@ pub(crate) fn tail_frames(rt60: f64) -> usize {
 
 impl Node for RoomReverb {
     fn process(&mut self, frames: &mut [Frame]) {
+        let [dry, wet] = self.gains;
         for f in frames {
-            let wet = self.wet([f[0] as f64, f[1] as f64]);
-            mix(f, wet, self.preset.dry, self.preset.wet);
+            let w = self.wet([f[0] as f64, f[1] as f64]);
+            mix(f, w, dry, wet);
         }
     }
 
     fn tail(&self) -> usize {
-        tail_frames(self.preset.t60[0])
+        tail_frames(self.space.t60[0] + self.space.diffusion_ms / 1000.0)
     }
 }
 

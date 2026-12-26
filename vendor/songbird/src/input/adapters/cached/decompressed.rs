@@ -81,6 +81,7 @@ impl Decompressed {
         let track_info = parsed.decoder.codec_params();
         let chan_count = track_info
             .channels
+            .as_ref()
             .map(Channels::count)
             .ok_or(CodecCacheError::UnknownChannelCount)?;
         let sample_rate = SAMPLE_RATE_RAW as u32;

@@ -28,7 +28,7 @@ use crate::gateway::{self, Discord, Fleet, Handler, Handles};
 use crate::logging::requests::RequestLog;
 use crate::logging::webhook::{self, WebhookLayer};
 use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
-use crate::player::Services;
+use crate::player::{Segments, Services};
 use crate::preflight;
 use crate::supervisor::{Failure, Policy, supervise};
 
@@ -113,6 +113,8 @@ fn targets(level: LevelFilter) -> Targets {
         .with_target("serenya_dsp", level)
         .with_target("serenya_store", level)
         .with_target("resonare", level)
+        // Says once for each connection that losses would be noticed.
+        .with_target("songbird::driver::tasks::mixer::delivery", level)
 }
 
 /// The one client of every webhook, built when the first one needs it.
@@ -168,11 +170,10 @@ fn init_logging(config: &Config, no_color: bool) -> Result<(), StartError> {
 }
 
 /// Largest read buffer of one HTTP/1 connection. hyper lets it grow to about
-/// 400 KiB, and the read-ahead of a playing stream keeps slices of it alive, so
-/// a fast media server left each stream holding around 1 MiB. With 64 KiB it
-/// still held 90 KiB more than with 32, at the same CPU time. It also limits the
-/// headers of a response, for which 32 KiB is plenty: Node.js allows 16.
-const HTTP1_READ_BUFFER: usize = 32 * 1024;
+/// 400 KiB and holds more than two of them for each playing stream, besides what
+/// that reads ahead. It also limits the headers of a response, for which 16 KiB
+/// is what Node.js allows.
+const HTTP1_READ_BUFFER: usize = 16 * 1024;
 
 fn client_tuning() -> resonare::ClientTuning {
     resonare::ClientTuning::new(|builder| builder.http1_max_buf_size(HTTP1_READ_BUFFER))
@@ -190,6 +191,12 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         .lyrics
         .then(|| LyricsService::new(resolver.http().clone(), LyricsConfig::default()))
         .map(Arc::new);
+    let client = resolver.http().client().clone();
+    let segments = config
+        .features
+        .skip_segments
+        .then(|| Segments::new(client, &config.features.segments_server))
+        .map(Arc::new);
     Ok(Services {
         resolver,
         engine,
@@ -205,8 +212,8 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         emojis: std::sync::RwLock::new(config.application_emojis.clone()),
         owned_emojis: Default::default(),
         dsp: config.features.dsp,
-        smart_mix: config.features.smart_mix_experimental,
         history: config.features.history,
+        segments,
         timings: Default::default(),
         playing_from: Default::default(),
         recovery: Default::default(),
@@ -219,12 +226,28 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
 /// of this same binary (see [`preflight::in_child`]).
 async fn prepare(config: &Config, path: &Path) -> Result<Services, StartError> {
     let services = services(config).await?;
+    let resolver = services.resolver.clone();
+    // What the checks look up stays in the child.
+    crate::logging::spawn(keep_warm(resolver));
     let program = std::env::current_exe()
         .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
     let report = preflight::in_child(&program, path)
         .await
         .map_err(StartError::Internal)?;
     admit(config, services, report)
+}
+
+/// Keeps at hand what a lookup needs before it can ask for a song, such as an
+/// open connection. All accounts share it, and it does not depend on whether
+/// anybody listens: the first to ask after a quiet night waits no longer than
+/// the others.
+async fn keep_warm(resolver: Resonare) {
+    let mut turns = tokio::time::interval(resonare::net::WARM_UP_EVERY);
+    turns.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        turns.tick().await;
+        resolver.warm_up().await;
+    }
 }
 
 /// Lets `services` serve when `report` has passed.
@@ -242,8 +265,9 @@ fn admit(
     let (streams, load) = (services.streams.clone(), services.load.clone());
     let capacity = config.limits.max_active_streams;
     let (resolver, lyrics) = (services.resolver.clone(), services.lyrics.clone());
-    tokio::spawn(crate::memory::release_while_idle(
-        move || streams.available_permits() + load.streams().paused >= capacity,
+    let is_idle = move || streams.available_permits() + load.streams().paused >= capacity;
+    tokio::spawn(crate::memory::release_regularly(
+        is_idle,
         move || {
             resolver.trim();
             if let Some(lyrics) = &lyrics {
@@ -360,7 +384,7 @@ fn fatal(error: &serenity::Error) -> bool {
 fn failure(error: serenity::Error) -> Failure {
     Failure {
         fatal: fatal(&error),
-        reason: error.to_string(),
+        reason: crate::logging::causes(&error),
     }
 }
 
@@ -376,7 +400,12 @@ struct Account {
 impl Account {
     fn new(host: &Host, index: usize, requests: Option<RequestLog>) -> Self {
         let songbird = Songbird::serenity_from_config(host.voice.clone());
-        let platform = Arc::new(Discord::new(songbird.clone(), host.fleet.clone(), index));
+        let platform = Arc::new(Discord::new(
+            songbird.clone(),
+            host.voice.get_scheduler(),
+            host.fleet.clone(),
+            index,
+        ));
         let app = Arc::new(
             host.template
                 .sibling(platform.clone())
@@ -432,7 +461,8 @@ async fn connect(
         cache: client.cache.clone(),
         shards: client.shard_manager.clone(),
     });
-    host.fleet.attach(index, client.cache.clone());
+    host.fleet
+        .attach(index, client.cache.clone(), client.http.clone());
     let shards = client.shard_manager.clone();
     // A task of its own, so that a panic ends this connection only.
     let mut gateway = crate::logging::spawn(async move { client.start_autosharded().await });
@@ -512,8 +542,10 @@ async fn until_ended<F: Future<Output = ()>>(
 /// Runs every configured account until interrupted. An account that fails is
 /// restarted or given up on by itself; the process ends only without any left.
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
-    let services = Arc::new(prepare(&config, &path).await?);
-    verify_accounts(&config).await?;
+    // Neither needs the other. What the first one finds is told first.
+    let (services, accounts) = tokio::join!(prepare(&config, &path), verify_accounts(&config));
+    let services = Arc::new(services?);
+    accounts?;
     let limit = Duration::from_millis(config.startup.check_timeout_ms);
     tokio::spawn(crate::recovery::keep_checking(services.clone(), limit));
     let config = Arc::new(config);
@@ -522,6 +554,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let voice = voice_config();
     let unused = Arc::new(Discord::new(
         Songbird::serenity_from_config(voice.clone()),
+        voice.get_scheduler(),
         fleet.clone(),
         0,
     ));
@@ -669,6 +702,44 @@ mod tests {
             prepare_here(&config).await,
             Err(StartError::Preflight(_))
         ));
+    }
+
+    /// Counts how often it is warmed up.
+    struct Warmed(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl Provider for Warmed {
+        fn id(&self) -> ProviderId {
+            ProviderId::Deezer
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
+            None
+        }
+        async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+            Err(resonare::Error::NotFound(id.into()))
+        }
+        async fn warm_up(&self) -> resonare::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn health(&self) -> resonare::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lookups_stay_warm_also_when_nobody_listens() {
+        let warmed = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(Warmed(warmed.clone()));
+        let config = resonare::ResonareConfig::default();
+        let resolver = Resonare::with_providers(config, vec![provider]).unwrap();
+        let task = tokio::spawn(keep_warm(resolver));
+        tokio::time::sleep(resonare::net::WARM_UP_EVERY * 90 + Duration::from_secs(1)).await;
+        assert_eq!(warmed.load(Ordering::SeqCst), 91);
+        task.abort();
     }
 
     /// Not searchable, and out of reach for the first `.0` health checks.

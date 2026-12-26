@@ -1,5 +1,4 @@
 //! Encryption schemes supported by Discord's secure RTP negotiation.
-#[cfg(any(feature = "receive", test))]
 use super::tasks::error::Error as InternalError;
 use aes_gcm::{
     aead::array::typenum::Unsigned,
@@ -444,7 +443,6 @@ impl Cipher {
     /// If successful, this returns the number of bytes to be ignored from the
     /// start and end of the packet payload.
     #[inline]
-    #[cfg(any(feature = "receive", test))]
     pub(crate) fn decrypt_pkt_in_place(
         &self,
         packet: &mut impl MutablePacket,

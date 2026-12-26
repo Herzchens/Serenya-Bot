@@ -10,6 +10,10 @@ pub trait Processor: Send {
     /// first input and again after every jump.
     fn begin(&mut self, _source_frame: u64) {}
 
+    /// `frames` of the track were left out before the next input frame, which
+    /// is to be heard as if it followed the last one.
+    fn skipped(&mut self, _frames: u64) {}
+
     /// Consumes `input` and appends any produced samples to `output`.
     fn process(&mut self, input: &[f32], output: &mut Vec<f32>);
 

@@ -9,7 +9,9 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
+use super::quality::Sample;
 use super::state::{Effect, SessionSettings, SessionState, TimerKind};
+use crate::language;
 
 /// Pending messages per guild before senders wait.
 const MAILBOX: usize = 64;
@@ -20,6 +22,8 @@ pub trait Backend: Send + Sync + 'static {
     fn execute(&self, session: &SessionHandle, effect: Effect);
     /// Source position of the audio that has been played.
     fn position(&self) -> Duration;
+    /// Steps of the playing song that had no audio in time.
+    fn gaps(&self) -> u64;
 }
 
 type Work = Box<dyn FnOnce(&mut SessionState, Duration) + Send>;
@@ -28,6 +32,7 @@ enum Message {
     Work(Work),
     Timer(TimerKind, u64),
     Watch(Watcher),
+    Heartbeat(Sample),
     Close,
 }
 
@@ -81,22 +86,27 @@ impl SessionHandle {
         work: impl FnOnce(&mut SessionState, Duration) -> T + Send + 'static,
     ) -> Result<T, SessionClosed> {
         let (reply, result) = oneshot::channel();
-        self.tx
-            .send(Message::Work(Box::new(move |state, position| {
-                let _ = reply.send(work(state, position));
-            })))
-            .await
-            .map_err(|_| SessionClosed)?;
+        self.post(move |state, position| {
+            let _ = reply.send(work(state, position));
+        })
+        .await?;
         result.await.map_err(|_| SessionClosed)
     }
 
-    /// Posts an event without waiting for it to be processed.
+    /// Posts an event without waiting for it to be processed. What it makes the
+    /// session say is in the language spoken here.
     pub async fn post(
         &self,
         work: impl FnOnce(&mut SessionState, Duration) + Send + 'static,
     ) -> Result<(), SessionClosed> {
+        let work: Work = match language::spoken() {
+            Some(tongue) => Box::new(move |state, position| {
+                language::spoken_in(tongue, || work(state, position));
+            }),
+            None => Box::new(work),
+        };
         self.tx
-            .send(Message::Work(Box::new(work)))
+            .send(Message::Work(work))
             .await
             .map_err(|_| SessionClosed)
     }
@@ -105,6 +115,14 @@ impl SessionHandle {
     pub async fn watch(&self, watcher: Watcher) -> Result<(), SessionClosed> {
         self.tx
             .send(Message::Watch(watcher))
+            .await
+            .map_err(|_| SessionClosed)
+    }
+
+    /// How the voice server answered a heartbeat; the gaps are added here.
+    pub async fn heartbeat(&self, sample: Sample) -> Result<(), SessionClosed> {
+        self.tx
+            .send(Message::Heartbeat(sample))
             .await
             .map_err(|_| SessionClosed)
     }
@@ -153,9 +171,19 @@ async fn run(
     let mut watcher: Option<Watcher> = None;
     let mut shown = state.fingerprint();
     while let Some(message) = rx.recv().await {
+        // What nobody asked for is said in the language of who was heard last.
+        let tongue = state.tongue.clone();
         match message {
-            Message::Work(work) => work(&mut state, backend.position()),
-            Message::Timer(kind, token) => state.on_timer(kind, token),
+            Message::Work(work) => {
+                language::spoken_in(tongue, || work(&mut state, backend.position()));
+            }
+            Message::Timer(kind, token) => {
+                language::spoken_in(tongue, || state.on_timer(kind, token));
+            }
+            Message::Heartbeat(sample) => state.on_heartbeat(Sample {
+                gaps: backend.gaps(),
+                ..sample
+            }),
             Message::Watch(new) => watcher = Some(new),
             Message::Close => break,
         }
@@ -229,6 +257,10 @@ mod tests {
             if let Ok(mut log) = self.0.lock() {
                 log.push(name);
             }
+        }
+
+        fn gaps(&self) -> u64 {
+            0
         }
 
         fn position(&self) -> Duration {

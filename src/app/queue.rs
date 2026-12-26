@@ -83,25 +83,24 @@ impl App {
                 tr!("queue.removed", what = counted(removed as u64, "duplicate"))
             }
             _ => {
+                let shown = invocation.text("mode") == Some("status");
                 let mode = match invocation.text("mode") {
                     Some("off") => Some(LoopMode::Off),
                     Some("track") => Some(LoopMode::Track),
                     Some("queue" | "all") => Some(LoopMode::Queue),
                     _ => None,
                 };
-                let mode = match mode {
-                    Some(mode) => {
-                        self.control(caller, move |state, actor, _| {
-                            state.set_loop(actor, mode).map(|()| mode)
-                        })
-                        .await?
-                    }
-                    None => {
-                        self.control(caller, |state, _, _| Ok(state.queue.loop_mode))
-                            .await?
-                    }
-                };
-                return Ok(Event::Loop.card(tr!("body.loop", mode = mode.label())));
+                let mode = self
+                    .control(caller, move |state, actor, _| {
+                        let now = state.queue.loop_mode;
+                        if shown {
+                            return Ok(now);
+                        }
+                        let mode = mode.unwrap_or(now.next());
+                        state.set_loop(actor, mode).map(|()| mode)
+                    })
+                    .await?;
+                return Ok(Event::Loop.card(tr!("body.loop", mode = super::panel::loop_mode(mode))));
             }
         };
         Ok(Event::Queue.card(body).toned(Tone::Success))
@@ -112,9 +111,10 @@ impl App {
             return refuse(tr!("queue.autoplay_off"));
         }
         let on = match invocation.text("mode") {
-            Some("on") => true,
-            Some("off") => false,
-            _ => {
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            None => None,
+            Some(_) => {
                 let on = match self.session(caller.guild).await {
                     Some(session) => session.run(|s, _| s.autoplay).await?,
                     None => {
@@ -128,7 +128,11 @@ impl App {
                 return Ok(Reply::info(tr!("queue.autoplay_is", state = state)));
             }
         };
-        self.control(caller, move |state, actor, _| state.set_autoplay(actor, on))
+        let on = self
+            .control(caller, move |state, actor, _| {
+                let on = on.unwrap_or(!state.autoplay);
+                state.set_autoplay(actor, on).map(|()| on)
+            })
             .await?;
         Ok(Reply::ok(if on {
             tr!("queue.autoplay_on")
