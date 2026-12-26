@@ -887,7 +887,13 @@ impl Worker {
             && !(blends && mode == Mode::Encode)
         {
             let affected = !profile.is_empty();
-            control.set(profile);
+            let refused = control.set(profile);
+            let announce = self.announce.clone();
+            crate::logging::spawn(async move {
+                if refused.await.is_ok() {
+                    announce(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
+                }
+            });
             current.count(affected);
             self.arm().await;
             return;
