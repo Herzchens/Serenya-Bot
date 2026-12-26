@@ -9,15 +9,15 @@ use serenya_store::Stay;
 use tokio::sync::Notify;
 
 use super::App;
-use crate::session::actor::SessionHandle;
+use crate::session::actor::{SessionClosed, SessionHandle};
 use crate::session::quality::Sample;
 use crate::session::state::Departure;
 
 /// How long a rejoin waits for Discord to report that the bot left.
 const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 24/7 channels joined at once after a start.
-const STAY_JOINS: usize = 4;
+/// Channels joined at once after a start or an outage.
+const JOINS: usize = 4;
 
 impl App {
     /// The session of `guild` and the channel it believes it is in.
@@ -53,9 +53,11 @@ impl App {
             tokio::time::sleep(wait).await;
             let _moving = session.moving().await;
             // A command may have joined or left while this one waited.
-            let lost = session.run(|s, _| s.channel.filter(|_| s.voice_lost)).await;
-            if let Ok(Some(channel)) = lost {
-                match self.rejoin_held(&session, guild, channel).await {
+            let lost = session
+                .run(|s, _| s.channel.is_some() && s.voice_lost)
+                .await;
+            if matches!(lost, Ok(true)) {
+                match self.rejoin_held(&session, guild).await {
                     Ok(()) => tracing::info!(guild_id = guild, "voice connection repaired"),
                     Err(error) => {
                         tracing::warn!(guild_id = guild, %error, "cannot repair the voice connection");
@@ -116,11 +118,17 @@ impl App {
         }
     }
 
+    /// Whether a report that the bot left says nothing about its session: it is
+    /// to join again, now or once the gateway is back.
+    fn is_expected_to_leave(&self, guild: u64) -> bool {
+        self.rejoining().contains_key(&guild) || self.suspended().contains(&guild)
+    }
+
     /// The bot itself is now in `channel`, or in none.
     pub async fn bot_voice(&self, guild: u64, channel: Option<u64>) {
         let Some((session, current)) = self.connected(guild).await else {
             // It left on its own, and that is all the session was for.
-            if channel.is_none() && !self.rejoining().contains_key(&guild) {
+            if channel.is_none() && !self.is_expected_to_leave(guild) {
                 self.discard_unused(guild).await;
             }
             return;
@@ -134,7 +142,7 @@ impl App {
                 self.note_stay(guild, None).await;
             }
             // `reconnect` leaves on purpose.
-            None if self.rejoining().contains_key(&guild) => {}
+            None if self.is_expected_to_leave(guild) => {}
             // The end of the old session, told late: nobody removed the bot.
             None if self.is_of_an_old_session(guild) => {
                 drop(session);
@@ -164,32 +172,34 @@ impl App {
     /// what Discord now says about our own voice state is not a removal.
     pub async fn gateway_lost(&self) {
         for (guild, session) in self.sessions().await {
-            let Ok(Some(channel)) = session.run(|s, _| s.channel).await else {
+            if !matches!(session.run(|s, _| s.channel).await, Ok(Some(_))) {
                 continue;
-            };
-            self.rejoining().entry(guild).or_default();
+            }
             let mut suspended = self.suspended();
-            if !suspended.iter().any(|(known, _)| *known == guild) {
-                suspended.push((guild, channel));
+            if !suspended.contains(&guild) {
+                suspended.push(guild);
             }
         }
     }
 
     /// The gateway is back: joins voice again and plays on.
     pub async fn restore_voice(&self) {
-        let suspended = std::mem::take(&mut *self.suspended());
-        let mut lost = Vec::new();
-        for (guild, channel) in suspended {
-            let Some(session) = self.session(guild).await else {
-                self.rejoining().remove(&guild);
-                continue;
-            };
-            if let Err(error) = self.rejoin(&session, guild, channel).await {
-                tracing::warn!(guild_id = guild, %error, "cannot restore the voice connection");
-                lost.push(guild);
-            }
-        }
-        futures_util::future::join_all(lost.into_iter().map(|guild| self.voice_lost(guild))).await;
+        let suspended = self.suspended().clone();
+        // Leaving and joining takes a second or two, and the last of many
+        // servers is not to wait for all the others.
+        futures_util::stream::iter(suspended)
+            .for_each_concurrent(JOINS, |guild| async move {
+                let restored = match self.session(guild).await {
+                    Some(session) => self.rejoin(&session, guild).await,
+                    None => Ok(()),
+                };
+                self.suspended().retain(|known| *known != guild);
+                if let Err(error) = restored {
+                    tracing::warn!(guild_id = guild, %error, "cannot restore the voice connection");
+                    self.voice_lost(guild).await;
+                }
+            })
+            .await;
     }
 
     /// Joins voice and notes the gateway session that this belongs to.
@@ -199,6 +209,41 @@ impl App {
         self.platform.join(guild, channel).await?;
         self.joined_under().insert(guild, under);
         Ok(())
+    }
+
+    /// Tells the session that the bot has come to `channel`, where nobody is
+    /// left to look after it if the session has ended on the way.
+    pub(super) async fn arrived(
+        &self,
+        session: &SessionHandle,
+        guild: u64,
+        channel: u64,
+        afresh: bool,
+    ) -> Result<(), SessionClosed> {
+        let presence = self.platform.listeners(guild, channel);
+        let told = session
+            .run(move |state, position| {
+                if afresh {
+                    state.reset();
+                }
+                state.on_connected(channel);
+                state.on_presence(presence, position);
+            })
+            .await;
+        if told.is_err() {
+            self.leave_if_unwanted(guild).await;
+        }
+        told
+    }
+
+    async fn leave_if_unwanted(&self, guild: u64) {
+        if self.connected(guild).await.is_none() {
+            tracing::info!(
+                guild_id = guild,
+                "leaving again: nobody wants the bot there"
+            );
+            self.platform.voice(guild).disconnect().await;
+        }
     }
 
     /// Whether Discord is about to end the voice in `guild`, or just did,
@@ -222,7 +267,7 @@ impl App {
         let mut lost = Vec::new();
         for (guild, session) in self.sessions().await {
             let old = self.is_of_an_old_session(guild);
-            if self.rejoining().contains_key(&guild) {
+            if self.is_expected_to_leave(guild) {
                 continue;
             }
             let wanted = session.run(move |s, _| s.on_gateway_back(old)).await;
@@ -280,7 +325,7 @@ impl App {
             }
         };
         futures_util::stream::iter(stays)
-            .for_each_concurrent(STAY_JOINS, |stay| async move {
+            .for_each_concurrent(JOINS, |stay| async move {
                 if let Err(error) = self.return_to(stay).await {
                     tracing::warn!(guild_id = stay.guild, %error, "cannot return to the 24/7 channel");
                     self.discard_unused(stay.guild).await;
@@ -310,25 +355,15 @@ impl App {
             return Ok(());
         }
         self.join_voice(guild, channel).await?;
-        let presence = self.platform.listeners(guild, channel);
-        session
-            .run(move |state, position| {
-                state.on_connected(channel);
-                state.on_presence(presence, position);
-            })
+        self.arrived(&session, guild, channel, false)
             .await
             .map_err(closed)
     }
 
-    /// Leaves and joins `channel` again, resuming where playback was.
-    pub(super) async fn rejoin(
-        &self,
-        session: &SessionHandle,
-        guild: u64,
-        channel: u64,
-    ) -> Result<(), String> {
+    /// Leaves its channel and joins it again, resuming where playback was.
+    pub(super) async fn rejoin(&self, session: &SessionHandle, guild: u64) -> Result<(), String> {
         let _moving = session.moving().await;
-        self.rejoin_held(session, guild, channel).await
+        self.rejoin_held(session, guild).await
     }
 
     /// [`Self::rejoin`] for one who holds [`SessionHandle::moving`].
@@ -336,14 +371,17 @@ impl App {
         &self,
         session: &SessionHandle,
         guild: u64,
-        channel: u64,
     ) -> Result<(), String> {
         let closed = |_| "the session has ended".to_owned();
-        // A command may have moved the bot while this one waited.
+        // A command may have moved the bot while this one waited, or have made
+        // it leave.
         let (channel, position) = session
-            .run(move |state, position| (state.channel.unwrap_or(channel), position))
+            .run(move |state, position| (state.channel, position))
             .await
             .map_err(closed)?;
+        let Some(channel) = channel else {
+            return Ok(());
+        };
         let left = Arc::new(Notify::new());
         self.rejoining().insert(guild, left.clone());
         self.platform.voice(guild).disconnect().await;
@@ -359,10 +397,19 @@ impl App {
         let joined = self.join_voice(guild, channel).await;
         self.rejoining().remove(&guild);
         joined?;
-        session
-            .run(move |state, _| state.reconnected(position))
-            .await
-            .map_err(closed)
+        let wanted = session
+            .run(move |state, _| {
+                if state.channel.is_some() {
+                    state.reconnected(position);
+                }
+                state.channel.is_some()
+            })
+            .await;
+        // It was told to leave when it was out already, which did nothing.
+        if !matches!(wanted, Ok(true)) {
+            self.leave_if_unwanted(guild).await;
+        }
+        wanted.map(drop).map_err(closed)
     }
 
     /// Ends every session and leaves voice, before the process exits.
