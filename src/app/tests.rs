@@ -335,6 +335,46 @@ async fn a_playlist_that_is_not_found_may_be_private() {
     refused(&track.await, &crate::tr!("reason.not_found"));
 }
 
+/// Finding the stream takes seconds at times, and so does choosing. The first
+/// result is mostly the right one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_result_is_looked_up_while_somebody_chooses() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let mut services = services().await;
+    let mut config = resonare::ResonareConfig::default();
+    config.allow_private_networks = true;
+    let source = crate::player::tests::Stale(
+        ProviderId::SoundCloud,
+        asked.clone(),
+        format!("{}/long.wav", serve()),
+        None,
+    );
+    Arc::get_mut(&mut services).unwrap().resolver =
+        resonare::Resonare::with_providers(config, vec![Arc::new(source)]).unwrap();
+    let rig = Rig::with(services).await;
+    // Nobody waits for a stream here.
+    rig.say(ALICE, "search quiet harbour").await;
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    let offer = rig.say(ALICE, "play quiet harbour").await;
+    let Some(Row::Select { action, .. }) = offer.rows.first() else {
+        panic!("no choice: {}", offer.body);
+    };
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        while asked.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(found.await.is_ok(), "nothing happens until the choice");
+    let first = ["0".to_owned()];
+    let picked = rig.app.component(caller(ALICE), action, &first).await;
+    let Some(settling) = picked.then else {
+        panic!("it does not start");
+    };
+    let started = settling.wait().await.unwrap();
+    assert!(started.body.contains("Quiet Harbour"), "{}", started.body);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "it was asked for again");
+}
+
 /// The entry it was offered for has left the queue by then.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_similar_recording_plays_once_it_is_picked() {

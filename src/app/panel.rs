@@ -567,7 +567,7 @@ impl App {
 
     /// The queue entry being heard and which play it is, and whether that is
     /// ready to be shown.
-    async fn playing(&self, guild: u64) -> Option<((u64, u64), bool)> {
+    pub(super) async fn playing(&self, guild: u64) -> Option<((u64, u64), bool)> {
         let session = self.session(guild).await?;
         session
             .run(|state, _| {

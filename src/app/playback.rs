@@ -277,7 +277,15 @@ impl App {
                 self.requested(caller.user, collection.provider, &collection.url);
                 Ok(reply)
             }
-            Resolution::Choices(tracks) => Ok(self.offer(caller, tracks, mode, Purpose::Play)),
+            Resolution::Choices(tracks) => {
+                // The first is mostly the one, and choosing takes seconds.
+                if let Some(first) = tracks.first()
+                    && self.playing(caller.guild).await.is_none()
+                {
+                    self.look_up_audio(first, mode);
+                }
+                Ok(self.offer(caller, tracks, mode, Purpose::Play))
+            }
         }
     }
 
