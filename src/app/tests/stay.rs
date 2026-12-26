@@ -130,3 +130,48 @@ async fn each_account_and_server_has_its_own_247() {
     assert!(!on(&second, 1, "247 status").await);
     assert!(on(&rig.app, 1, "247 status").await);
 }
+
+/// Servers where the bot is out of the channel only once it is leaving all.
+pub(super) const PARTY: std::ops::Range<u64> = 701..704;
+
+static LEAVING: std::sync::LazyLock<tokio::sync::Barrier> =
+    std::sync::LazyLock::new(|| tokio::sync::Barrier::new(3));
+
+#[derive(Default)]
+pub(super) struct LeavesWithTheOthers(FakeVoice);
+
+impl Voice for LeavesWithTheOthers {
+    fn play(
+        &self,
+        input: songbird::input::Input,
+        paused: bool,
+        bitrate: u32,
+    ) -> BoxFuture<'_, Option<Box<dyn crate::player::Playing>>> {
+        self.0.play(input, paused, bitrate)
+    }
+
+    fn stop(&self) -> BoxFuture<'_, ()> {
+        self.0.stop()
+    }
+
+    fn disconnect(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            LEAVING.wait().await;
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_is_slow_to_leave_does_not_hold_up_the_others() {
+    let rig = Rig::new().await;
+    for guild in PARTY {
+        let who = Caller {
+            guild,
+            ..admin(ALICE)
+        };
+        act(&rig, who, "join").await;
+        assert!(rig.app.session(guild).await.is_some());
+    }
+    let stops = tokio::time::timeout(Duration::from_secs(20), rig.app.shutdown());
+    stops.await.expect("they leave together");
+}

@@ -51,7 +51,10 @@ impl Platform for FakePlatform {
         Presence([ALICE, BOB, CAROL].into())
     }
 
-    fn voice(&self, _: u64) -> Arc<dyn Voice> {
+    fn voice(&self, guild: u64) -> Arc<dyn Voice> {
+        if stay::PARTY.contains(&guild) {
+            return Arc::new(stay::LeavesWithTheOthers::default());
+        }
         Arc::new(FakeVoice::default())
     }
 

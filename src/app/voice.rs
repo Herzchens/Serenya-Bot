@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use futures_util::future::join_all;
 use serenya_store::Stay;
 use tokio::sync::Notify;
 
@@ -428,17 +429,17 @@ impl App {
 
     /// Ends every session and leaves voice, before the process exits.
     pub async fn shutdown(&self) {
-        let mut told = false;
-        for (guild, session) in self.sessions().await {
+        let sessions = self.sessions().await.into_iter();
+        // Together, so that one that is slow does not hold up the others.
+        let told = join_all(sessions.map(|(guild, session)| async move {
             // A closed session has nobody left to inform.
-            told |= session
-                .run(|state, _| state.on_shutdown())
-                .await
-                .unwrap_or(false);
+            let told = session.run(|state, _| state.on_shutdown()).await;
             session.close().await;
             self.platform.voice(guild).disconnect().await;
-        }
-        if told {
+            told.unwrap_or(false)
+        }))
+        .await;
+        if told.contains(&true) {
             // Posting does not report back; give it a moment before exiting.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
