@@ -40,7 +40,7 @@ use render::Rendered;
 use crate::app::{App, Caller, Listed, LivePanels, PanelMessage, channel_id};
 use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
-use crate::ui::reply::{CONTROL_LIFETIME, Reply, Settling, Tone};
+use crate::ui::reply::{CONTROL_LIFETIME, Reply, Row, Settling, Tone};
 use serenity::futures::future::{BoxFuture, OptionFuture};
 use tokio::sync::oneshot;
 
@@ -157,13 +157,56 @@ fn by_dm(path: &str, reply: &Reply) -> bool {
         "settings user",
     ];
     reply.private
-        && reply.rows.is_empty()
+        && reply.rows.iter().all(browses)
         && matches!(reply.tone, Tone::Success | Tone::Info)
         && personal.iter().any(|p| path.starts_with(p))
 }
 
+/// Whether a row only browses the list above it.
+fn browses(row: &Row) -> bool {
+    match row {
+        Row::Buttons(buttons) => buttons.iter().all(|b| b.action.starts_with("turn:")),
+        Row::Select { action, .. } | Row::Toggles { action, .. } => action == "again",
+    }
+}
+
+/// `reply` as a direct message shows it. Its buttons name the server they came
+/// from, which Discord does not. What would play something there is left out:
+/// that is done in the server, where its rules apply.
+fn for_direct_message(mut reply: Reply, guild: u64) -> Reply {
+    reply.rows.retain_mut(|row| {
+        let Row::Buttons(buttons) = row else {
+            return false;
+        };
+        buttons.retain_mut(|button| match button.action.strip_prefix("turn:") {
+            Some(rest) => {
+                button.action = format!("dm:{guild}:{rest}");
+                true
+            }
+            None => false,
+        });
+        !buttons.is_empty()
+    });
+    reply
+}
+
+/// The server and the action of a button made by [`for_direct_message`].
+fn from_direct_message(action: &str) -> Option<(GuildId, String)> {
+    let (guild, rest) = action.strip_prefix("dm:")?.split_once(':')?;
+    let guild = guild.parse().ok().filter(|&guild: &u64| guild > 0)?;
+    Some((GuildId::new(guild), format!("dm:{rest}")))
+}
+
 /// Sends `reply` to `user` and returns what to say in the channel instead.
-async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
+async fn whisper(
+    http: &Arc<Http>,
+    app: &Arc<App>,
+    user: UserId,
+    guild: u64,
+    reply: Reply,
+) -> Reply {
+    let reply = for_direct_message(reply, guild);
+    let expiry = reply.expires_in();
     let rendered = Rendered::from(reply);
     let sent = async {
         let channel = http
@@ -173,7 +216,14 @@ async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
             .await
     };
     match sent.await {
-        Ok(_) => Reply::ok(tr!("gateway.sent_by_dm")),
+        Ok(sent) => {
+            if let Some(after) = expiry {
+                let posted = Posted::Message(sent.channel_id, sent.id, rendered.expired());
+                let posted = (sent.id.get(), posted);
+                retire(http.clone(), app.clone(), posted, None, None, after);
+            }
+            Reply::ok(tr!("gateway.sent_by_dm"))
+        }
         // Most people who refuse direct messages do so on purpose.
         Err(error) => {
             tracing::debug!(error = causes(&error), "cannot send a direct message");
@@ -980,8 +1030,14 @@ impl Handler {
     }
 
     async fn press(&self, ctx: Context, interaction: ComponentInteraction) {
-        let Some(guild) = interaction.guild_id else {
-            return;
+        let action = interaction.data.custom_id.clone();
+        let direct = interaction.guild_id.is_none();
+        let named = match interaction.guild_id {
+            Some(guild) => Some((guild, action)),
+            None => from_direct_message(&action),
+        };
+        let Some((guild, action)) = named else {
+            return tracing::warn!("a button outside of a server names none");
         };
         let rights = interaction
             .member
@@ -998,7 +1054,6 @@ impl Handler {
             ComponentInteractionDataKind::StringSelect { values } => values.clone(),
             _ => Vec::new(),
         };
-        let action = interaction.data.custom_id.clone();
         let private = !action.starts_with("pick:");
         let app = self.app.clone();
         let sent = interaction.message.timestamp.unix_timestamp();
@@ -1015,7 +1070,12 @@ impl Handler {
             if old {
                 return Reply::error(tr!("gateway.these_controls_have_expired"));
             }
-            app.component(caller, &action, &values).await
+            let reply = app.component(caller, &action, &values).await;
+            if direct {
+                for_direct_message(reply, caller.guild)
+            } else {
+                reply
+            }
         });
         Surface::Component(&interaction)
             .answer(&ctx.http, &self.app, Some(caller), private, work)
@@ -1144,7 +1204,8 @@ impl Handler {
                 tracing::info!(command = path, age_ms, "prefix command received");
                 let reply = self.app.dispatch(caller, invocation).await;
                 if by_dm(path, &reply) {
-                    whisper(&ctx.http, message.author.id, reply).await
+                    let user = message.author.id;
+                    whisper(&ctx.http, &self.app, user, caller.guild, reply).await
                 } else {
                     reply
                 }
@@ -1417,6 +1478,31 @@ mod tests {
         let button = Button::new("delete:1", "Delete", ButtonStyle::Danger);
         let asking = own().row(Row::Buttons(vec![button]));
         assert!(!by_dm("playlist delete", &asking));
+        // A list is no less personal for having pages.
+        let next = Button::new("turn:next:1:history", "Next", ButtonStyle::Secondary);
+        assert!(by_dm("history show", &own().row(Row::Buttons(vec![next]))));
+    }
+
+    #[test]
+    fn a_button_in_a_direct_message_names_its_server() {
+        let parsed = from_direct_message("dm:5:next:2:history");
+        assert_eq!(parsed, Some((GuildId::new(5), "dm:next:2:history".into())));
+        for other in [
+            "turn:next:2:history",
+            "dm:0:next:2:history",
+            "dm:x:next",
+            "dm:5",
+        ] {
+            assert_eq!(from_direct_message(other), None, "{other}");
+        }
+        // Discord takes no more than 100 characters.
+        let list = format!("turn:refresh:99999:playlist:{}", "f".repeat(36));
+        let button = Button::new(list, "Refresh", ButtonStyle::Secondary);
+        let reply = Reply::info("mine").row(Row::Buttons(vec![button]));
+        let Row::Buttons(buttons) = &for_direct_message(reply, u64::MAX).rows[0] else {
+            panic!("no buttons");
+        };
+        assert!(buttons[0].action.len() <= 100, "{}", buttons[0].action);
     }
 
     /// Discord as far as a direct message needs it, and what it was sent.
@@ -1484,15 +1570,30 @@ mod tests {
     #[tokio::test]
     async fn a_personal_answer_is_never_said_in_the_channel() {
         for open in [true, false] {
+            let app = crate::app::tests::Rig::new().await.app;
             let (http, seen) = discord(open);
-            let own = Reply::info("my own history").private();
-            let said = whisper(&http, UserId::new(7), own).await;
+            let http = Arc::new(http);
+            let button = |id| Button::new(id, "Next", ButtonStyle::Secondary);
+            let menu = Row::Select {
+                action: "again".into(),
+                placeholder: "Play again".into(),
+                choices: Vec::new(),
+            };
+            let own = Reply::info("my own history")
+                .private()
+                .row(Row::Buttons(vec![button("turn:next:2:history")]))
+                .row(menu);
+            let said = whisper(&http, &app, UserId::new(7), 5, own).await;
             assert!(!said.body.contains("my own history"), "{}", said.body);
             assert_eq!(said.tone == Tone::Warning, !open);
             let calls: Vec<String> = seen.try_iter().collect();
             assert!(calls[0].contains("/users/@me/channels"), "{calls:?}");
             assert!(calls[1].contains("/channels/9/messages"), "{calls:?}");
             assert!(calls[1].contains("my own history"), "{calls:?}");
+            // Its pages can be turned there; what plays in a server is not.
+            assert!(calls[1].contains("dm:5:next:2:history"), "{calls:?}");
+            assert!(!calls[1].contains("again"), "{calls:?}");
+            assert_eq!(app.controls.find([10]).is_some(), open);
         }
     }
 
