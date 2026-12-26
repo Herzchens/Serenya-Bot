@@ -259,6 +259,9 @@ pub struct SessionState {
     idle_token: u64,
     sleep_token: u64,
     autoplay_token: u64,
+    /// The song after which the queue was empty, until something plays again or
+    /// somebody ends the music.
+    ended_with: Option<TrackInfo>,
     /// What autoplay suggested last, so that one that was removed or did not
     /// play does not return.
     suggested: VecDeque<Suggestion>,
@@ -317,6 +320,7 @@ impl SessionState {
             idle_token: 0,
             sleep_token: 0,
             autoplay_token: 0,
+            ended_with: None,
             suggested: VecDeque::new(),
             turn: 0,
             skips: Vec::new(),
@@ -565,6 +569,7 @@ impl SessionState {
             self.go_idle();
             return;
         };
+        self.ended_with = None;
         self.idle_token += 1;
         self.emit(Effect::Disarm(TimerKind::Idle));
         self.checkpoint = position;
@@ -757,6 +762,7 @@ impl SessionState {
     fn finish_queue(&mut self, seed: Option<TrackInfo>) {
         self.generation += 1;
         self.go_idle();
+        self.ended_with.clone_from(&seed);
         if let Some(seed) = seed
             && self.autoplay
             && !self.held
@@ -961,6 +967,7 @@ impl SessionState {
 
     fn stop_internal(&mut self) {
         self.queue.stop();
+        self.ended_with = None;
         self.held = false;
         self.autoplay_token += 1;
         self.go_idle();
@@ -1199,6 +1206,11 @@ impl SessionState {
         if !on {
             self.autoplay_token += 1;
             self.queue.drop_suggestions();
+        } else if let Some(seed) = self.ended_with.clone()
+            && self.channel.is_some()
+        {
+            // The queue has already ended, so nothing else would ask for one.
+            self.suggest(seed, false);
         }
         Ok(())
     }

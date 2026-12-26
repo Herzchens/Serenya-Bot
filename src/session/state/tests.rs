@@ -397,6 +397,26 @@ fn asked(effects: &[Effect]) -> Option<u64> {
     })
 }
 
+/// It was only noted, and somebody had to add a song by hand.
+#[test]
+fn autoplay_switched_on_after_the_queue_ended_goes_on_from_there() {
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_finished(s.generation());
+    assert_eq!(asked(&s.take_effects()), None, "it is off");
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    let (taste, token) = wanted(&s.take_effects()).expect("a song is asked for");
+    assert_eq!(taste.last.title, "a");
+    s.on_autoplay(token, Some(suggested("related", "a")));
+    assert_eq!(current(&s), "related");
+
+    // Somebody who ended the music does not want it back.
+    s.stop(actor(ALICE)).unwrap();
+    s.set_autoplay(actor(ALICE), false).unwrap();
+    s.take_effects();
+    s.set_autoplay(actor(ALICE), true).unwrap();
+    assert_eq!(asked(&s.take_effects()), None);
+}
+
 #[test]
 fn autoplay_has_its_song_before_the_last_one_ends() {
     let mut s = session(&[ALICE]);
