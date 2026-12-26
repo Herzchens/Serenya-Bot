@@ -372,6 +372,8 @@ pub(super) async fn post_webhook_payload(
                         .await;
                     continue;
                 }
+                // The address holds the token of the webhook.
+                let error = super::causes(&error.without_url());
                 return Err(format!(
                     "webhook transport error after {attempt} attempts: {error}"
                 ));
@@ -579,6 +581,21 @@ mod tests {
             }
         });
         format!("http://{address}/webhook")
+    }
+
+    /// Regression: the address, with the token in it, was printed to the log of
+    /// the service whenever the connection was gone.
+    #[tokio::test]
+    async fn a_failure_does_not_tell_the_address() {
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = gone.local_addr().unwrap();
+        drop(gone);
+        let url = format!("http://{address}/api/webhooks/1/the-token");
+        let body = serde_json::json!({});
+        let error = post_webhook_payload(&test_client(), &url, &body).await;
+        let error = error.unwrap_err();
+        assert!(error.contains("webhook transport error"), "{error}");
+        assert!(!error.contains("the-token"), "{error}");
     }
 
     fn http_response(status: &str, extra_headers: &str, body: &str) -> String {
