@@ -1267,8 +1267,7 @@ impl SessionState {
 
     /// The bot is connected to `channel`. Moving resets votes.
     pub fn on_connected(&mut self, channel: u64) {
-        self.voice_lost = false;
-        self.quality.new_connection();
+        self.on_voice_restored();
         if self.channel != Some(channel) {
             self.votes.clear();
             self.channel = Some(channel);
@@ -1297,6 +1296,12 @@ impl SessionState {
     pub fn on_voice_lost(&mut self) -> bool {
         self.voice_lost = self.channel.is_some();
         self.voice_lost && !std::mem::replace(&mut self.repairing, true)
+    }
+
+    /// The voice driver has a connection, whoever asked for it.
+    pub fn on_voice_restored(&mut self) {
+        self.voice_lost = false;
+        self.quality.new_connection();
     }
 
     /// The gateway is back, with a new session if `voice_ends`. True when voice
