@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use resonare::{MatchMode, TrackInfo};
-use serenya_audio::{AudioError, Mixer, Mode, OpenOptions};
+use serenya_audio::{AudioError, Cuts, Mixer, Mode, OpenOptions};
 use serenya_dsp::{Analysis, Effect, Profile, SAMPLE_RATE, TransitionMixer};
 
 use super::smart::{self, Planned};
 use super::{
-    Current, Failure, Loaded, Message, Position, Services, Worker, failure_kind, lock, open,
+    Current, Failure, Loaded, Message, Origin, Position, Services, Worker, failure_kind, lock, open,
 };
 use crate::domain::queue::{Entry, EntryId};
 use crate::language;
@@ -96,6 +96,7 @@ async fn ending(
     playing: &TrackInfo,
     mode: MatchMode,
     duration: Duration,
+    cuts: Cuts,
 ) -> Option<Duration> {
     // Never at the cost of somebody else's track.
     let place = services.streams.clone().try_acquire_owned().ok()?;
@@ -103,6 +104,7 @@ async fn ending(
     let source = found.await.ok()?.source;
     let options = OpenOptions {
         mode: Mode::Transcode,
+        cuts: cuts.clone(),
         ..OpenOptions::default()
     };
     let opened = services
@@ -112,7 +114,7 @@ async fn ending(
         .await
         .inspect_err(|error| tracing::debug!(%error, "cannot listen to the end of a track"))
         .ok()?;
-    smart::ending(&pipeline, duration).await
+    smart::ending(&pipeline, duration, &cuts).await
 }
 
 /// Why a prepared song that was listened to cannot be used.
@@ -150,8 +152,7 @@ impl Worker {
         };
         let owner = current.request.entry.owner;
         let info = current.pipeline.info();
-        let lookup = current.passes(LOOKUP_LEAD);
-        let duration = info.duration.or(current.request.entry.track.duration);
+        let duration = current.duration();
         let (Some(duration), false) = (duration, info.live) else {
             return;
         };
@@ -165,23 +166,23 @@ impl Worker {
                 Effect::SmartMix => (smart::ROOM, smart::MIN_DURATION),
                 _ => length(effect).map(|l| (l, l * 2))?,
             };
-            (duration >= current.passes(least)).then(|| (effect, current.passes(room)))
+            let heard = duration.saturating_sub(current.cuts.total(duration));
+            (heard >= current.passes(least)).then(|| (effect, current.before(duration, room), room))
         });
-        let prepare = current.passes(PREPARE_LEAD);
+        let alone = current.before(duration, LOOKUP_LEAD);
+        let cue = room.map(|(effect, at, room)| {
+            let lead = match effect {
+                Effect::SmartMix => PREPARE_LEAD + smart::EARLIER,
+                _ => PREPARE_LEAD,
+            };
+            (effect, at, current.before(duration, room + lead))
+        });
         if let Some(current) = &mut self.current {
-            let (overlap, cue) = match room {
-                Some((effect, overlap)) => {
-                    let at = duration - overlap;
-                    let lead = match effect {
-                        Effect::SmartMix => prepare + smart::EARLIER,
-                        _ => prepare,
-                    };
-                    let cue = at.saturating_sub(lead);
-                    (Overlap::Waiting { effect, at }, cue)
-                }
+            let (overlap, cue) = match cue {
+                Some((effect, at, cue)) => (Overlap::Waiting { effect, at }, cue),
                 // One that short had the next looked up when it began.
-                None if duration <= lookup => return,
-                None => (Overlap::Alone, duration.saturating_sub(lookup)),
+                None if alone.is_zero() => return,
+                None => (Overlap::Alone, alone),
             };
             current.overlap = overlap;
             current.pipeline.set_cue(Some(cue));
@@ -262,6 +263,7 @@ impl Worker {
         let (services, foreseen) = (self.services.clone(), self.foreseen.clone());
         let guild = self.guild;
         let plan = self.plan;
+        let cuts = current.cuts.clone();
         let request = StartRequest {
             entry,
             position: Duration::ZERO,
@@ -281,19 +283,26 @@ impl Worker {
                     Ok(loaded) if effect == Effect::SmartMix => loaded,
                     other => return (other, None),
                 };
-                match smart::listen(&loaded.pipeline).await {
+                match smart::listen(&loaded.pipeline, loaded.start).await {
                     Ok(incoming) => (Ok(loaded), incoming),
                     // It would start somewhere in the song.
                     Err(error) => (Err(unwound(&loaded, &error)), None),
                 }
             };
-            let ends = async { ending(&services, &playing, mode, duration?).await };
+            let ends = async { ending(&services, &playing, mode, duration?, cuts).await };
             let ((result, incoming), ends) = tokio::join!(next, ends);
+            let from = result
+                .as_ref()
+                .map_or(Duration::ZERO, |loaded| loaded.start);
             let _ = inbox.send(Message::Prepared(
                 generation,
                 plan,
                 Box::new(result),
-                smart::Around { incoming, ends },
+                smart::Around {
+                    incoming,
+                    from,
+                    ends,
+                },
             ));
         }));
     }
@@ -315,7 +324,7 @@ impl Worker {
         };
         if let Some(ends) = around.ends {
             current.ends = Some(ends);
-            let at = ends.saturating_sub(current.passes(smart::ROOM));
+            let at = current.before(ends, smart::ROOM);
             current.pipeline.set_cue(Some(at));
         }
         current.overlap = match result {
@@ -355,6 +364,7 @@ impl Worker {
         };
         let around = smart::Around {
             incoming,
+            from: loaded.start,
             ends: current.ends,
         };
         let heard = current.filters.as_ref().map(|filters| filters.analyse());
@@ -504,6 +514,9 @@ impl Worker {
             notices: _,
             substituted,
             admission,
+            start,
+            cuts,
+            pending,
         } = loaded;
         match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
@@ -520,9 +533,14 @@ impl Worker {
                     &request,
                     &handle,
                     events,
-                    provider,
-                    recording.clone(),
+                    Origin {
+                        provider,
+                        recording: recording.clone(),
+                        from: start,
+                    },
                 );
+                // A jump would be heard in the middle of the transition.
+                let asking = self.await_segments(request.generation, pending, false);
                 // The old watcher stays to count what is still heard.
                 drop(old.watcher);
                 let affected = filters.is_some();
@@ -543,7 +561,10 @@ impl Worker {
                     recording,
                     affected,
                     counted,
+                    cuts,
+                    asking,
                 });
+                self.tell_left_out().await;
                 self.arm().await;
             }
             // The old track ended meanwhile: start the next one on its own.
@@ -560,6 +581,9 @@ impl Worker {
                     notices: Vec::new(),
                     substituted,
                     admission,
+                    start,
+                    cuts,
+                    pending,
                 };
                 Box::pin(self.play(session, request, loaded)).await;
             }

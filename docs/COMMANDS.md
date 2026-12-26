@@ -825,6 +825,7 @@ Server settings.
 | `voice_timeout` | whole number | Idle seconds before leaving |
 | `quality` | `performance`, `turbo`, `balanced`, `quality`, `premium`, `max` | Default quality |
 | `autoplay` | `true` or `false` | Default autoplay |
+| `music_only` | `true` or `false` | Leave out what is not music in YouTube videos |
 
 ### `/settings reset`
 

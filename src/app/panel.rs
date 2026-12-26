@@ -34,6 +34,7 @@ struct Snapshot {
     sleeping: bool,
     seekable: bool,
     on_air: Option<String>,
+    left_out: Duration,
     has_previous: bool,
     channel: Option<u64>,
     listeners: usize,
@@ -351,6 +352,7 @@ impl App {
                     vote: state.skip_vote(),
                     seekable: state.is_seekable() && !entry.track.live,
                     on_air: state.on_air().map(str::to_owned),
+                    left_out: state.left_out(),
                     channel: state.channel,
                     listeners: state.presence.0.len(),
                     owner: state.session_owner,
@@ -416,10 +418,14 @@ impl App {
             body.push_str(&tr!("radio.on_air", title = title));
         }
         // An unknown length is not the same as a live stream.
-        let progress = match track.duration {
+        let mut progress = match track.duration {
             None if !track.live => format_time(now.position),
             duration => self.progress(now.position, duration.filter(|_| !track.live)),
         };
+        let left_out = now.left_out.as_secs_f64().round() as u64;
+        if left_out > 0 {
+            progress.push_str(&tr!("panel.left_out", seconds = left_out));
+        }
         let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
             .title(truncate(name(track), 200))
             .thumbnail(track.artwork.clone())

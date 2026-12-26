@@ -248,6 +248,8 @@ pub struct SessionState {
     seekable: bool,
     /// What a broadcaster says it plays now.
     on_air: Option<String>,
+    /// How much of the track is left out because it is not music.
+    left_out: Duration,
     checkpoint: Duration,
     attempts: u8,
     excluded: Vec<ProviderId>,
@@ -305,6 +307,7 @@ impl SessionState {
             server_muted: false,
             seekable: true,
             on_air: None,
+            left_out: Duration::ZERO,
             checkpoint: Duration::ZERO,
             attempts: 0,
             excluded: Vec::new(),
@@ -504,7 +507,7 @@ impl SessionState {
                 self.held,
                 self.checkpoint,
                 self.seeking,
-                self.on_air.clone(),
+                (self.on_air.clone(), self.left_out),
             ),
             (
                 self.channel,
@@ -580,6 +583,7 @@ impl SessionState {
         self.active = true;
         self.loading = true;
         self.on_air = None;
+        self.left_out = Duration::ZERO;
         self.seeking = None;
         if self.server_muted && !self.paused {
             self.paused = true;
@@ -674,6 +678,16 @@ impl SessionState {
         }
     }
 
+    pub fn on_left_out(&mut self, generation: u64, left_out: Duration) {
+        if generation == self.generation {
+            self.left_out = left_out;
+        }
+    }
+
+    pub fn left_out(&self) -> Duration {
+        self.left_out
+    }
+
     pub fn on_air(&self) -> Option<&str> {
         self.on_air.as_deref()
     }
@@ -708,6 +722,7 @@ impl SessionState {
         self.excluded.clear();
         self.seekable = true;
         self.on_air = None;
+        self.left_out = Duration::ZERO;
         self.loading = true;
         self.checkpoint = Duration::ZERO;
         if self.vote_entry != Some(entry.id.0) {

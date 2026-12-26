@@ -1,6 +1,8 @@
 //! Real resolver, engine, store and session against a local HTTP server. Only
 //! the voice connection is replaced.
 
+mod segments;
+
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::ops::Range;
@@ -378,6 +380,7 @@ pub(crate) async fn services() -> Arc<Services> {
         owned_emojis: Default::default(),
         dsp: true,
         history: true,
+        segments: None,
         timings: Default::default(),
         playing_from: Default::default(),
         recovery: Default::default(),
