@@ -122,7 +122,11 @@ impl Fleet {
             match answer {
                 Ok(joined) => known.push((index, application, name, joined)),
                 Err(error) => {
-                    tracing::warn!(%error, account = index, "cannot list the servers");
+                    tracing::warn!(
+                        error = crate::logging::causes(&error),
+                        account = index,
+                        "cannot list the servers"
+                    );
                     unknown.push(name);
                 }
             }

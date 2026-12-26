@@ -171,14 +171,18 @@ impl Services {
 
     /// The preset in force: user, then guild, then host default.
     pub async fn quality(&self, guild: u64, owner: u64) -> Quality {
-        let user = self.store.user_settings(owner).await.ok();
-        match user.and_then(|u| u.quality) {
-            Some(quality) => quality,
-            None => match self.store.guild_settings(guild).await {
-                Ok(settings) => settings.default_quality.unwrap_or(self.default_quality),
-                Err(_) => self.default_quality,
-            },
+        let unread = |error: serenya_store::Error| {
+            tracing::warn!(%error, "cannot read the quality setting; the next default counts");
+            None
+        };
+        let user = self.store.user_settings(owner).await;
+        if let Some(quality) = user.map_or_else(unread, |u| u.quality) {
+            return quality;
         }
+        let guild = self.store.guild_settings(guild).await;
+        guild
+            .map_or_else(unread, |g| g.default_quality)
+            .unwrap_or(self.default_quality)
     }
 }
 
