@@ -228,13 +228,26 @@ async fn prepare(config: &Config, path: &Path) -> Result<Services, StartError> {
     let services = services(config).await?;
     let resolver = services.resolver.clone();
     // What the checks look up stays in the child.
-    crate::logging::spawn(async move { resolver.warm_up().await });
+    crate::logging::spawn(keep_warm(resolver));
     let program = std::env::current_exe()
         .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
     let report = preflight::in_child(&program, path)
         .await
         .map_err(StartError::Internal)?;
     admit(config, services, report)
+}
+
+/// Keeps at hand what a lookup needs before it can ask for a song, such as an
+/// open connection. All accounts share it, and it does not depend on whether
+/// anybody listens: the first to ask after a quiet night waits no longer than
+/// the others.
+async fn keep_warm(resolver: Resonare) {
+    let mut turns = tokio::time::interval(resonare::net::WARM_UP_EVERY);
+    turns.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        turns.tick().await;
+        resolver.warm_up().await;
+    }
 }
 
 /// Lets `services` serve when `report` has passed.
@@ -253,17 +266,10 @@ fn admit(
     let capacity = config.limits.max_active_streams;
     let (resolver, lyrics) = (services.resolver.clone(), services.lyrics.clone());
     let is_idle = move || streams.available_permits() + load.streams().paused >= capacity;
-    let nobody_listens = is_idle.clone();
     tokio::spawn(crate::memory::release_regularly(
         is_idle,
         move || {
             resolver.trim();
-            // Those who listen will ask for more: what a lookup needs and has
-            // just expired is fetched before they have to wait for it.
-            if !nobody_listens() {
-                let resolver = resolver.clone();
-                crate::logging::spawn(async move { resolver.warm_up().await });
-            }
             if let Some(lyrics) = &lyrics {
                 lyrics.trim();
             }
@@ -696,6 +702,44 @@ mod tests {
             prepare_here(&config).await,
             Err(StartError::Preflight(_))
         ));
+    }
+
+    /// Counts how often it is warmed up.
+    struct Warmed(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl Provider for Warmed {
+        fn id(&self) -> ProviderId {
+            ProviderId::Deezer
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn parse_url(&self, _: &reqwest::Url) -> Option<Link> {
+            None
+        }
+        async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+            Err(resonare::Error::NotFound(id.into()))
+        }
+        async fn warm_up(&self) -> resonare::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn health(&self) -> resonare::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lookups_stay_warm_also_when_nobody_listens() {
+        let warmed = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(Warmed(warmed.clone()));
+        let config = resonare::ResonareConfig::default();
+        let resolver = Resonare::with_providers(config, vec![provider]).unwrap();
+        let task = tokio::spawn(keep_warm(resolver));
+        tokio::time::sleep(resonare::net::WARM_UP_EVERY * 90 + Duration::from_secs(1)).await;
+        assert_eq!(warmed.load(Ordering::SeqCst), 91);
+        task.abort();
     }
 
     /// Not searchable, and out of reach for the first `.0` health checks.
