@@ -687,10 +687,10 @@ impl App {
                 let mode = self
                     .control(caller, |state, _, _| Ok(state.queue.loop_mode))
                     .await?;
-                let next = match mode {
-                    LoopMode::Off => "loop track",
-                    LoopMode::Track => "loop queue",
-                    LoopMode::Queue => "loop off",
+                let next = match mode.next() {
+                    LoopMode::Off => "loop off",
+                    LoopMode::Track => "loop track",
+                    LoopMode::Queue => "loop queue",
                 };
                 self.changed(caller, next).await
             }

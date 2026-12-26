@@ -255,7 +255,7 @@ pub const OWN_SWITCH: &[&str] = &[AUTO, "on", "off"];
 pub const MODES: &[&str] = &["strict", "exact", "best"];
 pub const SELECTS: &[&str] = &["auto", "manual"];
 pub const UNITS: &[&str] = &["second", "minute", "hour"];
-pub const LOOPS: &[&str] = &["off", "track", "queue", "all"];
+pub const LOOPS: &[&str] = &["off", "track", "queue", "all", "status"];
 pub const QUALITIES: &[&str] = &[
     "performance",
     "turbo",
@@ -475,7 +475,7 @@ commands! {
     "jump", Queue, "Play a queued track now", &[opt("position", "Queue position", Kind::Integer).required()], named(&["position"]), "Owner of all passed tracks, admin";
     "clear", Queue, "Clear waiting tracks", &[], named(&[]), "Session owner, admin";
     "shuffle", Queue, "Shuffle waiting tracks", &[], named(&[]), "Session owner, admin";
-    "loop", Queue, "Set looping", &[opt("mode", "off, track, queue or all", Kind::Text).choices(LOOPS)], named(&["mode"]), "Session owner, admin";
+    "loop", Queue, "Set looping", &[opt("mode", "off, track, queue, all or status; the next one without it", Kind::Text).choices(LOOPS)], named(&["mode"]), "Session owner, admin";
     "deduplicate", Queue, "Remove identical recordings", &[], named(&[]), "Session owner, admin";
     "search", Discovery, "Search without queueing",
         &[opt("query", "Search text", Kind::Text).required(), PROVIDER, LANGUAGE, opt("type", "Result type", Kind::Text).choices(&["track", "album", "artist", "playlist", "video"]), VERSION],
@@ -515,7 +515,7 @@ commands! {
     "nowplaying", Information, "Show the current track", &[], named(&[]), "Everyone";
     "songinfo", Information, "Recording details", &[QUERY], greedy(&["query"]), "Everyone";
     "lyrics", Information, "Show lyrics", &[QUERY, opt("provider", "Lyrics provider", Kind::Text), opt("format", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"])], greedy(&["query"]), "Everyone";
-    "autoplay", Automation, "Continue with related tracks", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Session owner, admin";
+    "autoplay", Automation, "Continue with related tracks", &[opt("mode", "on, off or status; switches over without it", Kind::Text).choices(SWITCH)], named(&["mode"]), "Session owner, admin";
     "sleep set", Automation, "Stop after a timer", &[opt("amount", "Duration", Kind::Integer).required(), opt("unit", "Unit", Kind::Text).choices(UNITS)], Positional::Time, "Session owner, admin";
     "sleep cancel", Automation, "Cancel the sleep timer", &[], named(&[]), "Session owner, admin";
     "settings user", Settings, "Your preferences", &[opt("display", "Language the bot answers you in", Kind::Text).choices(DISPLAY_LANGUAGES), opt("language", "Preferred vocal language", Kind::Text).choices(OWN_LANGUAGES), opt("provider", "Source provider", Kind::Text).choices(OWN_PROVIDERS), MODE, opt("history", "Keep listening history", Kind::Boolean), opt("lyrics", "Lyrics format", Kind::Text).choices(&["auto", "synced", "plain"]), opt("quality", "Quality preference", Kind::Text).choices(OWN_QUALITIES), opt("autoplay", "Autoplay preference", Kind::Text).choices(OWN_SWITCH)], named(&[]), "Everyone";
@@ -539,7 +539,7 @@ commands! {
     "admin cache", Administration, "Cache status or clear", &[opt("action", "status or clear", Kind::Text).choices(&["status", "clear"])], named(&["action"]), "Bot owner", slash_only;
     "admin sessions", Administration, "Active sessions", &[], named(&[]), "Bot owner", slash_only;
     "admin preflight", Administration, "Run capability checks", &[], named(&[]), "Bot owner", slash_only;
-    "admin maintenance", Administration, "Maintenance mode", &[opt("mode", "on, off or status", Kind::Text).choices(SWITCH)], named(&["mode"]), "Bot owner", slash_only;
+    "admin maintenance", Administration, "Maintenance mode", &[opt("mode", "on, off or status; switches over without it", Kind::Text).choices(SWITCH)], named(&["mode"]), "Bot owner", slash_only;
     "server list", Administration, "Servers the bot is in", &[PAGE], named(&["page"]), "Bot owner", slash_only;
     "benchmark", Administration, "Measure memory, CPU and speed", &[opt("seconds", "How long to measure, 1-300", Kind::Integer).required(), opt("probes", "Then test the providers and audio processing", Kind::Boolean)], named(&["seconds"]), "Bot owner", slash_only;
 }
