@@ -399,6 +399,12 @@ impl Current {
         known.or(self.request.entry.track.duration)
     }
 
+    /// How much of the track passes while this much of it is heard.
+    fn passes(&self, heard: Duration) -> Duration {
+        let speed = self.filters.as_ref().map_or(1.0, FilterControl::speed);
+        heard.mul_f64(speed)
+    }
+
     fn count(&mut self, affected: bool) {
         self.affected = affected;
         let (mode, paused) = (self.pipeline.mode(), self.request.paused);

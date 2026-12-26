@@ -13,14 +13,28 @@ use tokio::sync::oneshot;
 pub struct Heard {
     /// `downbeat_s` is a recent downbeat in track time.
     pub analysis: Analysis,
+    /// Seconds of the track that are heard in one second.
+    pub speed: f64,
 }
 
-#[derive(Default)]
 struct Orders {
+    /// How fast the track plays with the profile asked for last.
+    speed: f64,
     profile: Option<(Profile, oneshot::Sender<AdmissionError>)>,
     analyse: Option<oneshot::Sender<Option<Heard>>>,
     /// Takes effect at the next jump.
     stretch: Option<(BeatStretch, Reservation)>,
+}
+
+impl Default for Orders {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            profile: None,
+            analyse: None,
+            stretch: None,
+        }
+    }
 }
 
 /// Hands changes to a running [`Filters`] without restarting audio.
@@ -36,8 +50,15 @@ impl FilterControl {
     /// the profile, and what was heard until then stays.
     pub fn set(&self, profile: Profile) -> oneshot::Receiver<AdmissionError> {
         let (refuse, refused) = oneshot::channel();
-        self.orders().profile = Some((profile, refuse));
+        let mut orders = self.orders();
+        orders.speed = profile.speed();
+        orders.profile = Some((profile, refuse));
         refused
+    }
+
+    /// Seconds of the track that are heard in one second.
+    pub fn speed(&self) -> f64 {
+        self.orders().speed
     }
 
     /// Asks for the analysis; answered with the next block processed.
@@ -84,6 +105,7 @@ impl Filters {
         let mut inner = serenya_dsp::Processor::new(profile, budget)?;
         inner.set_track_duration(duration);
         let control = FilterControl::default();
+        control.orders().speed = profile.speed();
         let filters = Self {
             inner,
             control: control.clone(),
@@ -112,7 +134,8 @@ impl Filters {
         let frame = self.base_out + (at * rate).round() as u64;
         let track = self.origin + self.heard_source(frame).saturating_sub(self.base_in);
         analysis.downbeat_s = track as f64 / rate;
-        Some(Heard { analysis })
+        let speed = self.inner.rate();
+        Some(Heard { analysis, speed })
     }
 
     /// Input frame audible at `output_frame`, both since installation.
@@ -152,11 +175,20 @@ impl serenya_audio::Processor for Filters {
             (orders.profile.take(), orders.analyse.take())
         };
         if let Some((profile, refuse)) = profile {
+            let before = self.inner.rate();
             if let Err(error) = self.inner.swap(&profile) {
                 tracing::warn!(%error, "filter change refused");
+                let mut orders = self.control.orders();
+                if orders.profile.is_none() {
+                    orders.speed = before;
+                }
+                drop(orders);
                 // Nobody waiting any more is not an error.
                 let _ = refuse.send(error);
-            } else if self.analyzer.is_some() != profile.is_active(Effect::SmartMix) {
+            } else if self.analyzer.is_some() != profile.is_active(Effect::SmartMix)
+                // The beat heard so far was another one.
+                || before != self.inner.rate()
+            {
                 self.analyzer = listener(&profile);
                 self.unheard = self.produced - self.base_out;
             }

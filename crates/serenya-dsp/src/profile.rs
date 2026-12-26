@@ -83,6 +83,21 @@ impl Profile {
         (self.tempo != 0).then(|| f64::from(self.tempo) / 100.0)
     }
 
+    /// How fast the track plays: source frames per output frame.
+    pub fn speed(&self) -> f64 {
+        use crate::calibration::speed as cal;
+        let ratio = |(num, den): (u32, u32)| f64::from(num) / f64::from(den);
+        let preset = self.effects().find_map(|e| match e {
+            Effect::Nightcore => Some(ratio(cal::NIGHTCORE)),
+            Effect::Daycore => Some(ratio(cal::DAYCORE)),
+            Effect::Slowed | Effect::SlowedReverb => Some(cal::SLOWED),
+            Effect::SuperSlowed => Some(cal::SUPER_SLOWED),
+            Effect::SpedUp => Some(cal::SPED_UP),
+            _ => None,
+        });
+        self.tempo().or(preset).unwrap_or(1.0)
+    }
+
     /// Sets `Tempo` to a speed in [`TEMPO_RANGE`]; 100 turns it off. Fails
     /// like [`on`](Self::on), also for a speed outside the range.
     pub fn set_tempo(&mut self, hundredths: u16) -> Result<(), ProfileError> {
