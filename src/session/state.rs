@@ -68,6 +68,9 @@ pub enum TimerKind {
 
 #[derive(Debug, Clone)]
 pub struct StartRequest {
+    /// Which play of a track this belongs to: more than one request does when
+    /// it is opened anew.
+    pub play: u64,
     pub entry: Entry,
     pub position: Duration,
     pub generation: u64,
@@ -223,6 +226,8 @@ pub struct SessionState {
     pub stay_247: bool,
     pub autoplay: bool,
 
+    /// Counts the plays from the beginning.
+    play: u64,
     generation: u64,
     /// Audio resources exist for `generation`.
     active: bool,
@@ -279,6 +284,7 @@ impl SessionState {
             presence: Presence::default(),
             stay_247: false,
             autoplay: false,
+            play: 0,
             generation: 0,
             active: false,
             loading: false,
@@ -454,6 +460,10 @@ impl SessionState {
         }
     }
 
+    pub fn play_number(&self) -> u64 {
+        self.play
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -571,6 +581,7 @@ impl SessionState {
         self.emit(Effect::Start(Box::new(StartRequest {
             entry,
             position,
+            play: self.play,
             generation: self.generation,
             paused: self.paused,
             exclude: self.excluded.clone(),
@@ -585,6 +596,7 @@ impl SessionState {
         self.excluded.clear();
         self.seekable = true;
         self.begun = None;
+        self.play += 1;
         self.play_current(Duration::ZERO, false, false);
     }
 
@@ -682,6 +694,7 @@ impl SessionState {
             return None;
         }
         let entry = self.queue.advance(Ending::Natural)?.clone();
+        self.play += 1;
         self.generation += 1;
         self.autoplay_token += 1;
         self.attempts = 0;
@@ -697,6 +710,7 @@ impl SessionState {
         Some(StartRequest {
             entry,
             position: Duration::ZERO,
+            play: self.play,
             generation: self.generation,
             paused: false,
             exclude: Vec::new(),

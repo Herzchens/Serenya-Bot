@@ -1002,6 +1002,10 @@ async fn the_panel_moves_below_the_answers_to_commands() {
     rig.queue_paused(ALICE, &["one", "two"]).await;
     // The test files are short, and without a song there is no panel to move.
     rig.say(ALICE, "loop track").await;
+    // Each repeat would move it below its announcement.
+    let store = &rig.app.services.store;
+    let quiet = store.update_guild_settings(1, |s| s.announce = false).await;
+    quiet.unwrap();
     let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
     let asked = caller(ALICE);
     rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
