@@ -113,6 +113,8 @@ fn targets(level: LevelFilter) -> Targets {
         .with_target("serenya_dsp", level)
         .with_target("serenya_store", level)
         .with_target("resonare", level)
+        // Says once for each connection that losses would be noticed.
+        .with_target("songbird::driver::tasks::mixer::delivery", level)
 }
 
 /// The one client of every webhook, built when the first one needs it.
@@ -243,10 +245,18 @@ fn admit(
     let (streams, load) = (services.streams.clone(), services.load.clone());
     let capacity = config.limits.max_active_streams;
     let (resolver, lyrics) = (services.resolver.clone(), services.lyrics.clone());
+    let is_idle = move || streams.available_permits() + load.streams().paused >= capacity;
+    let nobody_listens = is_idle.clone();
     tokio::spawn(crate::memory::release_regularly(
-        move || streams.available_permits() + load.streams().paused >= capacity,
+        is_idle,
         move || {
             resolver.trim();
+            // Those who listen will ask for more: what a lookup needs and has
+            // just expired is fetched before they have to wait for it.
+            if !nobody_listens() {
+                let resolver = resolver.clone();
+                crate::logging::spawn(async move { resolver.warm_up().await });
+            }
             if let Some(lyrics) = &lyrics {
                 lyrics.trim();
             }
