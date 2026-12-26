@@ -400,6 +400,7 @@ impl Surface<'_> {
         let settling = reply.then.clone();
         let panel = reply.panel && !reply.private && !reply.in_place;
         let (summon, spent, in_place) = (reply.summon, reply.spent, reply.in_place);
+        let aside = reply.aside.clone();
         let covers = Covers::by(&reply);
         let covering = caller
             .filter(|_| covers == Covers::Later)
@@ -423,6 +424,10 @@ impl Surface<'_> {
         }
         if let Some(caller) = caller.filter(|_| covers == Covers::Now && sent.is_ok()) {
             app.panel_covered(caller.guild, caller.text_channel);
+        }
+        if let Some(said) = aside.filter(|_| sent.is_ok()) {
+            let token = self.id_and_token().1.to_owned();
+            crate::logging::spawn(say_aside(http.clone(), token, *said));
         }
         match sent {
             Ok(posted) if panel => {
@@ -458,6 +463,26 @@ impl Surface<'_> {
             },
             Err(error) => tracing::warn!(error = causes(&error), "cannot answer an interaction"),
         }
+    }
+}
+
+/// Says something next to an answer, and takes it back if it is not to stay.
+async fn say_aside(http: Arc<Http>, token: String, said: Reply) {
+    let after = said.vanish;
+    let private = said.private;
+    let rendered = Rendered::from(said);
+    let (data, files) = (rendered.data(private), rendered.files());
+    let sent = match http.create_followup_message(&token, &data, files).await {
+        Ok(sent) => sent.id,
+        Err(error) => {
+            return tracing::warn!(error = causes(&error), "cannot say what a control did");
+        }
+    };
+    let Some(after) = after else { return };
+    tokio::time::sleep(after).await;
+    // Someone may have deleted it already.
+    if let Err(error) = http.delete_followup_message(&token, sent).await {
+        tracing::debug!(error = causes(&error), "cannot delete a passing reply");
     }
 }
 
@@ -1602,6 +1627,22 @@ mod tests {
             assert!(!calls[1].contains("again"), "{calls:?}");
             assert_eq!(app.controls.find([10]).is_some(), open);
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_control_did_is_said_to_everybody_for_a_while() {
+        let (http, seen) = discord(true);
+        http.set_application_id(serenity::all::ApplicationId::new(3));
+        let said = Reply::ok("skipped").vanishing(Duration::from_millis(50));
+        say_aside(Arc::new(http), "token".into(), said).await;
+        let calls: Vec<String> = seen.try_iter().collect();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].starts_with("POST") && calls[0].contains("skipped"));
+        assert!(calls[0].contains("/webhooks/3/token"), "{calls:?}");
+        let (_, body) = calls[0].split_once('{').unwrap();
+        let body: Value = serde_json::from_str(&format!("{{{body}")).unwrap();
+        assert_eq!(body["flags"].as_u64().unwrap() & 64, 0, "{body}");
+        assert!(calls[1].starts_with("DELETE"), "{calls:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -562,6 +562,11 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
     // A change made from the panel redraws the panel.
     let looped = rig.app.component(caller(ALICE), "control:loop", &[]).await;
     assert!(looped.embed && looped.in_place, "{looped:?}");
+    // And everybody hears of it, and who it was.
+    let said = looped.aside.as_deref().expect("nobody was told");
+    assert!(!said.private && said.vanish.is_some(), "{said:?}");
+    assert!(said.title.is_some(), "{said:?}");
+    assert!(said.body.contains(&format!("<@{ALICE}>")), "{}", said.body);
 
     // A button is the command: the same permissions apply.
     refused(
@@ -850,7 +855,32 @@ async fn added_tracks_get_a_compact_card_with_their_place() {
     );
     assert!(second.body.contains("Estimated Wait"), "{}", second.body);
     let queue = rig.app.component(caller(ALICE), "view:queue", &[]).await;
-    assert!(queue.private && queue.body.contains("two"), "{queue:?}");
+    assert!(!queue.private && queue.body.contains("two"), "{queue:?}");
+}
+
+/// What was opened or done with the panel used to be shown to nobody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_panel_opens_is_for_everybody() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two", "three"]).await;
+    let press = async |who, action: &str| rig.app.component(caller(who), action, &[]).await;
+    for action in ["control:queue", "control:songinfo"] {
+        let opened = press(BOB, action).await;
+        assert!(!opened.private, "{action}: {opened:?}");
+    }
+    let sleep = ["15".to_owned()];
+    let sleep = rig.app.component(caller(ALICE), "advanced:sleep", &sleep);
+    assert!(!sleep.await.private);
+    let start = ["0".to_owned()];
+    let sought = rig.app.component(caller(ALICE), "modal:seek", &start).await;
+    assert!(sought.aside.is_some(), "{sought:?}");
+    // What only concerns whoever pressed it stays with them.
+    for (who, action) in [(BOB, "control:stop"), (ALICE, "control:favorite")] {
+        let own = press(who, action).await;
+        assert!(own.private && own.aside.is_none(), "{action}: {own:?}");
+    }
+    let menu = press(ALICE, "control:sleep").await;
+    assert!(menu.private, "{menu:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

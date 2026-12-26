@@ -293,8 +293,7 @@ impl App {
     }
 
     pub(super) async fn view_queue(&self, caller: Caller) -> Outcome {
-        let view = self.queue_view(caller, View::page(1)).await?;
-        Ok(view.private())
+        self.queue_view(caller, View::page(1)).await
     }
 
     pub(super) async fn batch_action(
