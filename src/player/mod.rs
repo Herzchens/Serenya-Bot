@@ -13,10 +13,12 @@ mod transition;
 pub mod voice;
 
 use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
@@ -470,11 +472,56 @@ struct Worker {
 impl Worker {
     async fn run(mut self: Box<Self>, mut messages: mpsc::UnboundedReceiver<Message>) {
         while let Some(message) = messages.recv().await {
+            let report = self.reporter(&message);
             // Boxed, or this task would hold room for it all along.
-            Box::pin(self.handle(message)).await;
+            let handled = AssertUnwindSafe(Box::pin(self.handle(message)));
+            // The panic itself is in the log already.
+            if handled.catch_unwind().await.is_err() {
+                self.recover(report).await;
+            }
         }
         self.release();
         self.forget_source();
+    }
+
+    /// The session and the play that `message` is about, to be told if that
+    /// cannot be handled.
+    fn reporter(&self, message: &Message) -> Option<(SessionHandle, u64)> {
+        if let Message::Effect(session, Effect::Start(request)) = message {
+            return Some((session.clone(), request.generation));
+        }
+        let loading = self.loading.as_ref();
+        let loading = loading.map(|l| (&l.session, l.request.generation));
+        let current = self.current.as_ref();
+        let current = current.map(|c| (&c.session, c.request.generation));
+        let (session, generation) = loading.or(current)?;
+        Some((session.clone(), generation))
+    }
+
+    /// Starts over after a panic, which may have left anything half done: the
+    /// sound stops, and the session keeps its queue and can resume.
+    async fn recover(&mut self, report: Option<(SessionHandle, u64)>) {
+        let at = match &*lock(&self.position) {
+            Position::Fixed(at) => *at,
+            Position::Live(pipeline) => pipeline.position(),
+        };
+        let silence = async {
+            self.release();
+            self.voice.stop().await;
+        };
+        // A second panic is in the log as well, and must not end this task.
+        let silent = AssertUnwindSafe(silence).catch_unwind().await.is_ok();
+        *lock(&self.position) = Position::Fixed(at);
+        tracing::error!(guild_id = self.guild, silent, "the player started over");
+        if let Some((session, generation)) = report {
+            // A closed session wants no report.
+            let _ = session
+                .post(move |state, _| {
+                    let reason = crate::tr!("reason.other");
+                    state.on_failed(generation, FailureKind::Host, None, at, reason);
+                })
+                .await;
+        }
     }
 
     /// Handles `message` in the language of whoever asked for its track.
@@ -640,7 +687,19 @@ impl Worker {
         // takes over as soon as it is ready.
         let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
         let task = crate::logging::spawn(async move {
-            let result = open(&services, guild, &wanted, &foreseen, held);
+            let result = async {
+                let opening = open(&services, guild, &wanted, &foreseen, held);
+                let opened = AssertUnwindSafe(opening).catch_unwind().await;
+                // Someone waits for an answer, whatever happened.
+                opened.unwrap_or_else(|_| {
+                    Err(Failure {
+                        kind: FailureKind::Source,
+                        provider: wanted.entry.track.provider,
+                        why: crate::tr!("reason.other").into(),
+                        detail: "opening it panicked".into(),
+                    })
+                })
+            };
             let tongue = services.tongue_of(wanted.entry.requester).await;
             let result = language::speaking(tongue, result).await;
             // The worker is gone only when the session ended.

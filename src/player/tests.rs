@@ -191,6 +191,8 @@ pub(crate) struct Heard {
     pub(crate) stalled: bool,
     /// There is no voice connection to play on.
     no_call: bool,
+    /// Whatever plays next panics.
+    broken: bool,
     /// Frames that arrived more than a frame after they were due.
     late: u64,
     /// When a silence between others ended, and how many frames it had.
@@ -211,6 +213,8 @@ impl Playing for Silent {
 impl Voice for FakeVoice {
     fn play(&self, input: Input, _: bool, _: u32) -> BoxFuture<'_, Option<Box<dyn Playing>>> {
         let heard = self.0.clone();
+        let broken = std::mem::take(&mut heard.lock().unwrap().broken);
+        assert!(!broken, "the voice connection is broken");
         if heard.lock().unwrap().no_call {
             return Box::pin(async { None });
         }
@@ -1092,6 +1096,7 @@ impl resonare::Provider for Stale {
     }
     async fn resolve_audio(&self, _: &TrackInfo) -> resonare::Result<resonare::MediaSource> {
         self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(!self.2.is_empty(), "the source is broken");
         let mut source = resonare::MediaSource::progressive(self.0, self.2.clone());
         source.expires_at = self.3.map(|left| std::time::SystemTime::now() + left);
         Ok(source)
@@ -1304,6 +1309,77 @@ async fn a_missing_voice_connection_does_not_leave_the_session_loading() {
     })
     .await;
     assert!(paused.is_ok(), "still waiting for audio nobody plays");
+}
+
+/// Regression: nothing came back from a load that panicked, and the session
+/// waited for it for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panic_while_opening_is_a_failure_like_any_other() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let broken = Stale(ProviderId::SoundCloud, asked.clone(), String::new(), None);
+    let mut config = ResonareConfig::default();
+    config.audio_order = vec![ProviderId::SoundCloud];
+    let resolver = Resonare::with_providers(config, vec![Arc::new(broken)]).unwrap();
+    let rig = Rig::with(|services| services.resolver = resolver).await;
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    let track = recording(ProviderId::SoundCloud, "asked");
+    let entry = NewEntry::by(USER, track, MatchMode::Exact);
+    rig.session
+        .run(move |state, _| state.play(actor, vec![entry]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        until_status(&rig, Status::Idle).await,
+        "still waiting for it"
+    );
+    let notices = rig.notices.lock().unwrap().join(" ");
+    assert!(notices.contains("Quiet Harbour"), "{notices}");
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst) < 10);
+}
+
+/// Regression: a panic ended the task that owns the sound. The session went on
+/// without it, and every later command was lost without a word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_player_outlives_a_panic() {
+    let rig = Rig::new().await;
+    rig.heard.lock().unwrap().broken = true;
+    rig.play(&["long"]).await;
+    assert!(
+        until_status(&rig, Status::Paused).await,
+        "still waiting for audio nobody plays"
+    );
+    // The first says that the track starts, which is said before it is heard.
+    let notices = rig.notices.lock().unwrap().clone();
+    let failed = notices
+        .iter()
+        .filter(|n| n.contains("something went wrong"));
+    assert_eq!(failed.count(), 1, "{notices:?}");
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.resume(actor))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(until_status(&rig, Status::Playing).await, "it stays silent");
+}
+
+async fn until_status(rig: &Rig, wanted: Status) -> bool {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while rig.session.run(|s, _| s.status()).await.unwrap() != wanted {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
