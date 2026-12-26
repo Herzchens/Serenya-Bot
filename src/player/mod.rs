@@ -6,6 +6,7 @@ mod ahead;
 mod autoplay;
 pub mod filters;
 mod load;
+mod segments;
 mod smart;
 pub mod timings;
 mod transition;
@@ -20,7 +21,8 @@ use futures_util::future::BoxFuture;
 use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
-    AudioError, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter, plan,
+    AudioError, Cuts, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter,
+    plan,
 };
 use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildStats, Quality, Store};
@@ -41,6 +43,7 @@ use transition::{Overlap, transition_of};
 
 pub use filters::{FilterControl, Filters};
 pub use load::{Load, Streams};
+pub use segments::Segments;
 
 /// A profile as saved in the user settings.
 pub fn stored_profile(json: Option<&str>) -> Profile {
@@ -97,6 +100,8 @@ pub struct Services {
     pub owned_emojis: RwLock<BTreeMap<u64, BTreeMap<String, String>>>,
     pub dsp: bool,
     pub history: bool,
+    /// `None` when videos are played whole.
+    pub segments: Option<Arc<Segments>>,
     pub timings: timings::Timings,
     pub playing_from: PlayingFrom,
     pub recovery: crate::recovery::Recovery,
@@ -221,6 +226,9 @@ enum Message {
     Prepared(u64, u64, Box<Result<Loaded, Failure>>, smart::Around),
     /// Smart Mix planned the overlap, or could not.
     Aligned(u64, u64, EntryId, Box<Loaded>, Option<smart::Planned>),
+    /// What is not music in the playing video became known, and whether the
+    /// video may still jump over its beginning.
+    Segments(u64, Vec<segments::Segment>, bool),
     /// A jump ended: place the cue again.
     Rearm(u64),
 }
@@ -289,6 +297,10 @@ impl Backend for Player {
     }
 }
 
+/// What is not music at the beginning of a video is still left when no more
+/// than this of it was heard.
+const BARELY_HEARD: Duration = Duration::from_secs(2);
+
 /// How long a stream waits for another one to end.
 const ADMISSION_WAIT: Duration = Duration::from_secs(2);
 
@@ -340,6 +352,11 @@ struct Loaded {
     /// Another recording of the track than the requested one is what plays.
     substituted: bool,
     admission: Weak<Admission>,
+    /// Where it starts, which is after what is left out at the beginning.
+    start: Duration,
+    cuts: Cuts,
+    /// They are not known yet.
+    pending: Option<segments::Pending>,
 }
 
 /// A place among the streams the host allows.
@@ -391,12 +408,25 @@ struct Current {
     /// Whether effects change the sound now.
     affected: bool,
     counted: load::Counted,
+    cuts: Cuts,
+    /// Waits to be told what those are.
+    asking: Option<segments::Task>,
 }
 
 impl Current {
+    /// Where it is over.
     fn duration(&self) -> Option<Duration> {
+        self.length().map(|length| self.cuts.end(length))
+    }
+
+    fn length(&self) -> Option<Duration> {
         let known = self.pipeline.info().duration;
         known.or(self.request.entry.track.duration)
+    }
+
+    /// Where that much of the track is left to be heard until `end`.
+    fn before(&self, end: Duration, heard: Duration) -> Duration {
+        self.cuts.before(end, self.passes(heard))
     }
 
     /// How much of the track passes while this much of it is heard.
@@ -476,6 +506,9 @@ impl Worker {
                 if plan == self.plan {
                     self.aligned(generation, next, *loaded, planned);
                 }
+            }
+            Message::Segments(generation, segments, jump) => {
+                self.leave_out(generation, &segments, jump).await;
             }
             Message::Rearm(generation) => {
                 if self.playing(generation) {
@@ -772,9 +805,13 @@ impl Worker {
             &request,
             &pipeline.handle,
             pipeline.events,
-            loaded.provider,
-            recording.clone(),
+            Origin {
+                provider: loaded.provider,
+                recording: recording.clone(),
+                from: loaded.start,
+            },
         );
+        let asking = self.await_segments(request.generation, loaded.pending, true);
         self.current = Some(Current {
             session,
             request,
@@ -790,8 +827,92 @@ impl Worker {
             recording,
             affected,
             counted,
+            cuts: loaded.cuts,
+            asking,
         });
+        self.tell_left_out().await;
         self.arm().await;
+    }
+
+    /// Passes on what is not music in the track of `generation` once it is known.
+    fn await_segments(
+        &self,
+        generation: u64,
+        pending: Option<segments::Pending>,
+        jump: bool,
+    ) -> Option<segments::Task> {
+        let segments::Pending { answer, task } = pending?;
+        let inbox = self.inbox.clone();
+        Some(segments::Task::spawn(async move {
+            // Given up together.
+            let _task = task;
+            if let Ok(found) = answer.await
+                && let Some(inbox) = inbox.upgrade()
+            {
+                // The worker is gone only when the session ended.
+                let _ = inbox.send(Message::Segments(generation, found, jump));
+            }
+        }))
+    }
+
+    /// Leaves what is not music out of a track that plays already.
+    async fn leave_out(&mut self, generation: u64, segments: &[segments::Segment], jump: bool) {
+        if !self.playing(generation) {
+            return;
+        }
+        let Some(current) = &mut self.current else {
+            return;
+        };
+        current.asking = None;
+        let length = current.recording.duration.or(current.length());
+        let Some(length) = length.filter(|_| !current.pipeline.info().live) else {
+            return;
+        };
+        let cuts = segments::cuts(segments, length);
+        if cuts.is_empty() {
+            return;
+        }
+        // An ended pipeline has nothing left to leave out.
+        if current.pipeline.set_cuts(cuts.clone()).is_err() {
+            return;
+        }
+        if let Some(filters) = &current.filters {
+            filters.end_at(to_frames(cuts.end(length)));
+        }
+        let start = cuts.start(Duration::ZERO);
+        // Somebody who has listened for a while is not thrown out of it.
+        let begins = jump
+            && current.request.position.is_zero()
+            && current.pipeline.position() < BARELY_HEARD
+            && !start.is_zero();
+        current.cuts = cuts;
+        if begins {
+            let pipeline = current.pipeline.clone();
+            crate::logging::spawn(async move {
+                match pipeline.seek(start).await {
+                    // It was replaced, or somebody went elsewhere.
+                    Ok(()) | Err(AudioError::Stopped | AudioError::Superseded) => {}
+                    Err(error) => tracing::warn!(%error, "cannot leave out the beginning"),
+                }
+            });
+        }
+        self.tell_left_out().await;
+        self.arm().await;
+    }
+
+    /// Lets the panel say how much is left out.
+    async fn tell_left_out(&self) {
+        let Some(current) = &self.current else {
+            return;
+        };
+        let generation = current.request.generation;
+        let length = current.length().unwrap_or_default();
+        let left_out = current.cuts.total(length);
+        // A closed session has no panel.
+        let _ = current
+            .session
+            .post(move |state, _| state.on_left_out(generation, left_out))
+            .await;
     }
 
     fn watcher(
@@ -800,8 +921,7 @@ impl Worker {
         request: &StartRequest,
         pipeline: &PipelineHandle,
         events: mpsc::UnboundedReceiver<PipelineEvent>,
-        provider: ProviderId,
-        recording: Arc<TrackInfo>,
+        origin: Origin,
     ) -> JoinHandle<()> {
         crate::logging::spawn(language::carried(watch(Watch {
             events,
@@ -810,12 +930,10 @@ impl Worker {
             generation: request.generation,
             seekable: pipeline.info().seekable,
             length: pipeline.info().duration,
-            provider,
-            recording,
+            origin,
             started: self.started.clone(),
             services: self.services.clone(),
             guild: self.guild,
-            from: request.position,
         })))
     }
 
@@ -915,8 +1033,9 @@ impl Worker {
             self.load(session, request);
             return;
         }
-        let duration = current.request.entry.track.duration.map(to_frames);
-        match Filters::new(&profile, &self.services.budget, duration) {
+        let start = to_frames(current.cuts.start(Duration::ZERO));
+        let duration = current.duration().map(to_frames);
+        match Filters::new(&profile, &self.services.budget, start, duration) {
             Ok((filters, control)) => {
                 match current.pipeline.set_processor(Some(Box::new(filters))) {
                     Ok(()) => {
@@ -1003,6 +1122,7 @@ async fn open(
     };
     let admission = Arc::downgrade(&permit);
     let asked = Instant::now();
+    let mut segments = services.ask_segments(guild, &entry.track).await;
     let known = if request.refresh {
         services.resolver.invalidate_audio(&entry.track);
         foreseen.forget(entry.id);
@@ -1020,6 +1140,10 @@ async fn open(
     let recording = resolution.track;
     let provider = source.provider;
     let resolve_ms = asked.elapsed().as_millis();
+    // The video that plays may be another one than the link leads to.
+    if (recording.provider, &recording.id) != (entry.track.provider, &entry.track.id) {
+        segments = services.ask_segments(guild, &recording).await;
+    }
 
     let mut notices = Vec::new();
     // A reopen at a later position has said this already.
@@ -1029,10 +1153,18 @@ async fn open(
 
     let bitrate = services.bitrate(guild, entry.owner).await;
     let profile = services.profile_of(entry.owner).await;
-    let duration = track.duration.map(to_frames);
+    let (found, pending) = segments.map_or_else(Default::default, segments::Asked::now);
+    let length = recording.duration.or(track.duration);
+    let cuts = length.map_or_else(Cuts::default, |length| segments::cuts(&found, length));
+    let start = match request.position {
+        Duration::ZERO => cuts.start(Duration::ZERO),
+        position => position,
+    };
+    let duration = length.map(|length| to_frames(cuts.end(length)));
     let (mut processor, mut control) = (None, None);
     if !profile.is_empty() {
-        match Filters::new(&profile, &services.budget, duration) {
+        let begins = to_frames(cuts.start(Duration::ZERO));
+        match Filters::new(&profile, &services.budget, begins, duration) {
             Ok((filters, handle)) => {
                 processor = Some(Box::new(filters) as Box<dyn serenya_audio::Processor>);
                 control = Some(handle);
@@ -1043,7 +1175,6 @@ async fn open(
             }
         }
     }
-    let start = request.position;
     // A transition blends decoded audio.
     let encode = transition_of(&profile).is_none().then_some(bitrate);
     let small = match &processor {
@@ -1057,7 +1188,7 @@ async fn open(
                 mode: Mode::Passthrough,
                 processor: None,
                 encode,
-                cuts: serenya_audio::Cuts::default(),
+                cuts: cuts.clone(),
             };
             let opened = services
                 .engine
@@ -1077,7 +1208,7 @@ async fn open(
                 mode: plan(&source, bitrate, processor.is_some()),
                 processor,
                 encode,
-                cuts: serenya_audio::Cuts::default(),
+                cuts: cuts.clone(),
             };
             services
                 .engine
@@ -1113,6 +1244,9 @@ async fn open(
         notices,
         substituted: resolution.substituted,
         admission,
+        start,
+        cuts,
+        pending,
     })
 }
 
@@ -1123,11 +1257,16 @@ struct Watch {
     generation: u64,
     seekable: bool,
     length: Option<Duration>,
-    provider: ProviderId,
-    recording: Arc<TrackInfo>,
+    origin: Origin,
     started: Arc<AtomicU64>,
     services: Arc<Services>,
     guild: u64,
+}
+
+/// What a pipeline plays, and from where on.
+struct Origin {
+    provider: ProviderId,
+    recording: Arc<TrackInfo>,
     from: Duration,
 }
 
@@ -1169,7 +1308,7 @@ async fn watch(mut watch: Watch) {
                 if watch.started.swap(generation, Ordering::Relaxed) == generation {
                     continue;
                 }
-                tracing::info!(provider = watch.provider.key(), "audio started");
+                tracing::info!(provider = watch.origin.provider.key(), "audio started");
                 let (seekable, length) = (watch.seekable, watch.length);
                 watch
                     .session
@@ -1188,7 +1327,7 @@ async fn watch(mut watch: Watch) {
             PipelineEvent::Finished { position } => {
                 let listened = GuildStats {
                     songs_played: 0,
-                    listening_seconds: position.saturating_sub(watch.from).as_secs(),
+                    listening_seconds: position.saturating_sub(watch.origin.from).as_secs(),
                 };
                 if let Err(error) = watch
                     .services
@@ -1204,10 +1343,13 @@ async fn watch(mut watch: Watch) {
                     .await
             }
             PipelineEvent::Failed { error, position } => {
-                tracing::warn!(provider = watch.provider.key(), %error, "playback failed");
+                tracing::warn!(provider = watch.origin.provider.key(), %error, "playback failed");
                 let kind = failure_kind(&error);
-                let provider = watch.provider;
-                watch.services.resolver.invalidate_audio(&watch.recording);
+                let provider = watch.origin.provider;
+                watch
+                    .services
+                    .resolver
+                    .invalidate_audio(&watch.origin.recording);
                 watch
                     .session
                     .post(move |state, _| {

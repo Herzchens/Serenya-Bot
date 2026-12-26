@@ -17,12 +17,13 @@ const PROFILE: &str = "https://github.com/Herzchens";
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const BENCHMARKS: &str = "https://herzchens.github.io/Serenya-Bot/";
 /// What the bot is built on.
-const PARTS: [(&str, &str); 5] = [
+const PARTS: [(&str, &str); 6] = [
     ("Resonare", "https://github.com/Herzchens/resonare"),
     ("Serenity", "https://github.com/serenity-rs/serenity"),
     ("Songbird", "https://github.com/serenity-rs/songbird"),
     ("Symphonia", "https://github.com/pdeljanov/Symphonia"),
     ("libopus", "https://opus-codec.org"),
+    ("SponsorBlock", "https://sponsor.ajay.app"),
 ];
 
 /// The commit of a build, linking to it if it is one that was published as is.

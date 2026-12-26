@@ -273,6 +273,7 @@ Availability is subject to the host's feature configuration and DSP resource bud
 
 ### Lyrics & automation
 
+- **Music only:** the parts of YouTube videos that are not music, such as the story before the song in a music video, are left out where [SponsorBlock](https://sponsor.ajay.app) knows them. Playback never waits for its answer. Servers can turn this off with `/settings guild music_only:false`. The data is under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): whoever runs the bot commercially must set `features.skip-segments` to `false` or ask its authors.
 - **Lyrics:** retrieve plain or timestamped lyrics for a matching recording, with a choice of catalog and format. Long results can be attached as text files. Lyrics are displayed as text.
 - **Recording information:** inspect metadata such as artist, album, duration, recording identifiers, language and artwork when available.
 - **Autoplay & sleep:** keep playing recordings related to the newest songs in the queue, with the listening history of the session owner only to choose between ones that fit equally well, or set and cancel a timer to stop playback.

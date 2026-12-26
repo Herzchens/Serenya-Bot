@@ -110,6 +110,7 @@ fn guild_reply(settings: &GuildSettings, prefix: &str) -> Reply {
             or_default(settings.default_quality.map(|q| q.key().into())),
         )
         .field(tr!("settings.autoplay"), on(settings.default_autoplay))
+        .field(tr!("settings.music_only"), on(settings.skip_segments))
 }
 
 /// `all`, or IDs and mentions separated by spaces or commas.
@@ -214,6 +215,7 @@ impl App {
             None => None,
         };
         let autoplay = invocation.boolean("autoplay");
+        let music_only = invocation.boolean("music_only");
         let updated = store
             .update_guild_settings(caller.guild, move |s| {
                 s.prefix = new_prefix.or(s.prefix.take());
@@ -226,6 +228,7 @@ impl App {
                 s.idle_timeout_seconds = timeout.or(s.idle_timeout_seconds);
                 s.default_quality = quality.or(s.default_quality);
                 s.default_autoplay = autoplay.unwrap_or(s.default_autoplay);
+                s.skip_segments = music_only.unwrap_or(s.skip_segments);
             })
             .await?;
         self.apply_settings(caller.guild, &updated).await?;

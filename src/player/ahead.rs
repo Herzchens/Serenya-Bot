@@ -132,6 +132,7 @@ impl Worker {
     pub(super) fn look_ahead(&mut self, session: SessionHandle, generation: u64, after: Duration) {
         self.forget_ahead();
         let (services, foreseen) = (self.services.clone(), self.foreseen.clone());
+        let guild = self.guild;
         self.ahead = Some(crate::logging::spawn(async move {
             tokio::time::sleep(after).await;
             let next = session.run(move |state, _| state.following(generation, DEPTH));
@@ -161,7 +162,11 @@ impl Worker {
                         tracing::debug!(reason = failure.detail, "cannot look up the next track");
                         return;
                     }
-                    Ok(_) => return,
+                    Ok(found) => {
+                        let recording = &found.resolution.track;
+                        services.foresee_segments(guild, recording).await;
+                        return;
+                    }
                 }
             }
         }));
