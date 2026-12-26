@@ -15,6 +15,7 @@ use super::{
 };
 use crate::domain::queue::{Entry, EntryId};
 use crate::language;
+use crate::logging::requests::public_link;
 use crate::session::state::StartRequest;
 use crate::ui::reasons;
 
@@ -291,6 +292,15 @@ impl Worker {
             };
             let ends = async { ending(&services, &playing, mode, duration?, cuts).await };
             let ((result, incoming), ends) = tokio::join!(next, ends);
+            if let Err(failure) = &result {
+                let track = &request.entry.track;
+                tracing::warn!(
+                    provider = track.provider.key(),
+                    reason = failure.detail,
+                    link = public_link(track.provider, &track.url),
+                    "cannot prepare the next track"
+                );
+            }
             let from = result
                 .as_ref()
                 .map_or(Duration::ZERO, |loaded| loaded.start);
@@ -336,11 +346,7 @@ impl Worker {
                 incoming: around.incoming,
             },
             // A normal start will report whatever is wrong with it.
-            Err(failure) => {
-                tracing::warn!(reason = failure.detail, "cannot prepare the next track");
-                Overlap::Off
-            }
-            Ok(_) => Overlap::Off,
+            _ => Overlap::Off,
         };
     }
 
@@ -399,7 +405,13 @@ impl Worker {
                 // The song starts anew when it is its turn.
                 Err(error) => {
                     let failure = unwound(&loaded, &error);
-                    tracing::warn!(reason = failure.detail, "cannot prepare the next track");
+                    let track = &loaded.recording;
+                    tracing::warn!(
+                        provider = track.provider.key(),
+                        reason = failure.detail,
+                        link = public_link(track.provider, &track.url),
+                        "cannot prepare the next track"
+                    );
                     return;
                 }
             };

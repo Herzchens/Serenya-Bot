@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
 use crate::language::{self, Tongue};
+use crate::logging::requests::public_link;
 use crate::session::actor::{Backend, SessionHandle};
 use crate::session::state::{Effect, FailureKind, StartRequest, Suggestion, Taste};
 use crate::ui::events::Event;
@@ -730,9 +731,11 @@ impl Worker {
                 return;
             }
             Err(failure) => {
+                let track = &request.entry.track;
                 tracing::warn!(
                     provider = failure.provider.key(),
                     reason = failure.detail,
+                    link = public_link(track.provider, &track.url),
                     "cannot open a track"
                 );
                 let at = request.position;
