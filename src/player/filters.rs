@@ -17,7 +17,7 @@ pub struct Heard {
 
 #[derive(Default)]
 struct Orders {
-    profile: Option<Profile>,
+    profile: Option<(Profile, oneshot::Sender<AdmissionError>)>,
     analyse: Option<oneshot::Sender<Option<Heard>>>,
     /// Takes effect at the next jump.
     stretch: Option<(BeatStretch, Reservation)>,
@@ -32,8 +32,12 @@ impl FilterControl {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn set(&self, profile: Profile) {
-        self.orders().profile = Some(profile);
+    /// Takes effect with the next block. Answered only if there is no room for
+    /// the profile, and what was heard until then stays.
+    pub fn set(&self, profile: Profile) -> oneshot::Receiver<AdmissionError> {
+        let (refuse, refused) = oneshot::channel();
+        self.orders().profile = Some((profile, refuse));
+        refused
     }
 
     /// Asks for the analysis; answered with the next block processed.
@@ -147,9 +151,11 @@ impl serenya_audio::Processor for Filters {
             let mut orders = self.control.orders();
             (orders.profile.take(), orders.analyse.take())
         };
-        if let Some(profile) = profile {
+        if let Some((profile, refuse)) = profile {
             if let Err(error) = self.inner.swap(&profile) {
                 tracing::warn!(%error, "filter change refused");
+                // Nobody waiting any more is not an error.
+                let _ = refuse.send(error);
             } else if self.analyzer.is_some() != profile.is_active(Effect::SmartMix) {
                 self.analyzer = listener(&profile);
                 self.unheard = self.produced - self.base_out;
@@ -259,10 +265,73 @@ mod tests {
         );
     }
 
+    /// Everybody wants the dearest filter at once, and there is room for one.
+    #[test]
+    fn only_as_many_filters_run_as_there_is_room_for() {
+        const PLAYERS: usize = 24;
+        let mut dear = Profile::new();
+        dear.on(Effect::from_key("16d").unwrap()).unwrap();
+        let cost = dear.cost_units();
+        let mut cheap = Profile::new();
+        cheap.on(Effect::from_key("swap").unwrap()).unwrap();
+        let each = cheap.cost_units();
+        let budget = Budget::new(cost + each * (PLAYERS as u32 - 1));
+        let together = std::sync::Barrier::new(PLAYERS);
+        let playing = std::sync::atomic::AtomicUsize::new(PLAYERS);
+        let order = std::sync::atomic::Ordering::SeqCst;
+        let winners: Vec<usize> = std::thread::scope(|scope| {
+            let watched = scope.spawn(|| {
+                let mut most = 0;
+                while playing.load(order) > 0 {
+                    most = most.max(budget.used());
+                    std::thread::yield_now();
+                }
+                most
+            });
+            let players: Vec<_> = (0..PLAYERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let (mut filters, control) = Filters::new(&cheap, &budget, None).unwrap();
+                        let (mut fed, mut heard, mut won) = (0, 0, 0);
+                        let mut output = Vec::new();
+                        for _ in 0..12 {
+                            for profile in [&dear, &cheap] {
+                                together.wait();
+                                let mut refused = control.set(*profile);
+                                for _ in 0..10 {
+                                    output.clear();
+                                    filters.process(&[0.1; 1920], &mut output);
+                                    fed += 960;
+                                    heard += output.len() / 2;
+                                }
+                                let refused = refused.try_recv().is_ok();
+                                let dear_now = filters.inner.profile() == &dear;
+                                assert_eq!(refused, profile == &dear && !dear_now);
+                                won += usize::from(dear_now);
+                            }
+                        }
+                        output.clear();
+                        filters.flush(&mut output);
+                        heard += output.len() / 2;
+                        // Refused or not, no audio is lost.
+                        assert!(heard >= fed, "{heard} of {fed} frames");
+                        playing.fetch_sub(1, order);
+                        won
+                    })
+                })
+                .collect();
+            let won = players.into_iter().map(|p| p.join().unwrap()).collect();
+            assert!(watched.join().unwrap() <= budget.capacity());
+            won
+        });
+        assert_eq!(winners.iter().sum::<usize>(), 12, "{winners:?}");
+        assert_eq!(budget.used(), 0);
+    }
+
     #[test]
     fn a_profile_change_is_applied_by_the_running_processor() {
         let (mut filters, control) = filters("bassboost", None);
-        control.set(Profile::new());
+        drop(control.set(Profile::new()));
         let mut output = Vec::new();
         filters.process(&vec![0.1; SECOND * 2], &mut output);
         assert!(filters.inner.profile().is_empty());

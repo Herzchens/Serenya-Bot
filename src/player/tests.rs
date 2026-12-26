@@ -181,7 +181,7 @@ pub(crate) struct Heard {
     realtime: bool,
     frames: u64,
     /// Read a little of an input, then nothing for a while.
-    stalled: bool,
+    pub(crate) stalled: bool,
     /// There is no voice connection to play on.
     no_call: bool,
     /// Frames that arrived more than a frame after they were due.
@@ -349,7 +349,12 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        let services = services().await;
+        Self::with(|_| ()).await
+    }
+
+    async fn with(change: impl FnOnce(&mut Services)) -> Self {
+        let mut services = services().await;
+        change(Arc::get_mut(&mut services).unwrap());
         let voice = FakeVoice::default();
         let heard = voice.0.clone();
         let notices = Arc::new(Mutex::new(Vec::new()));
@@ -490,6 +495,48 @@ async fn a_filter_profile_is_applied_and_released() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+/// The panel says that it is on, so somebody has to say that it is not heard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filter_change_the_host_has_no_room_for_is_reported() {
+    let rig = Rig::with(|services| services.budget = Budget::new(10)).await;
+    let choose = async |filters: &'static str| {
+        let settings = rig.services.store.update_user_settings(USER, move |s| {
+            s.filter_profile = Some(filters.into());
+        });
+        settings.await.unwrap();
+        rig.session
+            .run(|state, _| state.filters_changed(USER))
+            .await
+            .unwrap();
+    };
+    choose(r#"["bassboost"]"#).await;
+    rig.heard.lock().unwrap().stalled = true;
+    rig.play(&["long"]).await;
+    while rig.session.run(|s, _| s.status()).await.unwrap() != Status::Playing {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(rig.services.budget.used(), 2);
+    let refused = || {
+        let notices = rig.notices.lock().unwrap();
+        let wanted = crate::tr!("notice.filters_failed");
+        notices.iter().filter(|n| n.contains(&wanted)).count()
+    };
+    choose(r#"["trebleboost"]"#).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(refused(), 0, "there is room for that");
+    rig.heard.lock().unwrap().stalled = false;
+    choose(r#"["16d"]"#).await;
+    // The listener reads on ten seconds after it began.
+    let told = tokio::time::timeout(Duration::from_secs(30), async {
+        while refused() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(told.await.is_ok(), "nobody was told");
+    assert_eq!(refused(), 1);
+    assert!(rig.services.budget.used() <= 10);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
