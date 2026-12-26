@@ -274,7 +274,20 @@ impl Worker {
         let Some(media) = &mut self.media else {
             return Err(AudioError::Stopped);
         };
-        let packet = media.next_packet()?;
+        let mut packet = media.next_packet()?;
+        while packet.is_none()
+            && let Some(mut next) = self.spec.next_part()?
+        {
+            if self.mode == Mode::Passthrough {
+                if next.details.codec != Codec::Opus {
+                    let reason = "the stream changes its codec".into();
+                    return Err(AudioError::Unsupported(reason));
+                }
+                next.drop_decoder();
+            }
+            *media = next;
+            packet = media.next_packet()?;
+        }
         if let Some(packet) = &packet {
             let (read, _) = self.shared.counters.supply.last_read();
             self.last_packet = packet.data.len() as u64;
