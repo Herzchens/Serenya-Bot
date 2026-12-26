@@ -108,10 +108,10 @@ pub(crate) struct Panel {
     drawing: tokio::sync::Mutex<Drawn>,
 }
 
-/// The message in the channel and the queue entry it was posted for.
+/// The message in the channel and the play of a queue entry it was posted for.
 struct Drawn {
     message: Arc<dyn PanelMessage>,
-    entry: Option<u64>,
+    play: Option<(u64, u64)>,
 }
 
 /// Lets the announcement of a new track arrive before the panel moves
@@ -505,13 +505,15 @@ impl App {
             .filter(|card| card.panel)
     }
 
-    /// The queue entry being heard, and whether it is ready to be shown.
-    async fn playing(&self, guild: u64) -> Option<(u64, bool)> {
+    /// The queue entry being heard and which play it is, and whether that is
+    /// ready to be shown.
+    async fn playing(&self, guild: u64) -> Option<((u64, u64), bool)> {
         let session = self.session(guild).await?;
         session
             .run(|state, _| {
                 let id = state.queue.current()?.id.0;
-                Some((id, state.status() != Status::Loading))
+                let play = (id, state.play_number());
+                Some((play, state.status() != Status::Loading))
             })
             .await
             .ok()?
@@ -519,12 +521,12 @@ impl App {
 
     /// Makes `message` the panel of its server and removes the one before it.
     pub async fn keep_panel(self: &Arc<Self>, caller: Caller, message: Arc<dyn PanelMessage>) {
-        let entry = self.playing(caller.guild).await.map(|(id, _)| id);
+        let play = self.playing(caller.guild).await.map(|(play, _)| play);
         let panel = Arc::new(Panel {
             caller,
             queued: AtomicBool::new(false),
             covered: AtomicBool::new(false),
-            drawing: tokio::sync::Mutex::new(Drawn { message, entry }),
+            drawing: tokio::sync::Mutex::new(Drawn { message, play }),
         });
         let old = self.panels().insert(caller.guild, panel);
         if let Some(old) = old {
@@ -577,7 +579,12 @@ impl App {
         // Cleared before anything is read, so that a later change is not lost.
         panel.queued.store(false, Ordering::Release);
         let mut playing = self.playing(guild).await;
-        let moves = matches!(playing, Some((id, true)) if drawn.entry != Some(id));
+        let mut moves = matches!(playing, Some((play, true)) if drawn.play != Some(play));
+        // A song that repeats covers the panel only where that is announced.
+        if moves && drawn.play.map(|p| p.0) == playing.map(|(p, _)| p.0) {
+            let settings = self.services.store.guild_settings(guild).await;
+            moves = settings.is_ok_and(|s| s.announce);
+        }
         let covered = panel.covered.load(Ordering::Acquire);
         if moves || covered {
             tokio::time::sleep(AFTER_ANNOUNCEMENT).await;
@@ -591,8 +598,8 @@ impl App {
                 Some(message) => {
                     drawn.message = message;
                     // One still loading is announced below the panel later.
-                    if let Some((id, true)) = playing {
-                        drawn.entry = Some(id);
+                    if let Some((play, true)) = playing {
+                        drawn.play = Some(play);
                     }
                     true
                 }

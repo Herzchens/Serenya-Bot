@@ -262,6 +262,8 @@ impl Worker {
         let request = StartRequest {
             entry,
             position: Duration::ZERO,
+            // Counted once it plays.
+            play: 0,
             generation,
             paused: false,
             exclude: Vec::new(),
@@ -481,10 +483,8 @@ impl Worker {
             return;
         };
         Self::name(&session, &mut request, &mut loaded).await;
-        if request.position.is_zero() {
-            self.announce_track(&request.entry.track, loaded.provider, loaded.substituted)
-                .await;
-        }
+        self.announce_track(&request, loaded.provider, loaded.substituted)
+            .await;
         for notice in &loaded.notices {
             (self.announce)(notice.clone());
         }

@@ -284,7 +284,7 @@ Availability is subject to the host's feature configuration and DSP resource bud
 
 ### Administration & self-hosting
 
-- **Guild controls:** configure command prefix, announcements, vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
+- **Guild controls:** configure command prefix, announcements (of each song that starts, also when it repeats), vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
 - **Operational tools:** list the servers the bot is in, inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks. `/benchmark` samples the memory and CPU of the running process and attaches every sample as JSON; it tests providers and audio processing only when asked to with `probes`.
 - **Portable deployment:** embedded English and Vietnamese messages, custom TOML translations, bundled application emojis, SQLite persistence, a CLI for config initialization and validation, and provider credential management.
 - **Runtime safeguards:** startup capability checks, bounded caches, stream and DSP admission limits, timeouts and playback recovery. Discord voice transport supports DAVE end-to-end encryption.
