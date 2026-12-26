@@ -583,7 +583,7 @@ $env:LIBOPUS_STATIC = '1'
 cargo +1.100.1 build --release --locked
 ```
 
-Install the [Rust 1.100.1 toolchain](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/) with `rustup toolchain install 1.100.1` first if needed. The executable is in `target/release`. Standard release builds use fat LTO, static libopus and the platform CPU baseline, without PGO or BOLT.
+Install the [Rust 1.100.1 toolchain](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/) with `rustup toolchain install 1.100.1` first if needed. The executable is in `target/release`. Standard release builds use fat LTO, static libopus and the platform CPU baseline, without PGO or BOLT. On x86-64 Linux the Opus encoder is in there twice, and processors with AVX2 use the faster one.
 
 ### Development checks
 

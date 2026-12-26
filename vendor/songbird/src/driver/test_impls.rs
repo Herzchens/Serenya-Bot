@@ -15,7 +15,6 @@ use crate::{
         RawAdapter,
     },
     test_utils,
-    tracks::LoopState,
 };
 #[cfg(feature = "cached-inputs")]
 use crate::input::cached::Compressed;
@@ -146,13 +145,12 @@ impl Mixer {
 
         let floats = test_utils::make_sine(10 * STEREO_FRAME_SIZE, true);
 
-        let input: Input = RawAdapter::new(Cursor::new(floats.clone()), 48_000, 2).into();
+        let input: Input = RawAdapter::new(Endless(floats, 0), 48_000, 2).into();
         let promoted = match input {
             Input::Live(l, _) => l.promote(get_codec_registry(), get_probe()),
             Input::Lazy(_) => panic!("Failed to create a guaranteed source."),
         };
-        let mut track = Track::from(Input::Live(promoted.unwrap(), None));
-        track.loops = LoopState::Infinite;
+        let track = Track::from(Input::Live(promoted.unwrap(), None));
 
         let (handle, ctx) = track.into_context();
         // Without that a command stays unread when it comes while the mixer is quiet.
@@ -266,5 +264,35 @@ impl MockScheduler {
             listeners.push(listener);
         }
         (out, listeners)
+    }
+}
+
+/// The same sound over and over, and where it is read from next. A track that
+/// loops is silent while another thread takes it back to its beginning, which
+/// may take any time on a busy machine.
+struct Endless(Vec<u8>, usize);
+
+impl std::io::Read for Endless {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let len = buf.len().min(self.0.len() - self.1);
+        buf[..len].copy_from_slice(&self.0[self.1..][..len]);
+        self.1 = (self.1 + len) % self.0.len();
+        Ok(len)
+    }
+}
+
+impl std::io::Seek for Endless {
+    fn seek(&mut self, _: std::io::SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+impl crate::input::core::io::MediaSource for Endless {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        None
     }
 }
