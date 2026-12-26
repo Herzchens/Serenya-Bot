@@ -44,6 +44,17 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
+    /// One that nothing is behind.
+    #[cfg(test)]
+    pub(crate) fn of(info: ConnectionInfo) -> Self {
+        Self {
+            info,
+            ssrc: 1,
+            ws: flume::unbounded().0,
+            last_seq: LastSeq::none(),
+        }
+    }
+
     pub(crate) async fn new(
         info: ConnectionInfo,
         interconnect: &Interconnect,
