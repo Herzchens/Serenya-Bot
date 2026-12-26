@@ -57,6 +57,8 @@ fn video(id: &str) -> TrackInfo {
 struct Board {
     address: String,
     asked: Arc<Mutex<Vec<String>>>,
+    /// Nobody is answered while a test has this.
+    held: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Board {
@@ -65,10 +67,12 @@ impl Board {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::<Mutex<Vec<String>>>::default();
         let log = asked.clone();
+        let held = Arc::<tokio::sync::Mutex<()>>::default();
+        let hold = held.clone();
         let body = Arc::new(body);
         std::thread::spawn(move || {
             for mut socket in listener.incoming().flatten() {
-                let (log, body) = (log.clone(), body.clone());
+                let (log, body, hold) = (log.clone(), body.clone(), hold.clone());
                 std::thread::spawn(move || {
                     let mut request = [0; 4096];
                     let read = socket.read(&mut request).unwrap_or(0);
@@ -76,6 +80,7 @@ impl Board {
                     let path = request.split_whitespace().nth(1).unwrap_or_default();
                     log.lock().unwrap().push(path.to_owned());
                     std::thread::sleep(delay);
+                    drop(hold.blocking_lock());
                     let head = format!(
                         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         body.len()
@@ -85,7 +90,11 @@ impl Board {
                 });
             }
         });
-        Self { address, asked }
+        Self {
+            address,
+            asked,
+            held,
+        }
     }
 
     fn says(body: &str) -> Self {
@@ -221,17 +230,19 @@ async fn a_server_that_wants_all_of_a_video_gets_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_track_never_waits_for_the_answer() {
-    let late = Duration::from_secs(4);
-    let board = Board::new("200 OK", MARKED.into(), late);
+    let board = Board::says(MARKED);
     let rig = rig(&board, PLAIN).await;
-    rig.heard.lock().unwrap().unhurried = Some(0..usize::MAX);
-    let began = Instant::now();
+    // Fast until it has to wait for the answer, then slowly enough for that to
+    // find something left to leave out.
+    rig.heard.lock().unwrap().unhurried = Some(3 * OPUS_SECOND as usize..usize::MAX);
+    let held = board.held.lock().await;
     rig.watch(&[VIDEO]).await;
-    rig.once("it plays", async || !rig.seconds().is_empty())
-        .await;
-    assert!(began.elapsed() < late, "{:?}", began.elapsed());
-    // More than two seconds of it are heard by then, at that speed: the first
-    // part stays, and the others are left out.
+    // By then the first part stays, and the others are left out.
+    rig.once("it plays", async || {
+        rig.seconds().first().is_some_and(|heard| *heard > 3.0)
+    })
+    .await;
+    drop(held);
     rig.once("the answer", async || !rig.left_out().await.is_zero())
         .await;
     rig.heard.lock().unwrap().unhurried = None;

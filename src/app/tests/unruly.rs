@@ -47,6 +47,8 @@ struct Truth {
     joins: Mutex<(usize, usize)>,
     /// Tracks last for seconds, and are not over within a moment.
     slow: AtomicBool,
+    /// Nothing is told while a test has this.
+    news: tokio::sync::Mutex<()>,
 }
 
 impl Truth {
@@ -75,6 +77,7 @@ impl Truth {
         truth.pending.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
             truth.while_(40).await;
+            drop(truth.news.lock().await);
             if let Some(app) = truth.app.get().and_then(Weak::upgrade) {
                 // As the gateway does it.
                 if room.is_none() {
@@ -225,6 +228,7 @@ impl World {
             pending: AtomicU64::new(0),
             joins: Mutex::default(),
             slow: AtomicBool::new(false),
+            news: tokio::sync::Mutex::default(),
         });
         let platform = Unruly {
             calm: FakePlatform(Arc::default(), 7),
@@ -258,6 +262,23 @@ impl World {
         });
         let answered = answered.await;
         answered.unwrap_or_else(|_| panic!("server {guild}: `{text}` is never answered"))
+    }
+
+    /// Begins to repair the connection of the first server, and returns when the
+    /// bot has left and waits for Discord to say so.
+    async fn repair(&self) -> tokio::task::JoinHandle<()> {
+        // Or all of it may be over between two looks, on a busy machine.
+        let silence = self.truth.news.lock().await;
+        let repair = tokio::spawn({
+            let app = self.app.clone();
+            async move { app.voice_lost(1).await }
+        });
+        while !self.app.rejoining().contains_key(&1) {
+            assert!(!repair.is_finished(), "there was nothing to repair");
+            tokio::task::yield_now().await;
+        }
+        drop(silence);
+        repair
     }
 
     fn order(&self, dice: &mut Dice) -> String {
@@ -462,23 +483,15 @@ async fn a_repair_does_not_bring_back_a_bot_that_was_told_to_leave() {
             world.say(1, ROOM, OWNER, "leave").await;
             world.app.restore_voice().await;
         } else {
-            let repair = tokio::spawn({
-                let app = world.app.clone();
-                async move { app.voice_lost(1).await }
-            });
-            // It has left, and waits for Discord to say so.
-            while !world.app.rejoining().contains_key(&1) {
-                tokio::task::yield_now().await;
-            }
+            let repair = world.repair().await;
             match way {
                 "leave" => drop(world.say(1, ROOM, OWNER, "leave").await),
                 _ => world.app.guild_removed(1).await,
             }
             repair.await.unwrap();
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        world.settle(way).await;
         assert_eq!(world.truth.room(1), None, "{way}: it sits there alone");
-        assert_eq!(world.wrong().await, Vec::<String>::new(), "{way}");
     }
 }
 
@@ -539,13 +552,7 @@ async fn what_an_outage_ends_is_no_removal_even_after_a_repair() {
         world.say(1, ROOM, OWNER, &song).await;
     }
     world.settle("before").await;
-    let repair = tokio::spawn({
-        let app = world.app.clone();
-        async move { app.voice_lost(1).await }
-    });
-    while !world.app.rejoining().contains_key(&1) {
-        tokio::task::yield_now().await;
-    }
+    let repair = world.repair().await;
     world.app.gateway_lost().await;
     repair.await.unwrap();
     // Late, and before anybody knows of a new gateway session.
@@ -559,7 +566,7 @@ async fn what_an_outage_ends_is_no_removal_even_after_a_repair() {
 }
 
 /// Told to stop while everybody shouts, it does so at once, and leaves nobody
-/// behind in a channel. systemd would kill it otherwise.
+/// behind in a channel. Docker kills whoever takes longer than ten seconds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn it_stops_in_the_middle_of_a_storm() {
     const SERVERS: u64 = 100;
@@ -591,6 +598,6 @@ async fn it_stops_in_the_middle_of_a_storm() {
     over.store(true, Ordering::SeqCst);
     crowd.join_all().await;
     eprintln!("stopped within {took:?}");
-    assert!(took < Duration::from_secs(3), "it took {took:?}");
+    assert!(took < Duration::from_secs(10), "it took {took:?}");
     world.settle("stopped").await;
 }

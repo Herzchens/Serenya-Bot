@@ -137,12 +137,15 @@ mod tests {
         let mut sampler = Sampler::new().unwrap();
         let (_, before) = sampler.sample();
         let began = std::time::Instant::now();
-        while began.elapsed() < Duration::from_millis(200) {
-            std::hint::spin_loop();
-        }
-        let (memory, after) = sampler.sample();
+        // As long as it takes: a busy machine gives this thread little.
+        let memory = loop {
+            let (memory, after) = sampler.sample();
+            if after - before >= Duration::from_millis(100) {
+                break memory;
+            }
+            assert!(began.elapsed() < Duration::from_secs(60), "{after:?}");
+        };
         assert!(memory.rss > 1024 * 1024, "{memory:?}");
-        assert!(after - before >= Duration::from_millis(100));
         assert_eq!(memory.anonymous.is_some(), cfg!(target_os = "linux"));
         assert_eq!(shares().is_some(), cfg!(target_os = "linux"));
     }
