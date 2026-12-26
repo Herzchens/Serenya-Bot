@@ -87,6 +87,8 @@ events! {
     Muted = "muted", Warning;
     Disconnected = "disconnected", Neutral;
     VoiceLost = "voice_lost", Error;
+    Unstable = "unstable", Warning;
+    Calm = "calm", Info;
     SleepDone = "sleep_done", Neutral;
 }
 
