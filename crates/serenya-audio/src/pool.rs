@@ -319,4 +319,75 @@ mod tests {
         }
         assert_eq!(most.load(Ordering::SeqCst), 2);
     }
+
+    /// Hundreds come back in the same moment, again and again, while others
+    /// have only just been handed in and every thread is taken.
+    #[test]
+    fn hundreds_released_at_the_limit_all_get_their_turn() {
+        const LIMIT: usize = 4;
+        const WAITING: usize = 400;
+        let pool = Arc::new(Pool::with_limit(LIMIT));
+        let (now, most) = (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+        let (done, finished) = mpsc::channel();
+        let work = move |now: &AtomicUsize, most: &AtomicUsize| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            // Not worked out by the compiler, or it takes no time at all.
+            (0..20_000_u64).for_each(|n| _ = std::hint::black_box(n));
+            now.fetch_sub(1, Ordering::SeqCst);
+        };
+        for wave in 0..5 {
+            let gate = Arc::new((Mutex::new(false), Condvar::new()));
+            for _ in 0..WAITING {
+                let (now, most, done) = (now.clone(), most.clone(), done.clone());
+                let gate = gate.clone();
+                pool.submit(Box::new(Task(move || {
+                    for _ in 0..3 {
+                        work(&now, &most);
+                        waiting(|| {
+                            let (open, opened) = &*gate;
+                            let mut open = open.lock().unwrap();
+                            while !*open {
+                                open = opened.wait(open).unwrap();
+                            }
+                        });
+                        work(&now, &most);
+                    }
+                    done.send(()).unwrap();
+                })));
+            }
+            let end = Instant::now() + SOON;
+            while pool.lock().busy > 0 || !pool.lock().jobs.is_empty() {
+                assert!(Instant::now() < end, "wave {wave}: not all of them wait");
+                std::thread::yield_now();
+            }
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        for _ in 0..50 {
+                            let (now, most) = (now.clone(), most.clone());
+                            let done = done.clone();
+                            pool.submit(Box::new(Task(move || {
+                                work(&now, &most);
+                                done.send(()).unwrap();
+                            })));
+                        }
+                    });
+                }
+                let (open, opened) = &*gate;
+                *open.lock().unwrap() = true;
+                opened.notify_all();
+            });
+            for left in 0..WAITING + 400 {
+                let told = finished.recv_timeout(SOON);
+                told.unwrap_or_else(|_| panic!("wave {wave}: stuck after {left}"));
+            }
+        }
+        assert_eq!(most.load(Ordering::SeqCst), LIMIT);
+        // The threads are given back, not kept for the next time.
+        let end = Instant::now() + SOON;
+        while pool.threads() > 0 {
+            assert!(Instant::now() < end, "{} threads stay", pool.threads());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }

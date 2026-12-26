@@ -16,6 +16,8 @@ mod guild;
 mod history;
 mod playlist;
 mod schema;
+#[cfg(test)]
+mod storm;
 mod types;
 mod user;
 

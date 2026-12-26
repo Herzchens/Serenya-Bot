@@ -230,3 +230,53 @@ fn another_tempo_is_heard_without_leaving_the_effect() {
         );
     }
 }
+
+/// A change right before, in and right after the last sample of a packet, with
+/// the next one following before the first is through.
+#[test]
+fn changes_around_the_edge_of_a_packet_lose_nothing() {
+    let input = stereo(48_000, |n| 0.4 * noise_value(n));
+    let kinds: [&[Effect]; 6] = [
+        &[],
+        &[Nightcore],
+        &[SixteenD],
+        &[Swap],
+        &[SlowedReverb],
+        &[ThreeD],
+    ];
+    for edge in [1, 2, 958, 959, 960, 961, 962, 1919, 1920, 1921] {
+        for gap in [0, 1, 959, 960, 961] {
+            for first in 0..kinds.len() {
+                let what = format!("at {edge}, {gap} later, from {first}");
+                let mut p = processor(kinds[first]);
+                let mut out = Vec::new();
+                let (start, rest) = input.split_at(2 * (9_600 + edge));
+                let (between, rest) = rest.split_at(2 * gap);
+                p.process(start, &mut out);
+                p.swap(&profile(kinds[(first + 1) % kinds.len()])).unwrap();
+                p.process(between, &mut out);
+                p.swap(&profile(kinds[(first + 2) % kinds.len()])).unwrap();
+                for block in rest.chunks(1_920) {
+                    p.process(block, &mut out);
+                }
+                p.flush(&mut out);
+                assert!(
+                    out.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
+                    "{what}"
+                );
+                let frames = p.output_frames();
+                assert_eq!(out.len() as u64 / 2, frames, "{what}");
+                let mut last = 0;
+                for frame in 0..frames {
+                    let source = p.source_position(frame);
+                    assert!(
+                        source >= last && source - last <= 3,
+                        "{what}: {last} to {source}"
+                    );
+                    last = source;
+                }
+                assert!(last + 480 >= 48_000, "{what}: ends at {last}");
+            }
+        }
+    }
+}

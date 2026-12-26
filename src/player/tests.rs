@@ -186,6 +186,8 @@ pub(crate) struct Heard {
     no_call: bool,
     /// Frames that arrived more than a frame after they were due.
     late: u64,
+    /// When a silence between others ended, and how many frames it had.
+    gaps: Vec<(Instant, u64)>,
 }
 
 /// Consumes each input far faster than a mixer would, except where a test
@@ -209,6 +211,13 @@ impl Voice for FakeVoice {
             let mut heard = heard.lock().unwrap();
             heard.inputs.push(0);
             heard.inputs.len() - 1
+        };
+        let input = match input {
+            Input::Live(LiveInput::Parsed(parsed), _) if heard.lock().unwrap().realtime => {
+                std::thread::spawn(move || play_packets(parsed, &heard, index));
+                return Box::pin(async { Some(Box::new(Silent) as Box<dyn Playing>) });
+            }
+            input => input,
         };
         let mut stream: Box<dyn Read + Send> = match input {
             Input::Live(LiveInput::Raw(stream), _) => Box::new(stream.input),
@@ -285,6 +294,36 @@ impl Read for Packets {
 }
 
 const FRAME: Duration = Duration::from_millis(20);
+
+/// One packet every 20 ms, as a connection sends what needs no mixing.
+fn play_packets(mut parsed: Parsed, heard: &Mutex<Heard>, index: usize) {
+    const NOTHING: &[u8] = &[0xf8, 0xff, 0xfe];
+    let mut due = Instant::now();
+    let (mut heard_any, mut silent) = (false, 0);
+    loop {
+        let began = Instant::now();
+        let Ok(Some(packet)) = parsed.format.next_packet() else {
+            return;
+        };
+        let took = began.elapsed();
+        let mut heard = heard.lock().unwrap();
+        heard.inputs[index] += packet.data.len();
+        heard.frames += 1;
+        heard.late += u64::from(took > FRAME);
+        if &*packet.data == NOTHING {
+            silent += u64::from(heard_any);
+        } else {
+            heard_any = true;
+            let gap = std::mem::take(&mut silent);
+            if gap > 0 {
+                heard.gaps.push((Instant::now(), gap));
+            }
+        }
+        drop(heard);
+        due += FRAME;
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+}
 
 fn consume_as_a_connection_would(input: &mut impl Read, heard: &Mutex<Heard>, index: usize) {
     let mut buffer = [0u8; 7_680];
@@ -775,7 +814,7 @@ async fn smart_mix_without_a_beat_falls_back() {
 
 /// Resident bytes and accumulated CPU milliseconds of this process.
 #[cfg(feature = "measurements")]
-fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
+pub(crate) fn process_cost(system: &mut sysinfo::System) -> (u64, u64) {
     let pid = sysinfo::Pid::from_u32(std::process::id());
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::Some(&[pid]),
@@ -1515,4 +1554,126 @@ async fn a_history_leads_autoplay_only_for_those_who_keep_one() {
     let off = |settings: &mut serenya_store::UserSettings| settings.history_enabled = false;
     store.update_user_settings(USER, off).await.unwrap();
     assert!(seeds(USER, 0, &[]).await.is_empty());
+}
+
+/// Many rooms play in real time while the server their music comes from falls
+/// silent, stops halfway, hangs up and refuses, two times out of three.
+///
+/// `cargo test --release --features measurements --lib storm -- --nocapture --test-threads 1`,
+/// with `SERENYA_GUILDS` to choose how many.
+#[cfg(feature = "measurements")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_music_goes_on_through_a_storm() {
+    use serenya_testkit::audio::{Reply, Request, Server};
+    type Asked = Arc<Mutex<Vec<(Instant, Request, String)>>>;
+    fn answer(music: &[u8], request: &Request) -> Reply {
+        let whole = Reply::ranged(music, request);
+        let mix = request.path.bytes().fold(request.hit * 7_919, |sum, b| {
+            sum.wrapping_mul(31).wrapping_add(usize::from(b))
+        });
+        let cut_after = Some(100_000 + mix % 150_000);
+        // The start is always there: a link that does not open is another matter.
+        let starts = request.range.is_none_or(|(first, _)| first == 0);
+        match mix % 4 {
+            // Whoever asks a third time in a row is served, for a while.
+            _ if starts || request.hit % 3 == 2 => Reply { cut_after, ..whole },
+            0 => Reply {
+                silent: true,
+                ..Reply::default()
+            },
+            1 => Reply {
+                stall: true,
+                cut_after,
+                ..whole
+            },
+            2 => Reply::status(503),
+            _ => Reply { cut_after, ..whole },
+        }
+    }
+    let guilds: u64 = std::env::var("SERENYA_GUILDS").map_or(4, |v| v.parse().unwrap());
+    let music = drums(60);
+    let asked = Asked::default();
+    let log = asked.clone();
+    let server = Server::start(move |request| {
+        let reply = answer(&music, request);
+        let (silent, stall, cut) = (reply.silent, reply.stall, reply.cut_after);
+        let what = format!("{} silent {silent} stall {stall} cut {cut:?}", reply.status);
+        log.lock()
+            .unwrap()
+            .push((Instant::now(), request.clone(), what));
+        reply
+    })
+    .await;
+    let mut services = services().await;
+    let host = Arc::get_mut(&mut services).unwrap();
+    host.budget = Budget::new(1_000_000);
+    host.streams = Arc::new(tokio::sync::Semaphore::new(guilds as usize * 2));
+    let mut sessions = Vec::new();
+    let mut rooms = Vec::new();
+    let from = Instant::now();
+    for guild in 1..=guilds {
+        let heard = Arc::new(Mutex::new(Heard {
+            realtime: true,
+            ..Heard::default()
+        }));
+        rooms.push((format!("/{guild}.wav"), heard.clone()));
+        let voice = Arc::new(FakeVoice(heard.clone()));
+        let player = Player::spawn(services.clone(), voice, guild, 0, Arc::new(|_| {}));
+        let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
+            state.on_connected(1);
+            state.on_presence(Presence([USER].into()), Duration::ZERO);
+        });
+        let url = format!("{}/{guild}.wav", server.base);
+        let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "drums");
+        let actor = Actor {
+            user: USER,
+            in_channel: true,
+            ..Actor::default()
+        };
+        session
+            .run(move |state, _| {
+                state.play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)])
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        sessions.push(session);
+    }
+    let until = Instant::now() + Duration::from_secs(150);
+    for session in &sessions {
+        while session.run(|s, _| s.status()).await.unwrap() != Status::Idle {
+            assert!(Instant::now() < until, "a room is stuck");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let requests = asked.lock().unwrap();
+    let (mut inputs, mut frames, mut late, mut broken) = (0, 0, 0, Vec::new());
+    for (path, heard) in &rooms {
+        let heard = heard.lock().unwrap();
+        inputs += heard.inputs.len() as u64;
+        frames += heard.frames;
+        late += heard.late;
+        if !heard.gaps.is_empty() {
+            broken.push(path);
+            for (at, gap) in &heard.gaps {
+                println!(
+                    "{path} gap of {gap} ended at {:.2}",
+                    (*at - from).as_secs_f64()
+                );
+            }
+            for (at, request, what) in requests.iter().filter(|r| &r.1.path == path) {
+                let at = (*at - from).as_secs_f64();
+                println!("{path}   {at:.2} {:?}: {what}", request.range);
+            }
+        }
+    }
+    println!(
+        "{guilds} rooms, {} requests | inputs {inputs}, frames {frames} of {}, late {late}, broken {}",
+        requests.len(),
+        guilds * 3_000,
+        broken.len(),
+    );
+    assert_eq!(inputs, guilds, "a song was opened again");
+    assert!(broken.is_empty(), "the music stopped in {broken:?}");
+    assert!(frames >= guilds * 2_990, "{frames} frames");
 }

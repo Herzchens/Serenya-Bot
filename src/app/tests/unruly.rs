@@ -1,0 +1,559 @@
+//! A Discord that says what happened late and in any order, a gateway that
+//! comes and goes, and people who never stop giving orders.
+//!
+//! `STORM_SEEDS` sets how many times, each with another course of events.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Mutex, OnceLock, Weak};
+use std::time::Instant;
+
+use tokio::task::JoinSet;
+
+use super::*;
+use crate::session::state::Status;
+
+const GUILDS: u64 = 6;
+const ROOMS: u64 = 3;
+/// How long nothing may be settled once everybody is quiet. A repair waits for
+/// up to 15 s.
+const SETTLED: Duration = Duration::from_secs(45);
+const STUCK: Duration = Duration::from_secs(60);
+
+/// The same course for the same seed.
+struct Dice(u64);
+
+impl Dice {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    fn below(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % sides
+    }
+}
+
+/// Where Discord has the bot, whatever the bot believes.
+struct Truth {
+    rooms: Mutex<HashMap<u64, u64>>,
+    dice: Mutex<Dice>,
+    app: OnceLock<Weak<App>>,
+    /// Events on their way.
+    pending: AtomicU64,
+    /// Joins under way, and the most there have been.
+    joins: Mutex<(usize, usize)>,
+    /// Tracks last for seconds, and are not over within a moment.
+    slow: AtomicBool,
+}
+
+impl Truth {
+    fn roll(&self, sides: u64) -> u64 {
+        self.dice.lock().unwrap().below(sides)
+    }
+
+    async fn while_(&self, most: u64) {
+        tokio::time::sleep(Duration::from_millis(self.roll(most))).await;
+    }
+
+    fn room(&self, guild: u64) -> Option<u64> {
+        self.rooms.lock().unwrap().get(&guild).copied()
+    }
+
+    /// Changes where the bot is, and tells it some time later.
+    fn put(self: &Arc<Self>, guild: u64, room: Option<u64>) {
+        let before = match room {
+            Some(room) => self.rooms.lock().unwrap().insert(guild, room),
+            None => self.rooms.lock().unwrap().remove(&guild),
+        };
+        if before == room {
+            return;
+        }
+        let truth = self.clone();
+        truth.pending.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(async move {
+            truth.while_(40).await;
+            if let Some(app) = truth.app.get().and_then(Weak::upgrade) {
+                // As the gateway does it.
+                if room.is_none() {
+                    app.bot_left(guild);
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
+                app.bot_voice(guild, truth.room(guild)).await;
+            }
+            truth.pending.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}
+
+struct Call {
+    truth: Arc<Truth>,
+    guild: u64,
+    audio: FakeVoice,
+}
+
+impl Voice for Call {
+    fn play(
+        &self,
+        input: songbird::input::Input,
+        paused: bool,
+        bitrate: u32,
+    ) -> BoxFuture<'_, Option<Box<dyn crate::player::Playing>>> {
+        if self.truth.room(self.guild).is_none() {
+            return Box::pin(async { None });
+        }
+        self.audio.play(input, paused, bitrate)
+    }
+
+    fn stop(&self) -> BoxFuture<'_, ()> {
+        self.audio.stop()
+    }
+
+    fn disconnect(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            self.truth.while_(10).await;
+            self.truth.put(self.guild, None);
+        })
+    }
+}
+
+struct Unruly {
+    calm: FakePlatform,
+    truth: Arc<Truth>,
+}
+
+impl Platform for Unruly {
+    fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            {
+                let mut joins = self.truth.joins.lock().unwrap();
+                joins.0 += 1;
+                joins.1 = joins.1.max(joins.0);
+            }
+            self.truth.while_(30).await;
+            self.truth.joins.lock().unwrap().0 -= 1;
+            if self.truth.roll(20) == 0 {
+                return Err("Discord did not answer".into());
+            }
+            self.truth.put(guild, Some(channel));
+            self.truth.while_(20).await;
+            Ok(())
+        })
+    }
+    fn voice(&self, guild: u64) -> Arc<dyn Voice> {
+        let audio = FakeVoice::default();
+        audio.0.lock().unwrap().stalled = self.truth.slow.load(Ordering::SeqCst);
+        Arc::new(Call {
+            truth: self.truth.clone(),
+            guild,
+            audio,
+        })
+    }
+    fn is_voice_channel(&self, guild: u64, channel: u64) -> bool {
+        self.calm.is_voice_channel(guild, channel)
+    }
+    fn listeners(&self, guild: u64, channel: u64) -> Presence {
+        self.calm.listeners(guild, channel)
+    }
+    fn announce(&self, guild: u64, text: u64) -> Announce {
+        self.calm.announce(guild, text)
+    }
+    fn all_accounts_busy(&self, _: u64, _: u64) -> bool {
+        false
+    }
+    fn has_application(&self, guild: u64, application: u64) -> bool {
+        self.calm.has_application(guild, application)
+    }
+    fn reach(&self) -> crate::app::Reach {
+        self.calm.reach()
+    }
+    fn joined(&self) -> BoxFuture<'_, crate::app::Memberships> {
+        self.calm.joined()
+    }
+    fn invite(&self, account: usize, guild: u64) -> BoxFuture<'_, Result<Option<String>, String>> {
+        self.calm.invite(account, guild)
+    }
+    fn new_invite(
+        &self,
+        account: usize,
+        guild: u64,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        self.calm.new_invite(account, guild)
+    }
+    fn account_name(&self) -> String {
+        self.calm.account_name()
+    }
+    fn account_picture(&self) -> Option<String> {
+        None
+    }
+    fn application_id(&self) -> u64 {
+        self.calm.application_id()
+    }
+    fn latency(&self, guild: u64) -> Option<Duration> {
+        self.calm.latency(guild)
+    }
+    fn cleanup(
+        &self,
+        guild: u64,
+        text: u64,
+        scan: usize,
+        prefix: Option<String>,
+        panels: Arc<crate::app::LivePanels>,
+    ) -> BoxFuture<'_, Result<Cleaned, String>> {
+        self.calm.cleanup(guild, text, scan, prefix, panels)
+    }
+}
+
+struct World {
+    app: Arc<App>,
+    truth: Arc<Truth>,
+    base: String,
+}
+
+impl World {
+    async fn new(seed: u64) -> Self {
+        let mut services = services().await;
+        let host = Arc::get_mut(&mut services).unwrap();
+        host.streams = Arc::new(tokio::sync::Semaphore::new(GUILDS as usize * 2));
+        let config = format!("bot:\n  bot-token: t\n  owner-id: {OWNER}\n");
+        let truth = Arc::new(Truth {
+            rooms: Mutex::default(),
+            dice: Mutex::new(Dice::new(seed)),
+            app: OnceLock::new(),
+            pending: AtomicU64::new(0),
+            joins: Mutex::default(),
+            slow: AtomicBool::new(false),
+        });
+        let platform = Unruly {
+            calm: FakePlatform(Arc::default(), 7),
+            truth: truth.clone(),
+        };
+        let config = Arc::new(Config::from_yaml(&config, None).unwrap());
+        let app = Arc::new(App::new(config, None, services, Arc::new(platform)));
+        truth.app.set(Arc::downgrade(&app)).unwrap();
+        Self {
+            app,
+            truth,
+            base: serve(),
+        }
+    }
+
+    async fn say(&self, guild: u64, room: u64, user: u64, text: &str) -> Reply {
+        let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
+            .unwrap()
+            .unwrap();
+        let who = Caller {
+            guild,
+            voice_channel: Some(room),
+            ..caller(user)
+        };
+        let answered = tokio::time::timeout(STUCK, async {
+            let reply = self.app.dispatch(who, invocation).await;
+            match &reply.then {
+                Some(settling) => settling.wait().await.unwrap_or(reply),
+                None => reply,
+            }
+        });
+        let answered = answered.await;
+        answered.unwrap_or_else(|_| panic!("server {guild}: `{text}` is never answered"))
+    }
+
+    fn order(&self, dice: &mut Dice) -> String {
+        match dice.below(24) {
+            0..=5 => format!("play {}/{}.wav", self.base, dice.below(40)),
+            6..=8 => "leave".into(),
+            9 | 10 => "join".into(),
+            11..=13 => format!("seek {}", dice.below(4)),
+            14..=17 => "skip".into(),
+            18 | 19 => "clear".into(),
+            20 => "stop".into(),
+            21 => "reconnect".into(),
+            22 => "247".into(),
+            _ => "replay".into(),
+        }
+    }
+
+    /// What goes on outside of commands.
+    async fn trouble(&self, dice: &mut Dice) {
+        let guild = 1 + dice.below(GUILDS);
+        let (app, truth) = (&self.app, &self.truth);
+        match dice.below(12) {
+            0 | 1 => app.voice_lost(guild).await,
+            2 => app.voice_restored(guild).await,
+            3 => {
+                truth.rooms.lock().unwrap().remove(&guild);
+                app.guild_removed(guild).await;
+            }
+            // Taken out or moved by somebody.
+            4 | 5 => truth.put(guild, None),
+            6 if truth.room(guild).is_some() => {
+                truth.put(guild, Some(ROOM + dice.below(ROOMS)));
+            }
+            7 | 8 => app.listeners_changed(guild).await,
+            // The gateway goes, and what follows may come in any order.
+            9 => {
+                app.gateway_lost().await;
+                let fresh = dice.below(2) == 0;
+                if fresh {
+                    app.new_gateway_session();
+                    for guild in 1..=GUILDS {
+                        truth.put(guild, None);
+                    }
+                }
+                truth.while_(80).await;
+                if dice.below(3) == 0 {
+                    app.renew_voice().await;
+                    app.restore_voice().await;
+                } else {
+                    app.restore_voice().await;
+                    app.renew_voice().await;
+                }
+            }
+            10 => app.bot_left(guild),
+            _ => app.renew_voice().await,
+        }
+    }
+
+    /// What does not fit together, for each server.
+    async fn wrong(&self) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for guild in 1..=GUILDS {
+            let room = self.truth.room(guild);
+            let (believed, lost) = match self.app.session(guild).await {
+                Some(session) => session.run(|s, _| (s.channel, s.voice_lost)).await.unwrap(),
+                None => (None, false),
+            };
+            if believed != room || lost {
+                wrong.push(format!(
+                    "server {guild}: the bot is in {room:?} and believes {believed:?}, lost {lost}"
+                ));
+            }
+        }
+        let expected: Vec<_> = self.app.rejoining().keys().copied().collect();
+        if !expected.is_empty() {
+            wrong.push(format!("servers {expected:?}: a removal would be ignored"));
+        }
+        wrong
+    }
+
+    async fn settle(&self, what: &str) {
+        let since = Instant::now();
+        loop {
+            let quiet = self.truth.pending.load(Ordering::SeqCst) == 0;
+            let wrong = self.wrong().await;
+            if quiet && wrong.is_empty() {
+                return;
+            }
+            assert!(since.elapsed() < SETTLED, "{what}: {wrong:#?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+fn seeds(otherwise: u64) -> std::ops::RangeInclusive<u64> {
+    1..=std::env::var("STORM_SEEDS").map_or(otherwise, |n| n.parse().unwrap())
+}
+
+/// Whatever came first, in the end the bot is where it believes to be, and
+/// plays when it is asked to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_bot_knows_where_it_is_after_events_in_any_order() {
+    for seed in seeds(3) {
+        let what = format!("seed {seed}");
+        let world = Arc::new(World::new(seed).await);
+        let mut crowd = JoinSet::new();
+        for guild in 1..=GUILDS {
+            for user in [OWNER, ALICE] {
+                let world = world.clone();
+                crowd.spawn(async move {
+                    let mut dice = Dice::new(seed * 1_000 + guild * 10 + user);
+                    for _ in 0..40 {
+                        let order = world.order(&mut dice);
+                        let room = ROOM + dice.below(ROOMS);
+                        world.say(guild, room, user, &order).await;
+                        tokio::time::sleep(Duration::from_millis(dice.below(20))).await;
+                    }
+                });
+            }
+        }
+        for teller in 0..3 {
+            let world = world.clone();
+            crowd.spawn(async move {
+                let mut dice = Dice::new(seed * 1_000 + 500 + teller);
+                for _ in 0..40 {
+                    world.trouble(&mut dice).await;
+                    tokio::time::sleep(Duration::from_millis(dice.below(60))).await;
+                }
+            });
+        }
+        while let Some(done) = crowd.join_next().await {
+            done.unwrap_or_else(|error| panic!("{what}: {error}"));
+        }
+        world.settle(&what).await;
+
+        // Each server goes on as if nothing had been.
+        for guild in 1..=GUILDS {
+            for attempt in 0.. {
+                world.say(guild, ROOM, OWNER, "leave").await;
+                world.settle(&what).await;
+                let song = format!("play {}/long.wav", world.base);
+                let reply = world.say(guild, ROOM, OWNER, &song).await;
+                let session = world.app.session(guild).await;
+                let status = match &session {
+                    Some(session) => session.run(|s, _| s.status()).await.ok(),
+                    None => None,
+                };
+                if status == Some(Status::Playing) {
+                    break;
+                }
+                // This Discord turns down every twentieth join.
+                assert!(attempt < 5, "{what}, {guild}: {status:?}, {}", reply.body);
+            }
+            world.say(guild, ROOM, OWNER, "leave").await;
+        }
+        world.settle(&what).await;
+        let since = Instant::now();
+        let services = &world.app.services;
+        while services.streams.available_permits() < GUILDS as usize * 2 {
+            assert!(since.elapsed() < STUCK, "{what}: a stream is still taken");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// Hundreds of orders at one session, none waiting for the one before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hundreds_of_orders_at_once_leave_one_room_in_order() {
+    for seed in seeds(2) {
+        let what = format!("seed {seed}");
+        let world = Arc::new(World::new(seed).await);
+        let mut crowd = JoinSet::new();
+        let mut dice = Dice::new(seed + 77);
+        for at in 0..400 {
+            let (world, order) = (world.clone(), world.order(&mut dice));
+            let (room, after) = (ROOM + dice.below(ROOMS), dice.below(3_000));
+            crowd.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(after)).await;
+                world.say(1, room, [OWNER, ALICE][at % 2], &order).await;
+            });
+        }
+        while let Some(done) = crowd.join_next().await {
+            done.unwrap_or_else(|error| panic!("{what}: {error}"));
+        }
+        world.settle(&what).await;
+    }
+}
+
+/// Whoever leaves while the connection is being repaired is not brought back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repair_does_not_bring_back_a_bot_that_was_told_to_leave() {
+    for way in ["leave", "removed", "outage"] {
+        let world = World::new(3).await;
+        let song = format!("play {}/long.wav", world.base);
+        // This Discord turns down every twentieth join.
+        while world.truth.room(1).is_none() {
+            world.say(1, ROOM, OWNER, &song).await;
+        }
+        world.settle(way).await;
+        if way == "outage" {
+            world.app.gateway_lost().await;
+            world.say(1, ROOM, OWNER, "leave").await;
+            world.app.restore_voice().await;
+        } else {
+            let repair = tokio::spawn({
+                let app = world.app.clone();
+                async move { app.voice_lost(1).await }
+            });
+            // It has left, and waits for Discord to say so.
+            while !world.app.rejoining().contains_key(&1) {
+                tokio::task::yield_now().await;
+            }
+            match way {
+                "leave" => drop(world.say(1, ROOM, OWNER, "leave").await),
+                _ => world.app.guild_removed(1).await,
+            }
+            repair.await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(world.truth.room(1), None, "{way}: it sits there alone");
+        assert_eq!(world.wrong().await, Vec::<String>::new(), "{way}");
+    }
+}
+
+/// The last of many servers does not wait for all the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_outage_is_over_for_many_servers_at_once() {
+    const SERVERS: u64 = 40;
+    let world = World::new(5).await;
+    for guild in 1..=SERVERS {
+        while world.truth.room(guild).is_none() {
+            world.say(guild, ROOM, OWNER, "join").await;
+        }
+    }
+    world.app.gateway_lost().await;
+    world.truth.joins.lock().unwrap().1 = 0;
+    world.app.restore_voice().await;
+    world.settle("after").await;
+    let (_, most) = *world.truth.joins.lock().unwrap();
+    assert!((2..=8).contains(&most), "{most} at once");
+}
+
+/// A server that throws the bot out while it is on its way in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whoever_is_thrown_out_on_the_way_in_does_not_stay() {
+    for order in ["play", "join"] {
+        for seed in 1..=8 {
+            let world = Arc::new(World::new(seed).await);
+            let coming = tokio::spawn({
+                let world = world.clone();
+                async move {
+                    let song = format!("{order} {}/long.wav", world.base);
+                    let text = if order == "play" { &song } else { order };
+                    world.say(1, ROOM, OWNER, text).await;
+                }
+            });
+            // The later seeds do it when it has just come in.
+            let there = async || match seed {
+                1..=4 => world.app.session(1).await.is_some(),
+                _ => world.truth.room(1).is_some(),
+            };
+            while !there().await && !coming.is_finished() {
+                tokio::task::yield_now().await;
+            }
+            world.app.guild_removed(1).await;
+            coming.await.unwrap();
+            world.settle(&format!("{order}, seed {seed}")).await;
+        }
+    }
+}
+
+/// A repair that ends during an outage says nothing about the outage.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_outage_ends_is_no_removal_even_after_a_repair() {
+    let world = World::new(3).await;
+    world.truth.slow.store(true, Ordering::SeqCst);
+    let song = format!("play {}/long.wav", world.base);
+    while world.truth.room(1).is_none() {
+        world.say(1, ROOM, OWNER, &song).await;
+    }
+    world.settle("before").await;
+    let repair = tokio::spawn({
+        let app = world.app.clone();
+        async move { app.voice_lost(1).await }
+    });
+    while !world.app.rejoining().contains_key(&1) {
+        tokio::task::yield_now().await;
+    }
+    world.app.gateway_lost().await;
+    repair.await.unwrap();
+    // Late, and before anybody knows of a new gateway session.
+    world.truth.rooms.lock().unwrap().remove(&1);
+    world.app.bot_voice(1, None).await;
+    world.app.new_gateway_session();
+    world.app.restore_voice().await;
+    let queue = world.say(1, ROOM, OWNER, "np").await;
+    assert_eq!(queue.title.as_deref(), Some("long"), "{}", queue.body);
+    world.settle("after").await;
+}
