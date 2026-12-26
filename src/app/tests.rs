@@ -1329,6 +1329,26 @@ async fn a_lost_voice_connection_is_joined_again_without_being_asked() {
     assert!(again.body.contains("Already"), "{}", again.body);
 }
 
+/// Whoever drags the bot out of a channel ends the call there, and Discord sends
+/// it to another voice server by itself. The bot left the channel it had just
+/// come to all the same, and joined it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_that_discord_replaces_is_not_joined_again() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+
+    assert!(rig.app.note_voice_lost(1).await);
+    rig.app.voice_restored(1).await;
+    rig.app.repair_voice(1).await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined);
+
+    // The next loss is one again.
+    rig.app.voice_lost(1).await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+}
+
 /// Discord gave the bot a new gateway session, and its voice was gone. The bot
 /// stayed silent, or took the late news of that for a removal and dropped the
 /// queue.

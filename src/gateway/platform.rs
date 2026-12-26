@@ -119,12 +119,10 @@ const TAKEN_OUT: Duration = Duration::from_secs(10);
 impl EventHandler for VoiceWatch {
     async fn act(&self, context: &EventContext<'_>) -> Option<Event> {
         match context {
-            EventContext::DriverConnect(_) => {
+            // The first is also what a move brings.
+            EventContext::DriverConnect(_) | EventContext::DriverReconnect(_) => {
                 self.connections.fetch_add(1, Ordering::Relaxed);
-            }
-            EventContext::DriverReconnect(_) => {
-                self.connections.fetch_add(1, Ordering::Relaxed);
-                tracing::info!(guild_id = self.guild, "voice connection restored");
+                tracing::info!(guild_id = self.guild, "voice connected");
                 if let Some(app) = self.app.upgrade() {
                     app.voice_restored(self.guild).await;
                 }
@@ -165,11 +163,15 @@ impl EventHandler for VoiceWatch {
                 );
                 if !expected {
                     tracing::warn!(guild_id = self.guild, reason = ?data.reason, "voice lost");
-                    if let Some(app) = self.app.upgrade() {
-                        // It takes a while and ends this connection, whose
-                        // events wait for this handler.
+                    // Noted here, so that a connection that follows at once is
+                    // not taken for the one that was lost. The repair takes a
+                    // while and ends this connection, whose events wait for
+                    // this handler.
+                    if let Some(app) = self.app.upgrade()
+                        && app.note_voice_lost(self.guild).await
+                    {
                         let guild = self.guild;
-                        tokio::spawn(async move { app.voice_lost(guild).await });
+                        tokio::spawn(async move { app.repair_voice(guild).await });
                     }
                 } else if matches!(data.reason, Some(DisconnectReason::WsClosed(_))) {
                     // Whoever took the bot out ends the session through the

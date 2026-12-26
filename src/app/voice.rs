@@ -42,13 +42,26 @@ impl App {
     /// The voice driver gave up on the connection in `guild`. Joins again, and
     /// returns when that worked or there is no point in going on.
     pub async fn voice_lost(&self, guild: u64) {
+        if self.note_voice_lost(guild).await {
+            self.repair_voice(guild).await;
+        }
+    }
+
+    /// The first half of [`Self::voice_lost`], which takes no time. True when
+    /// the caller is to do the second.
+    pub async fn note_voice_lost(&self, guild: u64) -> bool {
+        let Some(session) = self.session(guild).await else {
+            return false;
+        };
+        // A closed session has nothing left to repair.
+        matches!(session.run(|s, _| s.on_voice_lost()).await, Ok(true))
+    }
+
+    /// Joins again, unless Discord gives the bot another connection meanwhile.
+    pub async fn repair_voice(&self, guild: u64) {
         let Some(session) = self.session(guild).await else {
             return;
         };
-        // A closed session has nothing left to repair.
-        if !matches!(session.run(|s, _| s.on_voice_lost()).await, Ok(true)) {
-            return;
-        }
         while let Ok(Some(wait)) = session.run(|s, _| s.next_repair(Instant::now())).await {
             tokio::time::sleep(wait).await;
             let _moving = session.moving().await;
@@ -83,11 +96,12 @@ impl App {
         }
     }
 
-    /// The voice driver of `guild` reached a voice server again, maybe another.
+    /// The voice driver of `guild` reached a voice server, maybe another one.
+    /// Nothing is left to repair.
     pub async fn voice_restored(&self, guild: u64) {
         if let Some(session) = self.session(guild).await {
-            // A closed session measures nothing.
-            let _ = session.post(|s, _| s.quality.new_connection()).await;
+            // A closed session has no connection.
+            let _ = session.run(|s, _| s.on_voice_restored()).await;
         }
     }
 
