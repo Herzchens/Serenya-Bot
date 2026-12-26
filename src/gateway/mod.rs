@@ -1177,6 +1177,10 @@ impl EventHandler for Handler {
         let span = self.span.clone();
         async move {
             self.app.restore_voice().await;
+            let (servers, index) = (&self.fleet.servers, self.index);
+            self.app
+                .check_voice(|guild| servers.standing(index, guild))
+                .await;
             self.app.return_to_stays().await;
         }
         .instrument(span)

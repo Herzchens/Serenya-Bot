@@ -1027,8 +1027,6 @@ async fn the_panel_moves_below_the_answers_to_commands() {
 async fn the_panel_follows_the_choices_of_the_listener() {
     let rig = Rig::new().await;
     rig.queue_paused(ALICE, &["one", "two"]).await;
-    // The test files are short, and without a song there is no panel to move.
-    rig.say(ALICE, "loop track").await;
     let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
     rig.app
         .keep_panel(caller(ALICE), Arc::new(Shown(sender)))
@@ -1264,6 +1262,35 @@ async fn a_lost_voice_connection_is_joined_again_without_being_asked() {
     }
     let again = rig.say(ALICE, "join").await;
     assert!(again.body.contains("Already"), "{}", again.body);
+}
+
+/// Discord gave the bot a new gateway session, and its voice was gone. The bot
+/// stayed silent, or took the late news of that for a removal and dropped the
+/// queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_gateway_session_does_not_cost_the_music() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    assert_eq!(rig.say(ALICE, "loop queue").await.tone, Tone::Success);
+    let joined = rig.joins.load(Ordering::SeqCst);
+    let kept = async |what: &str| {
+        let queue = rig.say(ALICE, "queue").await;
+        assert!(queue.body.contains("two"), "{what}: {}", queue.body);
+    };
+
+    rig.app.check_voice(|_| Some(Some(ROOM))).await;
+    assert_eq!(
+        rig.joins.load(Ordering::SeqCst),
+        joined,
+        "nothing to repair"
+    );
+    rig.app.bot_voice(1, None).await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 1);
+    kept("told late").await;
+
+    rig.app.check_voice(|_| Some(None)).await;
+    assert_eq!(rig.joins.load(Ordering::SeqCst), joined + 2);
+    kept("told at once").await;
 }
 
 /// `join` once answered that the bot is there already, though it was not heard.

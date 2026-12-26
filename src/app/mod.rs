@@ -219,6 +219,9 @@ pub struct App {
     rejoining: SyncMutex<HashMap<u64, Arc<Notify>>>,
     /// Guilds whose voice has to be joined again once the gateway is back.
     suspended: SyncMutex<Vec<(u64, u64)>>,
+    /// When Discord last gave this account a new session. It ends the voice of
+    /// the old one, and may say so later.
+    renewed: SyncMutex<Option<Instant>>,
     /// Where requested songs are listed, if anywhere.
     requests: Option<RequestLog>,
     maintenance: Arc<AtomicBool>,
@@ -248,6 +251,7 @@ impl App {
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
+            renewed: SyncMutex::default(),
             requests: None,
             maintenance: Arc::default(),
             started: Instant::now(),
@@ -271,6 +275,7 @@ impl App {
             reconnects: SyncMutex::default(),
             rejoining: SyncMutex::default(),
             suspended: SyncMutex::default(),
+            renewed: SyncMutex::default(),
             requests: None,
             maintenance: self.maintenance.clone(),
             started: self.started,
@@ -391,6 +396,10 @@ impl App {
         self.suspended
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn renewed(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.renewed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn rejoining(&self) -> MutexGuard<'_, HashMap<u64, Arc<Notify>>> {
