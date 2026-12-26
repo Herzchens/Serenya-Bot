@@ -1408,6 +1408,21 @@ async fn a_long_history_is_browsed_and_played_from() {
     let second = press(pressed(&shown, 3).0).await;
     assert!(second.in_place && second.private);
     assert!(second.body.contains("song 15"), "{}", second.body);
+    assert_eq!(second.title, shown.title);
+    // In a direct message no server closes a channel to it.
+    let guild = caller(ALICE).guild;
+    let only = async |channels: Vec<u64>| {
+        let change = move |settings: &mut serenya_store::GuildSettings| {
+            settings.allowed_text_channels = channels;
+        };
+        store.update_guild_settings(guild, change).await.unwrap();
+    };
+    only(vec![1]).await;
+    let direct = press("dm:next:2:history".into()).await;
+    assert_eq!((&direct.body, &direct.title), (&second.body, &second.title));
+    let refused = press(pressed(&shown, 3).0).await;
+    assert_ne!(refused.body, second.body);
+    only(Vec::new()).await;
     let last = press(pressed(&second, 4).0).await;
     assert!(last.body.contains("song 5"), "{}", last.body);
     assert!(pressed(&last, 3).1, "nothing after the last page");
