@@ -406,6 +406,10 @@ pub struct Features {
     pub playlists: bool,
     /// Requires `playlists`.
     pub import: bool,
+    /// Leaving out what is not music in YouTube videos.
+    pub skip_segments: bool,
+    /// The SponsorBlock server that knows where that is.
+    pub segments_server: String,
 }
 
 impl Features {
@@ -562,6 +566,8 @@ struct RawFeatures {
     history: bool,
     playlists: bool,
     import: Option<bool>,
+    skip_segments: bool,
+    segments_server: String,
 }
 
 impl Default for RawFeatures {
@@ -575,6 +581,8 @@ impl Default for RawFeatures {
             history: true,
             playlists: true,
             import: None,
+            skip_segments: true,
+            segments_server: "https://sponsor.ajay.app".into(),
         }
     }
 }

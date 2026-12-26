@@ -16,6 +16,7 @@ mod guild;
 mod history;
 mod playlist;
 mod schema;
+mod segments;
 #[cfg(test)]
 mod storm;
 mod types;
@@ -36,6 +37,7 @@ pub use export::{
 pub use guild::{GuildSettings, GuildStats, Stay};
 pub use history::HistoryItem;
 pub use playlist::{Playlist, PlaylistId, PlaylistKind, PlaylistRef, Visibility};
+pub use segments::KnownSegments;
 pub use types::{LyricsFormat, Page, Quality};
 pub use user::UserSettings;
 
