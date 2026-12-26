@@ -60,7 +60,7 @@ pub fn compose_time(parts: &[(u64, Unit)]) -> Result<Duration, InputError> {
         // Far beyond any media; keeps later arithmetic safe.
         .filter(|s| *s <= 1_000_000_000)
         .map(Duration::from_secs)
-        .ok_or_else(|| InputError::Time("too large".into()))
+        .ok_or_else(|| InputError::Time(crate::tr!("error.too_large")))
 }
 
 /// Compact prefix form: `90`, `20s`, `1m30s`, `1h2m3s`.

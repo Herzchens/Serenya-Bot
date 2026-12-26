@@ -520,14 +520,19 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
 
 /// It used to be announced once, however often it was played.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_song_that_repeats_is_announced_each_time() {
+async fn a_song_that_repeats_is_announced_each_time_in_the_language_of_its_requester() {
     let rig = Rig::new().await;
+    rig.services
+        .store
+        .update_user_settings(USER, |s| s.display_language = Some("vi".into()))
+        .await
+        .unwrap();
     rig.session
         .run(|state, _| state.queue.loop_mode = LoopMode::Track)
         .await
         .unwrap();
     rig.play(&["anthem"]).await;
-    let post = crate::language::named("en");
+    let post = crate::language::named("vi");
     let words = post.render("notice.now_playing", &[]);
     let words = words.split("{tag}").last().unwrap();
     let words = words.split("{track}").next().unwrap().trim();
@@ -543,6 +548,25 @@ async fn a_song_that_repeats_is_announced_each_time() {
     // One play is one post, however often it is opened.
     let plays = rig.session.run(|state, _| state.play_number()).await;
     assert!(announced() as u64 <= plays.unwrap());
+}
+
+/// What the session says by itself is for who was heard last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_the_queue_is_told_in_the_language_of_the_last_requester() {
+    let rig = Rig::new().await;
+    rig.services
+        .store
+        .update_user_settings(USER, |s| s.display_language = Some("vi".into()))
+        .await
+        .unwrap();
+    rig.play(&["anthem"]).await;
+    rig.history_once_idle().await;
+    let ended = crate::language::named("vi").render("notice.queue_ended", &[]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rig.notices.lock().unwrap().contains(&ended) {
+        assert!(Instant::now() < deadline, "{:?}", rig.notices.lock());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[test]

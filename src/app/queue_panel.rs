@@ -185,7 +185,7 @@ impl App {
         };
         let mut reply = Event::Queue.card(body).footer(tr!(
             "queue.panel_footer",
-            mode = capital(listing.repeat.label()),
+            mode = super::panel::loop_mode(listing.repeat),
             state = state,
             page = view.page,
             pages = pages
@@ -461,11 +461,4 @@ fn linked(entry: &Entry) -> String {
 
 fn artists(entry: &Entry) -> String {
     escape(&truncate(&entry.track.artists.join(", "), 60))
-}
-
-fn capital(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }

@@ -871,11 +871,16 @@ impl Handler {
                 let admission = self.admission.clone();
                 let user = interaction.user.id.get();
                 let work = async move {
-                    let ping = invocation.command.path == "ping";
+                    let path = invocation.command.path;
+                    let ping = path == "ping";
                     let mut reply = app.dispatch(caller, invocation).await;
+                    if path == "settings user" {
+                        // It may be shown in the language just changed.
+                        app.panel_changed(caller.guild);
+                    }
                     if ping {
-                        let age = age(received);
-                        reply.body = format!("{} Interaction: {age} ms.", reply.body);
+                        let (latency, age) = (reply.body, age(received));
+                        reply.body = tr!("system.interaction", latency = latency, age = age);
                     }
                     reply
                 };
