@@ -874,11 +874,50 @@ fn a_bad_path_to_discord_is_told_while_music_plays() {
     }
     s.on_heartbeat(missing);
     told(&mut s, "notice.unstable_network");
-    for _ in 0..3 {
+    // A pause between two bursts of losses is not their end.
+    for _ in 0..8 {
         s.on_heartbeat(answered);
         assert!(notices(&s.take_effects()).is_empty());
     }
     s.on_heartbeat(answered);
-    told(&mut s, "notice.stable");
+    told(&mut s, "notice.calm");
     assert_eq!(current(&s), "a");
+}
+
+#[test]
+fn one_message_follows_the_losses_until_it_is_too_old_to_be_seen() {
+    let mut s = playing(&[ALICE], &[("a", ALICE), ("b", ALICE)]);
+    let answered = Sample {
+        round_trip: Some(Duration::from_millis(40)),
+        ..Sample::default()
+    };
+    let place = |s: &mut SessionState| {
+        let effects = s.take_effects();
+        let places: Vec<_> = effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Notice(card) => card.place.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(places.len(), 1);
+        places[0].clone()
+    };
+    s.on_loss(0.25);
+    let first = place(&mut s);
+    for _ in 0..10 {
+        s.on_heartbeat(answered);
+    }
+    assert_eq!(place(&mut s), first);
+    s.on_loss(0.25);
+    assert_eq!(place(&mut s), first);
+    for _ in 0..10 {
+        s.on_heartbeat(answered);
+    }
+    place(&mut s);
+    if let Some((_, last)) = &mut s.condition {
+        *last = last.checked_sub(CONDITION_FOLLOWED).unwrap();
+    }
+    s.on_loss(0.25);
+    assert_ne!(place(&mut s), first);
 }

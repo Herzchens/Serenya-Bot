@@ -121,6 +121,8 @@ pub struct Reply {
     pub url: Option<String>,
     /// What the message becomes once the work it announces is over.
     pub then: Option<Settling>,
+    /// Replaces the card that was shown there before.
+    pub place: Option<Place>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +131,19 @@ pub struct Modal {
     pub title: String,
     pub label: String,
 }
+
+/// Where a message is that several cards in turn are shown in: the channel and
+/// the message, once the first was sent. Held while one is on its way.
+#[derive(Debug, Clone, Default)]
+pub struct Place(pub std::sync::Arc<tokio::sync::Mutex<Option<(u64, u64)>>>);
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Place {}
 
 /// A loading card that is edited into its outcome.
 #[derive(Debug, Clone)]
@@ -205,6 +220,7 @@ impl Reply {
             in_place: false,
             spent: false,
             then: None,
+            place: None,
             url: None,
             modal: None,
             panel: false,
@@ -260,6 +276,11 @@ impl Reply {
 
     pub fn then(mut self, settling: Settling) -> Self {
         self.then = Some(settling);
+        self
+    }
+
+    pub fn at(mut self, place: Place) -> Self {
+        self.place = Some(place);
         self
     }
 

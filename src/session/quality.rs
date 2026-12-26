@@ -1,8 +1,9 @@
 //! Whether the music arrives as it should, and what is to blame when not.
 //!
-//! Discord does not say how many packets reach the listeners. What can be seen
-//! from here is how its voice server answers heartbeats, whether packets leave
-//! in time and whether there is audio to put into them.
+//! Discord's voice server reports how many packets it did not get. What happens
+//! between it and the listeners cannot be seen from here; how it answers
+//! heartbeats, whether packets leave in time and whether there is audio to put
+//! into them can.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -16,6 +17,11 @@ const BAD: usize = 2;
 const RESENT: Duration = Duration::from_millis(150);
 /// Always slow, also when no faster answer is known.
 const SLOW: Duration = Duration::from_millis(600);
+/// Heartbeats without anything wrong, about two minutes of them, before that is
+/// worth telling: losses come in bursts, with half a minute or more in between.
+const CALM: usize = 9;
+/// The share of packets from which on their loss can be heard.
+const AUDIBLE: f32 = 0.02;
 /// Steps of 20 ms that may go wrong between two heartbeats.
 const STEPS: u64 = 5;
 
@@ -38,6 +44,8 @@ pub enum Cause {
     Host,
     /// Answers of the voice server are late or missing.
     Network,
+    /// The voice server did not get this many percent of the packets.
+    Loss(u8),
     /// The source is slower than the song.
     Source,
     /// The bot itself is late, and nothing here explains why.
@@ -47,7 +55,8 @@ pub enum Cause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Worse(Cause),
-    Better,
+    /// Nothing went wrong for as long as [`CALM`] says.
+    Calm,
 }
 
 #[derive(Debug, Default)]
@@ -56,8 +65,10 @@ pub struct Quality {
     /// The fastest answer on this connection.
     fastest: Option<Duration>,
     last: Option<Sample>,
-    /// The listeners were told that it is bad.
-    bad: bool,
+    /// What the listeners were told is wrong.
+    told: Option<Cause>,
+    /// Heartbeats in a row without anything wrong.
+    calm: usize,
 }
 
 impl Quality {
@@ -86,22 +97,30 @@ impl Quality {
             self.recent.pop_front();
         }
         self.recent.push_back(cause);
-        let bad = self.recent.iter().flatten().count();
-        if !self.bad && bad >= BAD {
-            self.bad = true;
-            return self
-                .recent
-                .iter()
-                .rev()
-                .flatten()
-                .next()
-                .map(|c| Change::Worse(*c));
+        self.calm = if cause.is_none() { self.calm + 1 } else { 0 };
+        if self.told.is_some() {
+            return (self.calm >= CALM).then(|| {
+                self.told = None;
+                Change::Calm
+            });
         }
-        if self.bad && bad == 0 && self.recent.len() == WINDOW {
-            self.bad = false;
-            return Some(Change::Better);
+        if self.recent.iter().flatten().count() < BAD {
+            return None;
         }
-        None
+        self.told = self.recent.iter().rev().flatten().next().copied();
+        self.told.map(Change::Worse)
+    }
+
+    /// Takes the share of packets that the voice server missed for some seconds.
+    /// This is measured where the other causes are guessed, so it replaces them.
+    pub fn lost(&mut self, share: f32, playing: bool) -> Option<Change> {
+        self.calm = 0;
+        if !playing || share < AUDIBLE || matches!(self.told, Some(Cause::Loss(_))) {
+            return None;
+        }
+        let cause = Cause::Loss((share * 100.0).round() as u8);
+        self.told = Some(cause);
+        Some(Change::Worse(cause))
     }
 
     /// A busy host also delays answers and audio, so it is looked at first.
@@ -150,8 +169,36 @@ mod tests {
         assert!(changes(&mut quality, &single).iter().all(Option::is_none));
         let bad = changes(&mut quality, &[lost, answered(300), lost, lost]);
         assert_eq!(bad, [None, Some(Change::Worse(Cause::Network)), None, None]);
-        let after = changes(&mut quality, &[good, good, good, good, good]);
-        assert_eq!(after, [None, None, None, Some(Change::Better), None]);
+        let mut after = changes(&mut quality, &[good; CALM + 1]);
+        assert_eq!(after.remove(CALM - 1), Some(Change::Calm));
+        assert_eq!(after, [None; CALM]);
+    }
+
+    /// The bot said that all was well between two bursts of losses.
+    #[test]
+    fn a_pause_between_two_bursts_of_losses_is_not_their_end() {
+        let mut quality = Quality::default();
+        let good = answered(40);
+        assert_eq!(quality.lost(0.01, true), None, "too few to hear");
+        let loss = Some(Change::Worse(Cause::Loss(23)));
+        assert_eq!(quality.lost(0.228, true), loss);
+        for _ in 0..3 {
+            assert_eq!(changes(&mut quality, &[good; CALM - 1]), [None; CALM - 1]);
+            assert_eq!(quality.lost(0.3, true), None, "told already");
+        }
+        let after = changes(&mut quality, &[good; CALM]);
+        assert_eq!(after.last(), Some(&Some(Change::Calm)));
+    }
+
+    #[test]
+    fn a_measured_loss_replaces_a_guess() {
+        let mut quality = Quality::default();
+        let missing = Sample::default();
+        let guess = changes(&mut quality, &[answered(40), missing, missing]);
+        assert_eq!(guess.last(), Some(&Some(Change::Worse(Cause::Network))));
+        let loss = Some(Change::Worse(Cause::Loss(12)));
+        assert_eq!(quality.lost(0.12, true), loss);
+        assert_eq!(quality.lost(0.12, false), None);
     }
 
     #[test]
