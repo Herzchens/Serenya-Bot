@@ -343,6 +343,7 @@ impl Surface<'_> {
         let settling = reply.then.clone();
         let panel = reply.panel && !reply.private && !reply.in_place;
         let (summon, spent, in_place) = (reply.summon, reply.spent, reply.in_place);
+        let covers = !(reply.private || in_place || summon || panel);
         let sent = if deferred {
             self.finish(http, reply, likely_private).await
         } else {
@@ -359,6 +360,9 @@ impl Surface<'_> {
         let replaced = used.filter(|_| in_place && sent.is_ok());
         if let Some(replaced) = replaced {
             app.controls.forget(replaced);
+        }
+        if let Some(caller) = caller.filter(|_| covers && sent.is_ok()) {
+            app.panel_covered(caller.guild, caller.text_channel);
         }
         match sent {
             Ok(posted) if panel => {
@@ -1042,6 +1046,9 @@ impl Handler {
             .await
         {
             Ok(sent) => {
+                if !panel && !summon {
+                    self.app.panel_covered(caller.guild, sent.channel_id.get());
+                }
                 if panel {
                     let message = ChannelPanel {
                         http: ctx.http.clone(),

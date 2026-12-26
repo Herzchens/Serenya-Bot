@@ -102,6 +102,8 @@ pub(crate) struct Panel {
     caller: Caller,
     /// A redraw is already waiting to run.
     queued: AtomicBool,
+    /// Something was posted below it, so it has to move.
+    covered: AtomicBool,
     /// Held while drawing, so that edits go out in order.
     drawing: tokio::sync::Mutex<Drawn>,
 }
@@ -521,6 +523,7 @@ impl App {
         let panel = Arc::new(Panel {
             caller,
             queued: AtomicBool::new(false),
+            covered: AtomicBool::new(false),
             drawing: tokio::sync::Mutex::new(Drawn { message, entry }),
         });
         let old = self.panels().insert(caller.guild, panel);
@@ -544,6 +547,19 @@ impl App {
         }
     }
 
+    /// A command was answered in `channel`. A panel there moves below the
+    /// answer; several answers in a row move it once.
+    pub fn panel_covered(self: &Arc<Self>, guild: u64, channel: u64) {
+        let covered = self
+            .panels()
+            .get(&guild)
+            .filter(|panel| panel.caller.text_channel == channel)
+            .map(|panel| panel.covered.store(true, Ordering::Release));
+        if covered.is_some() {
+            self.panel_changed(guild);
+        }
+    }
+
     /// Asks for one redraw; changes that arrive before it runs share it.
     fn panel_changed(self: &Arc<Self>, guild: u64) {
         let Some(panel) = self.panels().get(&guild).cloned() else {
@@ -562,16 +578,22 @@ impl App {
         panel.queued.store(false, Ordering::Release);
         let mut playing = self.playing(guild).await;
         let moves = matches!(playing, Some((id, true)) if drawn.entry != Some(id));
-        if moves {
+        let covered = panel.covered.load(Ordering::Acquire);
+        if moves || covered {
             tokio::time::sleep(AFTER_ANNOUNCEMENT).await;
             playing = self.playing(guild).await;
         }
+        // Read again: what was posted while this waited is above the panel too.
+        let moves = moves | panel.covered.swap(false, Ordering::AcqRel);
         let over = self.session(guild).await.is_none();
         let shown = match self.now_playing(panel.caller).await {
             Ok(card) if card.embed && moves => match drawn.message.repost(card).await {
                 Some(message) => {
                     drawn.message = message;
-                    drawn.entry = playing.map(|(id, _)| id);
+                    // One still loading is announced below the panel later.
+                    if let Some((id, true)) = playing {
+                        drawn.entry = Some(id);
+                    }
                     true
                 }
                 None => false,
