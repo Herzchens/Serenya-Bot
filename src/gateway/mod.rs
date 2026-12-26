@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::Instrument;
 
 use serde_json::{Value, json};
@@ -728,11 +728,23 @@ fn settle(
         let expiry = reply.expires_in();
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.edited(false), rendered.expired());
-        match posted.edit(&http, &data).await {
+        // The panel goes below the card, which is there already. Neither needs
+        // to wait for the other.
+        let since = Instant::now();
+        let edit = async { (posted.edit(&http, &data).await, since.elapsed()) };
+        let panel = async {
+            if let Some(caller) = summon {
+                summon_panel(&http, &app, caller).await;
+            }
+            since.elapsed()
+        };
+        let ((edited, card), panel) = tokio::join!(edit, panel);
+        if summon.is_some() {
+            let (card_ms, panel_ms) = (card.as_millis(), panel.as_millis());
+            tracing::info!(guild_id = guild, card_ms, panel_ms, "panel shown");
+        }
+        match edited {
             Ok(()) => {
-                if let Some(caller) = summon {
-                    summon_panel(&http, &app, caller).await;
-                }
                 if let Some(after) = expiry {
                     let posted = (key, posted.expiring(expired));
                     retire(http, app, posted, guild, None, after);
@@ -1258,12 +1270,17 @@ impl Handler {
         });
         let rendered = Rendered::from(reply);
         let (data, expired) = (rendered.data(false), rendered.expired());
+        let sending = Instant::now();
         match ctx
             .http
             .send_message(message.channel_id, rendered.files(), &data)
             .await
         {
             Ok(sent) => {
+                if summon {
+                    let ms = sending.elapsed().as_millis();
+                    tracing::info!(guild_id = caller.guild, ms, "answer sent");
+                }
                 let covering = (covers == Covers::Later).then(|| sent.channel_id.get());
                 if covers == Covers::Now {
                     self.app.panel_covered(caller.guild, sent.channel_id.get());
@@ -1765,6 +1782,59 @@ mod tests {
         assert_eq!(nonce(seen.recv_timeout(patience).unwrap()), first);
         assert!((1..=25).contains(&first.len()), "{first}");
         posting.abort();
+    }
+
+    /// Regression: the music was heard while the message still said that it was
+    /// being prepared, and the panel was only sent once that had been edited.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_panel_does_not_wait_for_the_card_above_it() {
+        use crate::app::tests::{ALICE, Rig, caller};
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let (mut socket, sender) = (socket.unwrap(), sender.clone());
+                std::thread::spawn(move || {
+                    let mut method = [0; 5];
+                    socket.read_exact(&mut method).unwrap();
+                    let edit = method.starts_with(b"PATCH");
+                    // Discord takes its time to edit the card.
+                    if edit {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    let _ = sender.send(if edit { "edited" } else { "posted" });
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    );
+                });
+            }
+        });
+        resonare::net::ensure_crypto_provider();
+        let http = serenity::all::HttpBuilder::new("t")
+            .proxy(proxy)
+            .ratelimiter_disabled(true)
+            .build();
+        let rig = Rig::new().await;
+        rig.queue_paused(ALICE, &["one"]).await;
+        let (started, outcome) = oneshot::channel();
+        let card = |text: &str| Reply::info(text);
+        let settling = Settling::new(outcome, card("started"), card("failed"), card("skipped"));
+        let posted = Posted::Message(ChannelId::new(9), MessageId::new(7), Box::default());
+        let asked = Some(caller(ALICE));
+        settle(
+            Arc::new(http),
+            rig.app.clone(),
+            (7, posted),
+            settling,
+            Some(1),
+            asked,
+        );
+        started.send(true).unwrap();
+        let patience = Duration::from_secs(5);
+        assert_eq!(seen.recv_timeout(patience), Ok("posted"));
+        assert_eq!(seen.recv_timeout(patience), Ok("edited"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
