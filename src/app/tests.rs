@@ -1030,6 +1030,33 @@ async fn the_panel_moves_below_the_answers_to_commands() {
     assert!(more.await.is_err(), "it moved twice");
 }
 
+/// The old one was about to move below an answer when `play` posted another. It
+/// still moved, and stayed at the bottom with nobody to update it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panel_that_was_replaced_is_not_posted_again() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    // The test files are short, and without a song there is no panel to move.
+    rig.say(ALICE, "loop track").await;
+    let store = &rig.app.services.store;
+    let quiet = store.update_guild_settings(1, |s| s.announce = false).await;
+    quiet.unwrap();
+    let asked = caller(ALICE);
+    let (sender, mut old) = tokio::sync::mpsc::unbounded_channel();
+    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    rig.app.panel_covered(asked.guild, asked.text_channel);
+    // It waits for more answers before it moves.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (sender, _new) = tokio::sync::mpsc::unbounded_channel();
+    rig.app.keep_panel(asked, Arc::new(Shown(sender))).await;
+    let seen = async {
+        while drawn(&mut old).await.is_some() {}
+        old.recv().await
+    };
+    let after = tokio::time::timeout(Duration::from_secs(3), seen).await;
+    assert!(!matches!(after, Ok(Some(_))), "it was posted again");
+}
+
 /// Neither is part of the session, and nothing else happens while paused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_panel_follows_the_choices_of_the_listener() {
