@@ -1,3 +1,4 @@
+use super::requests::SUPPRESS_NOTIFICATIONS;
 use std::collections::HashMap;
 use std::fmt;
 use tokio::sync::mpsc;
@@ -428,7 +429,8 @@ async fn send_batch(
             let log_line_redacted = crate::logging::redact_secrets(&log_line);
 
             if current_msg.len() + log_line_redacted.len() > 1900 {
-                let body = serde_json::json!({ "content": current_msg });
+                let body =
+                    serde_json::json!({ "content": current_msg, "flags": SUPPRESS_NOTIFICATIONS });
                 if let Err(error) = post_webhook_payload(http_client, webhook_url, &body).await {
                     eprintln!("Failed to send webhook log: {error}");
                 }
@@ -438,7 +440,8 @@ async fn send_batch(
         }
 
         if !current_msg.is_empty() {
-            let body = serde_json::json!({ "content": current_msg });
+            let body =
+                serde_json::json!({ "content": current_msg, "flags": SUPPRESS_NOTIFICATIONS });
             if let Err(error) = post_webhook_payload(http_client, webhook_url, &body).await {
                 eprintln!("Failed to send webhook log: {error}");
             }
@@ -465,7 +468,7 @@ async fn send_batch(
 
         // Discord allows max 10 embeds per message
         for chunk in embeds.chunks(10) {
-            let body = serde_json::json!({ "embeds": chunk });
+            let body = serde_json::json!({ "embeds": chunk, "flags": SUPPRESS_NOTIFICATIONS });
             if let Err(error) = post_webhook_payload(http_client, webhook_url, &body).await {
                 eprintln!("Failed to send webhook log: {error}");
             }

@@ -263,8 +263,12 @@ impl Surface<'_> {
         let private = reply.private;
         let rendered = Rendered::from(reply);
         let expired = rendered.expired();
-        self.create(http, kind, rendered.data(private), rendered.files())
-            .await?;
+        let data = if update {
+            rendered.edited(private)
+        } else {
+            rendered.data(private)
+        };
+        self.create(http, kind, data, rendered.files()).await?;
         Ok(Posted::Original(self.id_and_token().1.to_owned(), expired))
     }
 
@@ -299,7 +303,7 @@ impl Surface<'_> {
                 .await?;
             return Ok(Posted::Followup(token.to_owned(), sent.id, expired));
         }
-        http.edit_original_interaction_response(token, &rendered.data(false), files)
+        http.edit_original_interaction_response(token, &rendered.edited(false), files)
             .await?;
         Ok(Posted::Original(token.to_owned(), expired))
     }
@@ -326,7 +330,7 @@ impl Surface<'_> {
             Err(_) => {
                 let (kind, data) = match self {
                     Self::Command(_) => {
-                        let flags = if likely_private { 64 } else { 0 };
+                        let flags = render::SILENT | if likely_private { 64 } else { 0 };
                         (DEFERRED_MESSAGE, json!({"flags": flags}))
                     }
                     Self::Component(_) | Self::Modal(_) => (DEFERRED_UPDATE, json!({})),
@@ -519,7 +523,7 @@ struct ChannelPanel {
 impl PanelMessage for ChannelPanel {
     fn show(&self, reply: Reply) -> BoxFuture<'_, bool> {
         Box::pin(async move {
-            let mut data = Rendered::from(reply).data(false);
+            let mut data = Rendered::from(reply).edited(false);
             // The flags of a sent message cannot be edited.
             if let Some(fields) = data.as_object_mut() {
                 fields.remove("flags");
@@ -646,7 +650,7 @@ fn settle(
         };
         let expiry = reply.expires_in();
         let rendered = Rendered::from(reply);
-        let (data, expired) = (rendered.data(false), rendered.expired());
+        let (data, expired) = (rendered.edited(false), rendered.expired());
         match posted.edit(&http, &data).await {
             Ok(()) => {
                 if let Some(caller) = summon {
@@ -675,7 +679,7 @@ async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card
     if let Some((channel, message)) = place.as_deref().copied().flatten() {
         let (channel, message) = (ChannelId::new(channel), MessageId::new(message));
         let edited = http
-            .edit_message(channel, message, &rendered.data(false), Vec::new())
+            .edit_message(channel, message, &rendered.edited(false), Vec::new())
             .await;
         match edited {
             Ok(_) => return,

@@ -23,7 +23,7 @@ const REMEMBERED: usize = 64;
 const MESSAGE: usize = 2000;
 const LONGEST_LINK: usize = 512;
 /// Discord's message flag for one without a push or desktop notification.
-const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+pub(super) const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
