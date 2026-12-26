@@ -108,6 +108,9 @@ pub struct Reply {
     pub embed: bool,
     /// Replaces the message whose control was used.
     pub in_place: bool,
+    /// Said to everybody in a message of its own, next to one that is changed
+    /// `in_place`.
+    pub aside: Option<Box<Reply>>,
     /// The control that was used has done what it was for: it is switched off
     /// at once instead of being left to expire.
     pub spent: bool,
@@ -218,6 +221,7 @@ impl Reply {
             vanish: None,
             embed: false,
             in_place: false,
+            aside: None,
             spent: false,
             then: None,
             place: None,
@@ -286,6 +290,11 @@ impl Reply {
 
     pub fn in_place(mut self) -> Self {
         self.in_place = true;
+        self
+    }
+
+    pub fn aside(mut self, said: Self) -> Self {
+        self.aside = Some(Box::new(said));
         self
     }
 

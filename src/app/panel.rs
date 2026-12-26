@@ -120,6 +120,10 @@ struct Drawn {
 /// below it.
 const AFTER_ANNOUNCEMENT: Duration = Duration::from_millis(1200);
 
+/// How long an answer to a press on the panel stays. The panel goes on
+/// showing what came of it.
+const SAID: Duration = Duration::from_secs(20);
+
 /// Sleep choices offered by the panel, in minutes.
 const SLEEP_MINUTES: [u32; 4] = [15, 30, 60, 120];
 
@@ -688,15 +692,21 @@ impl App {
         }
     }
 
-    /// After a change made from the panel, the panel itself is the answer.
+    /// After a change made from the panel, the panel shows it at once. What was
+    /// done and by whom is said to everybody, for a while.
     async fn changed(&self, caller: Caller, line: &str) -> Outcome {
-        let reply = self.run_line(caller, line).await?;
-        // Votes and refusals are said on their own.
+        let reply = by(caller, self.run_line(caller, line).await?);
+        // A vote is said on its own, and stays for the others to see.
         if reply.tone != Tone::Success {
-            return Ok(reply.private());
+            return Ok(reply);
         }
         let panel = self.now_playing(caller).await?;
-        Ok(if panel.embed { panel.in_place() } else { reply })
+        if !panel.embed {
+            return Ok(reply);
+        }
+        let command = line.split(' ').next().unwrap_or(line);
+        let said = Self::dress(command, reply).vanishing(SAID);
+        Ok(panel.in_place().aside(said))
     }
 
     pub(super) async fn press_control(&self, caller: Caller, name: &str) -> Outcome {
@@ -744,7 +754,7 @@ impl App {
             }
             "favorite" => Ok(self.run_line(caller, "favorite add").await?.private()),
             "filters" => Ok(self.run_line(caller, "filter panel").await?.private()),
-            "queue" | "lyrics" | "songinfo" => Ok(self.run_line(caller, name).await?.private()),
+            "queue" | "lyrics" | "songinfo" => self.run_line(caller, name).await,
             _ => warn(Event::Expired, tr!("body.expired")),
         }
     }
@@ -756,7 +766,7 @@ impl App {
         if menu == "sleep" {
             let minutes: u32 = value.parse()?;
             let line = format!("sleep set {minutes}");
-            return Ok(self.run_line(caller, &line).await?.spending());
+            return Ok(by(caller, self.run_line(caller, &line).await?).spending());
         }
         if menu == "save" {
             return self
@@ -787,7 +797,11 @@ impl App {
             "refresh" => return Ok(self.now_playing(caller).await?.in_place()),
             _ => return warn(Event::Expired, tr!("body.expired")),
         };
-        Ok(self.run_line(caller, line).await?.private())
+        let reply = self.run_line(caller, line).await?;
+        Ok(match value.as_str() {
+            "quality" | "history" => reply.private(),
+            _ => by(caller, reply),
+        })
     }
 
     /// What the seek form was filled with.
@@ -799,6 +813,13 @@ impl App {
         }
         self.changed(caller, &format!("seek {time}")).await
     }
+}
+
+/// Names who pressed the button: unlike a command, a press leaves no trace of
+/// that.
+fn by(caller: Caller, mut reply: Reply) -> Reply {
+    reply.body = format!("{}\n-# <@{}>", reply.body, caller.user);
+    reply
 }
 
 #[cfg(test)]
