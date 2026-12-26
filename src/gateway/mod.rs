@@ -11,6 +11,7 @@ mod render;
 mod servers;
 mod status;
 
+use crate::logging::causes;
 use crate::tr;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -174,7 +175,7 @@ async fn whisper(http: &Http, user: UserId, reply: Reply) -> Reply {
         Ok(_) => Reply::ok(tr!("gateway.sent_by_dm")),
         // Most people who refuse direct messages do so on purpose.
         Err(error) => {
-            tracing::debug!(%error, "cannot send a direct message");
+            tracing::debug!(error = causes(&error), "cannot send a direct message");
             Reply::warn(tr!("gateway.dm_closed"))
         }
     }
@@ -330,7 +331,10 @@ impl Surface<'_> {
                     Self::Component(_) | Self::Modal(_) => (DEFERRED_UPDATE, json!({})),
                 };
                 if let Err(error) = self.create(http, kind, data, Vec::new()).await {
-                    return tracing::warn!(%error, "cannot acknowledge an interaction");
+                    return tracing::warn!(
+                        error = causes(&error),
+                        "cannot acknowledge an interaction"
+                    );
                 }
                 task.await.unwrap_or_else(failed)
             }
@@ -387,7 +391,7 @@ impl Surface<'_> {
                     }
                 }
             },
-            Err(error) => tracing::warn!(%error, "cannot answer an interaction"),
+            Err(error) => tracing::warn!(error = causes(&error), "cannot answer an interaction"),
         }
     }
 }
@@ -458,7 +462,7 @@ impl PanelMessage for ChannelPanel {
                 .edit_message(self.channel, self.message, &data, Vec::new())
                 .await;
             if let Err(error) = &edited {
-                tracing::debug!(%error, "the panel can no longer be edited");
+                tracing::debug!(error = causes(&error), "the panel can no longer be edited");
             }
             edited.is_ok()
         })
@@ -480,7 +484,7 @@ impl PanelMessage for ChannelPanel {
                 .await;
             // Someone may have deleted it already.
             if let Err(error) = gone {
-                tracing::debug!(%error, "cannot delete the old panel");
+                tracing::debug!(error = causes(&error), "cannot delete the old panel");
             }
         })
     }
@@ -501,7 +505,7 @@ async fn send_panel(
             listed: panels.list(sent.id.get()),
         })),
         Err(error) => {
-            tracing::warn!(%error, "cannot post the panel");
+            tracing::warn!(error = causes(&error), "cannot post the panel");
             None
         }
     }
@@ -536,7 +540,7 @@ async fn keep_command_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller, po
             };
             app.keep_panel(caller, Arc::new(message)).await;
         }
-        Err(error) => tracing::debug!(%error, "cannot keep the panel current"),
+        Err(error) => tracing::debug!(error = causes(&error), "cannot keep the panel current"),
     }
 }
 
@@ -565,7 +569,7 @@ fn settle(
                     retire(http, app, (key, posted.expiring(expired)), guild, after);
                 }
             }
-            Err(error) => tracing::debug!(%error, "cannot finish a loading card"),
+            Err(error) => tracing::debug!(error = causes(&error), "cannot finish a loading card"),
         }
     });
 }
@@ -585,7 +589,7 @@ async fn notify(http: Arc<Http>, app: Option<Arc<App>>, channel: ChannelId, card
                 retire(http, app, (sent.id.get(), posted), None, after);
             }
         }
-        Err(error) => tracing::warn!(%error, "cannot post a notice"),
+        Err(error) => tracing::warn!(error = causes(&error), "cannot post a notice"),
     }
 }
 
@@ -632,7 +636,7 @@ async fn retirement(
     app.forget_expired(std::time::Instant::now());
     // The message may have been deleted or dismissed meanwhile.
     if let Err(error) = Box::pin(posted.switch_off(&http)).await {
-        tracing::debug!(%error, "cannot disable expired controls");
+        tracing::debug!(error = causes(&error), "cannot disable expired controls");
     }
 }
 
@@ -847,7 +851,7 @@ impl Handler {
         let response = CreateInteractionResponse::Autocomplete(response);
         // Discord drops answers to text that has been typed past; not worth a warning.
         if let Err(error) = interaction.create_response(&ctx.http, response).await {
-            tracing::debug!(%error, "cannot suggest");
+            tracing::debug!(error = causes(&error), "cannot suggest");
         }
     }
 
@@ -1052,7 +1056,10 @@ impl Handler {
                         tokio::time::sleep(after).await;
                         // Someone may have deleted it already.
                         if let Err(error) = sent.delete(&http).await {
-                            tracing::debug!(%error, "cannot delete a passing reply");
+                            tracing::debug!(
+                                error = causes(&error),
+                                "cannot delete a passing reply"
+                            );
                         }
                     });
                 } else if let Some(settling) = settling {
@@ -1077,7 +1084,7 @@ impl Handler {
                     summon_panel(&ctx.http, &self.app, caller).await;
                 }
             }
-            Err(error) => tracing::warn!(%error, "cannot reply"),
+            Err(error) => tracing::warn!(error = causes(&error), "cannot reply"),
         }
     }
 }
@@ -1114,7 +1121,7 @@ impl EventHandler for Handler {
                 Err(error) => {
                     // Try again on the next ready event.
                     self.registered.store(false, Ordering::SeqCst);
-                    tracing::error!(%error, "cannot register commands");
+                    tracing::error!(error = causes(&error), "cannot register commands");
                 }
             }
         }
