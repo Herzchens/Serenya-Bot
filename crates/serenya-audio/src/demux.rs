@@ -30,6 +30,10 @@ pub(crate) const OUTPUT_RATE: u32 = 48_000;
 /// Longest Opus frame: 120 ms at 48 kHz.
 const OPUS_MAX_FRAMES: usize = 5_760;
 const MAX_BAD_PACKETS: u32 = 64;
+/// More speakers than any recording has.
+const MAX_CHANNELS: usize = 64;
+/// Longer than any packet of a format whose files say how long theirs are.
+const MAX_PACKET_FRAMES: u64 = 1 << 17;
 
 #[derive(Debug, Clone)]
 pub(crate) struct TrackDetails {
@@ -192,6 +196,14 @@ fn build_decoder(
             buffer: vec![0.0; OPUS_MAX_FRAMES * 2],
         };
         return Ok((decoder, pre_skip, details));
+    }
+    // A decoder makes room for what the file claims before it has seen any of it.
+    let speakers = params.channels.as_ref().map_or(0, Channels::count);
+    let frames = params.max_frames_per_packet.unwrap_or(0);
+    if speakers > MAX_CHANNELS || frames > MAX_PACKET_FRAMES {
+        return Err(AudioError::Unsupported(format!(
+            "{speakers} channels, {frames} frames in a packet"
+        )));
     }
     let decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(gapless))
