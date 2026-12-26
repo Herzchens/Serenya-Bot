@@ -1,6 +1,7 @@
 //! What happens to the bot's voice connection outside of commands.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -93,6 +94,7 @@ impl App {
         // Taken out, not only closed: the server is not coming back to it.
         let removed = self.sessions.lock().await.remove(&guild);
         self.panels().remove(&guild);
+        self.joined_under().remove(&guild);
         self.forget_stay(guild).await;
         if let Some(session) = removed.filter(|s| !s.is_closed()) {
             tracing::info!(
@@ -133,6 +135,11 @@ impl App {
             }
             // `reconnect` leaves on purpose.
             None if self.rejoining().contains_key(&guild) => {}
+            // The end of the old session, told late: nobody removed the bot.
+            None if self.is_of_an_old_session(guild) => {
+                drop(session);
+                self.voice_lost(guild).await;
+            }
             None => {
                 let _ = session
                     .run(|state, _| state.on_disconnected(Departure::Removed))
@@ -179,6 +186,48 @@ impl App {
             };
             if let Err(error) = self.rejoin(&session, guild, channel).await {
                 tracing::warn!(guild_id = guild, %error, "cannot restore the voice connection");
+                lost.push(guild);
+            }
+        }
+        futures_util::future::join_all(lost.into_iter().map(|guild| self.voice_lost(guild))).await;
+    }
+
+    /// Joins voice and notes the gateway session that this belongs to.
+    pub(super) async fn join_voice(&self, guild: u64, channel: u64) -> Result<(), String> {
+        // Read first: a session that ends meanwhile takes the join with it.
+        let under = self.gateway_sessions.load(Ordering::SeqCst);
+        self.platform.join(guild, channel).await?;
+        self.joined_under().insert(guild, under);
+        Ok(())
+    }
+
+    /// Whether Discord is about to end the voice in `guild`, or just did,
+    /// because it belongs to a gateway session that is gone.
+    fn is_of_an_old_session(&self, guild: u64) -> bool {
+        let now = self.gateway_sessions.load(Ordering::SeqCst);
+        let under = self.joined_under().get(&guild).copied();
+        under.is_some_and(|under| under != now)
+    }
+
+    /// Discord gave the account a new gateway session instead of going on with
+    /// the one before.
+    pub fn new_gateway_session(&self) {
+        self.gateway_sessions.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The gateway is back. Joins again where every attempt has failed without
+    /// it, and where voice belongs to an old gateway session: that may still
+    /// play, but Discord will end it.
+    pub async fn renew_voice(&self) {
+        let mut lost = Vec::new();
+        for (guild, session) in self.sessions().await {
+            let old = self.is_of_an_old_session(guild);
+            if self.rejoining().contains_key(&guild) {
+                continue;
+            }
+            let wanted = session.run(move |s, _| s.on_gateway_back(old)).await;
+            if matches!(wanted, Ok(true)) {
+                tracing::warn!(guild_id = guild, old, "joining voice again");
                 lost.push(guild);
             }
         }
@@ -260,7 +309,7 @@ impl App {
         {
             return Ok(());
         }
-        self.platform.join(guild, channel).await?;
+        self.join_voice(guild, channel).await?;
         let presence = self.platform.listeners(guild, channel);
         session
             .run(move |state, position| {
@@ -307,7 +356,7 @@ impl App {
                 "Discord did not report that the bot left voice"
             );
         }
-        let joined = self.platform.join(guild, channel).await;
+        let joined = self.join_voice(guild, channel).await;
         self.rejoining().remove(&guild);
         joined?;
         session

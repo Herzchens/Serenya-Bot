@@ -1236,6 +1236,7 @@ impl EventHandler for Handler {
                 guilds = ready.guilds.len(),
                 "connected to Discord"
             );
+            self.app.new_gateway_session();
             self.keep_status(&ctx);
             if self.registered.swap(true, Ordering::SeqCst) {
                 return;
@@ -1300,6 +1301,7 @@ impl EventHandler for Handler {
         let span = self.span.clone();
         async move {
             self.app.restore_voice().await;
+            self.app.renew_voice().await;
             self.app.return_to_stays().await;
         }
         .instrument(span)
@@ -1310,6 +1312,7 @@ impl EventHandler for Handler {
         let span = self.span.clone();
         async move {
             tracing::info!(account = %self.key, "gateway connection resumed");
+            self.app.renew_voice().await;
         }
         .instrument(span)
         .await

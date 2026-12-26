@@ -143,7 +143,7 @@ impl App {
             return refuse(tr!("playback.all_busy")).map_err(|e| self.offer_another(caller, e));
         }
         if current.is_none() {
-            if let Err(error) = self.platform.join(caller.guild, channel).await {
+            if let Err(error) = self.join_voice(caller.guild, channel).await {
                 drop(session);
                 self.discard_unused(caller.guild).await;
                 return refuse(tr!("playback.join_failed", error = error));
@@ -810,7 +810,7 @@ impl App {
                 .await?
                 .map_err(|refused| self.offer_another(caller, refused.into()))?;
         }
-        if let Err(error) = self.platform.join(caller.guild, channel).await {
+        if let Err(error) = self.join_voice(caller.guild, channel).await {
             drop(session);
             self.discard_unused(caller.guild).await;
             return refuse(tr!("playback.join_failed", error = error));
