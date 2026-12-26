@@ -98,6 +98,53 @@ impl Dsp {
 struct PacketEncoder {
     encoder: opus2::Encoder,
     clip: opus2::SoftClip,
+    /// What the library chose for itself.
+    usual: i32,
+    effort: Effort,
+    /// The track has had something in reserve since it started or was sought.
+    had_reserve: bool,
+}
+
+/// How much the encoder does for a packet. The bitrate is always the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Effort {
+    Usual,
+    /// Without analysing the music first: a third cheaper. Recordings encoded
+    /// both ways differed by 0.4 dB of noise, but a pure tone by 10 dB, so this
+    /// is only for a machine that would otherwise leave out music.
+    Thrifty,
+    /// All the encoder can do without, for less than half the usual cost.
+    /// Recordings lose another 0.3 dB. Better than silence, and only used
+    /// instead of it.
+    Least,
+}
+
+impl Effort {
+    fn complexity(self, usual: i32) -> i32 {
+        match self {
+            Self::Usual => usual,
+            Self::Thrifty => usual.min(6),
+            Self::Least => 0,
+        }
+    }
+
+    /// For the next packet of a track that has `queued` of `capacity` left. On
+    /// a machine that cannot keep up, all tracks stay near the first limit, so
+    /// it leaves enough to outlast a moment in which nothing gets done. Below
+    /// the second, that was not enough. Each effort lasts until there is a
+    /// reserve again, so that it does not change at every packet.
+    fn next(self, crowded: bool, had_reserve: bool, queued: u64, capacity: u64) -> Self {
+        let below = |quarters| queued < capacity / 4 * quarters;
+        if !crowded {
+            Self::Usual
+        } else if had_reserve && below(if self == Self::Least { 2 } else { 1 }) {
+            Self::Least
+        } else if below(if self == Self::Usual { 2 } else { 3 }) {
+            Self::Thrifty
+        } else {
+            Self::Usual
+        }
+    }
 }
 
 impl PacketEncoder {
@@ -109,9 +156,23 @@ impl PacketEncoder {
         let bitrate = opus2::Bitrate::Bits(i32::try_from(bitrate).unwrap_or(i32::MAX));
         encoder.set_bitrate(bitrate).map_err(failed)?;
         Ok(Self {
+            usual: encoder.get_complexity().map_err(failed)?,
             encoder,
             clip: opus2::SoftClip::new(stereo),
+            effort: Effort::Usual,
+            had_reserve: false,
         })
+    }
+
+    fn set_effort(&mut self, effort: Effort) -> Result<(), AudioError> {
+        if effort == self.effort {
+            return Ok(());
+        }
+        self.encoder
+            .set_complexity(effort.complexity(self.usual))
+            .map_err(|e| AudioError::Internal(e.to_string()))?;
+        self.effort = effort;
+        Ok(())
     }
 
     /// Appends the packet to `out` behind its length, as in a DCA stream.
@@ -604,6 +665,9 @@ impl Worker {
             return;
         }
         if let Some((target48, reply)) = swap {
+            if let Some(encoder) = &mut self.encoder {
+                encoder.had_reserve = false;
+            }
             while let Some(old) = state.queue.pop_front() {
                 if let Item::Audio(chunk) = old {
                     state.recycle(chunk.data);
@@ -660,6 +724,24 @@ impl Worker {
             frames: CHUNK_FRAMES as u32,
         }));
         Ok(())
+    }
+
+    /// Encodes with less effort while there is no time for more.
+    fn spare_effort(&mut self, queued: u64, pool: &Pool) -> Result<(), AudioError> {
+        let Some(encoder) = &mut self.encoder else {
+            return Ok(());
+        };
+        encoder.had_reserve |= queued >= self.capacity / 2;
+        let next = |crowded| {
+            let had = encoder.had_reserve;
+            encoder.effort.next(crowded, had, queued, self.capacity)
+        };
+        // Asked of the pool, which all workers share, only when it matters.
+        let effort = match next(true) {
+            Effort::Usual => Effort::Usual,
+            _ => next(pool.is_crowded()),
+        };
+        encoder.set_effort(effort)
     }
 
     /// Does a bounded step of work. `Ok(None)` once the source is exhausted,
@@ -948,7 +1030,7 @@ impl Run {
                 }
                 since = Instant::now();
             }
-            let command = {
+            let (command, queued) = {
                 let mut state = worker.shared.lock();
                 if state.closed || state.consumed_end || worker.shared.cancel.is_cancelled() {
                     return Pause::Over;
@@ -958,7 +1040,7 @@ impl Run {
                 if command.is_none() && (self.done || !wanted) {
                     return Pause::Waiting;
                 }
-                command
+                (command, state.queued_frames)
             };
             if let Some(command) = command {
                 worker.handle(command, &mut self.failure, &mut self.done);
@@ -968,7 +1050,10 @@ impl Run {
                 return Pause::Waiting;
             }
             let produced = match worker.mode {
-                Mode::Transcode | Mode::Encode => worker.produce_pcm(),
+                Mode::Encode => worker
+                    .spare_effort(queued, &self.pool)
+                    .and_then(|()| worker.produce_pcm()),
+                Mode::Transcode => worker.produce_pcm(),
                 Mode::Passthrough => worker.produce_opus(),
             };
             match produced {
@@ -1046,6 +1131,80 @@ mod tests {
             });
             seen.recv().unwrap();
             self.answer.send(task).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_a_track_that_runs_out_on_a_busy_machine_is_encoded_with_less_effort() {
+        use Effort::{Least, Thrifty, Usual};
+        const FULL: u64 = 5 * OUTPUT_RATE as u64;
+        const QUARTER: u64 = FULL / 4;
+        // A machine with time to spare fills the queue as usual.
+        for effort in [Usual, Thrifty, Least] {
+            assert_eq!(effort.next(false, true, 0, FULL), Usual);
+        }
+        let next = |effort: Effort, queued| effort.next(true, true, queued, FULL);
+        assert_eq!(next(Usual, 2 * QUARTER), Usual);
+        assert_eq!(next(Usual, 2 * QUARTER - 1), Thrifty);
+        assert_eq!(next(Thrifty, QUARTER), Thrifty);
+        assert_eq!(next(Thrifty, QUARTER - 1), Least);
+        // Until there is a reserve, not until the first packet of it.
+        assert_eq!(next(Least, 2 * QUARTER - 1), Least);
+        assert_eq!(next(Least, 2 * QUARTER), Thrifty);
+        assert_eq!(next(Thrifty, 3 * QUARTER - 1), Thrifty);
+        assert_eq!(next(Thrifty, 3 * QUARTER), Usual);
+        // A track that has just started is no sign of a machine in need.
+        assert_eq!(Usual.next(true, false, 0, FULL), Thrifty);
+        assert_eq!(Thrifty.next(true, false, QUARTER - 1, FULL), Thrifty);
+    }
+
+    #[test]
+    fn nothing_is_heard_of_a_change_of_effort() {
+        let tone = |at: usize| {
+            let t = at as f32 / OUTPUT_RATE as f32;
+            0.3 * (t * 440.0 * std::f32::consts::TAU).sin()
+        };
+        let play = |effort: &dyn Fn(usize) -> Effort| {
+            let mut encoder = PacketEncoder::new(128_000).unwrap();
+            let usual = encoder.encoder.get_complexity().unwrap();
+            let mut decoder = opus2::Decoder::new(OUTPUT_RATE, opus2::Channels::Stereo).unwrap();
+            let mut heard = Vec::new();
+            for packet in 0..100 {
+                let effort = effort(packet);
+                encoder.set_effort(effort).unwrap();
+                let complexity = encoder.encoder.get_complexity().unwrap();
+                assert_eq!(complexity, effort.complexity(usual));
+                let first = packet * CHUNK_FRAMES;
+                let mut samples: Vec<f32> = (first..first + CHUNK_FRAMES)
+                    .flat_map(|at| [tone(at); 2])
+                    .collect();
+                let mut data = Vec::new();
+                encoder.encode(&mut samples, &mut data).unwrap();
+                let mut out = vec![0.0; CHUNK_FRAMES * 2];
+                let frames = decoder.decode_float(&data[2..], &mut out, false).unwrap();
+                assert_eq!(frames, CHUNK_FRAMES);
+                heard.extend(out);
+            }
+            heard
+        };
+        // How far each packet is from the tone, after what the encoder holds
+        // back and the first packets, in which it finds its level.
+        let worst = |heard: Vec<f32>| {
+            let held = 312;
+            let off = (10 * CHUNK_FRAMES..99 * CHUNK_FRAMES)
+                .map(|at| (heard[at * 2] - tone(at - held)).abs());
+            off.fold(0.0, f32::max)
+        };
+        let steady = worst(play(&|_| Effort::Usual));
+        assert!(steady < 0.02, "{steady}");
+        for less in [Effort::Thrifty, Effort::Least] {
+            let alone = worst(play(&|_| less));
+            let changed = worst(play(&|packet| match packet / 10 % 2 {
+                0 => Effort::Usual,
+                _ => less,
+            }));
+            // The change itself adds nothing to what the lower effort costs.
+            assert!(changed < alone * 1.2, "{less:?}: {changed} against {alone}");
         }
     }
 
