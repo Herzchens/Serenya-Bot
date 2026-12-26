@@ -10,8 +10,10 @@ use resonare::Codec;
 use symphonia::core::packet::Packet;
 use tokio::sync::oneshot;
 
+use crate::cuts::Cuts;
 use crate::demux::{Media, OUTPUT_RATE};
 use crate::engine::Active;
+use crate::engine::OpenOptions;
 use crate::error::AudioError;
 use crate::pipeline::{
     CHUNK_FRAMES, Chunk, Command, Item, PCM_CHUNK_BYTES, Parked, Shared, StreamInfo, to_duration,
@@ -28,6 +30,12 @@ const PREROLL: Duration = Duration::from_millis(80);
 /// Packets inspected before committing to passthrough.
 const PASSTHROUGH_PROBE_PACKETS: usize = 25;
 const PREBUFFER_FRAMES: u64 = OUTPUT_RATE as u64 / 5;
+/// From this far ahead of a cut, that much more is queued: the source is asked
+/// for another part of the track there, which takes a moment.
+const CUT_NEAR: u64 = 6 * OUTPUT_RATE as u64;
+const CUT_RESERVE: u64 = 3 * OUTPUT_RATE as u64;
+/// Decoded audio fades out before a cut, and in after it.
+const CUT_FADE: u64 = OUTPUT_RATE as u64 / 100;
 
 type Reply = oneshot::Sender<Result<(), AudioError>>;
 
@@ -37,9 +45,9 @@ struct Dsp {
     processor: Box<dyn Processor>,
     fed: u64,
     produced: u64,
-    /// Input index and source position where the current timeline began.
-    segment_input: u64,
-    segment_source: Option<u64>,
+    /// Input index and source position where each part of the timeline began,
+    /// those between two cuts. Empty until there is input after a jump.
+    parts: VecDeque<(u64, u64)>,
 }
 
 impl Dsp {
@@ -48,13 +56,33 @@ impl Dsp {
             processor,
             fed: 0,
             produced: 0,
-            segment_input: 0,
-            segment_source: None,
+            parts: VecDeque::new(),
         }
     }
 
     fn source_of(&self, input_frame: u64) -> u64 {
-        self.segment_source.unwrap_or(0) + input_frame.saturating_sub(self.segment_input)
+        let part = self.parts.iter().rev().find(|part| part.0 <= input_frame);
+        let (input, source) = part.or(self.parts.front()).copied().unwrap_or((0, 0));
+        source + input_frame.saturating_sub(input)
+    }
+
+    /// The next input frame is `source` of the track.
+    fn continue_at(&mut self, source: u64) {
+        if self.parts.is_empty() {
+            self.processor.begin(source);
+        } else {
+            let left_out = source.saturating_sub(self.source_of(self.fed));
+            if left_out == 0 {
+                return;
+            }
+            self.processor.skipped(left_out);
+            // What is heard by now needs no older part.
+            let heard = self.processor.source_frame(self.produced);
+            while self.parts.get(1).is_some_and(|part| part.0 <= heard) {
+                self.parts.pop_front();
+            }
+        }
+        self.parts.push_back((self.fed, source));
     }
 
     /// Drains the processor into `out`.
@@ -118,6 +146,14 @@ pub(crate) struct Worker {
     anchor: Option<i64>,
     produced: u64,
     skip_until: i64,
+    cuts: Cuts,
+    /// Where to go on, once a cut is reached.
+    crossing: Option<u64>,
+    /// Nothing from behind the last cut has arrived. It is asked for only when
+    /// it is read, so the worker must not rest before.
+    landing: bool,
+    /// Where decoded audio fades in.
+    fade_in_at: Option<u64>,
     resampler: Option<To48k>,
     dsp: Option<Dsp>,
     decoded: Vec<f32>,
@@ -145,12 +181,17 @@ impl Worker {
     pub fn new(
         shared: Arc<Shared>,
         spec: SourceSpec,
-        mode: Mode,
-        processor: Option<Box<dyn Processor>>,
-        encode: Option<u32>,
+        options: OpenOptions,
         capacity: u64,
         passthrough_capacity: u64,
     ) -> Self {
+        let OpenOptions {
+            start: _,
+            mode,
+            processor,
+            encode,
+            cuts,
+        } = options;
         Self {
             shared,
             spec,
@@ -169,6 +210,10 @@ impl Worker {
             anchor: None,
             produced: 0,
             skip_until: 0,
+            cuts,
+            crossing: None,
+            landing: false,
+            fade_in_at: None,
             resampler: None,
             dsp: processor.map(Dsp::new),
             decoded: Vec::new(),
@@ -231,6 +276,7 @@ impl Worker {
             self.mode = Mode::Encode;
         }
         self.drop_unused();
+        self.cuts.from(to_frames(start));
         let media = self.media.as_ref().ok_or(AudioError::Stopped)?;
         let info = StreamInfo {
             mode: self.mode,
@@ -241,7 +287,7 @@ impl Worker {
             seekable: !self.live,
         };
         if !start.is_zero() && !self.live {
-            self.seek(to_frames(start))?;
+            self.go_to(to_frames(start))?;
         }
         Ok(info)
     }
@@ -321,6 +367,58 @@ impl Worker {
         if self.live {
             return Err(AudioError::NotSeekable);
         }
+        self.go_to(target48)?;
+        // Whoever goes into a cut wants to hear it.
+        self.cuts.from(target48 + 1);
+        Ok(())
+    }
+
+    /// Source position of what is decoded next.
+    fn decoded_to(&self) -> u64 {
+        let decoded = self
+            .anchor
+            .map_or(0, |a| a.saturating_add_unsigned(self.produced));
+        decoded.max(self.skip_until).max(0) as u64
+    }
+
+    /// How much is queued before the worker rests.
+    fn wanted(&self) -> u64 {
+        let near = self
+            .cuts
+            .next()
+            .is_some_and(|cut| cut.start.saturating_sub(self.decoded_to()) <= CUT_NEAR);
+        let near = near || self.crossing.is_some() || self.landing;
+        self.capacity + if near { CUT_RESERVE } else { 0 }
+    }
+
+    /// Goes on at the end of a cut, as if nothing had been there.
+    fn cross(&mut self, target48: u64) -> Result<(), AudioError> {
+        self.resampler = None;
+        if target48 == Cuts::END {
+            return self.drain();
+        }
+        self.move_source(target48)?;
+        self.landing = true;
+        self.fade_in_at = Some(target48);
+        Ok(())
+    }
+
+    fn go_to(&mut self, target48: u64) -> Result<(), AudioError> {
+        self.move_source(target48)?;
+        self.crossing = None;
+        self.landing = false;
+        self.fade_in_at = None;
+        self.pending.clear();
+        self.pending_start = target48;
+        self.pending_end = target48;
+        if let Some(dsp) = &mut self.dsp {
+            dsp.flush(&mut self.processed);
+            dsp.parts.clear();
+        }
+        Ok(())
+    }
+
+    fn move_source(&mut self, target48: u64) -> Result<(), AudioError> {
         let from = to_duration(target48).saturating_sub(PREROLL);
         let decoded_to = self
             .anchor
@@ -346,14 +444,6 @@ impl Worker {
         }
         self.skip_until = target48 as i64;
         self.drained = false;
-        self.pending.clear();
-        self.pending_start = target48;
-        self.pending_end = target48;
-        if let Some(dsp) = &mut self.dsp {
-            dsp.flush(&mut self.processed);
-            dsp.segment_input = dsp.fed;
-            dsp.segment_source = None;
-        }
         Ok(())
     }
 
@@ -361,7 +451,7 @@ impl Worker {
         if let Some(mut old) = self.dsp.take() {
             old.flush(&mut self.processed);
             self.pending.extend_from_slice(&self.processed);
-            if old.segment_source.is_some() {
+            if !old.parts.is_empty() {
                 self.pending_end = self.pending_end.max(old.source_of(old.fed));
             }
         }
@@ -380,10 +470,7 @@ impl Worker {
             self.pending_end = end;
             return;
         };
-        if dsp.segment_source.is_none() {
-            dsp.segment_source = Some(start);
-            dsp.processor.begin(start);
-        }
+        dsp.continue_at(start);
         self.processed.clear();
         dsp.processor.process(block, &mut self.processed);
         dsp.fed += block.len() as u64 / 2;
@@ -395,7 +482,8 @@ impl Worker {
 
     fn emit_resampled(&mut self) {
         let frames = self.resampled.len() / 2;
-        let Some(anchor) = self.anchor else {
+        // What follows the start of a cut is not heard.
+        let (Some(anchor), None) = (self.anchor, self.crossing) else {
             return;
         };
         let start = anchor.saturating_add_unsigned(self.produced);
@@ -404,8 +492,44 @@ impl Worker {
             .skip_until
             .saturating_sub(start)
             .clamp(0, frames as i64);
-        if (skip as usize) < frames {
-            self.feed(skip as usize, (start + skip).max(0) as u64);
+        if (skip as usize) >= frames {
+            return;
+        }
+        let first = (start + skip).max(0) as u64;
+        let mut left = frames - skip as usize;
+        if let Some(cut) = self.cuts.reached(first + left as u64) {
+            self.crossing = Some(cut.end);
+            left = cut.start.saturating_sub(first) as usize;
+            self.resampled.truncate((skip as usize + left) * 2);
+        }
+        let ends = self.crossing.map(|_| first + left as u64);
+        let ends = ends.or(self.cuts.next().map(|cut| cut.start));
+        self.fade(skip as usize, first, ends);
+        if left > 0 {
+            self.landing = false;
+            self.feed(skip as usize, first);
+        }
+    }
+
+    /// Fades `resampled[from..]`, which starts at source position `start`, at
+    /// the edges of cuts.
+    fn fade(&mut self, from: usize, start: u64, ends: Option<u64>) {
+        let frames = self.resampled[from * 2..].as_chunks_mut::<2>().0;
+        let end = start + frames.len() as u64;
+        let fades_in = self.fade_in_at.is_some_and(|at| start < at + CUT_FADE);
+        if !fades_in && ends.is_none_or(|at| at > end + CUT_FADE) {
+            self.fade_in_at = None;
+            return;
+        }
+        for (frame, position) in frames.iter_mut().zip(start..) {
+            let since = self
+                .fade_in_at
+                .map_or(CUT_FADE, |at| position.saturating_sub(at));
+            let until = ends.map_or(CUT_FADE, |at| at.saturating_sub(position));
+            let gain = since.min(until).min(CUT_FADE) as f32 / CUT_FADE as f32;
+            for sample in frame {
+                *sample *= gain;
+            }
         }
     }
 
@@ -461,7 +585,7 @@ impl Worker {
         if let Some(dsp) = &mut self.dsp {
             dsp.flush(&mut self.processed);
             self.pending.extend_from_slice(&self.processed);
-            if dsp.segment_source.is_some() {
+            if !dsp.parts.is_empty() {
                 self.pending_end = self.pending_end.max(dsp.source_of(dsp.fed));
             }
         }
@@ -546,6 +670,10 @@ impl Worker {
             self.push_pcm()?;
             return Ok(Some(true));
         }
+        if let Some(target48) = self.crossing.take() {
+            self.cross(target48)?;
+            return Ok(Some(false));
+        }
         if self.drained {
             return Ok(None);
         }
@@ -577,6 +705,16 @@ impl Worker {
         if end <= self.skip_until {
             return Ok(Some(false));
         }
+        // Whole packets only: one that is mostly before the cut is still heard.
+        if let Some(cut) = self.cuts.reached(start.max(0) as u64 + samples as u64 / 2) {
+            if cut.end == Cuts::END {
+                return Ok(None);
+            }
+            self.move_source(cut.end)?;
+            self.landing = true;
+            return Ok(Some(false));
+        }
+        self.landing = false;
         let mut data = self.buffer();
         data.extend_from_slice(&length.to_le_bytes());
         data.extend_from_slice(&packet.data);
@@ -591,6 +729,10 @@ impl Worker {
     fn handle(&mut self, command: Command, failure: &mut Option<AudioError>, done: &mut bool) {
         match command {
             Command::Processor(processor) => self.set_processor(processor),
+            Command::Cuts(cuts) => {
+                self.cuts = cuts;
+                self.cuts.from(self.decoded_to());
+            }
             Command::Seek { target48, reply } => {
                 if let Some(error) = failure {
                     let _ = reply.send(Err(error.clone()));
@@ -750,7 +892,7 @@ impl Run {
     fn park(self: Box<Self>) -> Option<Box<Self>> {
         let shared = self.worker.shared.clone();
         let mut state = shared.lock();
-        let capacity = self.worker.capacity;
+        let capacity = self.worker.wanted();
         // Looked at with the state locked: what arrives from here on finds the
         // worker parked.
         let starved = !self.done && self.ready.is_none() && self.worker.starved();
@@ -812,7 +954,7 @@ impl Run {
                     return Pause::Over;
                 }
                 let command = state.commands.pop_front();
-                let wanted = worker.swap.is_some() || state.queued_frames < worker.capacity;
+                let wanted = worker.swap.is_some() || state.queued_frames < worker.wanted();
                 if command.is_none() && (self.done || !wanted) {
                     return Pause::Waiting;
                 }

@@ -25,6 +25,7 @@ use symphonia::core::units::{TimeBase, Timestamp};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
+use crate::cuts::Cuts;
 use crate::demux::OUTPUT_RATE;
 use crate::engine::Prepared;
 use crate::error::AudioError;
@@ -111,6 +112,7 @@ pub(crate) enum Command {
         reply: oneshot::Sender<Result<(), AudioError>>,
     },
     Processor(Option<Box<dyn Processor>>),
+    Cuts(Cuts),
 }
 
 pub(crate) struct Splice {
@@ -769,6 +771,12 @@ impl PipelineHandle {
             };
         }
         self.send(Command::Processor(processor))
+    }
+
+    /// Leaves `cuts` out from here on, instead of those set before. One that
+    /// has begun by now, or that a seek goes into, is heard.
+    pub fn set_cuts(&self, cuts: Cuts) -> Result<(), AudioError> {
+        self.send(Command::Cuts(cuts))
     }
 
     /// Stops decoding and releases network and buffers. The input reports its

@@ -1057,6 +1057,7 @@ async fn open(
                 mode: Mode::Passthrough,
                 processor: None,
                 encode,
+                cuts: serenya_audio::Cuts::default(),
             };
             let opened = services
                 .engine
@@ -1076,6 +1077,7 @@ async fn open(
                 mode: plan(&source, bitrate, processor.is_some()),
                 processor,
                 encode,
+                cuts: serenya_audio::Cuts::default(),
             };
             services
                 .engine
