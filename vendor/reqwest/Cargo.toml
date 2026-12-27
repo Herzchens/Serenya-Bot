@@ -352,6 +352,9 @@ optional = true
 version = ">=0.6.0, <0.8.0"
 optional = true
 
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies.socket2]
+version = "0.6"
+
 [target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies.tokio]
 version = "1.0"
 features = [

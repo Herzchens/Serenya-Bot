@@ -362,6 +362,8 @@ if_hyper! {
         Body, Client, ClientBuilder, Request, RequestBuilder, Response, Upgraded,
     };
     pub use self::proxy::{Proxy,NoProxy};
+    #[cfg(feature = "__rustls")]
+    pub use self::receive_buffer::ReceiveBuffer;
     #[cfg(feature = "__tls")]
     // Re-exports, to be removed in a future release
     pub use tls::{Certificate, Identity};
@@ -373,6 +375,8 @@ if_hyper! {
     #[cfg(feature = "blocking")]
     pub mod blocking;
     mod connect;
+    #[cfg(feature = "__rustls")]
+    mod receive_buffer;
     #[cfg(all(feature = "multipart", any(feature = "stream", feature = "blocking")))]
     mod file_type;
     #[cfg(feature = "cookies")]

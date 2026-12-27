@@ -11,7 +11,7 @@ use reqwest::header::{
     ACCEPT_ENCODING, ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, COOKIE,
     HeaderMap, HeaderName, HeaderValue, RANGE, TRANSFER_ENCODING,
 };
-use reqwest::{StatusCode, Url, Version};
+use reqwest::{ReceiveBuffer, StatusCode, Url, Version};
 use resonare::ProviderId;
 use symphonia::core::io::MediaSource as SymphoniaSource;
 use tokio::runtime::Handle;
@@ -62,6 +62,18 @@ const READ_AHEAD_MAX_KIB: u32 = 256;
 /// record holds. As a whole they waited until there was room for all of it, and
 /// what was read ahead ran down meanwhile.
 const PIECE: usize = 16 * 1024;
+
+/// What the system may hold of a song beyond the read-ahead: 8 s at 128 kbit/s,
+/// for which Linux sets aside twice the memory. Left alone, it held up to 6 MiB
+/// of each song that came from a fast server.
+const SYSTEM_BUFFER: usize = 128 * 1024;
+/// A song is played, and not still opened, once there was no room for more of it
+/// for so long.
+const PAUSE: Duration = Duration::from_millis(100);
+/// So much without such a pause is the index of a long recording, or what is
+/// needed after a gap. A far server takes several times as long for it when the
+/// system may hold little, which cannot be taken back on the same connection.
+const HURRY: usize = 512 * 1024;
 
 /// Read-ahead budget in KiB for a source of `bitrate_bps`.
 pub(crate) fn read_ahead_kib(bitrate_bps: Option<u32>) -> u32 {
@@ -516,6 +528,8 @@ struct Transfer {
     ranged: Arc<AtomicBool>,
     reconnects: Arc<AtomicU64>,
     failures: u32,
+    /// More was needed at once than a limited connection gives.
+    hurried: bool,
     /// The resource has no end and no offsets: it goes on at the present.
     broadcast: bool,
     title: String,
@@ -579,6 +593,9 @@ impl Transfer {
     ) -> Result<bool, AudioError> {
         let supply = self.fetch.counters.supply.clone();
         let since = Instant::now();
+        let system = reply.response.extensions().get::<ReceiveBuffer>().cloned();
+        let limited = || system.as_ref().is_some_and(|system| system.limited() > 0);
+        let mut unpaused = 0;
         loop {
             // As much of a smaller budget as is free now, the rest later.
             let wanted = self.fetch.read_ahead_kib.load(Ordering::Relaxed);
@@ -593,6 +610,12 @@ impl Transfer {
                 true => self.fetch.read_timeout.min(STALL),
                 false => self.fetch.read_timeout,
             };
+            if unpaused >= HURRY && replaceable && limited() {
+                // As if it had asked for no more than this.
+                self.hurried = true;
+                reply.end = Some(self.at);
+                return Ok(true);
+            }
             let mut chunk = match tokio::time::timeout(patience, reply.response.chunk()).await {
                 Err(_) => return Err(AudioError::Network("read timed out".into())),
                 Ok(Err(e)) => return Err(network_error(e)),
@@ -623,8 +646,20 @@ impl Transfer {
             let pieces: Vec<Bytes> = chunk.chunks(PIECE).map(Bytes::copy_from_slice).collect();
             drop(chunk);
             for piece in pieces {
+                unpaused += piece.len();
+                let offered = Instant::now();
                 if !self.hand_over(piece, budget, *budget_kib).await {
                     return Ok(false);
+                }
+                if offered.elapsed() >= PAUSE {
+                    unpaused = 0;
+                    // One of a high or unknown bitrate may need all the speed.
+                    if !self.hurried
+                        && wanted < READ_AHEAD_MAX_KIB
+                        && let Some(system) = &system
+                    {
+                        system.limit(SYSTEM_BUFFER);
+                    }
                 }
             }
         }
@@ -929,6 +964,7 @@ impl HttpStream {
             ranged: self.ranged.clone(),
             reconnects: self.reconnects.clone(),
             failures: 0,
+            hurried: false,
             broadcast: self.broadcast,
             title: String::new(),
             number,
@@ -1178,6 +1214,7 @@ mod tests {
                 ranged: Arc::default(),
                 reconnects: Arc::default(),
                 failures: 0,
+                hurried: false,
                 number: 0,
                 tx,
                 broadcast: false,
@@ -1210,6 +1247,116 @@ mod tests {
             }
             queued
         })
+    }
+
+    /// A server that sends as fast as it can: the byte at each offset is that of
+    /// `offset / 1024`. Counts the bytes it got rid of and the requests.
+    fn fast_server(runtime: &tokio::runtime::Runtime) -> (Url, Arc<AtomicU64>, Arc<AtomicU64>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const SIZE: u64 = 1 << 30;
+        let (sent, requests) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let counted = (sent.clone(), requests.clone());
+        let address = runtime.block_on(async move {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            // What the server itself holds would be counted as sent.
+            socket.set_send_buffer_size(16 * 1024).unwrap();
+            socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+            let listener = socket.listen(4).unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let (sent, requests) = counted.clone();
+                    tokio::spawn(async move {
+                        let mut request = vec![0; 4096];
+                        let n = socket.read(&mut request).await.unwrap();
+                        requests.fetch_add(1, Ordering::Relaxed);
+                        let request = String::from_utf8_lossy(&request[..n]).to_lowercase();
+                        let range = request.split("bytes=").nth(1).unwrap();
+                        let mut at: u64 = range.split('-').next().unwrap().parse().unwrap();
+                        let head = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+                             Content-Range: bytes {at}-{}/{SIZE}\r\n\r\n",
+                            SIZE - at,
+                            SIZE - 1,
+                        );
+                        socket.write_all(head.as_bytes()).await.unwrap();
+                        loop {
+                            let left = 1024 - (at % 1024) as usize;
+                            let block = [(at / 1024) as u8; 1024];
+                            let Ok(n) = socket.write(&block[..left]).await else {
+                                return;
+                            };
+                            at += n as u64;
+                            sent.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                    });
+                }
+            });
+            address
+        });
+        let url = Url::parse(&format!("http://{address}/song")).unwrap();
+        (url, sent, requests)
+    }
+
+    /// A song from there, whose bitrate is known to be low.
+    fn song(runtime: &tokio::runtime::Runtime, url: Url) -> HttpStream {
+        let fetch = Fetcher {
+            read_ahead_kib: Arc::new(READ_AHEAD_MIN_KIB.into()),
+            ..fetcher(runtime.handle().clone(), &url)
+        };
+        HttpStream::open(fetch, url, None, true, Fault::default()).unwrap()
+    }
+
+    /// The system kept up to 6 MiB of each song, which no count of the bot's own
+    /// memory shows: 436 MiB with 600 of them.
+    #[test]
+    fn the_system_holds_little_of_a_song_that_a_fast_server_sends() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let songs: Vec<_> = (0..4)
+            .map(|_| {
+                let (url, sent, _) = fast_server(&runtime);
+                let mut stream = song(&runtime, url);
+                std::thread::spawn(move || {
+                    // What came before the limit is read first: how much that
+                    // is depends on the speed of the machine.
+                    let mut taken = 0;
+                    for _ in 0..32 {
+                        stream.read_exact(&mut [0; 128 * 1024]).unwrap();
+                        taken += 128 * 1024;
+                        std::thread::sleep(PAUSE * 2);
+                    }
+                    sent.load(Ordering::Relaxed) - taken
+                })
+            })
+            .collect();
+        let ahead: u64 = songs.into_iter().map(|song| song.join().unwrap()).sum();
+        let each = ahead / 4 / 1024;
+        assert!(each < 1500, "{each} KiB of a song ahead of its reader");
+    }
+
+    /// The index of the next song may be long, and its server far.
+    #[test]
+    fn a_limited_connection_is_left_when_much_is_needed_at_once() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (url, _, requests) = fast_server(&runtime);
+        let mut stream = song(&runtime, url);
+        let mut read = |from: usize, to: usize| {
+            let mut bytes = vec![0; to - from];
+            stream.read_exact(&mut bytes).unwrap();
+            for (n, byte) in bytes.into_iter().enumerate() {
+                assert_eq!(byte, ((from + n) / 1024) as u8, "at {}", from + n);
+            }
+        };
+        // Much at once on a connection without a limit is nothing special.
+        read(0, 1 << 20);
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
+        std::thread::sleep(PAUSE * 4);
+        read(1 << 20, 3 << 20);
+        assert_eq!(requests.load(Ordering::Relaxed), 2);
+        // Not again and again.
+        std::thread::sleep(PAUSE * 4);
+        read(3 << 20, 5 << 20);
+        assert_eq!(requests.load(Ordering::Relaxed), 2);
     }
 
     #[test]

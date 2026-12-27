@@ -29,6 +29,8 @@ use self::rustls_tls_conn::RustlsTlsConn;
 use crate::dns::DynResolver;
 use crate::error::{cast_to_internal_error, BoxError};
 use crate::proxy::{Intercepted, Matcher as ProxyMatcher};
+#[cfg(feature = "__rustls")]
+use crate::receive_buffer::Limited;
 use sealed::{Conn, Unnameable};
 
 pub(crate) type HttpConnector = hyper_util::client::legacy::connect::HttpConnector<DynResolver>;
@@ -679,14 +681,31 @@ impl ConnectorService {
                         let (io, _) = stream.inner().get_ref();
                         io.inner().inner().set_nodelay(false)?;
                     }
+                    // Many responses share a connection with HTTP/2: a limit
+                    // for one of them would hold back all the others.
+                    let shared = stream.inner().get_ref().1.alpn_protocol() == Some(b"h2");
+                    let conn = RustlsTlsConn { inner: stream };
+                    let inner = if shared {
+                        self.verbose.wrap(conn)
+                    } else {
+                        self.verbose.wrap(Limited::new(conn, |conn| {
+                            conn.inner.inner().get_ref().0.inner().inner()
+                        }))
+                    };
                     Ok(Conn {
-                        inner: self.verbose.wrap(RustlsTlsConn { inner: stream }),
+                        inner,
                         is_proxy,
                         tls_info: self.tls_info,
                     })
                 } else {
+                    let inner = Limited::new(io, |io| match io {
+                        hyper_rustls::MaybeHttpsStream::Http(tcp) => tcp.inner(),
+                        hyper_rustls::MaybeHttpsStream::Https(tls) => {
+                            tls.inner().get_ref().0.inner().inner()
+                        }
+                    });
                     Ok(Conn {
-                        inner: self.verbose.wrap(io),
+                        inner: self.verbose.wrap(inner),
                         is_proxy,
                         tls_info: false,
                     })
@@ -955,7 +974,7 @@ impl Service<Uri> for ConnectorService {
 }
 
 #[cfg(feature = "__tls")]
-trait TlsInfoFactory {
+pub(crate) trait TlsInfoFactory {
     fn tls_info(&self) -> Option<crate::tls::TlsInfo>;
 }
 
