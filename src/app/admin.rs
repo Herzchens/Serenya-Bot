@@ -437,6 +437,15 @@ mod tests {
                 std::hint::spin_loop();
             }
         });
+        // A share is only told of a process that had used time when it was first
+        // looked at, and this one may be too young for the first tick.
+        let own = [Pid::from_u32(std::process::id())];
+        let used = ProcessRefreshKind::nothing().with_cpu();
+        let mut system = System::new().unwrap();
+        let time_of = |system: &System| system.process(own[0]).map(|p| p.accumulated_cpu_time());
+        while time_of(&system).is_none_or(|time| time == 0) {
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&own), true, used);
+        }
         let usage = usage().await;
         child.kill().unwrap();
         child.wait().unwrap();
