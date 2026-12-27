@@ -42,9 +42,9 @@ Check [GitHub Releases](https://github.com/Herzchens/Serenya-Bot/releases) for p
 
 | Platform | Asset | Minimum target |
 | --- | --- | --- |
-| Windows x86-64 | `Serenya-Windows.exe` | Windows 10 |
-| Linux x86-64 | `Serenya-Linux.tar.gz` | glibc 2.35 (Ubuntu 22.04, Debian 12) |
-| macOS Intel & Apple Silicon | `Serenya-macOS.dmg` | macOS 11 |
+| Windows x86-64 | `serenya_v2.0.0_windows.exe` | Windows 10 |
+| Linux x86-64 | `serenya_v2.0.0_linux.tar.gz` | glibc 2.35 (Ubuntu 22.04, Debian 12) |
+| macOS Intel & Apple Silicon | `serenya_v2.0.0_macOS.dmg` | macOS 11 |
 
 > [!IMPORTANT]
 > Release binaries are not publisher-signed or notarized (the macOS binary has an ad-hoc signature). Verify the downloaded asset against the SHA-256 hash and build provenance in the release before running it. Windows and macOS may display security warnings.
@@ -84,13 +84,13 @@ Serenya creates its SQLite database when needed and includes translations and em
 Open PowerShell in the directory containing the downloaded executable:
 
 ```powershell
-.\Serenya-Windows.exe config init
+.\serenya_v2.0.0_windows.exe config init
 ```
 
 Edit the generated `config.yml`, then run:
 
 ```powershell
-.\Serenya-Windows.exe run
+.\serenya_v2.0.0_windows.exe run
 ```
 
 #### Linux
@@ -98,7 +98,7 @@ Edit the generated `config.yml`, then run:
 Check your glibc version with `ldd --version` (2.35 or newer is required for the prebuilt Linux binary).
 
 ```bash
-tar -xzf Serenya-Linux.tar.gz
+tar -xzf serenya_v2.0.0_linux.tar.gz
 cd Serenya-Linux
 ./serenya config init
 ```
@@ -111,7 +111,7 @@ Edit `config.yml`, then:
 
 #### macOS
 
-1. Verify the DMG against its published release checksum using `shasum -a 256 Serenya-macOS.dmg` in the download directory.
+1. Verify the DMG against its published release checksum using `shasum -a 256 serenya_v2.0.0_macOS.dmg` in the download directory.
 2. Open the DMG, copy its contents to a writable folder, and change to that folder in Terminal.
 3. If Gatekeeper blocks the verified binary when you try to run it, check **System Settings → Privacy & Security → Open Anyway**, if offered. Follow [Apple's guidance](https://support.apple.com/en-us/102445). If macOS reports damage or malware, re-download and investigate instead of bypassing the warning. Keep Gatekeeper enabled.
 

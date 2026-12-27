@@ -1,7 +1,7 @@
 name: Release
 
 # Runs only for version tags and leaves a DRAFT; publishing stays manual.
-# Exactly three assets: Serenya-Windows.exe, Serenya-macOS.dmg (universal), Serenya-Linux.tar.gz.
+# Exactly three assets, named after the tag: serenya_v*_windows.exe, serenya_v*_macOS.dmg (universal), serenya_v*_linux.tar.gz.
 # These are standard portable builds: no target-cpu.
 on:
   push:
@@ -12,6 +12,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  ASSET: serenya_${{ github.ref_name }}
   LIBOPUS_BUNDLED: "1"
   LIBOPUS_STATIC: "1"
   # Lowest macOS the binaries declare, for both architectures. Checked with otool after the build.
@@ -29,6 +30,11 @@ jobs:
         run: |
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "tag $GITHUB_REF_NAME != v$version" >&2; exit 1; }
+      - name: README names the files of this release
+        run: |
+          for asset in "${ASSET}_windows.exe" "${ASSET}_linux.tar.gz" "${ASSET}_macOS.dmg"; do
+            grep -qF "$asset" README.md || { echo "README.md does not name $asset" >&2; exit 1; }
+          done
 
   linux:
     needs: check
@@ -50,10 +56,10 @@ jobs:
         run: |
           mkdir -p out stage/Serenya-Linux
           cp target/release/serenya LICENSE README.md config.example.yml stage/Serenya-Linux/
-          tar -C stage -czf out/Serenya-Linux.tar.gz Serenya-Linux
+          tar -C stage -czf "out/${ASSET}_linux.tar.gz" Serenya-Linux
           expected="$(printf '%s\n' Serenya-Linux/ Serenya-Linux/LICENSE Serenya-Linux/README.md Serenya-Linux/config.example.yml Serenya-Linux/serenya)"
-          [[ "$(tar -tzf out/Serenya-Linux.tar.gz | LC_ALL=C sort)" == "$expected" ]] || { echo "unexpected archive contents" >&2; exit 1; }
-          mkdir smoke && tar -C smoke -xzf out/Serenya-Linux.tar.gz
+          [[ "$(tar -tzf "out/${ASSET}_linux.tar.gz" | LC_ALL=C sort)" == "$expected" ]] || { echo "unexpected archive contents" >&2; exit 1; }
+          mkdir smoke && tar -C smoke -xzf "out/${ASSET}_linux.tar.gz"
           smoke/Serenya-Linux/serenya status --config smoke/Serenya-Linux/config.example.yml
           {
             rustc -vV
@@ -65,7 +71,7 @@ jobs:
         with:
           name: linux
           path: |
-            serenya/out/Serenya-Linux.tar.gz
+            serenya/out/${{ env.ASSET }}_linux.tar.gz
             serenya/out/info-linux.txt
           retention-days: 1
           if-no-files-found: error
@@ -88,8 +94,8 @@ jobs:
       - name: Package and smoke test
         run: |
           mkdir out
-          cp target/release/serenya.exe out/Serenya-Windows.exe
-          out/Serenya-Windows.exe status --config config.example.yml
+          cp target/release/serenya.exe "out/${ASSET}_windows.exe"
+          "out/${ASSET}_windows.exe" status --config config.example.yml
           {
             rustc -vV
             echo "target: x86_64-pc-windows-msvc (portable x86-64 baseline)"
@@ -99,7 +105,7 @@ jobs:
         with:
           name: windows
           path: |
-            serenya/out/Serenya-Windows.exe
+            serenya/out/${{ env.ASSET }}_windows.exe
             serenya/out/info-windows.txt
           retention-days: 1
           if-no-files-found: error
@@ -166,9 +172,9 @@ jobs:
           cp LICENSE README.md config.example.yml stage/Serenya/
           expected="$(printf '%s\n' LICENSE README.md config.example.yml serenya)"
           [[ "$(cd stage/Serenya && printf '%s\n' * | LC_ALL=C sort)" == "$expected" ]] || { echo "unexpected image contents" >&2; exit 1; }
-          hdiutil create -volname Serenya -srcfolder stage/Serenya -ov -format UDZO out/Serenya-macOS.dmg
+          hdiutil create -volname Serenya -srcfolder stage/Serenya -ov -format UDZO "out/${ASSET}_macOS.dmg"
           # This runner is arm64: run the arm64 slice from the mounted image. The x86_64 slice was run natively in its own job.
-          hdiutil attach out/Serenya-macOS.dmg -mountpoint /tmp/serenya-dmg -nobrowse -readonly
+          hdiutil attach "out/${ASSET}_macOS.dmg" -mountpoint /tmp/serenya-dmg -nobrowse -readonly
           /tmp/serenya-dmg/serenya status --config /tmp/serenya-dmg/config.example.yml
           hdiutil detach /tmp/serenya-dmg
           { cat slices/info-macos-arm64.txt; echo "--- x86_64 slice ---"; cat slices/info-macos-x86_64.txt; echo "deployment target: 11.0, ad-hoc signed only"; } > out/info-macos.txt
@@ -198,15 +204,15 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          [[ "$(printf '%s\n' Serenya-* | wc -l)" == 3 ]] || { echo "expected exactly three assets" >&2; exit 1; }
+          [[ "$(printf '%s\n' serenya_* | wc -l)" == 3 ]] || { echo "expected exactly three assets" >&2; exit 1; }
           {
             echo "Standard portable builds."
             echo
             echo "| Asset | Platform | Minimum OS | SHA-256 |"
             echo "| --- | --- | --- | --- |"
-            echo "| \`Serenya-Windows.exe\` | Windows x86-64 | Windows 10 | \`$(sha256sum Serenya-Windows.exe | cut -d' ' -f1)\` |"
-            echo "| \`Serenya-macOS.dmg\` | macOS universal (Intel + Apple Silicon) | macOS 11 | \`$(sha256sum Serenya-macOS.dmg | cut -d' ' -f1)\` |"
-            echo "| \`Serenya-Linux.tar.gz\` | Linux x86-64 | glibc 2.35 (Ubuntu 22.04, Debian 12) | \`$(sha256sum Serenya-Linux.tar.gz | cut -d' ' -f1)\` |"
+            echo "| \`${ASSET}_windows.exe\` | Windows x86-64 | Windows 10 | \`$(sha256sum "${ASSET}_windows.exe" | cut -d' ' -f1)\` |"
+            echo "| \`${ASSET}_macOS.dmg\` | macOS universal (Intel + Apple Silicon) | macOS 11 | \`$(sha256sum "${ASSET}_macOS.dmg" | cut -d' ' -f1)\` |"
+            echo "| \`${ASSET}_linux.tar.gz\` | Linux x86-64 | glibc 2.35 (Ubuntu 22.04, Debian 12) | \`$(sha256sum "${ASSET}_linux.tar.gz" | cut -d' ' -f1)\` |"
             echo
             echo "**Signing:** none of these files is code-signed or notarized. Windows SmartScreen and macOS Gatekeeper will warn. The macOS binary carries an ad-hoc signature only (needed to run on Apple Silicon). Build provenance is attested by GitHub Actions."
             echo
@@ -222,13 +228,13 @@ jobs:
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/Serenya-*
+          subject-path: dist/serenya_*
 
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
           gh release create "$GITHUB_REF_NAME"
-          dist/Serenya-Windows.exe dist/Serenya-macOS.dmg dist/Serenya-Linux.tar.gz
+          "dist/${ASSET}_windows.exe" "dist/${ASSET}_macOS.dmg" "dist/${ASSET}_linux.tar.gz"
           --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME"
           --draft --verify-tag --notes-file notes.md
