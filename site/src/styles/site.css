@@ -929,6 +929,16 @@ table.facts thead td {
   background: var(--panel);
 }
 
+/* A sign that leads to a note under the figure. It must not make its line taller. */
+sup {
+  margin-left: 0.125em;
+  color: var(--soft);
+  font-size: 0.6875em;
+  font-weight: 400;
+  line-height: 0;
+  vertical-align: 0.45em;
+}
+
 .context {
   max-width: 80ch;
   margin: 1rem 0 0;

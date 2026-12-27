@@ -2,7 +2,16 @@ import * as specs from './figures';
 import type { Spec, Text } from './views';
 
 /** `source` goes into saved pictures. `extra` is what the table about a measurement does not already say. */
-type Entry = { id: string; spec: Spec; title: Text; context?: Text; source: Text; extra?: Text; method?: string };
+type Entry = {
+  id: string;
+  spec: Spec;
+  title: Text;
+  context?: Text;
+  notes?: { mark: string; text: Text }[];
+  source: Text;
+  extra?: Text;
+  method?: string;
+};
 const T = (en: string, vi: string): Text => ({ en, vi });
 const THREE = T('Median of 3 runs, no DAVE.', 'Trung vị của 3 lượt, không có DAVE.');
 const BUILDS = T(
@@ -20,9 +29,18 @@ export const captions = {
     spec: specs.engineLoad,
     title: T('Load by number of players', 'Tải theo số player'),
     context: T(
-      'When re-encoding, each program used its own default bitrate. It is in the metric menu. ** The 10 player runs come right after the start, while the code that started Serenya is still in memory. In a separate check it fell from 22.6 to 8.8 MiB after 90 seconds, while RezaletLink stayed at about 17 MiB.',
-      'Khi mã hóa lại, mỗi chương trình dùng bitrate mặc định của nó, xem trong mục chỉ số. ** Mức 10 player đo ngay sau khi bật, lúc mã khởi động của Serenya còn nằm trong RAM. Ở một lần kiểm tra riêng, sau 90 giây Serenya giảm từ 22,6 còn 8,8 MiB, RezaletLink giữ khoảng 17 MiB.',
+      'When re-encoding, each program used its own default bitrate. It is in the metric menu.',
+      'Khi mã hóa lại, mỗi chương trình dùng bitrate mặc định của nó, xem trong mục chỉ số.',
     ),
+    notes: [
+      {
+        mark: '**',
+        text: T(
+          'The 10 player runs come right after the start, while the code that started Serenya is still in memory. In a separate check it fell from 22.6 to 8.8 MiB after 90 seconds, while RezaletLink stayed at about 17 MiB.',
+          'Mức 10 player được đo ngay sau khi bật, lúc phần mã khởi động của Serenya vẫn còn chiếm RAM. Trong một lần đo riêng, sau 90 giây Serenya giảm từ 22.6 xuống 8.8 MiB, còn RezaletLink vẫn ở khoảng 17 MiB.',
+        ),
+      },
+    ],
     source: T(
       'Median of 3 runs, no DAVE. Serenya ran a day after the others, on the same machine. The 800 and 1000 player runs used Serenya 3e9c85a in a later, noisier session, so they are not joined to the other lines.',
       'Trung vị của 3 lượt, không có DAVE. Serenya đo sau các bên khác một ngày, trên cùng máy. Mức 800 và 1000 player dùng Serenya 3e9c85a trong buổi đo sau, nhiễu hơn, nên không nối vào các đường kia.',
@@ -47,9 +65,18 @@ export const captions = {
     spec: specs.engineCommands,
     title: T('Time from a command to the sound', 'Từ lúc gửi lệnh tới khi nghe thấy'),
     context: T(
-      '"Until heard" stops at the first packet that sounds different. "Until answered" stops at the reply. * Serenya answers play once it has asked for the voice channel, read the song and queued it. RezaletLink is given a voice connection and answers when the command arrives, so those two answers do not measure the same work.',
-      '"Tới khi nghe thấy" dừng ở gói đầu tiên có tiếng đã đổi. "Tới khi có trả lời" dừng khi chương trình đáp lại. * Serenya chỉ trả lời play khi đã xin vào phòng, đọc bài và xếp vào hàng đợi. RezaletLink được đưa sẵn kết nối thoại và trả lời ngay lúc nhận lệnh, nên hai câu trả lời đó không đo cùng một việc.',
+      '"Until heard" stops at the first packet that sounds different. "Until answered" stops at the reply.',
+      '"Tới khi nghe thấy" dừng ở gói đầu tiên có tiếng đã đổi. "Tới khi có trả lời" dừng khi chương trình đáp lại.',
     ),
+    notes: [
+      {
+        mark: '*',
+        text: T(
+          'Serenya answers play once it has asked for the voice channel, read the song and queued it. RezaletLink is given a voice connection and answers when the command arrives, so those two answers do not measure the same work.',
+          'Với lệnh play, Serenya chỉ phản hồi sau khi đã xin vào phòng, đọc thông tin bài và xếp bài vào hàng đợi. RezaletLink thì có sẵn kết nối thoại và phản hồi ngay khi nhận lệnh, nên hai con số này không đo cùng một việc.',
+        ),
+      },
+    ],
     source: T(
       'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 17 seeks and 5 resumes.',
       'Thời gian nghe thấy tính trên mọi mẫu của 3 lượt gộp lại, thời gian trả lời là trung vị của các lượt. Trong 150 lần thử mỗi lệnh, NodeLink hụt 17 lệnh seek và 5 lệnh resume.',

@@ -114,7 +114,8 @@ function context(lang: Lang, spec: Spec, load: Load, metric: Metric) {
   const { experiment, systems } = load;
   const get = (system: string, workload: string, x: number | null) => {
     const c = cell(lang, find(experiment, system, workload, x, metric), digits, load.counts ? null : spec.runs);
-    c.text += EXPLAINED[`${experiment} ${system} ${workload} ${x} ${metric}`] ?? '';
+    const mark = EXPLAINED[`${experiment} ${system} ${workload} ${x} ${metric}`];
+    if (mark) c.mark = mark;
     return c;
   };
   const base = {

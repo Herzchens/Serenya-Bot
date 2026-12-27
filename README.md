@@ -493,20 +493,20 @@ The built-in emoji artwork is embedded and the bot provisions missing applicatio
 | **Serenya benchmark harness** | | | | |
 | CPU cores ↓ | **0.277** | 0.533 | 0.894 | 0.546 |
 | Memory (PSS) ↓ | **89.1 MiB** | 105.9 MiB | 580.8 MiB | 811.7 MiB |
-| Memory (PSS), 10 players ↓ \*\* | 20.0 MiB | **16.7 MiB** | 299.8 MiB | 209.3 MiB |
+| Memory (PSS), 10 players ↓ <sup>\*\*</sup> | 20.0 MiB | **16.7 MiB** | 299.8 MiB | 209.3 MiB |
 | Audio delivery ↑ | 99.995% | **100.000%** | 99.995% | **100.000%** |
 | Packet interval (p99) ↓ | **20.16 ms** | 21.73 ms | 20.57 ms | 22.91 ms |
 | `play` until heard ↓ | **5.6 ms** | 33.6 ms | 118.8 ms | 57.6 ms |
-| `play` until answered ↓ \* | 3.4 ms | **1.3 ms** | 79.6 ms | 8.9 ms |
+| `play` until answered ↓ <sup>\*</sup> | 3.4 ms | **1.3 ms** | 79.6 ms | 8.9 ms |
 | **RezaletLink rl-tools (modified), older builds** | | | | |
 | CPU cores ↓ | **0.373** | 0.933 | 1.211 | 1.096 |
 | Memory (PSS) ↓ | 160.5 MiB | **115.0 MiB** | 522.2 MiB | 772.4 MiB |
 | Packet delivery ↑ | 100% | 100% | 100% | 100% |
 | Packet interval (p99) ↓ | **20 ms** | 26 ms | 23 ms | 36 ms |
 
-\* Serenya answers `play` once it has asked for the voice channel, read the song and queued it. RezaletLink is given a voice connection and answers when the command arrives, so the two answers do not measure the same work.
+<sup>\*</sup> Serenya answers `play` once it has asked for the voice channel, read the song and queued it. RezaletLink is given a voice connection and answers when the command arrives, so the two answers do not measure the same work.
 
-\*\* Measured right after the start, while the code that started Serenya is still in memory. In a separate check it fell from 22.6 to 8.8 MiB after 90 seconds, while RezaletLink stayed at about 17 MiB.
+<sup>\*\*</sup> Measured right after the start, while the code that started Serenya is still in memory. In a separate check it fell from 22.6 to 8.8 MiB after 90 seconds, while RezaletLink stayed at about 17 MiB.
 
 PSS leaves out the music that Linux holds in network buffers. In a separate check with 300 players that was 109 MiB for Serenya and 47 MiB for RezaletLink, so RezaletLink used less when both are added up.
 

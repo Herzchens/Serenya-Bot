@@ -11,6 +11,8 @@ export type Cell = {
   lo: number | null;
   hi: number | null;
   text: string;
+  /** Leads to a note under the figure. */
+  mark?: string;
   range: string;
   notes: string[];
   status: Status;
@@ -93,10 +95,12 @@ export function bars(lang: Lang, items: Item[], counts = false, baseline: number
         c.v === null
           ? ''
           : `<span class="bar" aria-hidden="true"><i class="fill${c.rank === null && c.status !== 'ok' ? ' hollow' : ''}" style="width:${at(c.v)};--c:${tone(id)}"></i></span>`;
-      return `<li>${place(lang, c)}<span class="who">${link(lang, id, name)}</span>${bar}<span class="value">${c.text}${ratio}</span><span class="note">${notes}</span></li>`;
+      return `<li>${place(lang, c)}<span class="who">${link(lang, id, name)}</span>${bar}<span class="value">${shown(c)}${ratio}</span><span class="note">${notes}</span></li>`;
     })
     .join('')}</ol>`;
 }
+/** The value of a cell with the sign of its note. */
+export const shown = (c: Cell) => c.text + (c.mark ? `<sup>${c.mark}</sup>` : '');
 export const caution = (note: string) => (note ? `<p class="caution">${icons.info}<span>${note}</span></p>` : '');
 
 /** What stands under a chart: the legend, and the ranking with values, ranges and what failed. */
@@ -112,7 +116,7 @@ export function ranking(lang: Lang, v: View, baseline: number | null = null): st
   return `${own ? '' : legend()}<p class="at">${word}. ${at}</p><ol class="ranking">${items
     .map(
       ({ id, name, mark, cell: c }) =>
-        `<li>${place(lang, c)}${own ? sign(v.kind, id, mark) : ''}<span class="who">${link(lang, id, name)}</span><span class="value">${c.text}</span><span class="note">${[c.range, ...remarks(lang, c)].filter(Boolean).join(', ')}</span></li>`,
+        `<li>${place(lang, c)}${own ? sign(v.kind, id, mark) : ''}<span class="who">${link(lang, id, name)}</span><span class="value">${shown(c)}</span><span class="note">${[c.range, ...remarks(lang, c)].filter(Boolean).join(', ')}</span></li>`,
     )
     .join('')}</ol>${caution(note)}`;
 }

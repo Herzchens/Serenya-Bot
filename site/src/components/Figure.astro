@@ -10,7 +10,7 @@ import { base, home } from '../lib/paths';
 import { tested } from '../lib/tested';
 const { name, lang } = Astro.props as { name: Name; lang: Lang };
 const t = strings[lang];
-const { id, spec, title, context, source, extra, method } = entry(name);
+const { id, spec, title, context, notes, source, extra, method } = entry(name);
 const figure = build(lang, spec);
 const first = figure.a.options[0];
 const workload = (a: string) => figure.a.options.find((o) => o.id === a)!.label;
@@ -125,6 +125,11 @@ const facts: [string, string[]][] = [
     ))}
   </div>
   {context && <p class="context">{context[lang]}</p>}
+  {notes?.map((n) => (
+    <p class="context">
+      <sup>{n.mark}</sup> {n.text[lang]}
+    </p>
+  ))}
   <script is:inline type="application/json" class="views" set:html={JSON.stringify(figure.views).replaceAll('<', '\\u003c')} />
   <figcaption>
     <details class="more tune" hidden>

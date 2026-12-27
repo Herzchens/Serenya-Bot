@@ -7,7 +7,10 @@ const { cell, lang } = Astro.props as { cell: Cell; lang: Lang };
 <td>
   <span class="value">
     <Fragment set:html={cell.status === 'missing' ? '' : place(lang, cell)} />
-    {cell.text}
+    <span>
+      {cell.text}
+      {cell.mark && <sup>{cell.mark}</sup>}
+    </span>
   </span>
   {cell.range && <span class="note">{cell.range}</span>}
   {remarks(lang, cell).map((n) => (
