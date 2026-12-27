@@ -27,11 +27,13 @@ pub(super) struct Usage {
 }
 
 async fn usage() -> Result<Usage, sysinfo::Error> {
-    let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
+    // Linux lists threads as processes too, and reading each takes most of the
+    // time. They share the memory of theirs, so none is asked for.
+    let kind = ProcessRefreshKind::nothing()
+        .with_cpu()
+        .with_memory()
+        .without_tasks();
     let mut system = System::new()?;
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
-    // CPU usage is the difference between two samples.
-    tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL).await;
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     let root = Pid::from_u32(std::process::id());
     let mut tree = vec![root];
@@ -40,20 +42,19 @@ async fn usage() -> Result<Usage, sysinfo::Error> {
         let parent = tree[next];
         next += 1;
         for (pid, process) in system.processes() {
-            // Threads are listed as processes on Linux and share memory.
-            if process.parent() == Some(parent)
-                && process.thread_kind().is_none()
-                && !tree.contains(pid)
-            {
+            if process.parent() == Some(parent) && !tree.contains(pid) {
                 tree.push(*pid);
             }
         }
     }
+    // CPU usage is the difference between two samples.
+    tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL).await;
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&tree), true, kind);
     let members = tree.iter().filter_map(|pid| system.process(*pid));
     Ok(Usage {
         cpu_percent: members.clone().map(|p| p.cpu_usage()).sum(),
-        memory: members.map(|p| p.memory()).sum(),
-        processes: tree.len(),
+        memory: members.clone().map(|p| p.memory()).sum(),
+        processes: members.count(),
     })
 }
 
@@ -406,5 +407,43 @@ impl App {
         crate::language::use_configured(&config.bot)?;
         self.replace_config(config);
         Ok(Reply::ok(tr!("admin.reloaded")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    /// Runs only as the child of the test below, until that ends it.
+    #[test]
+    fn helper() {
+        if std::env::var_os("SERENYA_HELPER").is_some() {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn counts_this_process_and_its_children() {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app::admin::tests::helper"])
+            .env("SERENYA_HELPER", "1")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let busy = std::thread::spawn(|| {
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_secs(1) {
+                std::hint::spin_loop();
+            }
+        });
+        let usage = usage().await;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        busy.join().unwrap();
+        let usage = usage.unwrap();
+        assert!(usage.processes >= 2, "{}", usage.processes);
+        assert!(usage.memory > 1024 * 1024, "{}", usage.memory);
+        assert!(usage.cpu_percent > 0.0, "{}", usage.cpu_percent);
     }
 }
