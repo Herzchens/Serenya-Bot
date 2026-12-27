@@ -1,0 +1,24 @@
+---
+import type { Lang } from '../lib/i18n';
+import { runs } from '../lib/paths';
+/** The pages show the newest run, so a link to a page of an older one leads to the same page of the newest. */
+type Props = { lang: Lang; page?: string };
+const { lang, page = '' } = Astro.props;
+const to = runs(lang) + page;
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <title>{lang === 'vi' ? 'Trang đã chuyển' : 'This page has moved'}</title>
+    <meta http-equiv="refresh" content={`0;url=${to}`} />
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href={new URL(to, Astro.site)} />
+  </head>
+  <body>
+    <p>
+      <a href={to}>{lang === 'vi' ? 'Tới lần đo mới nhất' : 'Go to the newest run'}</a>
+    </p>
+  </body>
+</html>

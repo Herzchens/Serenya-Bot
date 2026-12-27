@@ -205,7 +205,6 @@ export const date = (lang: Lang, iso: string) =>
 export const translated: Record<string, Record<Lang, string>> = {
   before: { en: 'Before', vi: 'Trước' },
   after: { en: 'After', vi: 'Sau' },
-  'resonare-paced': { en: 'Resonare, old limit', vi: 'Resonare, giới hạn cũ' },
 };
 export const tools: Record<string, Record<Lang, string>> = {
   'whole-system': { en: 'Serenya benchmark suite, the whole program', vi: 'Công cụ đo của Serenya, cả chương trình' },

@@ -20,12 +20,12 @@ export const captions = {
     spec: specs.engineLoad,
     title: T('Load by number of players', 'Tải theo số player'),
     context: T(
-      'When re-encoding, each program used its own default bitrate. It is in the metric menu.',
-      'Khi mã hóa lại, mỗi chương trình dùng bitrate mặc định của nó, xem trong mục chỉ số.',
+      'When re-encoding, each program used its own default bitrate. It is in the metric menu. ** The 10 player runs come right after the start, while the code that started Serenya is still in memory. In a separate check it fell from 22.6 to 8.8 MiB after 90 seconds, while RezaletLink stayed at about 17 MiB.',
+      'Khi mã hóa lại, mỗi chương trình dùng bitrate mặc định của nó, xem trong mục chỉ số. ** Mức 10 player đo ngay sau khi bật, lúc mã khởi động của Serenya còn nằm trong RAM. Ở một lần kiểm tra riêng, sau 90 giây Serenya giảm từ 22,6 còn 8,8 MiB, RezaletLink giữ khoảng 17 MiB.',
     ),
     source: T(
-      'Median of 3 runs, no DAVE. The 800 and 1000 player runs used Serenya 3e9c85a in a later, noisier session, so they are not joined to the other lines.',
-      'Trung vị của 3 lượt, không có DAVE. Mức 800 và 1000 player dùng Serenya 3e9c85a trong buổi đo sau, nhiễu hơn, nên không nối vào các đường kia.',
+      'Median of 3 runs, no DAVE. Serenya ran a day after the others, on the same machine. The 800 and 1000 player runs used Serenya 3e9c85a in a later, noisier session, so they are not joined to the other lines.',
+      'Trung vị của 3 lượt, không có DAVE. Serenya đo sau các bên khác một ngày, trên cùng máy. Mức 800 và 1000 player dùng Serenya 3e9c85a trong buổi đo sau, nhiễu hơn, nên không nối vào các đường kia.',
     ),
   },
   engineEqual: {
@@ -47,12 +47,12 @@ export const captions = {
     spec: specs.engineCommands,
     title: T('Time from a command to the sound', 'Từ lúc gửi lệnh tới khi nghe thấy'),
     context: T(
-      '"Until heard" stops at the first packet that sounds different. "Until answered" stops at the reply.',
-      '"Tới khi nghe thấy" dừng ở gói đầu tiên có tiếng đã đổi. "Tới khi có trả lời" dừng khi chương trình đáp lại.',
+      '"Until heard" stops at the first packet that sounds different. "Until answered" stops at the reply. * Serenya answers play once it has asked for the voice channel, read the song and queued it. RezaletLink is given a voice connection and answers when the command arrives, so those two answers do not measure the same work.',
+      '"Tới khi nghe thấy" dừng ở gói đầu tiên có tiếng đã đổi. "Tới khi có trả lời" dừng khi chương trình đáp lại. * Serenya chỉ trả lời play khi đã xin vào phòng, đọc bài và xếp vào hàng đợi. RezaletLink được đưa sẵn kết nối thoại và trả lời ngay lúc nhận lệnh, nên hai câu trả lời đó không đo cùng một việc.',
     ),
     source: T(
-      'Heard times come from all samples of 3 runs together, answers are the median of the runs. NodeLink missed 10 seeks and 2 resumes.',
-      'Thời gian nghe thấy tính trên mọi mẫu của 3 lượt gộp lại, thời gian trả lời là trung vị của các lượt. NodeLink hụt 10 lệnh seek và 2 lệnh resume.',
+      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 17 seeks and 5 resumes.',
+      'Thời gian nghe thấy tính trên mọi mẫu của 3 lượt gộp lại, thời gian trả lời là trung vị của các lượt. Trong 150 lần thử mỗi lệnh, NodeLink hụt 17 lệnh seek và 5 lệnh resume.',
     ),
   },
   engineStart: { id: 'engine-start', spec: specs.engineStart, title: T('Start and idle', 'Khởi động và lúc rảnh'), source: THREE },
@@ -60,10 +60,6 @@ export const captions = {
     id: 'engine-left',
     spec: specs.engineLeft,
     title: T('Memory kept after everyone left', 'RAM còn giữ sau khi mọi người rời phòng'),
-    context: T(
-      'Serenya was changed after this run to give the memory back sooner. The result is on the Versions page.',
-      'Sau lượt đo này Serenya đã được sửa để trả RAM sớm hơn. Kết quả ở trang Trước và sau.',
-    ),
     source: THREE,
   },
   engineLimits: {
@@ -89,8 +85,8 @@ export const captions = {
       'Khi mã hóa lại, mỗi bot dùng bitrate mặc định của nó, xem trong mục chỉ số.',
     ),
     source: T(
-      'Median of 3 runs, Serenya 173e980, no DAVE. Bitrates differ between the bots and are in the metric menu.',
-      'Trung vị của 3 lượt, Serenya 173e980, không có DAVE. Bitrate của các bot khác nhau, xem trong mục chỉ số.',
+      'Median of 3 runs, no DAVE. Serenya ran a day after the others, on the same machine. Bitrates differ between the bots and are in the metric menu.',
+      'Trung vị của 3 lượt, không có DAVE. Serenya đo sau các bên khác một ngày, trên cùng máy. Bitrate của các bot khác nhau, xem trong mục chỉ số.',
     ),
   },
   botCommands: {
@@ -102,8 +98,8 @@ export const captions = {
     spec: specs.botCommands,
     title: T('Time from a command to the sound', 'Từ lúc gửi lệnh tới khi nghe thấy'),
     context: T(
-      'Bots that lack a command are not shown for it. MusicBot has no stop or filter, Muse has no filter.',
-      'Bot không có một lệnh thì không xuất hiện trong kết quả của lệnh đó. MusicBot không có stop và filter, Muse không có filter.',
+      'Bots that lack a command are not shown for it. MusicBot has no stop or filter, Muse has no filter. The sound never changed after a replay on MusicBot or a seek on Muse.',
+      'Bot không có một lệnh thì không xuất hiện trong kết quả của lệnh đó. MusicBot không có stop và filter, Muse không có filter. Sau lệnh replay ở MusicBot và lệnh seek ở Muse, tiếng không hề đổi.',
     ),
     source: T(
       'Heard times come from all samples of 3 runs together, answers are the median of the runs.',
@@ -144,8 +140,8 @@ export const captions = {
     title: T('Lookups on the real services', 'Tra cứu trên dịch vụ thật'),
     method: 'resolvers',
     context: T(
-      'Tools that cannot do a lookup are not shown for it.',
-      'Công cụ không hỗ trợ một loại tra cứu thì không xuất hiện trong kết quả của loại đó.',
+      'Tools that cannot do a lookup are not shown for it. Resonare kept its connections warm, as it does inside Serenya. The others ran with their defaults.',
+      'Công cụ không hỗ trợ một loại tra cứu thì không xuất hiện trong kết quả của loại đó. Resonare giữ sẵn kết nối, giống khi chạy trong Serenya. Các bên khác chạy theo mặc định.',
     ),
     source: T(
       'Median of the successful lookups over 5 rounds. Times depend on the network and the hour.',
@@ -160,10 +156,6 @@ export const captions = {
     source: T('Median of 5 rounds.', 'Trung vị của 5 vòng.'),
   },
   bandcamp: {
-    extra: T(
-      'In the earlier session Bandcamp answered slowly, and yt-dlp lacked a library it asks for.',
-      'Ở buổi trước, Bandcamp trả lời chậm và yt-dlp còn thiếu một thư viện mà nó yêu cầu.',
-    ),
     id: 'bandcamp',
     spec: specs.bandcamp,
     title: T('Bandcamp', 'Bandcamp'),
@@ -172,10 +164,7 @@ export const captions = {
       'From this network, yt-dlp was stopped by a bot check on every try. For one search term, no program found anything.',
       'Từ mạng này, yt-dlp lần nào cũng bị trang chống bot chặn lại. Có một từ khóa mà không chương trình nào tìm ra kết quả.',
     ),
-    source: T(
-      'Median of the successful lookups over 5 rounds. In the earlier session Bandcamp answered slowly and yt-dlp lacked a library it asks for.',
-      'Trung vị của các lượt thành công trong 5 vòng. Ở buổi trước, Bandcamp trả lời chậm và yt-dlp còn thiếu một thư viện mà nó yêu cầu.',
-    ),
+    source: T('Median of the successful lookups over 5 rounds.', 'Trung vị của các lượt thành công trong 5 vòng.'),
   },
   local: {
     id: 'local-lookup',
@@ -183,8 +172,8 @@ export const captions = {
     title: T('Direct links without the internet', 'Link trực tiếp, không qua internet'),
     method: 'resolvers',
     context: T(
-      'Resonare ran behind a minimal HTTP server and the others as full audio servers, which favours Resonare. The old limit held every source to 10 requests per second.',
-      'Resonare chạy sau một server HTTP tối giản, các chương trình khác là audio server đầy đủ, nên so sánh này có lợi cho Resonare. Giới hạn cũ giữ mọi nguồn ở 10 yêu cầu mỗi giây.',
+      'Resonare ran behind a minimal HTTP server and the others as full audio servers, which favours Resonare.',
+      'Resonare chạy sau một server HTTP tối giản, các chương trình khác là audio server đầy đủ, nên so sánh này có lợi cho Resonare.',
     ),
     source: T('Median of 3 runs.', 'Trung vị của 3 lượt.'),
   },

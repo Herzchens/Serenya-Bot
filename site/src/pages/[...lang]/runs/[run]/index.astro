@@ -1,8 +1,10 @@
 ---
+import Moved from '../../../../components/Moved.astro';
 import View from '../../../../components/Overview.astro';
 import { snapshot } from '../../../../lib/data';
-import { languages } from '../../../../lib/paths';
-export const getStaticPaths = () => languages.map((l) => ({ params: { ...l.params, run: snapshot }, props: l.props }));
+import { languages, published } from '../../../../lib/paths';
+export const getStaticPaths = () => published.flatMap((run) => languages.map((l) => ({ params: { ...l.params, run }, props: l.props })));
+const { lang } = Astro.props;
 ---
 
-<View lang={Astro.props.lang} page={`runs/${snapshot}/`} />
+{Astro.params.run === snapshot ? <View lang={lang} page={`runs/${snapshot}/`} /> : <Moved lang={lang} />}

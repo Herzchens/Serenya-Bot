@@ -235,21 +235,11 @@ const BANDCAMP = [
   C('bc-album', 'Album', 'Album'),
   C('bc-search', 'Search', 'Tìm kiếm'),
 ];
-const session = (experiment: string, en: string, vi: string): Load[] =>
-  look(experiment, BANDCAMP, RESOLVERS).map((l) => ({
-    ...l,
-    id: `${experiment}.${l.id}`,
-    workload: l.id,
-    name: T(`${l.name.en}${en}`, `${l.name.vi}${vi}`),
-  }));
 export const bandcamp: Spec = {
   menu: 'lookup',
   runs: 5,
   metrics: ['lookup_ms', 'lookup_cpu'],
-  loads: [
-    ...session('bandcamp', '', ''),
-    ...session('bandcamp-first', ' (earlier session, slow Bandcamp)', ' (buổi trước, Bandcamp chậm)'),
-  ],
+  loads: look('bandcamp', BANDCAMP, RESOLVERS),
 };
 export const local: Spec = {
   menu: 'workload',
@@ -261,7 +251,7 @@ export const local: Spec = {
       name: T('Direct links on a local server', 'Link trực tiếp trên server cục bộ'),
       experiment: 'local-lookup',
       rows: 'systems',
-      systems: ['resonare', 'rezaletlink', 'lavalink', 'nodelink', 'resonare-paced'],
+      systems: ['resonare', 'rezaletlink', 'lavalink', 'nodelink'],
     },
   ],
 };

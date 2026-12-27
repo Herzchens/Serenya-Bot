@@ -15,7 +15,6 @@ export const tested: Record<string, Text> = {
   quality: { en: 'Sound after re-encoding', vi: 'Âm thanh sau khi mã hóa lại' },
   resolvers: { en: 'YouTube and SoundCloud lookups', vi: 'Tra cứu YouTube và SoundCloud' },
   bandcamp: { en: 'Bandcamp lookups', vi: 'Tra cứu Bandcamp' },
-  'bandcamp-first': { en: 'Bandcamp lookups, earlier session', vi: 'Tra cứu Bandcamp, buổi trước' },
   'local-lookup': { en: 'Direct links from a local server', vi: 'Link trực tiếp từ server cục bộ' },
   'memory-fix': { en: 'Giving memory back after everyone left', vi: 'Trả RAM sau khi mọi người rời phòng' },
   dependencies: { en: 'Fewer dependencies', vi: 'Cắt bớt thư viện phụ thuộc' },

@@ -1,3 +1,4 @@
+import manifest from '../../public/data/manifest.json';
 import { snapshot } from './data';
 import type { Lang } from './i18n';
 
@@ -9,3 +10,5 @@ export const languages: { params: { lang: string | undefined }; props: { lang: L
   { params: { lang: undefined }, props: { lang: 'en' } },
   { params: { lang: 'vi' }, props: { lang: 'vi' } },
 ];
+/** Every run that ever had pages, the newest first. */
+export const published = manifest.snapshots.map((s) => s.id);

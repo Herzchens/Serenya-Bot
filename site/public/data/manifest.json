@@ -1,7 +1,35 @@
 {
   "schemaVersion": 2,
-  "latest": "2026-12-18",
+  "latest": "2026-12-27",
   "snapshots": [
+    {
+      "id": "2026-12-27",
+      "revision": 1,
+      "changes": [
+        "Measured again: engines, bots, resolvers, bandcamp and local-lookup. The rest is carried over from 2026-12-18 with its own date and versions.",
+        "Dropped: bandcamp-first, and resonare-paced in local-lookup. Both are in the archive of 2026-12-18."
+      ],
+      "measured": "2026-12-17/2026-12-27",
+      "serenya": "c410f27",
+      "rows": 3280,
+      "files": [
+        {
+          "path": "data/2026-12-27.csv",
+          "bytes": 221133,
+          "sha256": "bab2fa197f8fe2f92b656576fa8e5502055cc51a08f47e11a5d7ce13ff1ddf0f"
+        },
+        {
+          "path": "data/2026-12-27.json",
+          "bytes": 634828,
+          "sha256": "fedb0b8ed5baffa11a887c44b7c6a5a6dfb47f554321189cda83daf9ced43eb6"
+        },
+        {
+          "path": "data/2026-12-27.md",
+          "bytes": 268454,
+          "sha256": "5a5e78d5af840990d4e946953cc0c5176409c72ee680ad7e4ce4341d4b928215"
+        }
+      ]
+    },
     {
       "id": "2026-12-18",
       "revision": 2,
@@ -14,21 +42,12 @@
       "rows": 3368,
       "files": [
         {
-          "path": "data/2026-12-18.csv",
-          "bytes": 227785,
-          "sha256": "7158cad3c45e354b59cee9dbd85ee06ea08e7c77ae9e89d89948df6bb70d0055"
-        },
-        {
-          "path": "data/2026-12-18.json",
-          "bytes": 652966,
-          "sha256": "fc202415d94665530d789c8097b448a9296a614e86753276f38e35dcd837cd46"
-        },
-        {
-          "path": "data/2026-12-18.md",
-          "bytes": 275904,
-          "sha256": "1ebaa6f9aee212b19c1dec2c619bb0a3e188914142cbdd27d5852cbcd157510a"
+          "path": "data/2026-12-18.zip",
+          "bytes": 121403,
+          "sha256": "015963afde5dd19b80da333ab4720a60e62925c4dbce61e959270f727d390024"
         }
-      ]
+      ],
+      "serenya": "173e980, 3e9c85a"
     }
   ]
 }

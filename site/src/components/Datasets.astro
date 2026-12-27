@@ -43,20 +43,18 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
       </p>
     </div>
     <div>
-      <h2>{en ? 'Revision 2' : 'Bản sửa 2'}</h2>
+      <h2>{en ? 'New in this run' : 'Có gì mới trong lần đo này'}</h2>
       <ul class="prose">
         {(en
           ? [
-              'The old column "delivered" held two different things. It is now split into audio_delivered and packets_delivered.',
-              'The DAVE runs only counted packets. Their values no longer carry an audio name.',
-              'New for the DAVE runs: share of encrypted packets, packets that could not be decrypted, lost packets, gaps, errors, wakeups and threads.',
-              'New for every experiment: date, versions, test tool, runs and limits. New for every metric: unit, direction and precision.',
+              'Measured again: bots, engines, resolvers, bandcamp and local-lookup. Everything else keeps the date and the version it had.',
+              'Serenya ran a day after the other bots and audio servers, with the same files and settings on the same machine.',
+              'Gone: the earlier Bandcamp session and Resonare with its old request limit. Both are in the archive of 18 December.',
             ]
           : [
-              'Cột "delivered" cũ chứa hai thứ khác nhau. Giờ nó được tách thành audio_delivered và packets_delivered.',
-              'Các lượt DAVE chỉ đếm gói, nên số của chúng không còn được gọi là âm thanh.',
-              'Mới cho các lượt DAVE: tỷ lệ gói được mã hóa, gói không giải mã được, gói mất, khoảng ngắt, lỗi, số lần thức và số luồng.',
-              'Mới cho mọi nhóm đo: ngày, phiên bản, công cụ đo, số lượt và giới hạn. Mới cho mọi chỉ số: đơn vị, cao hay thấp là tốt, và độ chính xác.',
+              'Đã đo lại: bots, engines, resolvers, bandcamp và local-lookup. Các nhóm khác giữ nguyên ngày đo và phiên bản cũ.',
+              'Serenya đo sau các bot và audio server khác một ngày, cùng file nhạc, cấu hình và máy.',
+              'Đã bỏ: buổi đo Bandcamp trước đó và Resonare với giới hạn yêu cầu cũ. Cả hai có trong file nén của ngày 18/12.',
             ]
         ).map((x) => (
           <li>{x}</li>

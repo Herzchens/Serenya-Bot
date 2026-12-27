@@ -56,7 +56,10 @@ const parts =
             </li>
             <li>Each server or bot could use up to 8 GiB of RAM and no swap. The small server tests gave it 512 or 256 MiB instead.</li>
             <li>Every program was restarted for each run, and the order rotated between runs.</li>
-            <li>CPU and memory cover the whole container, child processes included. Memory is PSS.</li>
+            <li>
+              CPU and memory cover the whole container, child processes included. Memory is PSS, which leaves out the music that Linux holds
+              in its network buffers. With 600 players that was 207 MiB for Serenya and 120 MiB for RezaletLink.
+            </li>
             <li>
               The listener recorded when each packet arrived and decoded it. Two shares come out of this. <strong>Packets delivered</strong>{' '}
               counts everything that arrived. <strong>Music heard</strong> leaves out the silence that a program put in when it had no music
@@ -262,7 +265,10 @@ const parts =
             </li>
             <li>Mỗi server hoặc bot được dùng tối đa 8 GiB RAM, không có swap. Riêng bài đo máy yếu chỉ cấp 512 hoặc 256 MiB.</li>
             <li>Mỗi lượt đều khởi động lại chương trình được đo, và thứ tự các chương trình xoay vòng giữa các lượt.</li>
-            <li>CPU và RAM tính cho cả container, gồm mọi tiến trình con. RAM là PSS.</li>
+            <li>
+              CPU và RAM tính cho cả container, gồm mọi tiến trình con. RAM là PSS, không gồm phần nhạc mà Linux giữ trong bộ đệm mạng. Ở
+              600 player, phần đó là 207 MiB với Serenya và 120 MiB với RezaletLink.
+            </li>
             <li>
               Chương trình nghe ghi lại thời điểm nhận từng gói, rồi giải mã gói đó. Từ đây có hai tỷ lệ. <strong>Gói tới nơi</strong> đếm
               mọi gói đã tới. <strong>Nhạc nghe được</strong> không tính phần im lặng mà chương trình tự chèn khi chưa có nhạc để phát.

@@ -4,8 +4,9 @@
 
 - [Methodology](https://herzchens.github.io/Serenya-Bot/methodology/): setup, what is not equal, limits
 - [Summary](https://herzchens.github.io/Serenya-Bot/summary.md): main results and rules for quoting them, read this first
-- [Results as Markdown](https://herzchens.github.io/Serenya-Bot/data/2026-12-18.md): every value, about 280 kB
-- [Results as JSON](https://herzchens.github.io/Serenya-Bot/data/2026-12-18.json)
-- [Results as CSV](https://herzchens.github.io/Serenya-Bot/data/2026-12-18.csv)
+- [Results as Markdown](https://herzchens.github.io/Serenya-Bot/data/2026-12-27.md): every value, about 280 kB
+- [Results as JSON](https://herzchens.github.io/Serenya-Bot/data/2026-12-27.json)
+- [Results as CSV](https://herzchens.github.io/Serenya-Bot/data/2026-12-27.csv)
+- [Older results](https://herzchens.github.io/Serenya-Bot/history/): one archive for each earlier run
 - [Manifest with checksums](https://herzchens.github.io/Serenya-Bot/data/manifest.json)
 - [Source code](https://github.com/Herzchens/Serenya-Bot)

@@ -45,6 +45,13 @@ const blank = (text: string, status: Status = 'missing'): Cell => ({
   rank: null,
 });
 
+/** Values that the text under their figure explains, with the sign that leads there: experiment, system, workload, step, metric. */
+const EXPLAINED: Record<string, string> = {
+  'engines serenya play null ack_p50': '*',
+  'engines serenya play null ack_p99': '*',
+  'engines serenya pass 10 pss': '**',
+};
+
 /** The share that decides whether a run did its work: music where music was checked, packets where only packets were counted. */
 const share = (experiment: string, system: string, workload: string, x: number | null) =>
   find(experiment, system, workload, x, 'audio_delivered') ?? find(experiment, system, workload, x, 'packets_delivered');
@@ -105,8 +112,11 @@ function context(lang: Lang, spec: Spec, load: Load, metric: Metric) {
   const digits = spec.digits?.[metric] ?? m.digits;
   const all = COUNTS_FAILURE.has(metric);
   const { experiment, systems } = load;
-  const get = (system: string, workload: string, x: number | null) =>
-    cell(lang, find(experiment, system, workload, x, metric), digits, load.counts ? null : spec.runs);
+  const get = (system: string, workload: string, x: number | null) => {
+    const c = cell(lang, find(experiment, system, workload, x, metric), digits, load.counts ? null : spec.runs);
+    c.text += EXPLAINED[`${experiment} ${system} ${workload} ${x} ${metric}`] ?? '';
+    return c;
+  };
   const base = {
     a: load.id,
     b: metric,

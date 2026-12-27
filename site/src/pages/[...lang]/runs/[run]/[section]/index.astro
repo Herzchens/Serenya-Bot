@@ -1,15 +1,16 @@
 ---
+import Moved from '../../../../../components/Moved.astro';
 import View from '../../../../../components/Section.astro';
 import { sections, type Section } from '../../../../../lib/captions';
 import { snapshot } from '../../../../../lib/data';
-import { languages } from '../../../../../lib/paths';
+import { languages, published } from '../../../../../lib/paths';
 export const getStaticPaths = () =>
-  languages.flatMap((l) =>
-    (Object.keys(sections) as Section[]).map((section) => ({
-      params: { ...l.params, run: snapshot, section },
-      props: { ...l.props, section },
-    })),
+  published.flatMap((run) =>
+    languages.flatMap((l) =>
+      (Object.keys(sections) as Section[]).map((section) => ({ params: { ...l.params, run, section }, props: { ...l.props, section } })),
+    ),
   );
+const { lang, section } = Astro.props;
 ---
 
-<View lang={Astro.props.lang} section={Astro.props.section} />
+{Astro.params.run === snapshot ? <View lang={lang} section={section} /> : <Moved lang={lang} page={`${section}/`} />}

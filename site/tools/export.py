@@ -1,25 +1,27 @@
-"""export.py RAW_17 RAW_18 SITE: the public data set, computed from the raw result lines.
+"""export.py ID RAW SITE: the public data set, from the raw result lines of what was measured again.
 
-Only the fields listed here leave the raw files. Writes src/data and public/data.
+RAW/experiments.json names the experiments and the files next to it. Every other
+experiment comes from the snapshot before, with its own date and versions. That
+snapshot becomes one archive in public/data. Only the fields listed here leave
+the raw files.
 """
 
 import collections
 import csv
 import functools
 import hashlib
+import io
 import itertools
 import json
-import re
 import statistics
 import sys
+import zipfile
 from pathlib import Path
 
-RAW17, RAW18, SITE = map(Path, sys.argv[1:4])
-SNAPSHOT = "2026-12-18"
-ENGINES = ["serenya", "rezaletlink", "lavalink", "nodelink"]
+SNAPSHOT, RAW, SITE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 COMMANDS = ["play", "replay", "skip", "seek", "pause", "resume", "filter", "stop"]
 CASES = ["first-video", "video", "audio", "audio-again", "search-youtube", "playlist", "sc-track", "sc-search", "sc-set"]
-BOTS = ["serenya", "redbot", "musicbot", "muse"]
+BANDCAMP = ["bc-track", "bc-audio", "bc-audio-again", "bc-album", "bc-search"]
 METRICS = {  # metric: unit, direction, published precision (digits shown and used for ranks)
     "cores": ("cores", "lower", 3),
     "pss": ("MiB", "lower", 0),
@@ -74,116 +76,6 @@ METRICS = {  # metric: unit, direction, published precision (digits shown and us
     "opened_p50": ("ms", "lower", 0),
     "opened_p99": ("ms", "lower", 0),
     "decoders_running": ("threads", "lower", 0),
-}
-COMPARED = {"serenya": "173e980", "rezaletlink": "1.7.1", "lavalink": "4.3.0", "nodelink": "3.10.0"}
-LATER = COMPARED | {"serenya": "3e9c85a"}
-FINDERS = {
-    "resonare": "17 Dec 2026, before a1d8fb1",
-    "yt-dlp": "2026.12.12",
-    "yt-dlp-cli": "2026.12.12",
-    "newpipe": "0.27.1",
-    "youtubeexplode": "6.6.4",
-    "youtube.js": "18.3.0",
-    "kkdai": "2.10.8",
-    "lavalink": "4.3.0",
-    "nodelink": "3.10.0",
-    "rezaletlink": "1.7.1",
-}
-PAIR = {"before": "2f0a75a", "after": "0170da5"}
-# experiment: harness, day, runs, what the delivery share counts, versions, limits.
-# Experiments with another harness, day or build must not be joined.
-EXPERIMENTS = {
-    "engines": ("whole-system", "2026-12-17", 3, "audio", COMPARED, "No DAVE. Re-encoding at each system's own default bitrate."),
-    "bots": (
-        "whole-system",
-        "2026-12-17",
-        3,
-        "audio",
-        {"serenya": "173e980", "redbot": "3.5.26", "musicbot": "2861810", "muse": "2.12.2"},
-        "No DAVE. Bitrates differ.",
-    ),
-    "engines-top": ("whole-system", "2026-12-18", 3, "audio", LATER, "No DAVE. Noisier session than engines."),
-    "engines-equal": ("whole-system", "2026-12-18", 3, "audio", LATER, "No DAVE. Target 99 kbps; NodeLink sent less."),
-    "harness-own": ("whole-system", "2026-12-18", 3, "audio", LATER, "No DAVE. Run in turns with harness-rl."),
-    "harness-rl": (
-        "rl-tools",
-        "2026-12-18",
-        3,
-        "packets",
-        LATER,
-        "No DAVE. Modified copy of rl-tools. CPU reads higher than in harness-own.",
-    ),
-    "dave": (
-        "rl-tools",
-        "2026-12-18",
-        3,
-        "packets",
-        LATER,
-        "Simulated Discord, one listener per room. Audio content was not checked. Modified copy of rl-tools.",
-    ),
-    "quality": (
-        "quality",
-        "2026-12-17/2026-12-18",
-        3,
-        None,
-        COMPARED | {"serenya": "173e980 (default), 3e9c85a (equal settings)"},
-        "Compared by a program, not by listeners.",
-    ),
-    "resolvers": ("resolvers", "2026-12-17", 5, None, FINDERS, "Real services. Depends on network and hour."),
-    "bandcamp": (
-        "resolvers",
-        "2026-12-18",
-        5,
-        None,
-        FINDERS | {"resonare": "18 Dec 2026"},
-        "Real service. yt-dlp met a challenge page every time.",
-    ),
-    "bandcamp-first": (
-        "resolvers",
-        "2026-12-18",
-        5,
-        None,
-        FINDERS | {"resonare": "18 Dec 2026"},
-        "Earlier session, slow Bandcamp, yt-dlp without curl-cffi.",
-    ),
-    "local-lookup": (
-        "resolvers",
-        "2026-12-18",
-        3,
-        None,
-        COMPARED | {"resonare": "18 Dec 2026", "resonare-paced": "18 Dec 2026, with the old limit of 10 requests per second"},
-        "Local server. Resonare runs behind a thin HTTP server, which favours it.",
-    ),
-    "memory-fix": (
-        "whole-system",
-        "2026-12-17",
-        None,
-        "audio",
-        {"before": "173e980", "after": "pull request 42"},
-        "Load: 1 run per build. Commands: 3 runs.",
-    ),
-    "dependencies": (
-        "whole-system",
-        "2026-12-17",
-        2,
-        "audio",
-        {"before": "9e26b3e", "after": "173e980"},
-        "Build numbers for Linux x86-64.",
-    ),
-    "tuning": ("playback-only", "2026-12-17", 3, "audio", PAIR, "Playback part alone, without Discord commands."),
-    "tuning-codecs": ("playback-only", "2026-12-17", None, "audio", PAIR, "Playback part alone. 2 or 3 runs per value."),
-    "tuning-commands": ("whole-system", "2026-12-17", 1, None, PAIR, "600 tries per command, pooled."),
-    "mix": ("playback-only", "2026-12-17", 3, "audio", {"after": "0170da5"}, "Playback part alone."),
-    "complexity-6": ("playback-only", "2026-12-17", 3, "audio", {"after": "0170da5"}, "Playback part alone."),
-    "mixers": ("playback-only", "2026-12-18", 3, "audio", {"after": "3e9c85a"}, "Playback part alone, 1000 players."),
-    "outage": (
-        "playback-only",
-        "2026-12-17",
-        None,
-        "audio",
-        {"before": "982d489", "after": "0170da5"},
-        "Playback part alone. 3 runs for opening, 2 for playing.",
-    ),
 }
 out = []
 
@@ -334,70 +226,6 @@ def one(experiment, system, workload, metric, value, samples, attempts, x=None):
     )
 
 
-def same(names):
-    return {n: n for n in names}
-
-
-CROSS, OLD = RAW17 / "cross", RAW17 / "old-new"
-
-# NodeLink refused work over its own admission limits in the first two rounds; those were run again with the limits off.
-suite(
-    "engines",
-    same(ENGINES),
-    [d for d in lines(CROSS / "main.jsonl") if d["system"] != "nodelink" or d["round"] >= 2] + lines(CROSS / "nodelink.jsonl"),
-)
-suite("bots", same(BOTS), lines(CROSS / "bots.jsonl"))
-suite("memory-fix", {"serenya": "before", "serenya-fix2": "after"}, lines(CROSS / "fixed.jsonl"))
-suite("dependencies", {"serenya-old": "before", "serenya": "after"}, lines(CROSS / "deps.jsonl"))
-for n in ENGINES:
-    load("engines-top", "pass", n, [s for d in lines(RAW18 / "gap-top.jsonl") if d["system"] == n for s in d["result"]["pass"]])
-    for c in ("c6", "c10"):
-        load("engines-equal", c, n, [s for d in lines(RAW18 / "gap-equal.jsonl") if d["system"] == n for s in d["result"][c]])
-    load("harness-own", "pass", n, [s for d in lines(RAW18 / "gap-same.jsonl") if d["system"] == n for s in d["result"]["pass"]])
-
-for file, experiment, kinds in (
-    ("gap-rl-fast.jsonl", "dave", ("plain", "dave", "own_dave")),
-    ("gap-rl-pair.jsonl", "harness-rl", ("plain",)),
-):
-    data = lines(RAW18 / file)
-    for n in ENGINES:
-        for kind in kinds:
-            v = [d["result"][kind] for d in data if d["system"] == n and kind in d["result"]]
-            if not v:
-                continue
-            # rl-tools only counts one of the processes of NodeLink, so its own CPU number is left out.
-            if not (kind == "own_dave" and n == "nodelink"):
-                add(experiment, n, kind, 300, "cores", [x["own"]["process_cores_avg"] if "own" in x else x["cores"] for x in v])
-            add(experiment, n, kind, 300, "pss", [x.get("pss_mib") for x in v])
-            add(experiment, n, kind, 300, "packets_delivered", [min(100, x["heard"]["packets_share"] * 100) for x in v])
-            add(experiment, n, kind, 300, "interval_p99", [x["heard"]["p99_ms"] for x in v])
-            add(experiment, n, kind, 300, "longest_gap", [x["heard"]["max_ms"] for x in v])
-            for metric, key, scale in (
-                ("dave_share", "dave_share", 100),
-                ("undecryptable", "undecryptable", 1),
-                ("lost", "lost", 1),
-                ("gaps_over_40ms", "long_gaps", 1),
-            ):
-                add(experiment, n, kind, 300, metric, [x["heard"][key] * scale for x in v])
-            add(experiment, n, kind, 300, "errors", [x["errors"] for x in v])
-            if kind != "own_dave":
-                add(experiment, n, kind, 300, "wakeups", [x["wakeups_s"] for x in v])
-                add(experiment, n, kind, 300, "threads", [x["threads"] for x in v])
-
-quality = collections.defaultdict(list)
-for path in (CROSS / "quality.jsonl", RAW18 / "equal-quality.jsonl"):
-    for text in path.read_text(encoding="utf-8").splitlines():
-        if not text.startswith("{"):
-            continue
-        d = json.loads(text)
-        m = re.fullmatch(r"(?:quality|equal-(c6|c10))-(\w+)-\d\.hex", d["file"])
-        if m and m[2] in ENGINES:
-            quality[m[1] or "default", m[2]].append(d)
-for (kind, n), v in quality.items():
-    for metric, key in (("snr", "snr_db"), ("spectral", "spectral_db"), ("kbps", "kbps")):
-        add("quality", n, kind, None, metric, [d[key] for d in v])
-
-
 def of_case(data, case):
     return [d for d in data if d["case"] == case]
 
@@ -420,145 +248,68 @@ def lookups(experiment, data, cases):
                 add(experiment, n, c, None, "first_byte", [d["ms"] + d["first_byte_ms"] for d in good], len(rs))
 
 
-BANDCAMP = ["bc-track", "bc-audio", "bc-audio-again", "bc-album", "bc-search"]
-lookups("resolvers", lines(CROSS / "versus.jsonl"), CASES)
-lookups("bandcamp", lines(RAW18 / "bandcamp2.jsonl"), BANDCAMP)
-lookups("bandcamp-first", lines(RAW18 / "bandcamp.jsonl"), BANDCAMP)
-local = [d for d in lines(RAW18 / "gap-lookup.jsonl") if "failed" not in d["result"]]
-for n in dict.fromkeys(d["system"] for d in local):
-    rs = [d["result"] for d in local if d["system"] == n]
-    for metric, path in (
-        ("new_p50", ("new", "p50")),
-        ("new_p99", ("new", "p99")),
-        ("again_p50", ("again", "p50")),
-        ("x16_rate", ("x16", "per_s")),
-        ("x16_p99", ("x16", "p99")),
-        ("x64_rate", ("x64", "per_s")),
-        ("x64_p99", ("x64", "p99")),
-        ("x64_cpu", ("x64", "cpu_ms_each")),
-        ("x64_pss", ("x64", "pss_mib")),
-    ):
-        add("local-lookup", n, "direct", None, metric, [get(r, *path) for r in rs])
+def direct(experiment, data):
+    """Direct links through the API of each server."""
+    for n in dict.fromkeys(d["system"] for d in data):
+        rs = [d["result"] for d in data if d["system"] == n and "failed" not in d["result"]]
+        for metric, path in (
+            ("new_p50", ("new", "p50")),
+            ("new_p99", ("new", "p99")),
+            ("again_p50", ("again", "p50")),
+            ("x16_rate", ("x16", "per_s")),
+            ("x16_p99", ("x16", "p99")),
+            ("x64_rate", ("x64", "per_s")),
+            ("x64_p99", ("x64", "p99")),
+            ("x64_cpu", ("x64", "cpu_ms_each")),
+            ("x64_pss", ("x64", "pss_mib")),
+        ):
+            add(experiment, n, "direct", None, metric, [get(r, *path) for r in rs])
 
 
-def engine_only(experiment, system, data, where):
-    """Runs of the playback part of Serenya alone. `where` gives the workload and the x of a run."""
-    by = collections.defaultdict(list)
-    for r in data:
-        by[where(r)].append(r)
-    for (workload, x), rs in by.items():
-        put = functools.partial(add, experiment, system, workload, x)
-        put("cores", [r["cpu_cores"] for r in rs])
-        put("pss", [r["pss_kib"] / 1024 for r in rs])
-        put("rss", [r["rss_kib"] / 1024 for r in rs])
-        delivered(put, rs)
-        put("longest_gap", [r["listener"]["longest_gap_ms"] for r in rs])
-        put("gaps_over_40ms", [r["listener"]["gaps_over_40ms"] for r in rs])
-        put("threads", [r["threads"] for r in rs])
-        put("underruns", [r["underruns"] for r in rs])
-        put("damaged", [r["listener"]["totals"].get("undecryptable", 0) for r in rs])
-        put("wakeups", [r["switches_per_s"]["voluntary"] for r in rs])
-        put("first_audio_p50", [r["first_audio_ms"]["p50"] for r in rs if r["first_audio_ms"]])
-
-
-def at(v, p):
-    return sorted(v)[round((len(v) - 1) * p)]
-
-
-for tree, label in (("base", "before"), ("final", "after")):
-    for name in ("pass", "limit", "hog"):
-        engine_only("tuning", label, lines(OLD / f"{name}-{tree}.jsonl"), lambda r, name=name: (name, r["players"]))
-    engine_only("tuning-codecs", label, lines(OLD / f"codecs-{tree}.jsonl"), lambda r: (r["name"], r["players"]))
-    for how in ("staggered", "together"):
-        sets = [c for c in lines(OLD / f"commands-{tree}.jsonl") if c["how"] == how]
-        for c in COMMANDS:
-            raw = [s["raw"][c] for s in sets if c in s["raw"]]
-            if not raw:
-                continue
-            heard_at, ack = [x for r in raw for x in r["audible"]], [x for r in raw for x in r["ack"]]
-            lost = sum(r["missing"] for r in raw)
-            name = f"{how}-{c}"
-            for metric, v, p in (
-                ("audible_p50", heard_at, 0.5),
-                ("audible_p95", heard_at, 0.95),
-                ("audible_p99", heard_at, 0.99),
-                ("ack_p50", ack, 0.5),
-                ("ack_p99", ack, 0.99),
-            ):
-                one("tuning-commands", label, name, metric, at(v, p), len(v), len(v) + (lost if v is heard_at else 0))
-            one("tuning-commands", label, name, "refused", sum(r["refused"] for r in raw), len(heard_at), len(heard_at) + lost)
-engine_only("mix", "after", lines(OLD / "mix-final.jsonl"), lambda r: ("share", int(r["name"].split("-")[2])))
-engine_only("complexity-6", "after", lines(OLD / "reencode-rezalet-final.jsonl"), lambda r: ("encode", r["players"]))
-engine_only("mixers", "after", lines(RAW18 / "mixers.jsonl"), lambda r: ("pass", int(r["env"]["MIXERS"])))
-for tree, label in (("982d489", "before"), ("final", "after")):
-    engine_only("outage", label, lines(OLD / f"hold-{tree}.jsonl"), lambda r: (r["name"], r["players"]))
-    rs = [r for r in lines(OLD / "recover.jsonl") if r["tree"] == tree]
-    add("outage", label, "open", 200, "opened_p50", [r["opened_ms"]["p50"] for r in rs])
-    add("outage", label, "open", 200, "opened_p99", [r["opened_ms"]["p99"] for r in rs])
-    add("outage", label, "open", 200, "decoders_running", [r["running_max"] for r in rs])
-builds = collections.defaultdict(list)
-for m in re.finditer(r"DEPS (before|after) seconds=(\d+) packages=(\d+) bytes=(\d+)", (RAW17 / "deps.log").read_text(encoding="utf-8")):
-    builds[m[1]].append([int(x) for x in m.groups()[1:]])
-for label, v in builds.items():
-    add("dependencies", label, "build", None, "build", [x[0] for x in v])
-    add("dependencies", label, "build", None, "packages", [x[1] for x in v])
-    add("dependencies", label, "build", None, "binary", [x[2] / 2**20 for x in v])
+KINDS = {
+    "suite": lambda e, data, names: suite(e, names, data),
+    "lookups": lambda e, data, names: lookups(e, data, CASES),
+    "bandcamp": lambda e, data, names: lookups(e, data, BANDCAMP),
+    "direct": lambda e, data, names: direct(e, data),
+}
+before = json.loads((SITE / "src/data/latest.json").read_text(encoding="utf-8"))
+plan = json.loads((RAW / "experiments.json").read_text(encoding="utf-8"))
+new = {}
+for name, e in plan["experiments"].items():
+    data = [d for f in e.pop("files") for d in lines(RAW / f)]
+    kind, names = e.pop("kind"), e.pop("names", None) or {n: n for n in e["versions"]}
+    KINDS[kind](name, data, names)
+    new[name] = {"environment": "wsl2-7535hs", **e}
 
 out = [r for r in out if r["attempts"]]
+for name, e in new.items():
+    seen = {r["system"] for r in out if r["experiment"] == name}
+    assert seen == set(e["versions"]), (name, seen)
+kept = {k: v for k, v in before["experiments"].items() if k not in new and k not in plan["dropped"]}
+# In the order of the pages, and rows of one experiment together.
+experiments = {k: new.get(k) or kept[k] for k in [*before["experiments"], *new] if k in new or k in kept}
+out += [r for r in before["rows"] if r["experiment"] in kept]
+order = {k: i for i, k in enumerate(experiments)}
+out.sort(key=lambda r: order[r["experiment"]])
 keys = [(r["experiment"], r["system"], r["workload"], r["x"], r["metric"]) for r in out]
 assert len(keys) == len(set(keys)), "duplicate rows"
 for r in out:
     assert r["median"] is None or r["min"] is None or r["min"] <= r["median"] <= r["max"], r
-for e in EXPERIMENTS:
-    assert any(r["experiment"] == e for r in out), e
-for r in out:
-    assert (
-        r["system"] in EXPERIMENTS[r["experiment"]][4]
-        or r["system"] in FINDERS
-        and r["experiment"] in ("resolvers", "bandcamp", "bandcamp-first")
-    ), r
-experiments = {
-    e: {
-        "harness": h,
-        "measured": d,
-        "runs": n,
-        "delivery": basis,
-        "environment": "wsl2-7535hs",
-        "versions": {k: v for k, v in versions.items() if any(r["experiment"] == e and r["system"] == k for r in out)},
-        "notes": notes,
-    }
-    for e, (h, d, n, basis, versions, notes) in EXPERIMENTS.items()
-}
-CHANGES = [
-    "Revision 2: delivered is split into audio_delivered and packets_delivered. "
-    "Runs with rl-tools only counted packets and no longer carry an audio name.",
-    "Revision 2: added DAVE share, undecryptable and lost packets, gaps, errors, wakeups and threads for the rl-tools runs.",
-    "Revision 2: added experiments (date, builds, harness, runs, limits) and metrics (unit, direction, published precision).",
-]
-doc = {
-    "schemaVersion": 2,
+
+doc = before | {
     "snapshot": SNAPSHOT,
-    "revision": 2,
-    "changes": CHANGES,
-    "measured": "2026-12-17/2026-12-18",
-    "environment": {
-        "cpu": "AMD Ryzen 5 7535HS",
-        "hostMemoryGB": 32,
-        "vm": "WSL2, Linux 6.18",
-        "vmCpus": 4,
-        "vmMemoryGB": 16,
-        "systemCpus": 2,
-        "systemMemoryLimitGiB": 8,
-    },
-    "eligibility": {"deliveredMoreThanPercent": 99, "allAttemptsSucceeded": True},
-    "metrics": {m: {"unit": u, "direction": d, "digits": n} for m, (u, d, n) in METRICS.items()},
+    "revision": 1,
+    "changes": plan["changes"],
+    "measured": plan["measured"],
+    "metrics": before["metrics"] | {m: {"unit": u, "direction": d, "digits": n} for m, (u, d, n) in METRICS.items()},
     "experiments": experiments,
     "rows": out,
 }
+public = SITE / "public/data"
 text = json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
-(SITE / "src/data" / f"{SNAPSHOT}.json").write_text(text, encoding="utf-8", newline="\n")
-(SITE / "public/data" / f"{SNAPSHOT}.json").write_text(text, encoding="utf-8", newline="\n")
-with open(SITE / "public/data" / f"{SNAPSHOT}.csv", "w", encoding="utf-8", newline="") as f:
+(SITE / "src/data/latest.json").write_text(text, encoding="utf-8", newline="\n")
+(public / f"{SNAPSHOT}.json").write_text(text, encoding="utf-8", newline="\n")
+with open(public / f"{SNAPSHOT}.csv", "w", encoding="utf-8", newline="") as f:
     w = csv.DictWriter(f, list(out[0]), lineterminator="\n")
     w.writeheader()
     w.writerows(out)
@@ -592,24 +343,39 @@ for group, rs in itertools.groupby(sorted(out, key=lambda r: r["experiment"]), l
         f"| {cell(r['median'])} | {cell(r['min'])} | {cell(r['max'])} | {r['samples']}/{r['attempts']} |"
         for r in rs
     ] + [""]
-(SITE / "public/data" / f"{SNAPSHOT}.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
-files = [
-    {"path": f"data/{p.name}", "bytes": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-    for p in sorted((SITE / "public/data").glob(f"{SNAPSHOT}.*"))
-]
-(SITE / "public/data/manifest.json").write_text(
-    json.dumps(
-        {
-            "schemaVersion": 2,
-            "latest": SNAPSHOT,
-            "snapshots": [
-                {"id": SNAPSHOT, "revision": 2, "changes": CHANGES, "measured": "2026-12-17/2026-12-18", "rows": len(out), "files": files}
-            ],
-        },
-        indent=2,
-    )
-    + "\n",
-    encoding="utf-8",
-    newline="\n",
-)
+(public / f"{SNAPSHOT}.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
+
+
+def listed(paths):
+    return [{"path": f"data/{p.name}", "bytes": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in paths]
+
+
+def pack(name):
+    """One archive for the files of an older snapshot. The same files always give the same archive."""
+    found = sorted(public / Path(f["path"]).name for f in name["files"])
+    archive = public / f"{name['id']}.zip"
+    if found == [archive]:
+        return name
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for p in found:
+            z.writestr(zipfile.ZipInfo(p.name, (1980, 1, 1, 0, 0, 0)), p.read_bytes(), zipfile.ZIP_DEFLATED)
+    archive.write_bytes(held.getvalue())
+    print("now in", archive.name, "and to be removed:", *(p.name for p in found))
+    return name | {"files": listed([archive])}
+
+
+manifest = json.loads((public / "manifest.json").read_text(encoding="utf-8"))
+mine = {
+    "id": SNAPSHOT,
+    "revision": 1,
+    "changes": plan["changes"],
+    "measured": plan["measured"],
+    "serenya": plan["serenya"],
+    "rows": len(out),
+    "files": listed(sorted(public.glob(f"{SNAPSHOT}.*"))),
+}
+older = [pack(s) for s in manifest["snapshots"] if s["id"] != SNAPSHOT]
+manifest |= {"latest": SNAPSHOT, "snapshots": [mine, *older]}
+(public / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 print(len(out), "rows", dict(collections.Counter(r["experiment"] for r in out)))

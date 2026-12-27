@@ -1,19 +1,21 @@
 ---
 import Layout from './Layout.astro';
-import { snapshot } from '../lib/data';
+import manifest from '../../public/data/manifest.json';
 import { strings, type Lang } from '../lib/i18n';
 import { base, runs } from '../lib/paths';
 const { lang } = Astro.props as { lang: Lang };
 const t = strings[lang];
 const en = lang === 'en';
+const [newest, ...older] = manifest.snapshots;
+const kind = (path: string) => path.slice(path.lastIndexOf('.') + 1).toUpperCase();
 ---
 
 <Layout lang={lang} page="history/" title={`${t.archive}, ${t.title}`}>
   <h1>{t.archive}</h1>
   <p class="prose">
     {en
-      ? 'The measurements of a published run are never replaced. New ones get a page of their own. When a label or a calculation was wrong, the run gets a new revision and the data page lists what changed. Runs are compared only when the machine, the settings and the metrics match.'
-      : 'Số đo đã công bố thì không bao giờ bị thay đổi. Lần đo mới có trang riêng. Nếu tên gọi hoặc cách tính bị sai, lần đo đó có bản sửa mới, và trang dữ liệu ghi rõ đã đổi gì. Chỉ so các lần đo với nhau khi máy, cấu hình và chỉ số giống nhau.'}
+      ? 'The pages show the newest run. An older one stays here as an archive with all its values, which are never changed. What was not measured again keeps its old date. When a label or a calculation was wrong, the run gets a new revision and the data page lists what changed. Runs are compared only when the machine, the settings and the metrics match.'
+      : 'Các trang hiển thị lần đo mới nhất. Lần đo cũ được giữ ở đây thành một file nén với đầy đủ số, không bao giờ bị thay đổi. Nhóm nào không đo lại thì giữ ngày đo cũ. Nếu tên gọi hoặc cách tính bị sai, lần đo đó có bản sửa mới, và trang dữ liệu ghi rõ đã đổi gì. Chỉ so các lần đo với nhau khi máy, cấu hình và chỉ số giống nhau.'}
   </p>
   <div class="scroll" tabindex="0" role="region" aria-label={t.archive}>
     <table>
@@ -27,17 +29,19 @@ const en = lang === 'en';
         </tr>
       </thead>
       <tbody>
-        <tr>
-          <th scope="row">
-            <a href={runs(lang)}>{snapshot}</a>
-          </th>
-          <td>2</td>
-          <td>173e980, 3e9c85a</td>
-          <td>Ryzen 5 7535HS, WSL2</td>
-          <td>
-            <a href={`${base}data/${snapshot}.json`}>JSON</a>
-          </td>
-        </tr>
+        {[newest, ...older].map((s) => (
+          <tr>
+            <th scope="row">{s === newest ? <a href={runs(lang)}>{s.id}</a> : s.id}</th>
+            <td>{s.revision}</td>
+            <td>{s.serenya}</td>
+            <td>Ryzen 5 7535HS, WSL2</td>
+            <td>
+              {s.files.map((f) => (
+                <a href={base + f.path}>{kind(f.path)}</a>
+              ))}
+            </td>
+          </tr>
+        ))}
       </tbody>
     </table>
   </div>

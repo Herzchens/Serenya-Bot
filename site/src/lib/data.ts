@@ -1,4 +1,4 @@
-import raw from '../data/2026-12-18.json';
+import raw from '../data/latest.json';
 
 export { names, owner, sites } from './projects';
 
