@@ -139,7 +139,7 @@ impl Platform for FakePlatform {
             Ok(Cleaned {
                 scanned: scan,
                 removed: 1,
-                old: 2,
+                stopped: scan > 1000,
                 kept: 0,
             })
         })

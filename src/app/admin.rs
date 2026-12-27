@@ -148,6 +148,7 @@ impl App {
         } else {
             None
         };
+        let started = Instant::now();
         let done = match self
             .platform
             .cleanup(
@@ -160,15 +161,29 @@ impl App {
             .await
         {
             Ok(done) => done,
-            Err(error) => return refuse(tr!("admin.cleanup_failed", error = error)),
+            Err(error) => {
+                tracing::warn!(error, amount, "a cleanup failed");
+                return refuse(tr!("admin.cleanup_failed", error = error));
+            }
         };
+        tracing::info!(
+            scanned = done.scanned,
+            removed = done.removed,
+            kept = done.kept,
+            stopped = done.stopped,
+            took_ms = started.elapsed().as_millis() as u64,
+            "cleaned up"
+        );
         let mut report = tr!(
             "admin.cleanup_done",
             removed = counted(done.removed as u64, "message"),
             scanned = done.scanned
         );
-        if done.old > 0 {
-            report.push_str(&tr!("admin.cleanup_old", count = done.old));
+        if done.stopped {
+            report.push_str(&tr!("admin.cleanup_old"));
+        } else if done.scanned >= amount && amount < CLEANUP_MOST {
+            // What is wanted gone may well lie further up.
+            report.push_str(&tr!("admin.cleanup_further", most = CLEANUP_MOST));
         }
         if done.kept > 0 {
             report.push_str(&tr!("admin.cleanup_kept", count = done.kept));

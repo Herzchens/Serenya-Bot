@@ -318,10 +318,13 @@ async fn system_commands_check_who_asks() {
     let report = rig.say(OWNER, "cleanup").await;
     assert_eq!(
         report.body,
-        "Deleted 1 message out of 100 checked. Left 2 older than 14 days."
+        "Deleted 1 message out of 100 checked. For older ones, use `cleanup 2000`."
     );
     assert!(report.private && report.vanish.is_some());
-    ok(&rig.say(OWNER, "cleanup 2000").await);
+    let all = rig.say(OWNER, "cleanup 2000").await;
+    ok(&all);
+    assert!(all.body.contains("older than 14 days"), "{}", all.body);
+    assert!(!all.body.contains("cleanup 2000"), "{}", all.body);
     refused(&rig.say(OWNER, "cleanup 2001").await, "1-2000");
     let stats = rig.say(ALICE, "stats").await;
     assert!(

@@ -116,8 +116,9 @@ pub struct Reach {
 pub struct Cleaned {
     pub scanned: usize,
     pub removed: usize,
-    /// Left because Discord only bulk deletes messages younger than 14 days.
-    pub old: usize,
+    /// Went no further because Discord only bulk deletes messages younger than
+    /// 14 days.
+    pub stopped: bool,
     /// Other people's messages left for want of the Manage Messages right.
     pub kept: usize,
 }
