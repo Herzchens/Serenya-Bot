@@ -17,6 +17,7 @@ mod queue;
 mod queue_panel;
 mod servers;
 mod settings;
+mod sung;
 mod system;
 mod voice;
 
@@ -215,6 +216,8 @@ pub struct App {
     batches: SyncMutex<feedback::Batches>,
     pub controls: controls::OpenControls,
     panels: SyncMutex<HashMap<u64, Arc<panel::Panel>>>,
+    /// What is known of the lyrics to the song that plays, by server.
+    sung: SyncMutex<HashMap<u64, sung::Known>>,
     /// Counts the redraws that were asked for, by server.
     redraws: [AtomicU64; 64],
     /// Whose language a panel is in instead of that of the requester, by
@@ -257,6 +260,7 @@ impl App {
             batches: SyncMutex::default(),
             controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
+            sung: SyncMutex::default(),
             redraws: [const { AtomicU64::new(0) }; 64],
             askers: SyncMutex::default(),
             reconnects: SyncMutex::default(),
@@ -284,6 +288,7 @@ impl App {
             batches: SyncMutex::default(),
             controls: controls::OpenControls::default(),
             panels: SyncMutex::default(),
+            sung: SyncMutex::default(),
             redraws: [const { AtomicU64::new(0) }; 64],
             askers: SyncMutex::default(),
             reconnects: SyncMutex::default(),

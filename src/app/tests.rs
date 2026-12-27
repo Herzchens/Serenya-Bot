@@ -157,7 +157,7 @@ impl Rig {
         Self::with(services().await).await
     }
 
-    async fn with(services: Arc<crate::player::Services>) -> Self {
+    pub(crate) async fn with(services: Arc<crate::player::Services>) -> Self {
         Self::configured(services, "").await
     }
 
@@ -995,7 +995,7 @@ async fn tempo_takes_a_speed_and_goes_back_to_normal_without_one() {
     assert_eq!(rig_settings(&rig, ALICE).await.unwrap(), r#"["tempo=200"]"#);
 }
 
-struct Shown(tokio::sync::mpsc::UnboundedSender<Option<Reply>>);
+pub(crate) struct Shown(pub(crate) tokio::sync::mpsc::UnboundedSender<Option<Reply>>);
 
 impl crate::app::PanelMessage for Shown {
     fn show(&self, reply: Reply) -> serenity::futures::future::BoxFuture<'_, bool> {

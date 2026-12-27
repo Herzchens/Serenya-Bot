@@ -482,13 +482,12 @@ impl App {
             fields.push((tr!("field.requested_from"), provider(track.provider)));
             fields.push((tr!("field.match"), tr!("value.matched")));
         }
-        // Nothing is fetched just to draw the panel.
-        let lyrics = if self.config().features.lyrics {
-            tr!("value.unknown")
-        } else {
-            tr!("value.disabled")
-        };
-        fields.push((tr!("field.lyrics"), lyrics));
+        if self.services.lyrics.is_none() {
+            fields.push((tr!("field.lyrics"), tr!("value.disabled")));
+        } else if !track.live {
+            let lyrics = self.sung_in(caller.guild, track).text();
+            fields.push((tr!("field.lyrics"), lyrics));
+        }
         if let Some(language) = &track.language {
             fields.push((tr!("field.language"), escape(language)));
         }
@@ -616,6 +615,7 @@ impl App {
                 }
             }))
             .await;
+        self.look_for_lyrics(guild).await;
         let changes = session.run(|state, _| state.changes).await;
         let current = drawn.is_none_or(|drawn| {
             let redraws = self.redraws(guild).load(Ordering::Acquire);
@@ -683,7 +683,7 @@ impl App {
         panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, panel))
     }
 
-    async fn redraw(&self, guild: u64, panel: Arc<Panel>) {
+    async fn redraw(self: &Arc<Self>, guild: u64, panel: Arc<Panel>) {
         let mut drawn = panel.drawing.lock().await;
         // The one that replaced it removes its message. Posted again after
         // that, it would stay for good.
@@ -692,6 +692,7 @@ impl App {
         }
         // Cleared before anything is read, so that a later change is not lost.
         panel.queued.store(false, Ordering::Release);
+        self.look_for_lyrics(guild).await;
         let mut playing = self.playing(guild).await;
         let mut moves = matches!(playing, Some((play, true)) if drawn.play != Some(play));
         // A song that repeats covers the panel only where that is announced.
@@ -731,6 +732,7 @@ impl App {
         };
         if over {
             self.askers().remove(&guild);
+            self.forget_lyrics(guild);
         }
         if over || !shown {
             let mut panels = self.panels();
