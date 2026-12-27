@@ -33,6 +33,7 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
             s.empty_hold_seconds = Some(600);
             s.default_quality = Some(Quality::Balanced);
             s.default_autoplay = true;
+            s.hints = false;
         })
         .await
         .unwrap();

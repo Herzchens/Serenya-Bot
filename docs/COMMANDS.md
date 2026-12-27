@@ -826,6 +826,7 @@ Server settings.
 | `quality` | `performance`, `turbo`, `balanced`, `quality`, `premium`, `max` | Default quality |
 | `autoplay` | `true` or `false` | Default autoplay |
 | `music_only` | `true` or `false` | Leave out what is not music in YouTube videos |
+| `hints` | `true` or `false` | Tell now and then what else the bot can do |
 
 ### `/settings reset`
 

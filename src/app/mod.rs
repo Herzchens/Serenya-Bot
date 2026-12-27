@@ -40,6 +40,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::commands::invocation::Invocation;
 use crate::domain::perms::{Actor, Presence};
+use crate::player::hints::Told;
 use crate::player::{Announce, Player, Services, Voice};
 use crate::session::actor::SessionHandle;
 use crate::session::state::{SessionError, SessionSettings, SessionState};
@@ -374,6 +375,8 @@ impl App {
 
     fn replace_config(&self, config: Config) {
         publish_emojis(&self.services, &config);
+        let told = &self.services.told;
+        *told.write().unwrap_or_else(PoisonError::into_inner) = Told::from_config(&config);
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
 

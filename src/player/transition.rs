@@ -511,7 +511,7 @@ impl Worker {
             return;
         };
         Self::name(&session, &mut request, &mut loaded).await;
-        self.announce_track(&request, loaded.provider, loaded.substituted)
+        self.announce_track(&session, &request, loaded.provider, loaded.substituted)
             .await;
         for notice in &loaded.notices {
             (self.announce)(notice.clone());

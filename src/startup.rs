@@ -28,6 +28,7 @@ use crate::gateway::{self, Discord, Fleet, Handler, Handles};
 use crate::logging::requests::RequestLog;
 use crate::logging::webhook::{self, WebhookLayer};
 use crate::logging::{MakeRedactingWriter, register_secret_to_redact};
+use crate::player::hints::Told;
 use crate::player::{Segments, Services};
 use crate::preflight;
 use crate::supervisor::{Failure, Policy, supervise};
@@ -219,6 +220,8 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         recovery: Default::default(),
         load: Default::default(),
         panels: Default::default(),
+        told: std::sync::RwLock::new(Told::from_config(config)),
+        hinted: Default::default(),
     })
 }
 

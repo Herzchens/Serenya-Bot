@@ -5,6 +5,7 @@
 mod ahead;
 mod autoplay;
 pub mod filters;
+pub mod hints;
 mod load;
 mod segments;
 mod smart;
@@ -14,7 +15,7 @@ pub mod voice;
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -27,7 +28,7 @@ use serenya_audio::{
     plan,
 };
 use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
-use serenya_store::{GuildStats, Quality, Store};
+use serenya_store::{GuildSettings, GuildStats, Quality, Store};
 use songbird::input::Input;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -111,6 +112,9 @@ pub struct Services {
     pub load: Arc<Load>,
     /// The panels in use, of every account.
     pub panels: Arc<crate::app::LivePanels>,
+    /// What the hints go by, and how many were given.
+    pub told: RwLock<hints::Told>,
+    pub hinted: AtomicUsize,
 }
 
 impl Services {
@@ -268,6 +272,7 @@ impl Player {
             ahead: None,
             foreseen: ahead::Foreseen::default(),
             announced: None,
+            announcements: 0,
             started: Arc::new(AtomicU64::new(0)),
         };
         crate::logging::spawn(Box::new(worker).run(messages));
@@ -465,6 +470,8 @@ struct Worker {
     foreseen: ahead::Foreseen,
     /// The play last announced, so that one opened anew stays quiet.
     announced: Option<u64>,
+    /// How many plays were announced.
+    announcements: u64,
     /// Generation last reported as started, so a reopen is not a new play.
     started: Arc<AtomicU64>,
 }
@@ -716,6 +723,7 @@ impl Worker {
     /// Posts what starts to play, each time it does, if the server wants that.
     async fn announce_track(
         &mut self,
+        session: &SessionHandle,
         request: &StartRequest,
         source: ProviderId,
         substituted: bool,
@@ -730,15 +738,42 @@ impl Worker {
                 self.announced = Some(request.play);
                 let requested = substituted
                     .then(|| self.services.source_label(self.application, track.provider));
-                (self.announce)(Reply::info(now_playing(
+                let post = Reply::info(now_playing(
                     &self.services.source_tag(self.application, source),
                     track,
                     requested.as_deref(),
-                )));
+                ));
+                self.announcements += 1;
+                let hint = if settings.hints {
+                    self.hint(session, request, &settings).await
+                } else {
+                    None
+                };
+                (self.announce)(match hint {
+                    Some(hint) => post.footer(hint),
+                    None => post,
+                });
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "cannot read server settings"),
         }
+    }
+
+    /// What to tell under the announcement of `request`, now and then.
+    async fn hint(
+        &self,
+        session: &SessionHandle,
+        request: &StartRequest,
+        settings: &GuildSettings,
+    ) -> Option<String> {
+        if !hints::is_due(self.announcements) {
+            return None;
+        }
+        // A session that ended needs no hint.
+        let autoplay = session.run(|state, _| state.autoplay).await.ok()?;
+        let profile = self.services.profile_of(request.entry.owner).await;
+        self.services
+            .hint(settings.prefix.as_deref(), autoplay, &profile)
     }
 
     /// Passes on what an entry turned out to be, and in which language it is
@@ -814,7 +849,7 @@ impl Worker {
             }
         };
         Self::name(&session, &mut request, &mut loaded).await;
-        self.announce_track(&request, loaded.provider, loaded.substituted)
+        self.announce_track(&session, &request, loaded.provider, loaded.substituted)
             .await;
         for notice in std::mem::take(&mut loaded.notices) {
             (self.announce)(notice);

@@ -134,8 +134,11 @@ const V7: &str = "CREATE TABLE segments (
      CREATE INDEX segments_age ON segments (asked_at);
      ALTER TABLE guild_settings ADD COLUMN skip_segments INTEGER NOT NULL DEFAULT 1;";
 
+/// Whether a server is told now and then what else the bot can do.
+const V8: &str = "ALTER TABLE guild_settings ADD COLUMN hints INTEGER NOT NULL DEFAULT 1;";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;

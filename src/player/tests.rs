@@ -390,6 +390,8 @@ pub(crate) async fn services() -> Arc<Services> {
         recovery: Default::default(),
         load: Default::default(),
         panels: Default::default(),
+        told: Default::default(),
+        hinted: Default::default(),
     })
 }
 
@@ -418,7 +420,13 @@ impl Rig {
             Arc::new(voice),
             1,
             0,
-            Arc::new(move |card: crate::ui::reply::Reply| sink.lock().unwrap().push(card.body)),
+            Arc::new(move |card: crate::ui::reply::Reply| {
+                let mut said = card.body;
+                if let Some(footer) = card.footer {
+                    said.push_str(&format!("\n{footer}"));
+                }
+                sink.lock().unwrap().push(said);
+            }),
         );
         let (session, _) = SessionHandle::spawn(SessionSettings::default(), player, |state| {
             state.on_connected(1);
@@ -617,6 +625,25 @@ async fn tracks_are_announced_unless_the_server_turned_it_off() {
             .filter(|n| n.contains("Now playing") && n.contains("anthem"))
             .count();
         assert_eq!(announced, usize::from(announce), "{notices:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_third_song_comes_with_a_hint_unless_the_server_turned_them_off() {
+    for hints in [true, false] {
+        let rig = Rig::new().await;
+        let settings = rig
+            .services
+            .store
+            .update_guild_settings(1, move |s| s.hints = hints);
+        settings.await.unwrap();
+        let names = ["one", "two", "three", "four"];
+        rig.play(&names).await;
+        rig.history_once_idle().await;
+        let notices = rig.notices.lock().unwrap().clone();
+        let hinted: Vec<_> = notices.iter().filter(|n| n.contains("💡")).collect();
+        assert_eq!(hinted.len(), usize::from(hints), "{notices:?}");
+        assert!(hinted.iter().all(|n| n.contains("three")), "{notices:?}");
     }
 }
 

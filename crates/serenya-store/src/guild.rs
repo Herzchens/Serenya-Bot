@@ -25,6 +25,8 @@ pub struct GuildSettings {
     pub default_autoplay: bool,
     /// Leaves out what is not music in YouTube videos.
     pub skip_segments: bool,
+    /// Tells now and then what else the bot can do.
+    pub hints: bool,
 }
 
 impl Default for GuildSettings {
@@ -40,6 +42,7 @@ impl Default for GuildSettings {
             default_quality: None,
             default_autoplay: false,
             skip_segments: true,
+            hints: true,
         }
     }
 }
@@ -123,7 +126,7 @@ pub struct GuildStats {
 
 const COLUMNS: &str = "prefix, announce, vote_ratio_percent, \
     allowed_text_channels, queue_limit, idle_timeout_seconds, empty_hold_seconds, \
-    default_quality, default_autoplay, skip_segments";
+    default_quality, default_autoplay, skip_segments, hints";
 
 fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
     let channels: String = row.get(3)?;
@@ -150,6 +153,7 @@ fn from_row(row: &Row<'_>) -> Result<GuildSettings> {
             .transpose()?,
         default_autoplay: row.get(8)?,
         skip_segments: row.get(9)?,
+        hints: row.get(10)?,
     })
 }
 
@@ -175,12 +179,12 @@ pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Re
     tx.execute(
         &format!(
             "INSERT INTO guild_settings (guild_id, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (guild_id) DO UPDATE SET
                  prefix = ?2, announce = ?3, vote_ratio_percent = ?4,
                  allowed_text_channels = ?5, queue_limit = ?6, idle_timeout_seconds = ?7,
                  empty_hold_seconds = ?8, default_quality = ?9, default_autoplay = ?10,
-                 skip_segments = ?11"
+                 skip_segments = ?11, hints = ?12"
         ),
         params![
             db_id(guild_id),
@@ -194,6 +198,7 @@ pub(crate) fn save(tx: &Transaction<'_>, guild_id: u64, s: &GuildSettings) -> Re
             s.default_quality.map(Quality::key),
             s.default_autoplay,
             s.skip_segments,
+            s.hints,
         ],
     )?;
     Ok(())
