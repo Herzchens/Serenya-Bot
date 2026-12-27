@@ -132,18 +132,15 @@ impl EventStore {
             while i < events.len() {
                 let evt = &mut events[i];
                 // Only remove/readd if the event type changes (i.e., Some AND new != old)
-                if let Some(new_evt_type) = evt.action.act(&ctx).await {
-                    if evt.event == new_evt_type {
+                match evt.action.act(&ctx).await {
+                    Some(new_evt_type) if evt.event != new_evt_type => {
                         let mut evt = events.remove(i);
 
                         evt.event = new_evt_type;
                         self.add_event(evt, now);
-                    } else {
-                        i += 1;
-                    }
-                } else {
-                    i += 1;
-                };
+                    },
+                    _ => i += 1,
+                }
             }
             self.untimed[untimed_event.index()] = events;
         }
@@ -265,5 +262,61 @@ impl GlobalEvents {
         for indices in self.awaiting_tick.values_mut() {
             indices.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Counts its calls and answers with `next` each time.
+    struct Answering {
+        next: Option<Event>,
+        calls: flume::Sender<()>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::events::EventHandler for Answering {
+        async fn act(&self, _: &EventContext<'_>) -> Option<Event> {
+            self.calls.send(()).unwrap();
+            self.next
+        }
+    }
+
+    /// How often a listener of `Play` is called by two `Play` and one `Pause`.
+    async fn calls(next: Option<Event>) -> (usize, usize) {
+        let mut store = EventStore::new();
+        let (calls, heard) = flume::unbounded();
+        let listener = Answering { next, calls };
+        store.add_event(
+            EventData::new(Event::Track(TrackEvent::Play), listener),
+            Duration::ZERO,
+        );
+        for _ in 0..2 {
+            store
+                .process_untimed(Duration::ZERO, TrackEvent::Play.into(), EventContext::Track(&[]))
+                .await;
+        }
+        let play = heard.drain().count();
+        store
+            .process_untimed(Duration::ZERO, TrackEvent::Pause.into(), EventContext::Track(&[]))
+            .await;
+        (play, heard.drain().count())
+    }
+
+    #[tokio::test]
+    async fn a_listener_stays_until_it_asks_for_something_else() {
+        assert_eq!(calls(None).await, (2, 0));
+        assert_eq!(calls(Some(Event::Track(TrackEvent::Play))).await, (2, 0));
+    }
+
+    #[tokio::test]
+    async fn a_listener_that_cancels_is_not_called_again() {
+        assert_eq!(calls(Some(Event::Cancel)).await, (1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_listener_moves_to_the_event_it_asks_for() {
+        assert_eq!(calls(Some(Event::Track(TrackEvent::Pause))).await, (1, 1));
     }
 }
