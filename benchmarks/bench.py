@@ -202,6 +202,12 @@ def memory(options):
         meter("servers/after.py", "/b/out/results/memory.jsonl", s, options.players, options.cycles, 90)
 
 
+def hot(options):
+    sources(options)
+    tool("env", "CARGO_PROFILE_RELEASE_STRIP=none", "bash", "/b/setup/build.sh", "listener", "serenya", caches=True)
+    meter("servers/hot.py", "/b/out/hot-functions.txt")
+
+
 def quality(_):
     captures = sorted(p.name for p in (OUT / "results").glob("quality-*.hex"))
     if not captures:
@@ -231,16 +237,18 @@ def main():
 
     command(setup, "make the tool image, network, music, certificates and the listener")
     c = command(build, "build or pull the systems to compare", sorted({*SERVERS, *BOTS, *RESOLVERS}))
-    c.add_argument(
-        "--serenya", default="HEAD", metavar="REV", help="commit of this repository (default: HEAD)"
-    )
-    c.add_argument("--resonare", metavar="REV", help="commit of Resonare (default: .github/resonare.rev)")
-    c.add_argument(
-        "--resonare-from",
-        default="https://github.com/Herzchens/resonare",
-        metavar="REPO",
-        help="where to fetch Resonare",
-    )
+    ours = [c, command(hot, "which functions run while music plays, to renew hot-functions.txt")]
+    for c in ours:
+        c.add_argument(
+            "--serenya", default="HEAD", metavar="REV", help="commit of this repository (default: HEAD)"
+        )
+        c.add_argument("--resonare", metavar="REV", help="commit of Resonare (default: .github/resonare.rev)")
+        c.add_argument(
+            "--resonare-from",
+            default="https://github.com/Herzchens/resonare",
+            metavar="REPO",
+            help="where to fetch Resonare",
+        )
     for function, text, known in (
         (servers, "Serenya and audio servers: start, commands, load, limits, trouble, lookup", SERVERS),
         (bots, "whole bots, through commands from a stand-in Discord", BOTS),

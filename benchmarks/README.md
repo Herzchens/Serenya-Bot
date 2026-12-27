@@ -34,6 +34,8 @@ python bench.py servers serenya --phase start --rounds 1
 
 Every run adds rows to `out/results/*.jsonl`. Use `--first N` to number further rounds. `report` reads all rows there, so move old files away before you measure something new.
 
+`python bench.py hot` writes `out/hot-functions.txt`: the functions that ran while Serenya was idle, passed Opus through and re-encoded MP3. A release build for Linux puts those next to each other, which saves about 3 MiB. Copy the file over `hot-functions.txt` in the repository after large changes to the code or its dependencies.
+
 ## What is measured
 
 - **start**: time from the first process to ready, with a cold and a warm disk cache, the first track after that, and 15 idle seconds.
