@@ -13,10 +13,8 @@ async fn ask(r: &Resonare, op: &str, arg: &Value) -> Result<Value, String> {
         } else {
             ProviderId::SoundCloud
         };
-        let options = ResolveOptions {
-            provider: Some(provider),
-            ..Default::default()
-        };
+        let mut options = ResolveOptions::default();
+        options.provider = Some(provider);
         return Ok(
             json!({"n": r.search(arg[1].as_str().unwrap_or_default(), EntityKind::Track, &options).await.map_err(s)?.len()}),
         );
