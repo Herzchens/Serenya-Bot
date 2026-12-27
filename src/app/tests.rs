@@ -397,6 +397,25 @@ async fn a_similar_recording_plays_once_it_is_picked() {
     assert!(reply.body.contains("Quiet Harbour"), "{reply:?}");
     let now = rig.say(BOB, "np").await;
     assert_eq!(now.title.as_deref(), Some("Quiet Harbour"));
+    // With others waiting, it still comes next.
+    let session = rig.app.session(1).await.unwrap();
+    let others = ["one", "two"].map(|title| {
+        let track = TrackInfo::new(ProviderId::SoundCloud, title, "", title);
+        crate::domain::queue::NewEntry::by(BOB, track, resonare::MatchMode::Exact)
+    });
+    let bob = crate::domain::perms::Actor {
+        user: BOB,
+        in_channel: true,
+        ..Default::default()
+    };
+    let added = session.run(move |state, _| state.play_batch(bob, others.into()));
+    added.await.unwrap().unwrap();
+    press("exact:similar", &["soundcloud:near".into()]).await;
+    let waiting = session.run(|state, _| {
+        let titles = state.queue.waiting().map(|entry| entry.track.title.clone());
+        titles.collect::<Vec<_>>()
+    });
+    assert_eq!(waiting.await.unwrap(), ["Quiet Harbour", "one", "two"]);
     // One from an older version, or for a source that is not there any more.
     for item in ["exact:nothing", "exact:spotify:asked"] {
         let reply = press(item, &[]).await;

@@ -931,6 +931,25 @@ impl SessionState {
         Ok((true, ids))
     }
 
+    /// Plays `entry` after the current one, for a song whose turn had come but
+    /// that could not be played. Like that song, it needs no right to pass
+    /// others. Tells whether it starts now, and its id.
+    pub fn play_instead(
+        &mut self,
+        actor: Actor,
+        entry: NewEntry,
+    ) -> Result<(bool, Vec<u64>), SessionError> {
+        if self.queue.current().is_none() {
+            return self.play_batch(actor, vec![entry]);
+        }
+        self.gate(actor).play()?;
+        self.claim(actor.user);
+        let limit = self.settings.queue_limit;
+        self.queue.steer(entry, SteerPosition::Next, limit)?;
+        let ids = self.queue.waiting().next().map(|entry| entry.id.0);
+        Ok((false, ids.into_iter().collect()))
+    }
+
     pub fn pause(&mut self, actor: Actor) -> Result<(), SessionError> {
         let current = self.current()?;
         self.gate(actor).control_current(current)?;

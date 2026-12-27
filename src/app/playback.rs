@@ -433,7 +433,18 @@ impl App {
         };
         let resolver = &self.services.resolver;
         let track = resolver.track(super::provider_id(provider)?, id).await?;
-        let reply = self.play_found(caller, track, MatchMode::Exact).await?;
+        self.accepting(caller)?;
+        self.enter(caller).await?;
+        let entry = NewEntry::by(caller.user, track.clone(), MatchMode::Exact);
+        // Its turn had come, so it does not wait behind all the others.
+        let (started, ids) = self
+            .control(caller, move |state, actor, _| {
+                state.play_instead(actor, entry)
+            })
+            .await?;
+        self.requested(caller.user, track.provider, &track.url);
+        let mut reply = self.added(caller, track, ids, started, None).await?;
+        reply.summon = true;
         Ok(reply.spending())
     }
 
