@@ -34,7 +34,7 @@ const started = (experiment: string, systems: string[]): Spec => ({
   menu: 'workload',
   runs: 3,
   metrics: [...START],
-  loads: [{ id: 'start', name: T('Start and idle', 'Khởi động và lúc rảnh'), experiment, rows: 'systems', systems }],
+  loads: [{ id: 'start', name: T('Start and idle', 'Khởi động và khi không phát nhạc'), experiment, rows: 'systems', systems }],
 });
 const commands = (experiment: string, systems: string[]): Spec => ({
   menu: 'command',
@@ -66,7 +66,7 @@ export const engineLoad: Spec = {
     mp3,
     {
       id: 'top',
-      name: T('Opus sent as is, 800 and 1000 players (later session)', 'Phát thẳng Opus, 800 và 1000 player (buổi đo sau)'),
+      name: T('Opus sent as is, 800 and 1000 players (later session)', 'Phát thẳng Opus, 800 và 1000 player (đo buổi khác)'),
       experiment: 'engines-top',
       workload: 'pass',
       rows: 'x',
@@ -104,7 +104,7 @@ export const engineLeft: Spec = {
   menu: 'workload',
   runs: 3,
   metrics: ['pss'],
-  head: T('Seconds after', 'Số giây sau'),
+  head: T('Seconds after', 'Số giây trôi qua'),
   loads: [
     {
       id: 'left',
@@ -179,7 +179,7 @@ export const dave: Spec = {
       experiment: 'dave',
       rows: 'pairs',
       systems: engines,
-      cases: [C('plain', 'Without DAVE', 'Không DAVE'), C('dave', 'With DAVE', 'Có DAVE')],
+      cases: [C('plain', 'Without DAVE', 'Tắt DAVE'), C('dave', 'With DAVE', 'Bật DAVE')],
     },
   ],
 };
@@ -191,7 +191,7 @@ export const daveOwn: Spec = {
   loads: [
     {
       id: 'own_dave',
-      name: T('rl-tools drives the server itself, 300 players with DAVE', 'rl-tools tự điều khiển server, 300 player có DAVE'),
+      name: T('rl-tools drives the server itself, 300 players with DAVE', 'rl-tools tự điều khiển server, 300 player, bật DAVE'),
       experiment: 'dave',
       rows: 'systems',
       systems: engines.slice(1),
@@ -209,9 +209,9 @@ export const resolver: Spec = {
   loads: look(
     'resolvers',
     [
-      C('audio', 'YouTube audio address, first time', 'Địa chỉ nhạc YouTube, lần đầu'),
-      C('audio-again', 'YouTube audio address, same track again', 'Địa chỉ nhạc YouTube, hỏi lại cùng bài'),
-      C('first-video', 'YouTube video details, first lookup after start', 'Thông tin video YouTube, lần tra đầu tiên sau khi khởi động'),
+      C('audio', 'YouTube audio address, first time', 'Đường dẫn nhạc YouTube, lần đầu'),
+      C('audio-again', 'YouTube audio address, same track again', 'Đường dẫn nhạc YouTube, tra lại cùng bài'),
+      C('first-video', 'YouTube video details, first lookup after start', 'Thông tin video YouTube, lần tra đầu tiên sau khi bật'),
       C('video', 'YouTube video details', 'Thông tin video YouTube'),
       C('search-youtube', 'YouTube search', 'Tìm kiếm YouTube'),
       C('playlist', 'YouTube playlist', 'Playlist YouTube'),
@@ -230,8 +230,8 @@ export const resolverStart: Spec = {
 };
 const BANDCAMP = [
   C('bc-track', 'Track', 'Bài hát'),
-  C('bc-audio', 'Audio address, first time', 'Địa chỉ nhạc, lần đầu'),
-  C('bc-audio-again', 'Audio address, same track again', 'Địa chỉ nhạc, hỏi lại cùng bài'),
+  C('bc-audio', 'Audio address, first time', 'Đường dẫn nhạc, lần đầu'),
+  C('bc-audio-again', 'Audio address, same track again', 'Đường dẫn nhạc, tra lại cùng bài'),
   C('bc-album', 'Album', 'Album'),
   C('bc-search', 'Search', 'Tìm kiếm'),
 ];
@@ -248,7 +248,7 @@ export const local: Spec = {
   loads: [
     {
       id: 'direct',
-      name: T('Direct links on a local server', 'Link trực tiếp trên server cục bộ'),
+      name: T('Direct links on a local server', 'Link trực tiếp từ server trên cùng máy'),
       experiment: 'local-lookup',
       rows: 'systems',
       systems: ['resonare', 'rezaletlink', 'lavalink', 'nodelink'],
@@ -295,7 +295,7 @@ export const tuning: Spec = {
     },
     {
       id: 'hog',
-      name: T('Other work takes the CPU for 3 seconds', 'Một tác vụ khác chiếm CPU trong 3 giây'),
+      name: T('Other work takes the CPU for 3 seconds', 'Chương trình khác chiếm CPU trong 3 giây'),
       experiment: 'tuning',
       rows: 'x',
       kind: 'group',
@@ -341,7 +341,7 @@ export const tuningCommands: Spec = {
   loads: [
     {
       id: 'staggered',
-      name: T('200 players, one command every 50 ms', '200 player, cách nhau 50 ms mỗi lệnh'),
+      name: T('200 players, one command every 50 ms', '200 player, cứ 50 ms một lệnh'),
       experiment: 'tuning-commands',
       rows: 'cases',
       systems: builds,
@@ -349,7 +349,7 @@ export const tuningCommands: Spec = {
     },
     {
       id: 'together',
-      name: T('200 players, all at once', '200 player, tất cả cùng lúc'),
+      name: T('200 players, all at once', '200 player, mọi lệnh cùng một lúc'),
       experiment: 'tuning-commands',
       rows: 'cases',
       systems: builds,
@@ -369,7 +369,7 @@ export const mix = alone(
   'share',
   '100 players, some of them re-encoding',
   '100 player, trong đó một phần phải mã hóa lại',
-  T('Re-encoding (%)', 'Mã hóa lại (%)'),
+  T('Re-encoding (%)', 'Tỷ lệ phải mã hóa lại (%)'),
 );
 export const mixers = alone(
   'mixers',

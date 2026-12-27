@@ -23,7 +23,7 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
       <p>
         {en
           ? `All ${number(lang, rows.length, 0)} values behind these pages. Each row has the experiment, the system, the workload, the unit, the median, the lowest and highest run, and how many samples succeeded.`
-          : `Toàn bộ ${number(lang, rows.length, 0)} giá trị được dùng trên trang web này. Mỗi dòng có nhóm đo, chương trình, loại tải, đơn vị, trung vị, lượt thấp nhất và cao nhất, và số mẫu thành công.`}
+          : `Toàn bộ ${number(lang, rows.length, 0)} giá trị dùng trên trang web này. Mỗi dòng ghi nhóm đo, chương trình, bài đo, đơn vị, trung vị, giá trị thấp nhất và cao nhất, cùng số mẫu thành công.`}
       </p>
       <ul>
         {manifest.snapshots[0].files.map((f) => (
@@ -39,7 +39,7 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
       <p>
         {en
           ? 'An empty median means that nothing succeeded. Empty lowest and highest values mean that all samples were pooled, so there is no range between runs.'
-          : 'Ô trung vị để trống nghĩa là không lần nào thành công. Ô thấp nhất và cao nhất để trống nghĩa là mọi mẫu đã gộp lại, nên không có số riêng của từng lượt.'}
+          : 'Ô trung vị trống nghĩa là không lần nào thành công. Ô thấp nhất và cao nhất trống nghĩa là các mẫu đã được gộp chung, nên không có số riêng cho từng lượt.'}
       </p>
     </div>
     <div>
@@ -52,9 +52,9 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
               'Gone: the earlier Bandcamp session and Resonare with its old request limit. Both are in the archive of 18 December.',
             ]
           : [
-              'Đã đo lại: bots, engines, resolvers, bandcamp và local-lookup. Các nhóm khác giữ nguyên ngày đo và phiên bản cũ.',
-              'Serenya đo sau các bot và audio server khác một ngày, cùng file nhạc, cấu hình và máy.',
-              'Đã bỏ: buổi đo Bandcamp trước đó và Resonare với giới hạn yêu cầu cũ. Cả hai có trong file nén của ngày 18/12.',
+              'Đã đo lại: bots, engines, resolvers, bandcamp và local-lookup. Các nhóm còn lại giữ nguyên số đo, ngày đo và phiên bản cũ.',
+              'Serenya được đo sau các bot và audio server khác một ngày, với cùng file nhạc, cùng cấu hình và cùng máy.',
+              'Đã bỏ: lần đo Bandcamp trước và Resonare với giới hạn yêu cầu cũ. Cả hai vẫn còn trong file nén ngày 18/12.',
             ]
         ).map((x) => (
           <li>{x}</li>
@@ -66,18 +66,18 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
   <p class="prose">
     {en
       ? 'Grouped by the tool that measured them. Numbers from two experiments should not be put into one chart.'
-      : 'Gom theo công cụ đo. Không nên ghép số của hai nhóm vào cùng một biểu đồ.'}
+      : 'Các nhóm được chia theo công cụ đo. Đừng ghép số của hai nhóm khác nhau vào cùng một biểu đồ.'}
   </p>
   <div class="scroll" tabindex="0" role="region" aria-label={en ? 'Experiments' : 'Các nhóm đo'}>
     <table class="list">
       <thead>
         <tr>
           <th scope="col">{en ? 'Experiment' : 'Nhóm đo'}</th>
-          <th scope="col">{en ? 'What was tested' : 'Đo cái gì'}</th>
+          <th scope="col">{en ? 'What was tested' : 'Nội dung đo'}</th>
           <th scope="col">{t.measured}</th>
-          <th scope="col">{en ? 'Delivery counted as' : 'Đếm theo'}</th>
+          <th scope="col">{en ? 'Delivery counted as' : 'Tính theo'}</th>
           <th scope="col" class="amount">
-            {en ? 'Compared' : 'Số bên được so'}
+            {en ? 'Compared' : 'Số chương trình'}
           </th>
           <th scope="col" class="amount">
             {en ? 'Values' : 'Giá trị'}

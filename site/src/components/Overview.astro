@@ -23,10 +23,10 @@ const jobs: [string, boolean][] = en
     ]
   : [
       ['Nhận lệnh trong Discord', false],
-      ['Kiểm tra ai được dùng lệnh', false],
+      ['Kiểm tra quyền dùng lệnh', false],
       ['Tìm nhạc', true],
       ['Phát nhạc trong kênh thoại', true],
-      ['Trả lời và hiện bài đang phát', false],
+      ['Trả lời và hiển thị bài đang phát', false],
     ];
 const about: Record<string, string> = en
   ? {
@@ -40,32 +40,32 @@ const about: Record<string, string> = en
     }
   : {
       bots: 'Serenya, Red, MusicBot và Muse',
-      engines: 'Serenya bên cạnh RezaletLink, Lavalink và NodeLink',
-      resolvers: `Resonare và ${finders.length - 1} cách tra cứu nhạc khác`,
-      quality: 'Âm thanh sau khi mã hóa lại so với file gốc',
-      dave: 'DAVE, mã hóa đầu cuối của Discord, tốn thêm bao nhiêu',
-      reliability: 'Link hỏng, nguồn nhạc bị treo, máy yếu',
-      tuning: 'Serenya so với các bản cũ của chính nó',
+      engines: 'Serenya so với RezaletLink, Lavalink và NodeLink',
+      resolvers: `Resonare so với ${finders.length - 1} công cụ tìm nhạc khác`,
+      quality: 'Âm thanh sau khi mã hóa lại khác file gốc bao nhiêu',
+      dave: 'Bật DAVE, lớp mã hóa đầu cuối của Discord, tốn thêm bao nhiêu',
+      reliability: 'Link hỏng, nguồn nhạc bị treo, máy cấu hình thấp',
+      tuning: 'Serenya so với chính các phiên bản cũ',
     };
 const pages: { href: string; name: string; about: string; icon: Icon }[] = [
   ...Object.entries(sections).map(([path, s]) => ({ href: `${run}${path}/`, name: t[s.key], about: about[s.key], icon: s.key })),
   {
     href: `${home(lang)}methodology/`,
     name: t.method,
-    about: en ? 'Test machine, ranking rules, limits, glossary' : 'Máy đo, cách xếp hạng, giới hạn, giải nghĩa từ',
+    about: en ? 'Test machine, ranking rules, limits, glossary' : 'Máy dùng để đo, cách xếp hạng, giới hạn, giải thích thuật ngữ',
     icon: 'method',
   },
   {
     href: `${home(lang)}datasets/`,
     name: t.data,
-    about: en ? 'Every value to download, and what each test covers' : 'Tải mọi giá trị, xem từng nhóm đo gồm những gì',
+    about: en ? 'Every value to download, and what each test covers' : 'Tải toàn bộ số liệu và xem từng nhóm đo gồm những gì',
     icon: 'data',
   },
 ];
 ---
 
 <Layout lang={lang} page={page} title={page ? `${snapshot}, ${t.title}` : t.title}>
-  <h1>{en ? 'Serenya next to other Discord music bots and audio servers' : 'Serenya bên cạnh các bot nhạc và audio server khác'}</h1>
+  <h1>{en ? 'Serenya next to other Discord music bots and audio servers' : 'So sánh Serenya với các bot nhạc và audio server khác'}</h1>
   <div class="intro">
     <div class="prose">
       {en ? (
@@ -83,23 +83,23 @@ const pages: { href: string; name: string; about: string; icon: Icon }[] = [
       ) : (
         <>
           <p>
-            <strong>Serenya là bot nhạc trọn gói.</strong> Bạn gõ lệnh trong Discord, bot kiểm tra quyền, tìm bài, xếp vào hàng đợi, phát
-            nhạc và trả lời bạn. Playlist, bộ lọc, lời bài hát và lịch sử nghe đều có sẵn. Việc tìm bài do{' '}
-            <Fragment set:html={link(lang, 'resonare')} /> đảm nhận, một thư viện của cùng dự án.
+            <strong>Serenya là một bot nhạc hoàn chỉnh.</strong> Bạn gõ lệnh trong Discord, bot lo hết phần còn lại: kiểm tra quyền, tìm
+            bài, xếp vào hàng đợi, phát nhạc và trả lời bạn. Playlist, bộ lọc, lời bài hát và lịch sử nghe đều có sẵn. Việc tìm bài do{' '}
+            <Fragment set:html={link(lang, 'resonare')} /> đảm nhận, đây là thư viện nằm trong cùng dự án.
           </p>
           <p>
-            Audio server chỉ tìm và phát nhạc. Bạn vẫn cần một bot riêng để nhận lệnh, và số đo ở đây không tính bot đó. Muốn so ngang hàng
-            thì xem phần bot nhạc trước.
+            Audio server chỉ tìm và phát nhạc. Bạn vẫn cần thêm một bot riêng để nhận lệnh, và số đo ở đây không tính bot đó. Muốn so bot
+            với bot, bạn xem phần Bot nhạc trước.
           </p>
         </>
       )}
     </div>
     <table class="jobs">
-      <caption>{en ? 'Who does what' : 'Bên nào làm được gì'}</caption>
+      <caption>{en ? 'Who does what' : 'Mỗi loại làm được những gì'}</caption>
       <thead>
         <tr>
           <th scope="col">{en ? 'Job' : 'Việc'}</th>
-          <th scope="col">{en ? 'Serenya and other bots' : 'Serenya và bot khác'}</th>
+          <th scope="col">{en ? 'Serenya and other bots' : 'Serenya và các bot khác'}</th>
           <th scope="col">{t.engines}</th>
         </tr>
       </thead>
@@ -142,13 +142,13 @@ const pages: { href: string; name: string; about: string; icon: Icon }[] = [
       <Fragment set:html={icons.bots} />
       {t.bots}
     </h2>
-    <p class="prose">{en ? 'Each bot played in 50 voice channels at once.' : 'Mỗi bot phát cùng lúc ở 50 kênh thoại.'}</p>
+    <p class="prose">{en ? 'Each bot played in 50 voice channels at once.' : 'Mỗi bot phát nhạc ở 50 kênh thoại cùng lúc.'}</p>
     <div class="charts">
       <Bars lang={lang} title={en ? 'Memory (MiB)' : 'RAM (MiB)'} of={['bots', bots, 'pass', 50, 'pss']} />
       <Bars lang={lang} title={en ? 'CPU (cores)' : 'CPU (nhân)'} of={['bots', bots, 'pass', 50, 'cores']} />
       <Bars
         lang={lang}
-        title={en ? 'From "play" to the sound (ms)' : 'Từ lệnh "play" tới tiếng nhạc (ms)'}
+        title={en ? 'From "play" to the sound (ms)' : 'Từ lệnh "play" tới khi có nhạc (ms)'}
         of={['bots', bots, 'play', null, 'audible_p50']}
       />
     </div>
@@ -170,7 +170,7 @@ const pages: { href: string; name: string; about: string; icon: Icon }[] = [
     <p class="prose">
       {en
         ? 'First 600 voice channels with music that needs no conversion, then 300 with MP3 that does. Serenya is counted as a whole bot. The others are counted without the bot they need.'
-        : 'Trước là 600 kênh thoại phát nhạc không cần chuyển đổi, sau là 300 kênh phát MP3 phải chuyển đổi. Số của Serenya là của cả bot. Số của các bên kia chưa gồm bot riêng mà chúng cần.'}
+        : 'Phần đầu là 600 kênh thoại phát nhạc không cần chuyển đổi, phần sau là 300 kênh phát MP3 phải chuyển đổi. Số của Serenya tính cả bot. Số của các chương trình khác chưa tính bot riêng mà chúng cần.'}
     </p>
     <div class="charts">
       <Bars lang={lang} title={en ? 'CPU (cores)' : 'CPU (nhân)'} of={['engines', engines, 'pass', 600, 'cores']} />
@@ -199,7 +199,7 @@ const pages: { href: string; name: string; about: string; icon: Icon }[] = [
     <p class="prose">
       {en
         ? 'How long until a link can be played. These lookups went to YouTube and SoundCloud themselves, so read the number of tries that worked before the time.'
-        : 'Mất bao lâu thì một link phát được. Các lượt tra cứu này hỏi thẳng YouTube và SoundCloud, nên hãy xem số lần thành công trước rồi mới xem thời gian.'}
+        : 'Từ lúc có link tới lúc phát được mất bao lâu. Các lần tra này hỏi thẳng YouTube và SoundCloud, nên bạn hãy xem số lần thành công trước rồi mới xem thời gian.'}
     </p>
     <div class="charts two">
       <Bars

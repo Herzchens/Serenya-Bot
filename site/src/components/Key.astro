@@ -15,7 +15,9 @@ const en = lang === 'en';
         ))}
       </span>
     </dt>
-    <dd>{en ? 'First to fourth place. Equal results share a medal.' : 'Hạng nhất tới hạng tư. Kết quả bằng nhau thì cùng huy chương.'}</dd>
+    <dd>
+      {en ? 'First to fourth place. Equal results share a medal.' : 'Từ hạng nhất tới hạng tư. Kết quả bằng nhau thì nhận cùng huy chương.'}
+    </dd>
   </div>
   <div>
     <dt>
@@ -24,7 +26,7 @@ const en = lang === 'en';
     <dd>
       {en
         ? 'Not ranked: a try failed, or 99% or less of the sound arrived. A chart of that share itself is still ranked.'
-        : 'Không xếp hạng: có lần thử bị hỏng, hoặc tỷ lệ âm thanh tới nơi không quá 99%. Riêng biểu đồ về tỷ lệ này thì vẫn xếp hạng.'}
+        : 'Không xếp hạng, vì có lần thử bị hỏng hoặc âm thanh tới nơi không quá 99%. Riêng biểu đồ của chính tỷ lệ này thì vẫn xếp hạng.'}
     </dd>
   </div>
   <div>
@@ -40,7 +42,7 @@ const en = lang === 'en';
     <dd>
       {en
         ? 'Striped bar or hollow point: not ranked, for the same reasons.'
-        : 'Thanh kẻ sọc hoặc điểm rỗng: không xếp hạng, cùng lý do trên.'}
+        : 'Cột kẻ sọc hoặc điểm rỗng ruột cũng là không xếp hạng, với lý do như trên.'}
     </dd>
   </div>
   <div>
@@ -50,7 +52,7 @@ const en = lang === 'en';
     <dd>
       {en
         ? 'Lowest and highest run. If two ranges overlap, treat them as a tie.'
-        : 'Lượt thấp nhất và cao nhất. Nếu hai khoảng chồng lên nhau thì coi như ngang nhau.'}
+        : 'Lượt thấp nhất và lượt cao nhất. Hai khoảng chồng lên nhau thì coi như ngang nhau.'}
     </dd>
   </div>
 </dl>

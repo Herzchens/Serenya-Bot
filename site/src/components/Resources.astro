@@ -19,37 +19,39 @@ const size = (ext: string) => kB(manifest.snapshots[0].files.find((f) => f.path.
 const length = (text: string) => kB(new TextEncoder().encode(text).length);
 const prompt = en
   ? `Read ${at('llms.txt')} and ${at('summary.md')}. Answer my question from these benchmarks only. Name the test, the number of players and the date with each number, and say so if the data does not cover it. My question: `
-  : `Đọc ${at('llms.txt')} và ${at('summary.md')}. Chỉ dùng các số đo này để trả lời câu hỏi của tôi. Mỗi con số ghi kèm bài đo, số player và ngày đo. Nếu dữ liệu không có, hãy nói rõ. Câu hỏi của tôi: `;
+  : `Đọc ${at('llms.txt')} và ${at('summary.md')}. Chỉ dùng số liệu ở đó để trả lời câu hỏi của tôi. Với mỗi con số, hãy ghi kèm bài đo, số player và ngày đo. Nếu không có dữ liệu thì nói rõ là không có. Câu hỏi của tôi: `;
 const files: [string, string, string][] = [
   [
     'llms.txt',
-    en ? 'Start here with an AI agent. It lists the other files.' : 'AI agent bắt đầu từ đây. File này liệt kê các file còn lại.',
+    en ? 'Start here with an AI agent. It lists the other files.' : 'Dành cho AI agent bắt đầu đọc. File này liệt kê các file còn lại.',
     length(llms),
   ],
   [
     'summary.md',
-    en ? 'The main results, short enough to paste into a chat.' : 'Các kết quả chính, đủ ngắn để dán vào khung chat.',
+    en ? 'The main results, short enough to paste into a chat.' : 'Những kết quả chính, đủ ngắn để dán vào khung chat.',
     length(summary),
   ],
-  [`data/${snapshot}.md`, en ? 'Every value as Markdown tables.' : 'Mọi giá trị, dạng bảng Markdown.', size('.md')],
+  [`data/${snapshot}.md`, en ? 'Every value as Markdown tables.' : 'Toàn bộ số liệu ở dạng bảng Markdown.', size('.md')],
   [
     `data/${snapshot}.json`,
-    en ? 'Every value with units, versions and limits, for code.' : 'Mọi giá trị kèm đơn vị, phiên bản và giới hạn, dùng cho code.',
+    en
+      ? 'Every value with units, versions and limits, for code.'
+      : 'Toàn bộ số liệu kèm đơn vị, phiên bản và giới hạn, để dùng trong code.',
     size('.json'),
   ],
-  [`data/${snapshot}.csv`, en ? 'Every value for Excel or pandas.' : 'Mọi giá trị, dùng cho Excel hoặc pandas.', size('.csv')],
+  [`data/${snapshot}.csv`, en ? 'Every value for Excel or pandas.' : 'Toàn bộ số liệu, mở bằng Excel hoặc pandas.', size('.csv')],
 ];
 const docs: [string, string, string][] = [
-  ['Serenya README', `${sites.serenya}#readme`, en ? 'Install and configure the bot.' : 'Cài và cấu hình bot.'],
+  ['Serenya README', `${sites.serenya}#readme`, en ? 'Install and configure the bot.' : 'Hướng dẫn cài và cấu hình bot.'],
   [
     'Resonare README',
     `${sites.resonare}#readme`,
-    en ? 'Look up tracks from your own Rust program.' : 'Tra cứu nhạc từ chương trình Rust của bạn.',
+    en ? 'Look up tracks from your own Rust program.' : 'Tìm nhạc từ chương trình Rust của bạn.',
   ],
   [
     'Benchmark README',
     `${sites.serenya}/blob/main/benchmarks/README.md`,
-    en ? 'Run the same tests on your machine.' : 'Chạy lại các bài đo này trên máy bạn.',
+    en ? 'Run the same tests on your machine.' : 'Tự chạy lại các bài đo này trên máy của bạn.',
   ],
 ];
 ---
@@ -59,13 +61,13 @@ const docs: [string, string, string][] = [
   <p class="prose">
     {en
       ? 'The main numbers on one page, with the files that you or an AI agent may need.'
-      : 'Các số chính gom vào một trang, kèm những file mà bạn hoặc AI agent có thể cần.'}
+      : 'Những con số chính gom lại trong một trang, kèm các file mà bạn hoặc AI agent có thể cần.'}
   </p>
   <nav class="here" aria-label={t.here}>
     <span aria-hidden="true">{t.here}</span>
     <ul>
       <li>
-        <a href="#numbers">{en ? 'Main numbers' : 'Các số chính'}</a>
+        <a href="#numbers">{en ? 'Main numbers' : 'Những con số chính'}</a>
       </li>
       <li>
         <a href="#agents">{en ? 'For AI agents' : 'Cho AI agent'}</a>
@@ -80,11 +82,11 @@ const docs: [string, string, string][] = [
   </nav>
 
   <section aria-labelledby="numbers">
-    <h2 id="numbers">{en ? 'Main numbers' : 'Các số chính'}</h2>
+    <h2 id="numbers">{en ? 'Main numbers' : 'Những con số chính'}</h2>
     <p class="prose">
       {en
         ? 'Medians, with the lowest and highest run below. Medals and numbers show the rank in that row.'
-        : 'Số lớn là trung vị, bên dưới là lượt thấp nhất và cao nhất. Huy chương và số trong ô là thứ hạng của dòng đó.'}
+        : 'Số lớn là trung vị, dòng nhỏ bên dưới là lượt thấp nhất và cao nhất. Huy chương cho biết thứ hạng trong dòng đó.'}
     </p>
     <div class="block">
       <Table {...table(lang, 'bots')} lang={lang} />
@@ -107,7 +109,7 @@ const docs: [string, string, string][] = [
         <p class="prose">
           {en
             ? 'Paste this into your assistant and add your question at the end.'
-            : 'Dán đoạn này vào khung chat với AI, rồi viết câu hỏi của bạn ở cuối.'}
+            : 'Dán đoạn này vào khung chat với AI rồi viết câu hỏi của bạn vào cuối.'}
         </p>
         <div class="prompt">
           <p id="prompt">{prompt}</p>
@@ -119,7 +121,7 @@ const docs: [string, string, string][] = [
         </div>
       </div>
       <div>
-        <h3>{en ? 'Before you quote a number' : 'Trước khi trích một con số'}</h3>
+        <h3>{en ? 'Before you quote a number' : 'Trước khi trích dẫn số liệu'}</h3>
         <ul class="prose">
           {rules.map((r) => (
             <li>{r[lang]}</li>
@@ -136,7 +138,7 @@ const docs: [string, string, string][] = [
         <thead>
           <tr>
             <th scope="col">File</th>
-            <th scope="col">{en ? 'Good for' : 'Dùng để'}</th>
+            <th scope="col">{en ? 'Good for' : 'Công dụng'}</th>
             <th scope="col" class="amount">
               {en ? 'Size' : 'Dung lượng'}
             </th>
@@ -156,7 +158,7 @@ const docs: [string, string, string][] = [
       </table>
     </div>
     <p class="prose">
-      {en ? 'Checksums and a description of every experiment are on the ' : 'Mã kiểm tra và mô tả từng nhóm đo nằm ở trang '}
+      {en ? 'Checksums and a description of every experiment are on the ' : 'Mã kiểm tra (checksum) và mô tả từng nhóm đo nằm ở trang '}
       <a href={`${home(lang)}datasets/`}>{t.data}</a>
       {en ? ' page.' : '.'}
     </p>
@@ -169,7 +171,7 @@ const docs: [string, string, string][] = [
         <thead>
           <tr>
             <th scope="col">{en ? 'Document' : 'Tài liệu'}</th>
-            <th scope="col">{en ? 'Good for' : 'Dùng để'}</th>
+            <th scope="col">{en ? 'Good for' : 'Công dụng'}</th>
           </tr>
         </thead>
         <tbody>

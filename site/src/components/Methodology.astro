@@ -20,14 +20,14 @@ const parts =
     : [
         ['setup', 'Môi trường đo'],
         ['ranking', 'Cách xếp hạng'],
-        ['unequal', 'Những điểm chưa ngang nhau'],
+        ['unequal', 'Những điểm chưa công bằng'],
         ['dave', 'DAVE'],
         ['resolvers', 'Tìm nhạc'],
-        ['tuning', 'Trước và sau'],
-        ['left-out', 'Những số không đưa vào'],
+        ['tuning', 'So với bản cũ'],
+        ['left-out', 'Những số liệu bị loại'],
         ['limits', 'Giới hạn'],
         ['credits', 'Ghi công'],
-        ['glossary', 'Giải nghĩa từ'],
+        ['glossary', 'Giải thích thuật ngữ'],
       ];
 ---
 
@@ -261,115 +261,118 @@ const parts =
           <ul>
             <li>
               Laptop Ryzen 5 7535HS, RAM 32 GB. Bài đo chạy trong WSL2, được cấp 4 vCPU và 16 GB trong 32 GB RAM đó, kernel 6.18, dùng
-              Docker. Chương trình được đo dùng vCPU 0 và 1. Công cụ đo, chương trình nghe, server nhạc và Discord giả dùng vCPU 2 và 3.
+              Docker. Chương trình được đo chạy trên vCPU 0 và 1. Công cụ đo, chương trình nghe, server nhạc và Discord giả lập chạy trên
+              vCPU 2 và 3.
             </li>
-            <li>Mỗi server hoặc bot được dùng tối đa 8 GiB RAM, không có swap. Riêng bài đo máy yếu chỉ cấp 512 hoặc 256 MiB.</li>
-            <li>Mỗi lượt đều khởi động lại chương trình được đo, và thứ tự các chương trình xoay vòng giữa các lượt.</li>
+            <li>Mỗi server hoặc bot được dùng tối đa 8 GiB RAM, không có swap. Riêng bài đo máy cấu hình thấp chỉ cấp 512 hoặc 256 MiB.</li>
+            <li>Trước mỗi lượt, chương trình được đo đều được khởi động lại. Thứ tự đo giữa các chương trình được xoay vòng.</li>
             <li>
-              CPU và RAM tính cho cả container, gồm mọi tiến trình con. RAM là PSS, không gồm phần nhạc mà Linux giữ trong bộ đệm mạng. Ở
-              600 player, phần đó là 207 MiB với Serenya và 120 MiB với RezaletLink.
+              CPU và RAM được tính cho cả container, kể cả các tiến trình con. RAM là PSS, chưa kể phần nhạc mà Linux giữ trong bộ đệm mạng.
+              Ở 600 player, phần đó là 207 MiB với Serenya và 120 MiB với RezaletLink.
             </li>
             <li>
-              Chương trình nghe ghi lại thời điểm nhận từng gói, rồi giải mã gói đó. Từ đây có hai tỷ lệ. <strong>Gói tới nơi</strong> đếm
-              mọi gói đã tới. <strong>Nhạc nghe được</strong> không tính phần im lặng mà chương trình tự chèn khi chưa có nhạc để phát.
+              Chương trình nghe ghi lại lúc nhận từng gói rồi giải mã gói đó. Từ đó tính ra hai tỷ lệ. <strong>Gói tới nơi</strong> đếm mọi
+              gói đã nhận được. <strong>Nhạc nghe được</strong> không tính những đoạn im lặng mà chương trình chèn vào khi chưa có nhạc để
+              phát.
             </li>
-            <li>Thời gian lệnh tính từ lúc gửi lệnh tới gói đầu tiên mang trạng thái mới.</li>
+            <li>Độ trễ của lệnh được tính từ lúc gửi lệnh tới gói đầu tiên có âm thanh đã thay đổi.</li>
           </ul>
         </section>
         <section aria-labelledby="ranking">
           <h2 id="ranking">Cách xếp hạng</h2>
           <ul>
             <li>
-              Một kết quả được xếp hạng khi mọi lần thử đều thành công và hơn 99% đã tới nơi. Tỷ lệ này là nhạc nghe được ở bài đo có kiểm
-              tra âm thanh, và là gói tới nơi ở bài đo chỉ đếm gói, như phần DAVE.
+              Một kết quả chỉ được xếp hạng khi mọi lần thử đều thành công và hơn 99% âm thanh tới nơi. Bài đo có kiểm tra âm thanh thì dùng
+              tỷ lệ nhạc nghe được, bài đo chỉ đếm gói như phần DAVE thì dùng tỷ lệ gói tới nơi.
             </li>
             <li>
-              Mỗi chỉ số có một mức làm tròn cố định. Giá trị chỉ làm tròn một lần, và cả phần hiển thị lẫn xếp hạng đều dùng giá trị đó.
-              Giá trị bằng nhau thì cùng hạng.
+              Mỗi chỉ số có một mức làm tròn cố định. Giá trị chỉ được làm tròn một lần, rồi dùng chung cho cả hiển thị lẫn xếp hạng. Bằng
+              nhau thì cùng hạng.
             </li>
-            <li>Kết quả không được xếp hạng vẫn hiện ra, kèm lý do.</li>
-            <li>Khi các lượt của hai chương trình đầu chồng lên nhau, trang sẽ ghi rằng thứ tự chưa chắc chắn.</li>
+            <li>Kết quả không được xếp hạng vẫn được hiển thị kèm lý do.</li>
+            <li>Khi kết quả của hai chương trình đứng đầu chồng lên nhau, trang sẽ ghi rõ là thứ hạng chưa chắc chắn.</li>
           </ul>
         </section>
         <section aria-labelledby="unequal">
-          <h2 id="unequal">Những điểm chưa ngang nhau</h2>
+          <h2 id="unequal">Những điểm chưa công bằng</h2>
           <ul>
             <li>
-              Serenya là cả một bot, nên số đo của nó gồm cả việc nhận lệnh từ Discord, kiểm tra quyền và soạn câu trả lời. Các audio server
-              nhận lệnh qua API và cần thêm một tiến trình bot riêng, không được tính ở đây.
+              Serenya là một bot hoàn chỉnh, nên số đo của nó gồm cả việc nhận lệnh từ Discord, kiểm tra quyền và soạn câu trả lời. Các
+              audio server nhận lệnh qua API và cần thêm một bot riêng, nhưng bot đó không được tính ở đây.
             </li>
             <li>
-              Voice WebSocket của Serenya không có TLS trong các bài đo chính, các chương trình khác có. Âm thanh được mã hóa như nhau.
+              Trong các bài đo chính, voice WebSocket của Serenya không dùng TLS, còn các chương trình khác thì có. Phần âm thanh được mã
+              hóa như nhau.
             </li>
             <li>Bitrate mặc định khi mã hóa lại khác nhau: Serenya 128, RezaletLink 160, NodeLink khoảng 125, Lavalink khoảng 99 kbps.</li>
             <li>
-              Ba lớp giới hạn yêu cầu của NodeLink được tắt, vì khi bật, nó từ chối bớt yêu cầu của bài đo. Các lượt đo lúc còn bật giới hạn
-              không được dùng.
+              NodeLink có ba lớp giới hạn số yêu cầu, và cả ba đều được tắt, vì nếu bật thì nó từ chối một phần yêu cầu của bài đo. Những
+              lượt đo khi còn bật giới hạn đã bị bỏ.
             </li>
-            <li>RezaletLink được build từ mã nguồn, chỉ sửa để chấp nhận chứng chỉ của bài đo.</li>
+            <li>RezaletLink được build từ mã nguồn, chỉ sửa một chỗ để chấp nhận chứng chỉ dùng trong bài đo.</li>
           </ul>
         </section>
         <section aria-labelledby="dave">
           <h2 id="dave">DAVE</h2>
           <ul>
             <li>
-              Đo bằng rl-tools trong gói mã nguồn của RezaletLink, trên bản riêng có sửa hai chỗ: báo có người nghe vào phòng trước khi thêm
-              họ vào nhóm DAVE, và bỏ một số thứ tự không tồn tại trong voice gateway bản 4, là bản mà Serenya dùng.
+              Phần này đo bằng rl-tools, lấy từ mã nguồn của RezaletLink và sửa hai chỗ: báo người nghe vào phòng trước khi thêm họ vào nhóm
+              DAVE, và bỏ trường số thứ tự, vốn không có trong voice gateway bản 4 mà Serenya dùng.
             </li>
             <li>
-              Mỗi phòng một người nghe, trên Discord giả. Công cụ đếm gói và kiểm tra mã hóa, không kiểm tra âm thanh bên trong. Đây là phép
-              đo kiểm chéo, không phải kiểm định độc lập.
+              Mỗi phòng có một người nghe, trên Discord giả lập. Công cụ này đếm gói và kiểm tra mã hóa, không kiểm tra âm thanh bên trong.
+              Đây là phép đo đối chiếu, không phải kiểm định độc lập.
             </li>
             <li>
-              Khi đo xen kẽ bằng cả hai công cụ, RAM và tỷ lệ gói tới nơi khớp với công cụ đo chính. CPU trong rl-tools cao hơn khoảng 1.1
-              đến 1.7 lần, chưa tìm được nguyên nhân.
+              Khi đo xen kẽ bằng cả hai công cụ, RAM và tỷ lệ gói tới nơi khớp nhau. Riêng CPU đo bằng rl-tools cao hơn khoảng 1.1 đến 1.7
+              lần, chưa rõ nguyên nhân.
             </li>
             <li>
-              Các lượt đo đầu tiên bị bỏ, vì việc ghi nhật ký của công cụ làm chậm chương trình nghe. Cả ba lượt được đo lại sau khi ghi
-              nhật ký ra nơi khác.
+              Những lượt đo đầu tiên đã bị bỏ, vì công cụ ghi log làm chậm chương trình nghe. Cả ba lượt được đo lại sau khi chuyển log sang
+              nơi khác.
             </li>
           </ul>
         </section>
         <section aria-labelledby="resolvers">
           <h2 id="resolvers">Tìm nhạc</h2>
           <ul>
-            <li>Mỗi kết quả đều được kiểm tra, riêng địa chỉ nhạc được tải thử ở đầu và giữa bài.</li>
-            <li>Audio server tự phát nhạc và không đưa ra địa chỉ nhạc, nên không có trong phần kết quả về địa chỉ nhạc.</li>
+            <li>Mọi kết quả đều được kiểm tra lại. Với đường dẫn nhạc, bài đo còn tải thử đoạn đầu và đoạn giữa bài.</li>
+            <li>Audio server tự phát nhạc chứ không đưa ra đường dẫn nhạc, nên không có trong phần kết quả đó.</li>
             <li>
-              Lượt YouTube chậm nhất của Resonare là do phải chờ một phiên ẩn danh, mà phiên này chỉ tải được đoạn đầu của mỗi bài. Lỗi đã
-              được sửa sau đó. Các số ở đây là từ trước khi sửa.
+              Lần tra YouTube chậm nhất của Resonare là do phải chờ một phiên ẩn danh, mà phiên này lại chỉ tải được đoạn đầu của mỗi bài.
+              Lỗi này đã được sửa, nhưng số ở đây đo từ trước khi sửa.
             </li>
           </ul>
         </section>
         <section aria-labelledby="tuning">
-          <h2 id="tuning">Trước và sau</h2>
+          <h2 id="tuning">So với bản cũ</h2>
           <ul>
             <li>
-              Phần lớn các lượt này gọi thẳng phần phát nhạc, không qua lệnh Discord. Chúng cho thấy khác biệt giữa hai bản, không phải mức
-              tài nguyên của cả bot.
+              Phần lớn các lượt ở đây gọi thẳng phần phát nhạc, không qua lệnh Discord. Kết quả cho thấy hai phiên bản khác nhau thế nào,
+              chứ không phải cả bot tốn bao nhiêu tài nguyên.
             </li>
-            <li>Hai bản được đo xen kẽ, trừ khi biểu đồ ghi rõ là đo khác ngày.</li>
+            <li>Hai phiên bản được đo xen kẽ, trừ những biểu đồ có ghi là đo khác ngày.</li>
           </ul>
         </section>
         <section aria-labelledby="left-out">
-          <h2 id="left-out">Những số không đưa vào</h2>
+          <h2 id="left-out">Những số liệu bị loại</h2>
           <ul>
-            <li>Bảng tra cứu link trực tiếp cũ, đã thay bằng bảng sau có thêm Resonare.</li>
-            <li>Số do RezaletLink tự công bố, vì đo trên máy khác nên không so được.</li>
-            <li>Các lượt NodeLink khi còn bật giới hạn yêu cầu, và các lượt DAVE đầu tiên, vì lý do đã nêu ở trên.</li>
+            <li>Bảng tra cứu link trực tiếp cũ, đã được thay bằng bảng mới có thêm Resonare.</li>
+            <li>Số liệu do RezaletLink tự công bố, vì đo trên máy khác nên không so được.</li>
+            <li>Các lượt đo NodeLink khi còn bật giới hạn yêu cầu và các lượt đo DAVE đầu tiên, với lý do đã nêu ở trên.</li>
             <li>Dung lượng image Docker, vì một số image được build riêng cho bài đo và dung lượng phụ thuộc vào cách build.</li>
           </ul>
         </section>
         <section aria-labelledby="limits">
           <h2 id="limits">Giới hạn</h2>
           <ul>
-            <li>Các bài đo voice không có mất gói và không có độ trễ của mạng thật.</li>
+            <li>Các bài đo thoại chạy trong điều kiện không mất gói và không có độ trễ như mạng thật.</li>
             <li>
-              Laptop dùng chung với Windows nên có lượt bị nhiễu. Các lượt đó vẫn được giữ và khoảng đo luôn được ghi. Khoảng đo là từ lượt
-              thấp nhất tới lượt cao nhất, không phải khoảng tin cậy.
+              Laptop vẫn chạy Windows trong lúc đo nên có lượt bị ảnh hưởng. Các lượt đó vẫn được giữ lại, và khoảng dao động luôn được ghi
+              kèm. Khoảng này tính từ lượt thấp nhất tới lượt cao nhất, không phải khoảng tin cậy.
             </li>
-            <li>Ba lượt là quá ít để chứng minh chương trình nào tốt hơn khi các khoảng chồng lên nhau.</li>
-            <li>Không đo: người thật nghe thử, ARM, máy chủ lớn.</li>
+            <li>Ba lượt là quá ít để kết luận chương trình nào tốt hơn khi các khoảng này chồng lên nhau.</li>
+            <li>Chưa đo: người thật nghe thử, máy ARM và máy chủ lớn.</li>
           </ul>
         </section>
         <section aria-labelledby="credits">
@@ -380,19 +383,19 @@ const parts =
           </p>
         </section>
         <section aria-labelledby="glossary">
-          <h2 id="glossary">Giải nghĩa từ</h2>
+          <h2 id="glossary">Giải thích thuật ngữ</h2>
           <dl class="glossary">
             <div>
               <dt>Player</dt>
-              <dd>Một bot phát trong một kênh thoại. 600 player là 600 kênh cùng lúc.</dd>
+              <dd>Một phiên phát nhạc trong một kênh thoại. 600 player là phát ở 600 kênh cùng lúc.</dd>
             </div>
             <div>
               <dt>Audio server</dt>
-              <dd>Chương trình chỉ phát âm thanh. Một bot riêng ra lệnh cho nó.</dd>
+              <dd>Chương trình chỉ lo tìm và phát nhạc, nhận lệnh từ một bot riêng.</dd>
             </div>
             <div>
               <dt>Opus</dt>
-              <dd>Định dạng âm thanh Discord dùng. Nhạc đã là Opus thì gửi thẳng được.</dd>
+              <dd>Định dạng âm thanh mà Discord dùng. Nhạc vốn đã là Opus thì gửi thẳng được.</dd>
             </div>
             <div>
               <dt>Mã hóa lại</dt>
@@ -400,7 +403,7 @@ const parts =
             </div>
             <div>
               <dt>Nhân</dt>
-              <dd>Một trong các đơn vị xử lý của CPU. 0.5 nhân nghĩa là dùng hết một nửa của một nhân.</dd>
+              <dd>Một đơn vị xử lý của CPU. 0.5 nhân nghĩa là dùng một nửa công suất của một nhân.</dd>
             </div>
             <div>
               <dt>Gói</dt>
@@ -408,15 +411,15 @@ const parts =
             </div>
             <div>
               <dt>Trung vị</dt>
-              <dd>Giá trị ở giữa. Một nửa số lượt thấp hơn, một nửa cao hơn.</dd>
+              <dd>Giá trị nằm giữa: một nửa số lượt thấp hơn, một nửa cao hơn.</dd>
             </div>
             <div>
               <dt>p50, p95, p99</dt>
-              <dd>Phân vị: 50, 95 hoặc 99 trên 100 lần đo nằm dưới mức này. p99 cho thấy những lần chậm hiếm gặp.</dd>
+              <dd>Cứ 100 lần đo thì 50, 95 hoặc 99 lần thấp hơn mức này. p99 cho thấy những lần chậm hiếm gặp.</dd>
             </div>
             <div>
               <dt>PSS</dt>
-              <dd>Proportional set size: RAM đang dùng, phần dùng chung được chia đều cho các chương trình dùng nó.</dd>
+              <dd>Proportional set size: lượng RAM đang dùng, trong đó phần dùng chung được chia đều cho các tiến trình cùng dùng.</dd>
             </div>
             <div>
               <dt>MiB, GiB</dt>
@@ -428,27 +431,27 @@ const parts =
             </div>
             <div>
               <dt>kbps</dt>
-              <dd>Kilobit mỗi giây: lượng dữ liệu âm thanh được gửi.</dd>
+              <dd>Kilobit mỗi giây: lượng dữ liệu âm thanh gửi đi mỗi giây.</dd>
             </div>
             <div>
               <dt>dB</dt>
               <dd>Decibel. Ở đây cho biết hai âm thanh khác nhau bao nhiêu.</dd>
             </div>
             <div>
-              <dt>Địa chỉ nhạc</dt>
-              <dd>Đường dẫn tới chính file âm thanh, để player tải về phát.</dd>
+              <dt>Đường dẫn nhạc</dt>
+              <dd>Đường dẫn tới chính file âm thanh, để player tải về và phát.</dd>
             </div>
             <div>
               <dt>Mixer</dt>
-              <dd>Phần của Serenya chuẩn bị âm thanh cho một kênh thoại. Một luồng chạy nhiều mixer.</dd>
+              <dd>Phần của Serenya chuẩn bị âm thanh cho một kênh thoại. Mỗi luồng chạy được nhiều mixer.</dd>
             </div>
             <div>
               <dt>Complexity</dt>
-              <dd>Một cài đặt của Opus, từ 0 đến 10. Cao hơn thì nghe tốt hơn một chút và tốn CPU hơn.</dd>
+              <dd>Một thiết lập của Opus, từ 0 đến 10. Càng cao thì nghe càng hay hơn một chút nhưng tốn CPU hơn.</dd>
             </div>
             <div>
               <dt>DAVE</dt>
-              <dd>Discord Audio and Video End-to-End Encryption, mã hóa đầu cuối của Discord. Chỉ người trong kênh nghe được.</dd>
+              <dd>Discord Audio and Video End-to-End Encryption, lớp mã hóa đầu cuối của Discord. Chỉ người trong kênh mới nghe được.</dd>
             </div>
             <div>
               <dt>rl-tools</dt>
@@ -456,7 +459,7 @@ const parts =
             </div>
             <div>
               <dt>vCPU, WSL2</dt>
-              <dd>Bộ xử lý ảo, và hệ Linux bên trong Windows nơi chạy bài đo.</dd>
+              <dd>vCPU là nhân CPU ảo. WSL2 là hệ Linux chạy bên trong Windows, nơi thực hiện các bài đo.</dd>
             </div>
           </dl>
         </section>

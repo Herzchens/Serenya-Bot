@@ -15,7 +15,7 @@ const kind = (path: string) => path.slice(path.lastIndexOf('.') + 1).toUpperCase
   <p class="prose">
     {en
       ? 'The pages show the newest run. An older one stays here as an archive with all its values, which are never changed. What was not measured again keeps its old date. When a label or a calculation was wrong, the run gets a new revision and the data page lists what changed. Runs are compared only when the machine, the settings and the metrics match.'
-      : 'Các trang hiển thị lần đo mới nhất. Lần đo cũ được giữ ở đây thành một file nén với đầy đủ số, không bao giờ bị thay đổi. Nhóm nào không đo lại thì giữ ngày đo cũ. Nếu tên gọi hoặc cách tính bị sai, lần đo đó có bản sửa mới, và trang dữ liệu ghi rõ đã đổi gì. Chỉ so các lần đo với nhau khi máy, cấu hình và chỉ số giống nhau.'}
+      : 'Trang web luôn hiện lần đo mới nhất. Các lần đo cũ được lưu ở đây thành file nén, đầy đủ số liệu và không bị sửa. Nhóm nào không đo lại thì vẫn ghi ngày đo cũ. Nếu phát hiện sai tên gọi hoặc cách tính, lần đo đó sẽ có bản sửa mới, và trang Dữ liệu ghi rõ đã sửa gì. Chỉ nên so hai lần đo với nhau khi cùng máy, cùng cấu hình và cùng chỉ số.'}
   </p>
   <div class="scroll" tabindex="0" role="region" aria-label={t.archive}>
     <table>
