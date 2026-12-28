@@ -480,7 +480,7 @@ The headless guided flow requires a terminal. Provider-specific login can be use
 
 ### Startup checks
 
-Before accepting work, Serenya checks its codecs, storage, enabled effects and provider capabilities. Where a provider supports search and audio, the check attempts actual delivery and decoding. Other providers receive a health check. A failed provider check is retried once within the configured time budget.
+When it starts, Serenya checks its codecs, storage, enabled effects and provider capabilities. Where a provider supports search and audio, the check attempts actual delivery and decoding. Other providers receive a health check. A failed provider check is retried once within the configured time budget.
 
 These failures prevent startup, since only you can fix them:
 
@@ -488,7 +488,7 @@ These failures prevent startup, since only you can fix them:
 - a broken codec, database or audio effect;
 - provider keys that the provider refused twice: Spotify, Jamendo, Audiomack, or your own SoundCloud client ID. Site cookies do not count, because those sites also ask bots to sign in for a single recording.
 
-A provider that is only unreachable, rate limited or out of results does not. Serenya starts without it, leaves it out of searches and fallbacks, and checks it again every 300 seconds, or later if the provider asked for a longer pause. It returns to service after a check succeeds. `/provider status` shows why and since when a provider is offline, the last check and the next one. `/admin preflight` runs the checks at once. Lyrics catalogs that do not answer only produce a warning.
+A provider that is only unreachable, rate limited or out of results does not. Serenya does not wait for such checks: it signs in to Discord while they go on. It then leaves a provider that failed out of searches and fallbacks, and checks it again every 300 seconds, or later if the provider asked for a longer pause. It returns to service after a check succeeds. `/provider status` shows why and since when a provider is offline, the last check and the next one. `/admin preflight` runs the checks at once. Lyrics catalogs that do not answer only produce a warning.
 
 There is no general switch to skip preflight.
 

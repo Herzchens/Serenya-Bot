@@ -4,7 +4,8 @@
 //! What only the operator can mend stops the start: a broken codec, database
 //! or filter, and credentials that a provider refused. What passes by itself,
 //! such as an outage of a provider, does not: the bot starts without that
-//! provider and [`crate::recovery`] brings it back.
+//! provider and [`crate::recovery`] brings it back. The start does not wait
+//! for such a check either.
 
 use std::fmt;
 use std::future::Future;
@@ -18,6 +19,8 @@ use resonare::{Provider, ProviderId};
 use serde_json::{Value, json};
 use serenya_dsp::{Budget, Effect, Profile};
 use serenya_store::Config;
+use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdout};
 use tokio::time::Instant;
 
 use crate::logging::redact_secrets;
@@ -150,17 +153,25 @@ fn known_provider(key: &Value) -> Option<ProviderId> {
     ProviderId::ALL.iter().copied().find(|id| id.key() == key)
 }
 
+/// Set for the check process of a start: it prints a line of JSON for each part
+/// of [`in_parts`], as soon as it has it.
+pub(crate) const IN_PARTS: &str = "SERENYA_CHECK_IN_PARTS";
+
 /// Runs the checks in a short-lived `program check` process. Searching,
 /// resolving and decoding with every provider touches most of the code and
 /// leaves a heap behind; done in a child, all of it goes when the child ends,
 /// and the bot that keeps running starts from what it actually uses.
-pub async fn in_child(program: &Path, config: &Path) -> Result<Report, String> {
+///
+/// Returns once everything that may stop the start is known. [`Others`] has the
+/// rest, which often takes many times as long.
+pub async fn in_child(program: &Path, config: &Path) -> Result<(Report, Others), String> {
     let mut command = tokio::process::Command::new(program);
     command
         .arg("check")
         .arg("--json")
         .arg("--config")
-        .arg(config);
+        .arg(config)
+        .env(IN_PARTS, "1");
     if let Some(overrides) = serenya_store::active_overrides() {
         for id in &overrides.only_providers {
             command.arg("--only-provider").arg(id.key());
@@ -169,30 +180,59 @@ pub async fn in_child(program: &Path, config: &Path) -> Result<Report, String> {
             command.arg("--exclude-provider").arg(id.key());
         }
     }
-    command
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .kill_on_drop(true);
-    let output = command
-        .output()
-        .await
+        .kill_on_drop(true)
+        .spawn()
         .map_err(|e| format!("could not start the check process: {e}"))?;
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
-        format!(
-            "the check process ended ({}) without a report",
-            output.status
-        )
-    })?;
-    let report = Report::from_json(&value)?;
-    // A passing report from a process that failed is not a pass.
-    if report.passed() != output.status.success() {
-        return Err(format!(
-            "the check process ended ({}) against its report",
-            output.status
-        ));
+    let output = child
+        .stdout
+        .take()
+        .ok_or("the check process has no output")?;
+    let mut others = Others {
+        lines: BufReader::new(output).lines(),
+        child,
+    };
+    let report = others.next().await?;
+    Ok((report, others))
+}
+
+/// The part of a check process that goes on after the start. Dropped, it ends
+/// the process.
+#[derive(Debug)]
+pub struct Others {
+    lines: Lines<BufReader<ChildStdout>>,
+    child: Child,
+}
+
+impl Others {
+    async fn next(&mut self) -> Result<Report, String> {
+        let line = self.lines.next_line().await.map_err(|e| e.to_string())?;
+        let value = line.and_then(|line| serde_json::from_str::<Value>(&line).ok());
+        let Some(value) = value else {
+            let ended = self.child.wait().await.map_err(|e| e.to_string())?;
+            return Err(format!(
+                "the check process ended ({ended}) without a report"
+            ));
+        };
+        Report::from_json(&value)
     }
-    Ok(report)
+
+    /// Waits for the checks of which none stops the start. Only for a first
+    /// part that passed.
+    pub async fn report(mut self) -> Result<Report, String> {
+        let report = self.next().await?;
+        let ended = self.child.wait().await.map_err(|e| e.to_string())?;
+        // A passing report from a process that failed is not a pass.
+        if report.passed() != ended.success() {
+            return Err(format!(
+                "the check process ended ({ended}) against its report"
+            ));
+        }
+        Ok(report)
+    }
 }
 
 impl fmt::Display for Report {
@@ -416,57 +456,103 @@ pub async fn provider(services: &Services, id: ProviderId, deadline: Instant) ->
 }
 
 pub async fn run(config: &Config, services: &Services) -> Report {
+    in_parts(config, services, |_| {}).await
+}
+
+/// Runs every check at once and returns all of them. `told` first gets those
+/// that may stop the start, as soon as they are done, and then the others.
+pub async fn in_parts(
+    config: &Config,
+    services: &Services,
+    mut told: impl FnMut(&Report),
+) -> Report {
     let clock = Clock {
         per_check: Duration::from_millis(config.startup.check_timeout_ms),
         end: Instant::now() + Duration::from_millis(config.startup.total_timeout_ms),
     };
+    let enabled: Vec<ProviderId> = services.resolver.status().iter().map(|s| s.id).collect();
+    let (keyed, open): (Vec<_>, Vec<_>) = enabled
+        .iter()
+        .copied()
+        .partition(|id| signs_in_with_keys(services, *id));
+    let nothing_to_play = enabled
+        .is_empty()
+        .then(|| Check::new("providers", true, Err("no provider is enabled".into())));
+    // Lyrics stop the start only without a service, which takes no time to see.
+    let lyrics_first = services.lyrics.is_none();
     // None of them needs another, and most of the time goes to waiting for the
     // providers.
-    let (codecs, database, filters, providers, lyrics) = tokio::join!(
-        clock.check("audio codecs", true, codecs()),
-        clock.check("database", true, async {
-            services
-                .store
-                .health_check()
-                .await
-                .map(|()| "integrity ok".to_owned())
-                .map_err(|e| e.to_string())
-        }),
-        async {
-            if !config.features.dsp {
-                return None;
+    let decisive = async {
+        let (codecs, database, filters, providers) = tokio::join!(
+            clock.check("audio codecs", true, codecs()),
+            clock.check("database", true, async {
+                services
+                    .store
+                    .health_check()
+                    .await
+                    .map(|()| "integrity ok".to_owned())
+                    .map_err(|e| e.to_string())
+            }),
+            async {
+                if !config.features.dsp {
+                    return None;
+                }
+                let work = filters(config, services.budget.capacity());
+                Some(clock.check("filters", true, work).await)
+            },
+            providers(services, clock, keyed),
+        );
+        let mut checks = vec![codecs, database];
+        checks.extend(filters);
+        checks.extend(nothing_to_play);
+        checks.extend(providers);
+        if lyrics_first {
+            checks.extend(lyrics(config, services, clock).await);
+        }
+        Report {
+            checks,
+            skipped: config.resolver.skipped.clone(),
+        }
+    };
+    let others = async {
+        let (mut checks, lyrics) = tokio::join!(providers(services, clock, open), async {
+            match lyrics_first {
+                true => Vec::new(),
+                false => lyrics(config, services, clock).await,
             }
-            let work = filters(config, services.budget.capacity());
-            Some(clock.check("filters", true, work).await)
-        },
-        providers(services, clock),
-        lyrics(config, services, clock),
-    );
-    let mut checks = vec![codecs, database];
-    checks.extend(filters);
-    checks.extend(providers);
-    checks.extend(lyrics);
-    Report {
-        checks,
-        skipped: config.resolver.skipped.clone(),
-    }
+        });
+        checks.extend(lyrics);
+        Report {
+            checks,
+            skipped: Vec::new(),
+        }
+    };
+    let decisive = async {
+        let report = decisive.await;
+        told(&report);
+        report
+    };
+    let (mut report, others) = tokio::join!(decisive, others);
+    told(&others);
+    report.checks.extend(others.checks);
+    report.checks.sort_by_key(|check| match check.provider {
+        Some(id) => enabled.iter().position(|other| *other == id),
+        None if check.name.starts_with("lyrics") => Some(usize::MAX),
+        None => None,
+    });
+    report
 }
 
-async fn providers(services: &Services, clock: Clock) -> Vec<Check> {
-    let providers = services.resolver.status();
-    if providers.is_empty() {
-        let none = Err("no provider is enabled".into());
-        return vec![Check::new("providers", true, none)];
-    }
+async fn providers(services: &Services, clock: Clock, ids: Vec<ProviderId>) -> Vec<Check> {
     let check = |id| provider(services, id, clock.deadline());
-    let mut checks = join_all(providers.iter().map(|status| check(status.id))).await;
+    let mut checks = join_all(ids.iter().map(|id| check(*id))).await;
     // With this many services one is often out of reach for a moment, and a
     // refusal has to be confirmed. One that asked for a pause gets it.
-    let failed = checks.iter_mut().zip(&providers);
+    let failed = checks.iter_mut().zip(&ids);
     let failed = failed.filter(|(first, _)| first.result.is_err() && first.retry_after.is_none());
-    join_all(failed.map(|(first, status)| async {
+    join_all(failed.map(|(first, id)| async {
         let refused = first.required;
-        let mut second = check(status.id).await;
+        let mut second = check(*id).await;
         second.required &= refused;
         *first = second;
     }))

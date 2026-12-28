@@ -27,6 +27,65 @@ async fn enabled_features_are_exercised_and_disabled_ones_are_not() {
     assert!(named(&report, "lyrics").is_none());
 }
 
+/// Can be reached only once `.1` has been told.
+struct Slow(ProviderId, tokio::sync::watch::Receiver<bool>);
+
+#[async_trait::async_trait]
+impl Provider for Slow {
+    fn id(&self) -> ProviderId {
+        self.0
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        resonare::Capabilities::default()
+    }
+    fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
+        None
+    }
+    async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+        Err(resonare::Error::NotFound(id.into()))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        let mut told = self.1.clone();
+        told.wait_for(|told| *told).await.unwrap();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_start_waits_only_for_what_may_stop_it() {
+    use ProviderId::{Deezer, Jamendo};
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut services = Arc::into_inner(services().await).unwrap();
+    let mut keys = resonare::ResonareConfig::default();
+    keys.credentials.jamendo_client_id = Some("id".into());
+    let (_ready, ready) = tokio::sync::watch::channel(true);
+    let providers: Vec<Arc<dyn Provider>> =
+        vec![Arc::new(Slow(Deezer, told)), Arc::new(Slow(Jamendo, ready))];
+    services.resolver = resonare::Resonare::with_providers(keys, providers).unwrap();
+    let config = config("features:\n  lyrics: false\n  dsp: false\n");
+    let names =
+        |report: &Report| -> Vec<String> { report.checks.iter().map(|c| c.name.clone()).collect() };
+    let mut parts = Vec::new();
+    // Deezer answers only after the first part is out.
+    let all = in_parts(&config, &services, |part| {
+        parts.push(names(part));
+        tell.send_replace(true);
+    })
+    .await;
+    assert_eq!(parts[0], ["audio codecs", "database", "provider jamendo"]);
+    assert_eq!(parts[1], ["provider deezer"]);
+    assert!(all.passed(), "{all}");
+    let together = [
+        "audio codecs",
+        "database",
+        "provider deezer",
+        "provider jamendo",
+    ];
+    let mut found = names(&all);
+    found.sort();
+    assert_eq!(found, together);
+}
+
 #[tokio::test]
 async fn an_enabled_feature_that_cannot_work_fails_the_start() {
     // Lyrics are enabled but no service was built.

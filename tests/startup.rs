@@ -68,7 +68,7 @@ fn scratch_config(name: &str, extra: &str) -> std::path::PathBuf {
 async fn checks_in_a_child_process_report_a_pass() {
     let config = scratch_config("child-ok", "");
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_serenya"));
-    let report = serenya::preflight::in_child(program, &config)
+    let (report, others) = serenya::preflight::in_child(program, &config)
         .await
         .unwrap();
     assert!(report.passed(), "{report}");
@@ -76,6 +76,35 @@ async fn checks_in_a_child_process_report_a_pass() {
         report.checks.iter().any(|c| c.name == "database"),
         "{report}"
     );
+    // Nothing the start has to wait for.
+    assert!(report.checks.iter().all(|c| c.provider.is_none()));
+    let others = others.report().await.unwrap();
+    let names: Vec<&str> = others.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["provider direct"]);
+}
+
+/// A check process that breaks after the start is an error, never a pass.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_check_process_that_breaks_later_is_noticed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let config = scratch_config("child-breaks", "");
+    let program = config.with_file_name("check.sh");
+    let empty = r#"{"passed":true,"checks":[],"skipped":[]}"#;
+    for (more, expected) in [
+        ("exit 1".to_owned(), "without a report"),
+        (format!("echo '{empty}'; exit 1"), "against its report"),
+    ] {
+        std::fs::write(&program, format!("#!/bin/sh\necho '{empty}'\n{more}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (first, others) = serenya::preflight::in_child(&program, &config)
+            .await
+            .unwrap();
+        assert!(first.passed());
+        let error = others.report().await.unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[tokio::test]
@@ -83,7 +112,7 @@ async fn checks_in_a_child_process_report_a_failure() {
     // Too small for the heavier effects.
     let config = scratch_config("child-fail", "limits:\n  dsp-budget-units: 1\n");
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_serenya"));
-    let report = serenya::preflight::in_child(program, &config)
+    let (report, _) = serenya::preflight::in_child(program, &config)
         .await
         .unwrap();
     assert!(!report.passed(), "{report}");

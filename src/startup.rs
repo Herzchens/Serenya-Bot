@@ -225,19 +225,34 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
     })
 }
 
-/// Services that have passed every check. The checks run in a child process
-/// of this same binary (see [`preflight::in_child`]).
-async fn prepare(config: &Config, path: &Path) -> Result<Services, StartError> {
+/// Services that have passed every check that may stop the start, and the checks
+/// that go on. They run in a child process of this same binary (see
+/// [`preflight::in_child`]).
+async fn prepare(
+    config: &Config,
+    path: &Path,
+) -> Result<(Services, preflight::Others), StartError> {
     let services = services(config).await?;
     let resolver = services.resolver.clone();
     // What the checks look up stays in the child.
     crate::logging::spawn(keep_warm(resolver));
     let program = std::env::current_exe()
         .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
-    let report = preflight::in_child(&program, path)
+    let (report, others) = preflight::in_child(&program, path)
         .await
         .map_err(StartError::Internal)?;
-    admit(config, services, report)
+    Ok((admit(config, services, report)?, others))
+}
+
+/// Takes providers that `others` found out of reach out of service.
+async fn finish_checks(services: Arc<Services>, others: preflight::Others) {
+    match others.report().await {
+        Ok(report) => {
+            tracing::info!("the other checks are done\n{report}");
+            services.recovery.record(&services.resolver, &report.checks);
+        }
+        Err(error) => tracing::error!(%error, "the providers could not all be checked"),
+    }
 }
 
 /// Keeps at hand what a lookup needs before it can ask for a song, such as an
@@ -547,8 +562,10 @@ async fn until_ended<F: Future<Output = ()>>(
 async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     // Neither needs the other. What the first one finds is told first.
     let (services, accounts) = tokio::join!(prepare(&config, &path), verify_accounts(&config));
-    let services = Arc::new(services?);
+    let (services, others) = services?;
+    let services = Arc::new(services);
     accounts?;
+    crate::logging::spawn(finish_checks(services.clone(), others));
     let limit = Duration::from_millis(config.startup.check_timeout_ms);
     tokio::spawn(crate::recovery::keep_checking(services.clone(), limit));
     let config = Arc::new(config);

@@ -44,8 +44,21 @@ async fn preflight_of(config: &Config) -> Result<Report, StartError> {
 /// Exactly what `run` checks before it connects.
 pub async fn check(path: &Path, output: Output) -> Result<(), String> {
     let config = load(path)?;
+    if std::env::var_os(preflight::IN_PARTS).is_some() {
+        return check_in_parts(&config).await;
+    }
     let report = preflight_of(&config).await.map_err(|e| e.to_string())?;
     finish(&report, output)
+}
+
+/// The check process of a start.
+async fn check_in_parts(config: &Config) -> Result<(), String> {
+    let services = startup::services(config).await.map_err(|e| e.to_string())?;
+    let print = |part: &Report| println!("{}", part.to_json());
+    match preflight::in_parts(config, &services, print).await.passed() {
+        true => Ok(()),
+        false => Err("a required check failed".into()),
+    }
 }
 
 fn entry(name: &str, required: bool, result: Result<String, String>) -> Check {
