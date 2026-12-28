@@ -121,6 +121,10 @@ impl Store {
                             rx.close();
                             let result = conn.close().map_err(|(_, error)| Error::from(error));
                             let _ = reply.send(result);
+                            // Dropping the queue would lose the work of a
+                            // sender that has its place but has not put
+                            // anything there yet, and it would wait for good.
+                            while rx.blocking_recv().is_some() {}
                             return;
                         }
                     }
@@ -260,6 +264,21 @@ mod tests {
             .read(|tx| Ok(tx.query_row("SELECT count(*) FROM guild_settings", [], |r| r.get(0))?))
             .await
             .unwrap()
+    }
+
+    /// A sender that has its place when the store closes puts its work where
+    /// nobody looks any more, and keeps the queue that holds it alive.
+    #[tokio::test]
+    async fn whoever_asks_while_the_store_closes_gets_an_answer() {
+        let store = Store::open_in_memory(StoreLimits::default()).await.unwrap();
+        let place = store.tx.reserve().await.unwrap();
+        store.close().await.unwrap();
+        // The thread is gone by now, or waits for this one.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (reply, answer) = oneshot::channel::<()>();
+        place.send(Message::Run(Box::new(move |_| drop(reply))));
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(5), answer).await;
+        assert!(matches!(answer, Ok(Err(_))), "never answered");
     }
 
     #[tokio::test]

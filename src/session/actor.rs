@@ -228,6 +228,10 @@ async fn run(
     for (_, timer) in timers {
         timer.abort();
     }
+    // Dropping the queue would lose the work of a sender that has its place but
+    // has not put anything there yet, and whoever sent it would wait for good.
+    rx.close();
+    while rx.recv().await.is_some() {}
     if let Some(watcher) = watcher {
         watcher();
     }
@@ -315,5 +319,21 @@ mod tests {
         task.await.unwrap();
         ended.await;
         assert!(session.run(|_, _| ()).await.is_err());
+    }
+
+    /// A sender that has its place when the session ends puts its work where
+    /// nobody looks any more, and keeps the queue that holds it alive.
+    #[tokio::test]
+    async fn whoever_asks_while_the_session_ends_gets_an_answer() {
+        let backend = Arc::new(Recorder::default());
+        let (session, _) = SessionHandle::spawn(SessionSettings::default(), backend, |_| {});
+        let place = session.tx.reserve().await.unwrap();
+        session.close().await;
+        // The actor is gone by now, or waits for this one.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (reply, answer) = oneshot::channel::<()>();
+        place.send(Message::Work(Box::new(move |_, _| drop(reply))));
+        let answer = tokio::time::timeout(Duration::from_secs(5), answer).await;
+        assert!(matches!(answer, Ok(Err(_))), "never answered");
     }
 }
