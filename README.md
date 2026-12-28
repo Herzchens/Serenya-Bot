@@ -360,6 +360,7 @@ Serenya uses Resonare to integrate **20 provider identifiers**. Not every music 
 | Internet Archive | Search, media, collections | Direct audio | None required |
 | Google Drive | Accessible file links; no catalog search | Direct file audio | No configured credentials; file must be accessible |
 | Facebook | Links to public videos and Reels; no search | Direct audio; the full song when a Reel names it and a verified recording is found | None; videos that need a login are not supported |
+| TikTok | Links to public videos and photo posts; no search | Direct audio; the full song when a video uses a released one and a verified recording is found | None; private videos are not supported |
 | Twitch | Search (which Twitch refuses at times), channels, media collections | Direct live/recorded audio | None required for supported public media |
 | Internet radio | Station search and metadata | Direct live audio | None required |
 | Direct URL | Accessible media links; no catalog search | Direct audio | No configured credentials; URL must be accessible |
@@ -390,6 +391,7 @@ Availability varies by recording, region, account and service health. Credential
 | Internet Archive | ✓ | ✓ | - | - | - |
 | Google Drive | - | - | - | - | - |
 | Facebook | - | - | - | - | - |
+| TikTok | - | - | - | - | - |
 | Twitch | ✓ | - | ✓ | - | - |
 | Internet radio | ✓ | - | - | - | - |
 | Direct URL | - | - | - | - | - |

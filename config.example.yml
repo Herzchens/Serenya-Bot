@@ -108,6 +108,7 @@ resolver:
     - "archive"
     - "gdrive"
     - "facebook"
+    - "tiktok"
     - "twitch"
     - "radio"
     - "direct"

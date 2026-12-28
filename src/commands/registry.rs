@@ -183,6 +183,7 @@ pub const PROVIDERS: &[&str] = &[
     "archive",
     "gdrive",
     "facebook",
+    "tiktok",
     "twitch",
     "radio",
     "direct",

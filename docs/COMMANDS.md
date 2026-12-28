@@ -1102,7 +1102,7 @@ An effect can be switched by its own word, such as `s.nightcore` or `s.tempo 1.2
 
 ## Providers
 
-`youtube`, `youtubemusic`, `spotify`, `soundcloud`, `applemusic`, `deezer`, `netease`, `qqmusic`, `bilibili`, `niconico`, `audius`, `jamendo`, `audiomack`, `bandcamp`, `hearthis`, `archive`, `gdrive`, `facebook`, `twitch`, `radio`, `direct`
+`youtube`, `youtubemusic`, `spotify`, `soundcloud`, `applemusic`, `deezer`, `netease`, `qqmusic`, `bilibili`, `niconico`, `audius`, `jamendo`, `audiomack`, `bandcamp`, `hearthis`, `archive`, `gdrive`, `facebook`, `tiktok`, `twitch`, `radio`, `direct`
 
 ## Vocal languages
 
