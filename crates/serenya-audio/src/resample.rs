@@ -4,7 +4,8 @@
 //! and right together as the real and imaginary part of one signal. The parts
 //! by which neighbouring blocks overlap are added.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
@@ -24,22 +25,41 @@ const KAISER_BETA: f64 = 10.5;
 /// Half the width of the filter's slope, in cycles per block.
 const HALF_SLOPE: f64 = 3.4;
 
-struct Fixed {
+/// What converting from one rate needs and never changes. All tracks of that
+/// rate share it, as long as one of them plays.
+struct Plan {
+    rate: u32,
     forward: Arc<dyn Fft<f32>>,
     inverse: Arc<dyn Fft<f32>>,
     /// The filter's spectrum below the lower of the two Nyquist frequencies.
     filter: Vec<Frame>,
+    block_in: usize,
+    block_out: usize,
+}
+
+struct Fixed {
+    plan: Arc<Plan>,
     /// Frames that wait for a full block.
     pending: Vec<Frame>,
-    spectrum: Vec<Frame>,
-    output: Vec<Frame>,
     /// What the last block adds to the next one.
     overlap: Vec<Frame>,
-    scratch: Vec<Frame>,
     /// Leading output frames still to drop (filter delay).
     delay: usize,
     fed: u64,
     produced: u64,
+}
+
+/// Room for one block. Its content is only of use while that is converted, so
+/// a thread needs one for all its tracks.
+#[derive(Default)]
+struct Bench {
+    spectrum: Vec<Frame>,
+    output: Vec<Frame>,
+    scratch: Vec<Frame>,
+}
+
+thread_local! {
+    static BENCH: RefCell<Bench> = RefCell::default();
 }
 
 fn gcd(a: usize, b: usize) -> usize {
@@ -57,8 +77,22 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
-impl Fixed {
-    fn new(rate: usize) -> Self {
+impl Plan {
+    fn shared(rate: u32) -> Arc<Self> {
+        static PLANS: Mutex<Vec<Weak<Plan>>> = Mutex::new(Vec::new());
+        let mut plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
+        plans.retain(|plan| plan.strong_count() > 0);
+        let mut known = plans.iter().filter_map(Weak::upgrade);
+        if let Some(plan) = known.find(|plan| plan.rate == rate) {
+            return plan;
+        }
+        let plan = Arc::new(Self::new(rate));
+        plans.push(Arc::downgrade(&plan));
+        plan
+    }
+
+    fn new(hertz: u32) -> Self {
+        let rate = hertz as usize;
         let to = OUTPUT_RATE as usize;
         let common = gcd(rate, to);
         let (step_in, step_out) = (rate / common, to / common);
@@ -88,72 +122,83 @@ impl Fixed {
         for (to, tap) in spectrum.iter_mut().zip(&taps) {
             to.re = (tap * scale) as f32;
         }
-        let scratch = forward
-            .get_inplace_scratch_len()
-            .max(inverse.get_inplace_scratch_len());
-        let mut scratch = vec![Frame::default(); scratch];
-        forward.process_with_scratch(&mut spectrum, &mut scratch);
+        forward.process(&mut spectrum);
 
         Self {
+            rate: hertz,
             forward,
             inverse,
             filter: spectrum[..passed].to_vec(),
-            pending: Vec::with_capacity(block_in),
-            spectrum,
-            output: vec![Frame::default(); 2 * block_out],
-            overlap: vec![Frame::default(); block_out],
-            scratch,
-            delay: block_out / 2,
-            fed: 0,
-            produced: 0,
+            block_in,
+            block_out,
         }
     }
+}
 
-    fn block(&self) -> usize {
-        self.spectrum.len() / 2
+impl Fixed {
+    fn new(rate: u32) -> Self {
+        let plan = Plan::shared(rate);
+        Self {
+            pending: Vec::with_capacity(plan.block_in),
+            overlap: vec![Frame::default(); plan.block_out],
+            delay: plan.block_out / 2,
+            fed: 0,
+            produced: 0,
+            plan,
+        }
     }
 
     /// Converts the pending block, at most up to `limit` output frames in total.
     fn run(&mut self, limit: u64, out: &mut Vec<f32>) {
-        let block = self.block();
-        self.spectrum[..block].copy_from_slice(&self.pending);
-        self.spectrum[block..].fill(Frame::default());
+        BENCH.with_borrow_mut(|bench| self.run_on(bench, limit, out));
+    }
+
+    fn run_on(&mut self, bench: &mut Bench, limit: u64, out: &mut Vec<f32>) {
+        let plan = &*self.plan;
+        let Bench {
+            spectrum,
+            output,
+            scratch,
+        } = bench;
+        let needed = plan
+            .forward
+            .get_inplace_scratch_len()
+            .max(plan.inverse.get_inplace_scratch_len());
+        scratch.resize(needed.max(scratch.len()), Frame::default());
+
+        spectrum.clear();
+        spectrum.extend_from_slice(&self.pending);
+        spectrum.resize(2 * plan.block_in, Frame::default());
         self.pending.clear();
-        self.forward
-            .process_with_scratch(&mut self.spectrum, &mut self.scratch);
+        plan.forward.process_with_scratch(spectrum, scratch);
 
         // The filter is real, so negative frequencies take its conjugate.
-        let passed = self.filter.len();
-        self.output.fill(Frame::default());
-        for (to, (from, by)) in self
-            .output
-            .iter_mut()
-            .zip(self.spectrum.iter().zip(&self.filter))
-        {
+        let passed = plan.filter.len();
+        output.clear();
+        output.resize(2 * plan.block_out, Frame::default());
+        for (to, (from, by)) in output.iter_mut().zip(spectrum.iter().zip(&plan.filter)) {
             *to = from * by;
         }
-        for (to, (from, by)) in self
-            .output
+        for (to, (from, by)) in output
             .iter_mut()
             .rev()
-            .zip(self.spectrum.iter().rev().zip(&self.filter[1..passed]))
+            .zip(spectrum.iter().rev().zip(&plan.filter[1..passed]))
         {
             *to = from * by.conj();
         }
-        self.inverse
-            .process_with_scratch(&mut self.output, &mut self.scratch);
+        plan.inverse.process_with_scratch(output, scratch);
 
-        let half = self.overlap.len();
+        let half = plan.block_out;
         let skip = self.delay.min(half);
         self.delay -= skip;
         let take = ((half - skip) as u64).min(limit.saturating_sub(self.produced)) as usize;
         out.extend(
-            self.output[skip..skip + take]
+            output[skip..skip + take]
                 .iter()
                 .zip(&self.overlap[skip..])
                 .flat_map(|(new, last)| [new.re + last.re, new.im + last.im]),
         );
-        self.overlap.copy_from_slice(&self.output[half..]);
+        self.overlap.copy_from_slice(&output[half..]);
         self.produced += take as u64;
     }
 }
@@ -173,7 +218,7 @@ impl To48k {
         }
         Ok(Self {
             rate,
-            fixed: Some(Fixed::new(rate as usize)),
+            fixed: Some(Fixed::new(rate)),
         })
     }
 
@@ -193,9 +238,9 @@ impl To48k {
             .iter()
             .map(|&[left, right]| Frame::new(left, right));
         loop {
-            let room = fixed.block() - fixed.pending.len();
+            let room = fixed.plan.block_in - fixed.pending.len();
             fixed.pending.extend(frames.by_ref().take(room));
-            if fixed.pending.len() < fixed.block() {
+            if fixed.pending.len() < fixed.plan.block_in {
                 return;
             }
             fixed.run(u64::MAX, out);
@@ -209,7 +254,7 @@ impl To48k {
         };
         let expected = (fixed.fed * u64::from(OUTPUT_RATE)).div_ceil(u64::from(self.rate));
         while fixed.produced < expected {
-            fixed.pending.resize(fixed.block(), Frame::default());
+            fixed.pending.resize(fixed.plan.block_in, Frame::default());
             fixed.run(expected, out);
         }
     }
@@ -293,6 +338,43 @@ mod tests {
         for step in [1, 7, 294, 295, 4_096] {
             assert_eq!(convert(44_100, &input, step), whole, "{step} frames");
         }
+    }
+
+    /// Every track built the same tables again, 13 KB of them.
+    #[test]
+    fn tracks_of_one_rate_share_their_tables() {
+        let plan = |to48k: &To48k| to48k.fixed.as_ref().map(|fixed| fixed.plan.clone());
+        // No other test uses this rate.
+        let (one, other) = (To48k::new(12_345).unwrap(), To48k::new(12_345).unwrap());
+        let shared = plan(&one).unwrap();
+        assert!(Arc::ptr_eq(&shared, &plan(&other).unwrap()));
+
+        let gone = Arc::downgrade(&shared);
+        drop((one, other, shared));
+        assert!(gone.upgrade().is_none(), "kept for nobody");
+    }
+
+    /// Tracks take turns on a thread, and what one leaves there is not heard in
+    /// another.
+    #[test]
+    fn tracks_that_take_turns_do_not_mix() {
+        let (first, second) = (tone(44_100, 440.0), tone(96_000, 1_000.0));
+        let (mut a, mut b) = (To48k::new(44_100).unwrap(), To48k::new(96_000).unwrap());
+        let (mut heard_a, mut heard_b) = (Vec::new(), Vec::new());
+        let (mut of_a, mut of_b) = (first.chunks(1_000), second.chunks(3_000));
+        loop {
+            match (of_a.next(), of_b.next()) {
+                (None, None) => break,
+                (next_a, next_b) => {
+                    a.push(next_a.unwrap_or_default(), &mut heard_a);
+                    b.push(next_b.unwrap_or_default(), &mut heard_b);
+                }
+            }
+        }
+        a.finish(&mut heard_a);
+        b.finish(&mut heard_b);
+        assert_eq!(heard_a, convert(44_100, &first, 44_100));
+        assert_eq!(heard_b, convert(96_000, &second, 96_000));
     }
 
     #[test]
