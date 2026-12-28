@@ -56,7 +56,8 @@ def sound(s):
     """Share of the music that reached the listener: silence put in for missing audio does not count."""
     t = s["listener"]["totals"]
     music = t.get("received", 0) - t.get("silence", 0) - t.get("undecryptable", 0)
-    return min(100, music / (s["players"] * 50 * s["listener"]["window_s"]) * 100)
+    # Whole packets only. A window of 15.0007 s has room for 750 of them and not for 750.04.
+    return min(100, music / (s["players"] * int(s["listener"]["window_s"] * 50 + 1e-6)) * 100)
 
 
 def kbps(s):

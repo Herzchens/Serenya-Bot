@@ -112,7 +112,8 @@ def delivered(put, runs):
     """Two different shares. Packets: everything that arrived. Audio: the same without the silence a system put in for missing music."""
 
     def due(s):
-        return s["players"] * 50 * s["listener"]["window_s"]
+        # Whole packets only. A window of 15.0007 s has room for 750 of them and not for 750.04.
+        return s["players"] * int(s["listener"]["window_s"] * 50 + 1e-6)
 
     put(
         "audio_delivered",
@@ -298,7 +299,7 @@ for r in out:
 
 doc = before | {
     "snapshot": SNAPSHOT,
-    "revision": 1,
+    "revision": plan.get("revision", 1),
     "changes": plan["changes"],
     "measured": plan["measured"],
     "metrics": before["metrics"] | {m: {"unit": u, "direction": d, "digits": n} for m, (u, d, n) in METRICS.items()},
@@ -368,7 +369,7 @@ def pack(name):
 manifest = json.loads((public / "manifest.json").read_text(encoding="utf-8"))
 mine = {
     "id": SNAPSHOT,
-    "revision": 1,
+    "revision": plan.get("revision", 1),
     "changes": plan["changes"],
     "measured": plan["measured"],
     "serenya": plan["serenya"],

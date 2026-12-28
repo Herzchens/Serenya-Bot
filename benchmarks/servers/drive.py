@@ -80,6 +80,11 @@ def listener(path):
     return json.load(web.open(f"http://127.0.0.1:8095{path}", timeout=60))
 
 
+def due(window):
+    """Packets one player owes: whole ones only. A window of 15.0007 s has room for 750 and not for 750.04."""
+    return int(window["window_s"] * 50 + 1e-6)
+
+
 def music(window):
     """Packets with music in them. Silence sent in place of missing music is not."""
     t = window["totals"]
@@ -890,7 +895,7 @@ def ramp(sut, what, stages, capture=None):
             listener(f"/capture/{sut.guild(0)}")
         w = sut.box.window(15, True)
         # Of everyone who should hear it, also those who never connected.
-        w["delivered"] = round(music(w["listener"]) / (n * 50 * w["listener"]["window_s"]), 5)
+        w["delivered"] = round(min(1, music(w["listener"]) / (n * due(w["listener"]))), 5)
         rows.append({"players": n, "errors": len(errors), "error": errors[:2], **w})
         if capture and n == stages[0]:
             open(capture, "w").write(listener("/captured"))
