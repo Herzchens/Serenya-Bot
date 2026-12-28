@@ -102,6 +102,9 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
                 .await
                 .map_err(runtime)?;
         }
+        Command::Update { only_look } => serenya::update::run(only_look, output)
+            .await
+            .map_err(runtime)?,
     }
     Ok(())
 }

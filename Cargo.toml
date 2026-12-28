@@ -48,6 +48,7 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
 rand = "0.10.4"
 sha2 = { version = "0.11", default-features = false }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 resonare = { workspace = true, features = ["all-providers", "http-client", "lyrics"] }
 serenya-audio = { path = "crates/serenya-audio" }
 serenya-dsp = { path = "crates/serenya-dsp" }

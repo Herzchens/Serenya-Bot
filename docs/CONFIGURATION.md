@@ -179,6 +179,7 @@ commands:
   config validate
   config show                            configuration with secrets hidden
   sync-emojis <folder>
+  update [--check]                       install the newest release; --check only looks
 
 flags:
   --config <file>            default config.yml
@@ -187,7 +188,7 @@ flags:
   -q, --quiet                only warnings and errors
   --no-color
   --non-interactive          never prompt
-  --json                     check, doctor, status, config, sync-emojis
+  --json                     check, doctor, status, config, sync-emojis, update
   --log-level <level>        run: trace, debug, info, warn, error
   --no-webhook               run
   --instance <account>       run, doctor, sync-emojis: bot-token or instance-N

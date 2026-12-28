@@ -188,6 +188,22 @@ Exit status 78 means that starting again cannot help until you change something,
 
 This is an example service unit, rather than a bundled installer. Docker is used by the benchmark infrastructure; a production Docker deployment is not documented for this release.
 
+### Updating
+
+From the first release after v2.0.0 on, `serenya update` replaces the program with the newest release from this repository. It checks the SHA-256 that GitHub gives for the file and starts the new version once before anything is replaced. The old version stays beside it with `.old` at the end of its name. `serenya update --check` only looks.
+
+A new version may change the database, so stop the bot and [back the database up](docs/CONFIGURATION.md) first. With the service above:
+
+```bash
+sudo /opt/serenya/serenya update --check
+sudo systemctl stop serenya
+sudo cp -a /opt/serenya/serenya.db /opt/serenya/serenya.db.before-update
+sudo /opt/serenya/serenya update
+sudo systemctl start serenya
+```
+
+The program keeps the name of its file. There is no file for Linux on ARM64, so build from source there.
+
 ### Stopping and restarting
 
 Press **Ctrl+C** in the terminal when running in the foreground. On Linux, the bot also handles SIGTERM. For a systemd deployment, use `sudo systemctl stop serenya` or `sudo systemctl restart serenya`. Wait for shutdown to finish before copying or replacing the database. Avoid force-killing the process during normal operation.

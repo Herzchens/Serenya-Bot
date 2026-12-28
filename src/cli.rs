@@ -21,6 +21,7 @@ commands:
   config validate
   config show                            configuration with secrets hidden
   sync-emojis <folder>
+  update [--check]                       install the newest release; --check only looks
 
 flags:
   --config <file>            default config.yml
@@ -29,7 +30,7 @@ flags:
   -q, --quiet                only warnings and errors
   --no-color
   --non-interactive          never prompt
-  --json                     check, doctor, status, config, sync-emojis
+  --json                     check, doctor, status, config, sync-emojis, update
   --log-level <level>        run: trace, debug, info, warn, error
   --no-webhook               run
   --instance <account>       run, doctor, sync-emojis: bot-token or instance-N
@@ -66,6 +67,9 @@ pub enum Command {
     ConfigShow,
     SyncEmojis {
         folder: PathBuf,
+    },
+    Update {
+        only_look: bool,
     },
 }
 
@@ -135,6 +139,7 @@ struct Flags {
     headless: bool,
     all: bool,
     live: bool,
+    check: bool,
     /// Every flag seen that not every command takes.
     seen: Vec<&'static str>,
 }
@@ -240,6 +245,10 @@ pub fn parse(arguments: &[String]) -> Result<Invocation, Usage> {
             "--live" => {
                 flags.live = true;
                 Some("--live")
+            }
+            "--check" => {
+                flags.check = true;
+                Some("--check")
             }
             other if other.starts_with('-') => return usage("unknown flag; see --help"),
             word => {
@@ -373,6 +382,12 @@ fn command(
                 folder: folder.into(),
             }
         }
+        ["update"] => {
+            takes(&["--json", "--check"])?;
+            Command::Update {
+                only_look: flags.check,
+            }
+        }
         _ => return usage("unknown or incomplete command; see --help"),
     })
 }
@@ -449,10 +464,21 @@ mod tests {
             "check --provider nowhere",
             "run --config",
             "frobnicate",
+            "run --check",
+            "update --live",
+            "update 2.1.0",
             "config",
         ] {
             assert!(parsed(line).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn an_update_installs_unless_told_to_look() {
+        assert_eq!(command_of("update"), Command::Update { only_look: false });
+        let look = parsed("update --check --json").unwrap();
+        assert_eq!(look.command, Command::Update { only_look: true });
+        assert!(look.json);
     }
 
     #[test]

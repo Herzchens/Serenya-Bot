@@ -17,4 +17,5 @@ pub mod session;
 pub mod startup;
 pub mod supervisor;
 pub mod ui;
+pub mod update;
 pub mod usage;
