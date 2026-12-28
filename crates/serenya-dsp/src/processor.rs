@@ -11,8 +11,10 @@ use crate::{Category, Effect, Profile};
 
 /// Largest input magnitude passed on to the filters.
 const INPUT_LIMIT: f32 = 16.0;
-/// Source history kept for priming a replacement graph.
-const HISTORY: usize = cal::SWAP_WARMUP + 48000;
+/// More of the source than has ever to be kept, whatever the filters.
+const HISTORY: usize = cal::SWAP_WARMUP + 58_000;
+/// Source frames that a speed engine holds back, on top of the latency.
+const HELD_BACK: usize = 8_192;
 const SCRATCH: usize = 16 * MAX_PUSH;
 const SEGMENTS: usize = 16;
 
@@ -78,27 +80,57 @@ struct History {
 }
 
 impl History {
-    fn new() -> Self {
+    /// As much as it takes to replace `graph`.
+    fn length(graph: &Graph) -> usize {
+        let latency = (graph.latency() as f64 * graph.rate()).ceil() as usize;
+        let held = if graph.has_speed() { HELD_BACK } else { 0 };
+        cal::SWAP_WARMUP + latency + held
+    }
+
+    fn new(graph: &Graph) -> Self {
         Self {
-            data: vec![[0.0; 2]; HISTORY],
+            data: vec![[0.0; 2]; Self::length(graph)],
             end: 0,
         }
     }
 
-    fn extend(&mut self, frames: &[Frame]) {
-        for &f in frames {
-            self.data[(self.end % HISTORY as u64) as usize] = f;
-            self.end += 1;
+    /// Makes room for what it takes to replace `graph` too.
+    fn grow(&mut self, graph: &Graph) {
+        let length = Self::length(graph);
+        if length <= self.data.len() {
+            return;
+        }
+        let mut kept = Vec::new();
+        self.copy(self.start(), self.end, &mut kept);
+        let end = self.end;
+        self.data = vec![[0.0; 2]; length];
+        self.end = end - kept.len() as u64;
+        self.extend(&kept);
+    }
+
+    /// Where the frame `at` is.
+    fn place(&self, at: u64) -> usize {
+        (at % self.data.len() as u64) as usize
+    }
+
+    fn extend(&mut self, mut frames: &[Frame]) {
+        while !frames.is_empty() {
+            let place = self.place(self.end);
+            let room = &mut self.data[place..];
+            let (now, later) = frames.split_at(frames.len().min(room.len()));
+            room[..now.len()].copy_from_slice(now);
+            self.end += now.len() as u64;
+            frames = later;
         }
     }
 
     fn start(&self) -> u64 {
-        self.end.saturating_sub(HISTORY as u64)
+        self.end.saturating_sub(self.data.len() as u64)
     }
 
     fn copy(&self, from: u64, to: u64, out: &mut Vec<Frame>) {
         out.clear();
-        out.extend((from..to).map(|i| self.data[(i % HISTORY as u64) as usize]));
+        out.extend((from..to).map(|at| self.data[self.place(at)]));
     }
 }
 
@@ -217,13 +249,14 @@ impl Processor {
         let reservation = budget.try_reserve(profile.cost_units())?;
         let active = Graph::build(profile);
         let timeline = Timeline::new(&active);
+        let history = History::new(&active);
         Ok(Self {
             profile: *profile,
             reservation,
             active,
             switch: None,
             pending: None,
-            history: History::new(),
+            history,
             timeline,
             output: Output {
                 emitted: 0,
@@ -445,6 +478,7 @@ impl Processor {
             switch.accept(&self.replacement);
             position = end;
         }
+        self.history.grow(&switch.next);
         self.timeline.push(Segment {
             out: self.output.emitted,
             source: time,
@@ -520,7 +554,7 @@ impl Processor {
         self.settle_reservation();
         self.active = Graph::build(&self.profile);
         self.timeline = Timeline::new(&self.active);
-        self.history.end = 0;
+        self.history = History::new(&self.active);
         self.output.emitted = 0;
         self.output.limit = u64::MAX;
         self.output.origin = origin;
@@ -530,6 +564,60 @@ impl Processor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every filter alone, everything that goes together with it, and every
+    /// tempo that is far from the usual one.
+    fn profiles() -> Vec<Profile> {
+        let mut all = Vec::new();
+        for (index, effect) in Effect::ALL.into_iter().enumerate() {
+            let mut profile = Profile::new();
+            profile.on(effect).expect("alone it conflicts with nothing");
+            all.push(profile);
+            for other in Effect::ALL
+                .into_iter()
+                .cycle()
+                .skip(index)
+                .take(Effect::ALL.len())
+            {
+                if profile.conflicts(other).is_empty() {
+                    profile.on(other).expect("it does not conflict");
+                }
+            }
+            all.push(profile);
+        }
+        for tempo in [10, 25, 50, 90, 150, 300] {
+            let mut profile = Profile::new();
+            profile.set_tempo(tempo).expect("in the range");
+            all.push(profile);
+        }
+        all
+    }
+
+    /// A replacement starts from the source of what is about to be heard. With
+    /// less of it at hand, part of the track would be missing.
+    #[test]
+    fn enough_of_the_source_is_kept() {
+        let budget = Budget::new(u32::MAX);
+        let mut most = 0.0_f64;
+        for profile in profiles() {
+            let mut processor = Processor::new(&profile, &budget).expect("the budget is endless");
+            let mut out = Vec::new();
+            for block in 0..150 {
+                let input: Vec<f32> = (0..2 * MAX_PUSH)
+                    .map(|i| ((block * 2 * MAX_PUSH + i) as f32 * 0.013).sin() * 0.5)
+                    .collect();
+                out.clear();
+                processor.process(&input, &mut out);
+                let heard = processor.timeline.source_at(processor.output.emitted);
+                let behind = processor.history.end as f64 - heard;
+                let room = processor.history.data.len() - cal::SWAP_WARMUP;
+                assert!(behind <= room as f64, "{profile:?}: {behind} of {room}");
+                most = most.max(behind);
+            }
+        }
+        let kept = most + cal::SWAP_WARMUP as f64;
+        assert!(kept <= HISTORY as f64, "{most}");
+    }
 
     #[test]
     fn the_fades_are_what_they_were_with_a_cosine_for_every_frame() {

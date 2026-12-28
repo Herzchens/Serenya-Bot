@@ -143,6 +143,10 @@ impl Graph {
         self.speed.as_ref().map_or(1.0, |s| s.rate())
     }
 
+    pub(crate) fn has_speed(&self) -> bool {
+        self.speed.is_some()
+    }
+
     pub(crate) fn latency(&self) -> usize {
         self.nodes.iter().map(|n| n.latency()).sum::<usize>()
             + self.limiter.as_ref().map_or(0, |_| limiter::LATENCY)
