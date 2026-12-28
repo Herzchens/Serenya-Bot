@@ -214,6 +214,24 @@ impl Output {
             self.emitted += 1;
         }
     }
+
+    /// [`emit`](Self::emit) without a fade, a block at a time.
+    fn emit_as_is(&mut self, frames: &[Frame], out: &mut Vec<f32>) {
+        let left = usize::try_from(self.limit.saturating_sub(self.emitted)).unwrap_or(usize::MAX);
+        let samples = frames[..frames.len().min(left)].as_flattened();
+        let from = out.len();
+        out.extend(samples.iter().map(|v| if v.is_finite() { *v } else { 0.0 }));
+        let (blocks, rest) = out[from..].as_chunks::<8>();
+        let mut peaks = [self.peak; 8];
+        for block in blocks {
+            for (peak, v) in peaks.iter_mut().zip(block) {
+                *peak = if v.abs() > *peak { v.abs() } else { *peak };
+            }
+        }
+        let rest = rest.iter().map(|v| v.abs());
+        self.peak = peaks.into_iter().chain(rest).fold(self.peak, f32::max);
+        self.emitted += samples.len() as u64 / 2;
+    }
 }
 
 /// Streaming effect processor for one playback.
@@ -364,8 +382,12 @@ impl Processor {
     fn run(&mut self, out: &mut Vec<f32>) {
         self.active.push(&self.input, &mut self.produced);
         let Some(switch) = &mut self.switch else {
-            self.output
-                .emit(self.produced.iter().copied(), &self.timeline, out);
+            if self.output.fade_in || self.output.fade_out {
+                let produced = self.produced.iter().copied();
+                self.output.emit(produced, &self.timeline, out);
+            } else {
+                self.output.emit_as_is(&self.produced, out);
+            }
             return;
         };
         switch.next.push(&self.input, &mut self.replacement);
