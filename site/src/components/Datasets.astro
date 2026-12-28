@@ -50,11 +50,13 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
               'Measured again: bots, engines, resolvers, bandcamp and local-lookup. Everything else keeps the date and the version it had.',
               'Serenya ran a day after the other bots and audio servers, with the same files and settings on the same machine.',
               'Gone: the earlier Bandcamp session and Resonare with its old request limit. Both are in the archive of 18 December.',
+              'Corrected on 28 December: a run a little longer than 15 seconds was divided by a fraction of a packet too many, so complete runs showed 99.995%. All programs were calculated again from the same runs.',
             ]
           : [
               'Đã đo lại: bots, engines, resolvers, bandcamp và local-lookup. Các nhóm còn lại giữ nguyên số đo, ngày đo và phiên bản cũ.',
               'Serenya được đo sau các bot và audio server khác một ngày, với cùng file nhạc, cùng cấu hình và cùng máy.',
               'Đã bỏ: lần đo Bandcamp trước và Resonare với giới hạn yêu cầu cũ. Cả hai vẫn còn trong file nén ngày 18/12.',
+              'Đã sửa ngày 28/12: lượt đo dài hơn 15 giây một chút bị chia dư ra một phần nhỏ của gói, nên lượt nhận đủ nhạc vẫn hiện 99.995%. Mọi chương trình được tính lại từ chính các lượt đó.',
             ]
         ).map((x) => (
           <li>{x}</li>

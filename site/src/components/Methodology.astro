@@ -65,6 +65,10 @@ const parts =
               counts everything that arrived. <strong>Music heard</strong> leaves out the silence that a program put in when it had no music
               ready.
             </li>
+            <li>
+              Shares count whole packets. A run of 15 seconds holds 750 of them per player, and one that arrives across its edge does not
+              count against anyone.
+            </li>
             <li>Command time runs from sending the command to the first packet that carries the new state.</li>
           </ul>
         </section>
@@ -274,6 +278,10 @@ const parts =
               Chương trình nghe ghi lại lúc nhận từng gói rồi giải mã gói đó. Từ đó tính ra hai tỷ lệ. <strong>Gói tới nơi</strong> đếm mọi
               gói đã nhận được. <strong>Nhạc nghe được</strong> không tính những đoạn im lặng mà chương trình chèn vào khi chưa có nhạc để
               phát.
+            </li>
+            <li>
+              Hai tỷ lệ này tính theo gói trọn vẹn. Một lượt 15 giây có 750 gói cho mỗi player, gói nào rơi đúng vào mép lượt đo thì không
+              bị tính là thiếu.
             </li>
             <li>Độ trễ của lệnh được tính từ lúc gửi lệnh tới gói đầu tiên có âm thanh đã thay đổi.</li>
           </ul>

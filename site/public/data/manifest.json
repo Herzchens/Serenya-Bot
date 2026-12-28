@@ -4,10 +4,11 @@
   "snapshots": [
     {
       "id": "2026-12-27",
-      "revision": 1,
+      "revision": 2,
       "changes": [
         "Measured again: engines, bots, resolvers, bandcamp and local-lookup. The rest is carried over from 2026-12-18 with its own date and versions.",
-        "Dropped: bandcamp-first, and resonare-paced in local-lookup. Both are in the archive of 2026-12-18."
+        "Dropped: bandcamp-first, and resonare-paced in local-lookup. Both are in the archive of 2026-12-18.",
+        "Revision 2: audio_delivered and packets_delivered count whole packets. A run of 15.0007 seconds was divided by 750.04 packets, so a system that sent all 750 showed 99.995%. Every system was calculated again from the same raw runs, and nothing was measured again. The rl-tools runs count for themselves and did not change."
       ],
       "measured": "2026-12-17/2026-12-27",
       "serenya": "c410f27",
@@ -15,18 +16,18 @@
       "files": [
         {
           "path": "data/2026-12-27.csv",
-          "bytes": 221133,
-          "sha256": "bab2fa197f8fe2f92b656576fa8e5502055cc51a08f47e11a5d7ce13ff1ddf0f"
+          "bytes": 217807,
+          "sha256": "84c8bf7c051be6ee23b267ece68a5881c1f0dcc60741914cd697f1772fd90307"
         },
         {
           "path": "data/2026-12-27.json",
-          "bytes": 634828,
-          "sha256": "fedb0b8ed5baffa11a887c44b7c6a5a6dfb47f554321189cda83daf9ced43eb6"
+          "bytes": 631826,
+          "sha256": "efad8b6e93f79d61bd3c522965bc1a695cb394fa0c3f2c86658588e0302ad38b"
         },
         {
           "path": "data/2026-12-27.md",
-          "bytes": 268454,
-          "sha256": "5a5e78d5af840990d4e946953cc0c5176409c72ee680ad7e4ce4341d4b928215"
+          "bytes": 264968,
+          "sha256": "c282710e69b69b0690936311fbbe9fba8b2eed1d8b94606aa7b1bbd1051ef19f"
         }
       ]
     },

@@ -494,7 +494,7 @@ The built-in emoji artwork is embedded and the bot provisions missing applicatio
 | CPU cores ↓ | **0.277** | 0.533 | 0.894 | 0.546 |
 | Memory (PSS) ↓ | **89.1 MiB** | 105.9 MiB | 580.8 MiB | 811.7 MiB |
 | Memory (PSS), 10 players ↓ <sup>\*\*</sup> | 20.0 MiB | **16.7 MiB** | 299.8 MiB | 209.3 MiB |
-| Audio delivery ↑ | 99.995% | **100.000%** | 99.995% | **100.000%** |
+| Audio delivery ↑ | 100% | 100% | 100% | 100% |
 | Packet interval (p99) ↓ | **20.16 ms** | 21.73 ms | 20.57 ms | 22.91 ms |
 | `play` until heard ↓ | **5.6 ms** | 33.6 ms | 118.8 ms | 57.6 ms |
 | `play` until answered ↓ <sup>\*</sup> | 3.4 ms | **1.3 ms** | 79.6 ms | 8.9 ms |
@@ -518,8 +518,8 @@ PSS leaves out the music that Linux holds in network buffers. In a separate chec
 | --- | ---: | ---: | ---: | ---: |
 | CPU cores ↓ | **0.033** | 0.131 | 0.925 | 0.621 |
 | Memory (PSS) ↓ | **12.8 MiB** | 447.9 MiB | 375.3 MiB | 726.8 MiB |
-| Audio delivery (median) ↑ | 99.995% | 99.995% | **100.000%** | 99.994% |
-| Audio delivery (lowest) ↑ | **99.994%** | **99.994%** | 99.993% | 99.989% |
+| Audio delivery (median) ↑ | 100% | 100% | 100% | 100% |
+| Audio delivery (lowest) ↑ | **100%** | **100%** | **100%** | 99.995% |
 | Packet interval (p99) ↓ | 20.12 ms | **20.09 ms** | 21.05 ms | 22.34 ms |
 | Longest gap (median) ↓ | **20.31 ms** | 20.68 ms | 23.36 ms | 28.16 ms |
 | Output bitrate | 118.9 kbps | 118.9 kbps | 116.4 kbps | 99.3 kbps |
