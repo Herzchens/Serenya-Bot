@@ -294,6 +294,7 @@ fn resolver(
     let resolver = ResolverConfig {
         providers,
         search_order,
+        search_select: raw.search_select,
         audio_order,
         markets,
         skipped,

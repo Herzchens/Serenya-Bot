@@ -63,6 +63,7 @@ A feature that is off is never set up, and the startup checks leave it out.
 | --- | --- | --- |
 | `resolver.providers` | `[...]` | Providers in use. Jamendo and Audiomack stay out until their credentials are set; Spotify without credentials only opens links |
 | `resolver.search-order` | `[...]` | Where a search without a provider looks, in this order |
+| `resolver.search-select` | `"ask"` | What `/play` does with a song name: `ask` shows the results to pick from, `auto` plays the best match at once. The `select` option of a command overrides it. With more than 5 direct audio providers, letting the bot gacha your fate isn't a good idea :) |
 | `resolver.audio-order` | `[...]` | Where the audio comes from for songs of services that only give their details |
 | `resolver.markets` | `[...]` | Countries of regional catalogs, 1 to 16 two-letter codes, tried in this order |
 | `resolver.request-timeout-ms` | `8000` | Longest wait for one request, 100 to 600000 |

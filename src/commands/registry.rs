@@ -388,7 +388,7 @@ const VERSION: Opt = opt("version", "Recording version", Kind::Text).choices(VER
 const MODE: Opt = opt("mode", "Matching mode", Kind::Text).choices(MODES);
 const SELECT: Opt = opt(
     "select",
-    "Choose from results (default) or auto-pick",
+    "Choose from the results (manual) or let the bot pick (auto)",
     Kind::Text,
 )
 .choices(SELECTS);

@@ -34,7 +34,7 @@ Play or queue a song or collection.
 | `language` | a [vocal language](#vocal-languages) | Original vocal language |
 | `version` | `original`, `cover`, `remix`, `live`, `instrumental`, `sped-up`, `slowed`, `acoustic` | Recording version |
 | `mode` | `strict`, `exact`, `best` | Matching mode |
-| `select` | `auto`, `manual` | Choose from results (default) or auto-pick |
+| `select` | `auto`, `manual` | Choose from the results (manual) or let the bot pick (auto) |
 
 ### `/radio`
 
@@ -172,7 +172,7 @@ Insert or play a track at a position.
 | `language` | a [vocal language](#vocal-languages) | Original vocal language |
 | `version` | `original`, `cover`, `remix`, `live`, `instrumental`, `sped-up`, `slowed`, `acoustic` | Recording version |
 | `mode` | `strict`, `exact`, `best` | Matching mode |
-| `select` | `auto`, `manual` | Choose from results (default) or auto-pick |
+| `select` | `auto`, `manual` | Choose from the results (manual) or let the bot pick (auto) |
 
 ## Voice
 
@@ -518,7 +518,7 @@ Add to a playlist.
 | `language` | a [vocal language](#vocal-languages) | Original vocal language |
 | `version` | `original`, `cover`, `remix`, `live`, `instrumental`, `sped-up`, `slowed`, `acoustic` | Recording version |
 | `mode` | `strict`, `exact`, `best` | Matching mode |
-| `select` | `auto`, `manual` | Choose from results (default) or auto-pick |
+| `select` | `auto`, `manual` | Choose from the results (manual) or let the bot pick (auto) |
 
 ### `/playlist remove`
 

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::{Either, select};
 use resonare::provider::SearchHit;
 use resonare::{EntityKind, ProviderId, Resolution, ResolveOptions, TrackInfo};
-use serenya_store::{Entry, MatchMode, PlaylistId};
+use serenya_store::{Entry, MatchMode, PlaylistId, SearchSelect};
 
 use super::{App, Caller, Outcome, refuse};
 use crate::commands::invocation::Invocation;
@@ -98,8 +98,11 @@ impl App {
             .text("mode")
             .and_then(match_mode)
             .unwrap_or(user.match_mode);
-        // A search shows its results to pick from; links need no choice.
-        options.auto_select = invocation.text("select") == Some("auto");
+        // Links need no choice.
+        options.auto_select = match invocation.text("select") {
+            Some(select) => select == "auto",
+            None => self.config().resolver.search_select == SearchSelect::Auto,
+        };
         Ok(Request { query, options })
     }
 

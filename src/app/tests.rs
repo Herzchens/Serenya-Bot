@@ -569,11 +569,15 @@ mod unruly;
 
 #[tokio::test]
 async fn a_search_is_offered_as_a_menu_unless_auto_is_asked_for() {
-    let rig = Rig::new().await;
-    for (text, auto) in [
-        ("play some song", false),
-        ("play some song --select manual", false),
-        ("play some song --select auto", true),
+    let asks = Rig::new().await;
+    let picks = Rig::configured(services().await, "resolver:\n  search-select: auto\n").await;
+    for (rig, text, auto) in [
+        (&asks, "play some song", false),
+        (&asks, "play some song --select manual", false),
+        (&asks, "play some song --select auto", true),
+        (&picks, "play some song", true),
+        (&picks, "play some song --select manual", false),
+        (&picks, "play some song --select auto", true),
     ] {
         let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
             .unwrap()

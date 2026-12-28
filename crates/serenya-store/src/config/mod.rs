@@ -437,11 +437,30 @@ pub struct Credentials {
     pub soundcloud_client_id: Option<Secret>,
 }
 
+/// What a search does when nobody says it: show its results or take the best.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchSelect {
+    #[default]
+    Ask,
+    Auto,
+}
+
+impl SearchSelect {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 /// Media resolution settings; see [`Config::resonare_config`].
 #[derive(Debug, Clone)]
 pub struct ResolverConfig {
     pub providers: Vec<ProviderId>,
     pub search_order: Vec<ProviderId>,
+    pub search_select: SearchSelect,
     pub audio_order: Vec<ProviderId>,
     /// Catalog markets in preference order.
     pub markets: Vec<String>,
@@ -592,6 +611,7 @@ impl Default for RawFeatures {
 struct RawResolver {
     providers: Option<Vec<String>>,
     search_order: Option<Vec<String>>,
+    search_select: SearchSelect,
     audio_order: Option<Vec<String>>,
     markets: Option<Vec<String>>,
     request_timeout_ms: Option<u64>,

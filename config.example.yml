@@ -113,6 +113,13 @@ resolver:
     - "direct"
   # Order for searches without an explicit provider.
   search-order: ["youtubemusic", "deezer", "applemusic", "spotify", "soundcloud", "youtube"]
+  # What `play <song name>` does with its results:
+  #   ask   show them, and whoever asked picks one
+  #   auto  play the best match at once
+  # One command can still choose for itself with --select manual or --select auto.
+  # Warning: if you use more than 5 direct audio providers, letting the bot gacha
+  # your fate isn't a good idea :)
+  search-select: "ask"
   # Providers that may supply audio for metadata-only services.
   audio-order: ["youtubemusic", "youtube", "soundcloud"]
 

@@ -56,6 +56,10 @@ fn shipped_example_is_a_placeholder_that_parses_once_filled_in() {
     assert_eq!(config.resolver.markets, defaults.resolver.markets);
     assert_eq!(config.resolver.search_order, defaults.resolver.search_order);
     assert_eq!(
+        config.resolver.search_select,
+        defaults.resolver.search_select
+    );
+    assert_eq!(
         config.resolver.request_rates,
         defaults.resolver.request_rates
     );
@@ -654,4 +658,19 @@ fn a_damaged_file_is_an_error_and_no_crash() {
             Config::from_yaml(&edited, None).unwrap_or_else(|e| panic!("{e}\n{edited}"));
         }
     }
+}
+
+#[test]
+fn a_search_asks_unless_the_operator_lets_the_bot_pick() {
+    let select = |yaml: &str| with(yaml).unwrap().resolver.search_select;
+    assert_eq!(select(""), SearchSelect::Ask);
+    assert_eq!(
+        select("resolver:\n  search-select: ask\n"),
+        SearchSelect::Ask
+    );
+    assert_eq!(
+        select("resolver:\n  search-select: auto\n"),
+        SearchSelect::Auto
+    );
+    assert!(with("resolver:\n  search-select: maybe\n").is_err());
 }

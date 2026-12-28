@@ -128,6 +128,7 @@ impl Config {
             "resolver": {
                 "providers": names(&resolver.providers),
                 "search-order": names(&resolver.search_order),
+                "search-select": resolver.search_select.as_str(),
                 "audio-order": names(&resolver.audio_order),
                 "skipped-without-credentials": names(&resolver.skipped),
                 "markets": resolver.markets,
