@@ -124,6 +124,9 @@ const facts: [string, string[]][] = [
       </div>
     ))}
   </div>
+  <p class="context">
+    {t.measured}: {[...new Set(tests.map((e) => date(lang, e.measured)))].join(', ')}.
+  </p>
   {context && <p class="context">{context[lang]}</p>}
   {notes?.map((n) => (
     <p class="context">

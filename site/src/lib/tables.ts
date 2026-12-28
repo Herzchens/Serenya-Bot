@@ -1,7 +1,7 @@
-import { bots, engines, find, metrics, names } from './data';
-import { strings, type Lang } from './i18n';
+import { bots, engines, experiments, find, metrics } from './data';
+import { date, strings, type Lang } from './i18n';
 import { COUNTS_FAILURE } from './metrics';
-import { link, plain, type Line, type Text } from './views';
+import { link, named, plain, type Line, type Text } from './views';
 
 const T = (en: string, vi: string): Text => ({ en, vi });
 const line = (
@@ -12,6 +12,7 @@ const line = (
   metric: string,
   direction = metrics[metric].direction,
 ): Line => ({
+  experiment,
   label,
   digits: metrics[metric].digits,
   direction,
@@ -188,11 +189,13 @@ const specs = {
 export type Name = keyof typeof specs;
 export function table(lang: Lang, name: Name) {
   const { caption, columns, lines, head = 'metric', runs = null }: Omit<Spec, 'runs'> & { runs?: number | null } = specs[name];
+  const measured = [...new Set(lines.map((l) => date(lang, experiments[l.experiment].measured)))];
+  const versioned = (id: string) => named(lang, id, lines[0].experiment);
   return {
-    caption: caption[lang],
+    caption: `${caption[lang]} ${strings[lang].measured}: ${measured.join(', ')}.`,
     head: strings[lang][head],
-    columns: columns.map((id) => link(lang, id)),
-    names: columns.map((id) => names[id] ?? id),
+    columns: columns.map((id) => link(lang, id, versioned(id))),
+    names: columns.map(versioned),
     rows: plain(lang, columns, lines, runs),
   };
 }

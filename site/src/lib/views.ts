@@ -1,5 +1,5 @@
-import { eligibility, find, rows, type Direction, type Row } from './data';
-import { number, strings, type Lang } from './i18n';
+import { eligibility, experiments, find, rows, type Direction, type Row } from './data';
+import { number, strings, translated, type Lang } from './i18n';
 import { COUNTS_FAILURE, metric as describe, type Metric } from './metrics';
 import { bars, caution, title, type Cell, type Kind, type Status, type View } from './render';
 
@@ -44,6 +44,16 @@ const blank = (text: string, status: Status = 'missing'): Cell => ({
   status,
   rank: null,
 });
+
+/** The name of a project with the version that was tested. */
+export function named(lang: Lang, id: string, experiment: string): string {
+  const name = title(lang, id);
+  const version = experiments[experiment].versions[id]?.split(', ')[0];
+  if (!version) return name;
+  if (id in translated) return `${name} (${version})`;
+  // Versions that start with a year and commits are written without the letter.
+  return `${name} ${/^\d{1,3}\.\d/.test(version) ? 'v' : ''}${version}`;
+}
 
 /** Values that the text under their figure explains, with the sign that leads there: experiment, system, workload, step, metric. */
 const EXPLAINED: Record<string, string> = {
@@ -128,7 +138,7 @@ function context(lang: Lang, spec: Spec, load: Load, metric: Metric) {
     full: m.unit === '%' ? 100 : null,
     counts: false,
   };
-  const columns = systems.map((id) => ({ id, name: title(lang, id) }));
+  const columns = systems.map((id) => ({ id, name: named(lang, id, experiment) }));
   const workload = load.workload ?? load.id;
   const cases = load.cases ?? [];
   const list = (heading: string, items: { id: string; name: string; mark: number; cell: Cell }[], more = ''): View['ranking'] => {
@@ -186,7 +196,7 @@ function paired(shared: Context): View | null {
   const { base, t, m, digits, all, experiment, systems, get, cases, list, lang } = shared;
   const body = systems.map((s) => ({
     id: s,
-    label: title(lang, s),
+    label: named(lang, s, experiment),
     x: null,
     cells: cases.map((c) => get(s, c.id, rows.find((r) => r.experiment === experiment && r.workload === c.id)?.x ?? null)),
   }));
@@ -224,7 +234,7 @@ function listed(shared: Context): View | null {
   if (!found.length) return null;
   const body = found.map(({ s, r }) => {
     const first = get(s, workload, x);
-    const row = { id: s, label: title(lang, s), x: null, cells: [first] };
+    const row = { id: s, label: named(lang, s, experiment), x: null, cells: [first] };
     if (load.counts) {
       first.range = '';
       if (first.status === 'ok') first.notes.push(`${r.samples}/${r.attempts} ${t.worked}`);
@@ -274,7 +284,14 @@ export function build(lang: Lang, spec: Spec): Figure {
   };
 }
 
-export type Line = { label: Text; digits: number; direction: Direction; all?: boolean; get: (column: string) => Row | undefined };
+export type Line = {
+  experiment: string;
+  label: Text;
+  digits: number;
+  direction: Direction;
+  all?: boolean;
+  get: (column: string) => Row | undefined;
+};
 /** A plain table whose lines each have their own unit. */
 export function plain(lang: Lang, columns: string[], lines: Line[], usualRuns: number | null = null): { label: string; cells: Cell[] }[] {
   return lines.map((l) => {
@@ -303,7 +320,7 @@ export function single(
       c.range = '';
       if (c.status === 'ok') c.notes.push(`${r.samples}/${r.attempts} ${strings[lang].worked}`);
     }
-    return [{ id: s, name: title(lang, s), mark: 0, cell: c }];
+    return [{ id: s, name: named(lang, s, experiment), mark: 0, cell: c }];
   });
   const cells = items.map((i) => i.cell);
   rank(cells, m.direction, m.digits, COUNTS_FAILURE.has(id));
