@@ -681,22 +681,16 @@ async fn send_panel(
     }
 }
 
-/// Puts the panel below an answer that asked for it.
-async fn summon_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller) {
-    let Some(card) = app.panel_card(caller).await else {
-        return;
-    };
+/// Puts the panel below an answer that asked for it. Returns when it was there:
+/// taking the one before it away comes after that.
+async fn summon_panel(http: &Arc<Http>, app: &Arc<App>, caller: Caller) -> Option<Instant> {
+    let card = app.panel_card(caller).await?;
     let drawn = card.drawn;
-    if let Some(message) = send_panel(
-        http,
-        &app.services.panels,
-        ChannelId::new(caller.text_channel),
-        card,
-    )
-    .await
-    {
-        app.keep_panel(caller, message, drawn).await;
-    }
+    let channel = ChannelId::new(caller.text_channel);
+    let message = send_panel(http, &app.services.panels, channel, card).await?;
+    let shown = Instant::now();
+    app.keep_panel(caller, message, drawn).await;
+    Some(shown)
 }
 
 async fn keep_command_panel(
@@ -744,14 +738,14 @@ fn settle(
         let since = Instant::now();
         let edit = async { (posted.edit(&http, &data).await, since.elapsed()) };
         let panel = async {
-            if let Some(caller) = summon {
-                summon_panel(&http, &app, caller).await;
+            match summon {
+                Some(caller) => summon_panel(&http, &app, caller).await,
+                None => None,
             }
-            since.elapsed()
         };
         let ((edited, card), panel) = tokio::join!(edit, panel);
-        if summon.is_some() {
-            let (card_ms, panel_ms) = (card.as_millis(), panel.as_millis());
+        if let Some(shown) = panel {
+            let (card_ms, panel_ms) = (card.as_millis(), (shown - since).as_millis());
             tracing::info!(guild_id = guild, card_ms, panel_ms, "panel shown");
         }
         match edited {
