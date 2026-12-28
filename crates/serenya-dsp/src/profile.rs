@@ -9,15 +9,33 @@ use crate::{Category, Effect};
 /// Slowest and fastest tempo, in hundredths of the normal speed.
 pub const TEMPO_RANGE: std::ops::RangeInclusive<u16> = 10..=300;
 
+/// Loudest volume, in percent of what the source has.
+pub const MAX_VOLUME: u16 = 1000;
+
 /// Set of active effects. Serialises as a sequence of command keys, where
 /// `tempo` carries its speed as `tempo=125`.
 ///
+/// The volume belongs to whoever plays rather than to a user: it is neither an
+/// effect nor stored.
+///
 /// Invariant: no two members conflict.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
     bits: u64,
     /// Hundredths of the normal speed; zero unless `Tempo` is active.
     tempo: u16,
+    /// Percent.
+    volume: u16,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            bits: 0,
+            tempo: 0,
+            volume: 100,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,8 +87,22 @@ impl Profile {
         self.bits & bit(effect) != 0
     }
 
+    /// Whether it leaves the sound as it is.
     pub fn is_empty(&self) -> bool {
-        self.bits == 0
+        self.bits == 0 && self.volume == 100
+    }
+
+    /// The same effects at `percent` of the volume, at most [`MAX_VOLUME`].
+    pub fn at_volume(self, percent: u16) -> Self {
+        Self {
+            volume: percent.min(MAX_VOLUME),
+            ..self
+        }
+    }
+
+    /// The volume in percent.
+    pub fn volume(&self) -> u16 {
+        self.volume
     }
 
     /// Active effects in canonical order.

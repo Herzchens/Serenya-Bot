@@ -368,6 +368,7 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("loop", &["repeat", "lp"]),
     ("deduplicate", &["dedup"]),
     ("search", &["find"]),
+    ("volume", &["vol", "v"]),
     ("quality", &["qual"]),
     ("playlist", &["pl"]),
     ("favorite", &["fav"]),
@@ -489,6 +490,7 @@ commands! {
     "filter transition", Audio, "Transitions", FILTER, named(&["effect", "mode"]), "Own profile";
     "filter panel", Audio, "Open the filter panel", &[], named(&[]), "Own profile";
     "filter reset", Audio, "Reset your filters", &[opt("category", "Only this category", Kind::Text).choices(&["spatial", "enhanced", "reverb", "stereo", "speed", "transition"])], named(&["category"]), "Own profile";
+    "volume", Audio, "Set how loud the bot plays", &[opt("percent", "0 to 1000, where 100 is normal; shows the volume without it", Kind::Integer)], named(&["percent"]), "Session owner, admin";
     "quality", Audio, "Show or set the output quality", &[opt("preset", "Quality preset", Kind::Text).choices(QUALITIES)], named(&["preset"]), "Everyone (own preference)";
     "playlist create", Playlist, "Create a playlist", &[NAME, opt("from_queue", "Snapshot the current queue", Kind::Boolean)], greedy(&["name"]), "Everyone";
     "playlist delete", Playlist, "Delete a playlist", &[PLAYLIST], greedy(&["playlist"]), "Playlist owner";

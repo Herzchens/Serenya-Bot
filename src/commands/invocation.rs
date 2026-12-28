@@ -261,7 +261,14 @@ fn typed(command: &Command, name: &str, raw: &str) -> Result<Value, ParseError> 
         .option(name)
         .ok_or_else(|| ParseError::UnknownFlag(name.to_owned()))?;
     Ok(match option.kind {
-        Kind::Integer => Value::Integer(raw.parse().map_err(|_| invalid())?),
+        Kind::Integer => {
+            // People write 150% as well.
+            let number = match raw.strip_suffix('%') {
+                Some(number) if name.ends_with("percent") => number,
+                _ => raw,
+            };
+            Value::Integer(number.parse().map_err(|_| invalid())?)
+        }
         Kind::Boolean => Value::Boolean(switch(&raw.to_ascii_lowercase()).ok_or_else(invalid)?),
         Kind::User => Value::User(parse_user(raw).ok_or_else(invalid)?),
         Kind::Attachment => return Err(invalid()),

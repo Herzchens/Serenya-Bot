@@ -450,6 +450,7 @@ impl Processor {
         }
         // Another tempo is another graph, though the effect is the same.
         let rebuild = profile.tempo() != self.profile.tempo()
+            || profile.volume() != self.profile.volume()
             || !graph_effects(profile).eq(graph_effects(&self.profile));
         let needed = if rebuild || self.switch.is_some() {
             self.reservation.units().max(profile.cost_units())
@@ -639,6 +640,63 @@ mod tests {
         }
         let kept = most + cal::SWAP_WARMUP as f64;
         assert!(kept <= HISTORY as f64, "{most}");
+    }
+
+    fn tone(level: f32) -> Vec<f32> {
+        (0..2 * 48_000)
+            .map(|i| ((i / 2) as f32 * 0.05).sin() * level)
+            .collect()
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0, |peak, v| peak.max(v.abs()))
+    }
+
+    #[test]
+    fn the_volume_scales_the_sound_and_never_clips() {
+        let budget = Budget::new(0);
+        for (percent, level, expected) in [
+            (0, 0.5, 0.0),
+            (50, 0.5, 0.25),
+            (100, 0.5, 0.5),
+            (300, 0.1, 0.3),
+            (1000, 0.05, 0.5),
+            // The limiter holds what would be too loud.
+            (1000, 0.9, crate::calibration::limiter::CEILING),
+        ] {
+            let profile = Profile::new().at_volume(percent);
+            let mut processor = Processor::new(&profile, &budget).expect("volume costs nothing");
+            let mut out = Vec::new();
+            processor.process(&tone(level), &mut out);
+            let heard = peak(&out[48_000..]);
+            assert!((heard - expected).abs() < 0.01, "{percent}: {heard}");
+            assert!(peak(&out) <= crate::calibration::limiter::CEILING);
+        }
+    }
+
+    #[test]
+    fn a_new_volume_comes_without_a_click_or_a_gap() {
+        let mut processor = Processor::new(&Profile::new(), &Budget::new(0)).expect("it is free");
+        let input = tone(0.05);
+        let mut out = Vec::new();
+        for (index, block) in input.chunks(1920).enumerate() {
+            match index {
+                10 => processor.swap(&Profile::new().at_volume(1000)),
+                30 => processor.swap(&Profile::new()),
+                _ => Ok(()),
+            }
+            .expect("it is free");
+            processor.process(block, &mut out);
+        }
+        assert_eq!(out.len(), input.len());
+        // The tone itself moves by 0.025 from one frame to the next at 1000 %.
+        let frames = out.as_chunks::<2>().0;
+        let step = frames
+            .windows(2)
+            .fold(0.0_f32, |most, w| most.max((w[1][0] - w[0][0]).abs()));
+        assert!(step < 0.03, "{step}");
+        assert!(peak(&out[2 * 960 * 20..2 * 960 * 29]) > 0.45);
+        assert!(peak(&out[2 * 960 * 45..]) < 0.06);
     }
 
     #[test]

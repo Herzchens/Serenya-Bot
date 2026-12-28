@@ -22,8 +22,8 @@ fn registry_has_every_group_and_command_count() {
     assert_eq!(count(Group::Voice), 4);
     assert_eq!(count(Group::Queue), 9);
     assert_eq!(count(Group::Discovery), 1);
-    // 6 categories + panel + reset + quality = 9 actions.
-    assert_eq!(count(Group::Audio), 9);
+    // 6 categories + panel + reset + quality + volume = 10 actions.
+    assert_eq!(count(Group::Audio), 10);
     assert_eq!(count(Group::Playlist), 16);
     assert_eq!(count(Group::Personal), 7);
     assert_eq!(count(Group::Information), 3);

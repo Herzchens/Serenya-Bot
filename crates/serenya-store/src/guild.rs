@@ -242,6 +242,8 @@ pub struct Stay {
     pub channel: u64,
     pub text_channel: u64,
     pub station: Option<Station>,
+    /// Percent.
+    pub volume: u16,
 }
 
 impl Store {
@@ -368,6 +370,19 @@ impl Store {
         refused
     }
 
+    /// Remembers how loud `application` plays where it stays in `guild`; if it
+    /// stays nowhere there, nothing.
+    pub async fn set_stay_volume(&self, application: u64, guild: u64, percent: u16) -> Result<()> {
+        self.write(move |tx| {
+            tx.execute(
+                "UPDATE stays SET volume = ?3 WHERE application_id = ?1 AND guild_id = ?2",
+                (db_id(application), db_id(guild), percent),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn clear_stay(&self, application: u64, guild: u64) -> Result<()> {
         self.write(move |tx| {
             tx.execute(
@@ -383,7 +398,7 @@ impl Store {
     pub async fn stays(&self, application: u64) -> Result<Vec<Stay>> {
         self.read(move |tx| {
             let mut statement = tx.prepare(
-                "SELECT guild_id, channel_id, text_channel_id, station
+                "SELECT guild_id, channel_id, text_channel_id, station, volume
                  FROM stays JOIN stay_modes USING (application_id, guild_id)
                  WHERE application_id = ?1",
             )?;
@@ -400,6 +415,7 @@ impl Store {
                         .map(|station| serde_json::from_str(&station))
                         .transpose()
                         .map_err(|_| Error::Corrupt("station".into()))?,
+                    volume: row.get(4)?,
                 });
             }
             Ok(stays)

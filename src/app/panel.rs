@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use resonare::TrackInfo;
 use serenity::futures::future::BoxFuture;
+use serenya_dsp::MAX_VOLUME;
 use serenya_store::PlaylistId;
 
 use super::{App, Caller, Outcome, warn};
@@ -31,6 +32,7 @@ struct Snapshot {
     position: Duration,
     status: Status,
     repeat: LoopMode,
+    volume: u16,
     autoplay: bool,
     stay: bool,
     sleeping: bool,
@@ -130,6 +132,9 @@ const SAID: Duration = Duration::from_secs(20);
 
 /// Sleep choices offered by the panel, in minutes.
 const SLEEP_MINUTES: [u32; 4] = [15, 30, 60, 120];
+
+/// What a press on the panel changes the volume by, in percent.
+const VOLUME_STEP: u16 = 10;
 
 /// Segments of the progress bar, both ends included.
 const SEGMENTS: usize = 12;
@@ -296,6 +301,17 @@ impl App {
             self.button("autoplay", "autoplay", Secondary)
         };
         let sleep = if now.sleeping { Success } else { Secondary };
+        // Numbers say more than icons here.
+        let plain = |name: &str| {
+            let label = crate::language::text(&format!("button.{name}"), &[]);
+            Button::new(format!("control:{name}"), label, Secondary)
+        };
+        let mut quieter = plain("quieter");
+        let mut louder = plain("louder");
+        quieter.disabled = now.volume == 0;
+        louder.disabled = now.volume >= MAX_VOLUME;
+        let mut volume = plain("volume");
+        volume.label = tr!("value.volume", percent = now.volume);
         let advanced = ADVANCED
             .iter()
             .map(|(name, icon)| Choice {
@@ -327,6 +343,7 @@ impl App {
                 self.button("lyrics", "btn_lyrics", Secondary),
                 self.button("songinfo", "btn_songinfo", Secondary),
             ]),
+            Row::Buttons(vec![quieter, volume, louder]),
             Row::Select {
                 action: format!("{PLAYER_MENU}{picked}"),
                 placeholder: tr!("advanced.placeholder"),
@@ -363,6 +380,7 @@ impl App {
                     },
                     status,
                     repeat: state.queue.loop_mode,
+                    volume: state.volume(),
                     autoplay: state.autoplay,
                     stay: state.stay_247,
                     sleeping: state.is_sleeping(),
@@ -792,6 +810,25 @@ impl App {
                 let line = if on { "autoplay off" } else { "autoplay on" };
                 self.changed(caller, line).await
             }
+            "quieter" | "louder" => {
+                let now = self
+                    .control(caller, |state, _, _| Ok(state.volume()))
+                    .await?;
+                let next = match name {
+                    "quieter" => now.saturating_sub(VOLUME_STEP),
+                    _ => (now + VOLUME_STEP).min(MAX_VOLUME),
+                };
+                self.changed(caller, &format!("volume {next}")).await
+            }
+            "volume" => {
+                let mut ask = Reply::info("").private();
+                ask.modal = Some(Modal {
+                    id: "modal:volume".into(),
+                    title: tr!("volume.modal"),
+                    label: tr!("volume.label", most = MAX_VOLUME),
+                });
+                Ok(ask)
+            }
             "sleep" => {
                 let choices = SLEEP_MINUTES
                     .iter()
@@ -862,6 +899,20 @@ impl App {
             "quality" | "history" => reply.private(),
             _ => by(caller, reply),
         })
+    }
+
+    /// What the volume form was filled with.
+    pub(super) async fn volume_typed(&self, caller: Caller, values: &[String]) -> Outcome {
+        let typed = values.first().map_or("", |v| v.trim());
+        let number = typed.strip_suffix('%').unwrap_or(typed).trim_end();
+        let percent = number.parse::<u16>().ok().filter(|p| *p <= MAX_VOLUME);
+        let Some(percent) = percent else {
+            return warn(
+                Event::BadInput,
+                tr!("volume.out_of_range", most = MAX_VOLUME),
+            );
+        };
+        self.changed(caller, &format!("volume {percent}")).await
     }
 
     /// What the seek form was filled with.

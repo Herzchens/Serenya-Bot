@@ -271,6 +271,7 @@ impl Player {
             planning: None,
             ahead: None,
             foreseen: ahead::Foreseen::default(),
+            volume: 100,
             announced: None,
             announcements: 0,
             started: Arc::new(AtomicU64::new(0)),
@@ -468,6 +469,8 @@ struct Worker {
     /// Finds out about the next entries, or for one to suggest.
     ahead: Option<JoinHandle<()>>,
     foreseen: ahead::Foreseen,
+    /// Percent.
+    volume: u16,
     /// The play last announced, so that one opened anew stays quiet.
     announced: Option<u64>,
     /// How many plays were announced.
@@ -635,6 +638,19 @@ impl Worker {
                 generation,
             } => self.seek(&session, position, generation),
             Effect::Refilter => self.refilter().await,
+            Effect::Volume(percent) => {
+                let store = &self.services.store;
+                if let Err(error) = store
+                    .set_stay_volume(self.application, self.guild, percent)
+                    .await
+                {
+                    tracing::warn!(guild_id = self.guild, %error, "cannot remember the volume");
+                }
+                // It is also told again to be written down.
+                if std::mem::replace(&mut self.volume, percent) != percent {
+                    self.refilter().await;
+                }
+            }
             Effect::Autoplay { from, token, early } => {
                 let after = if early { ahead::SETTLE } else { Duration::ZERO };
                 self.autoplay(session, *from, token, after);
@@ -701,14 +717,14 @@ impl Worker {
         self.loads += 1;
         let id = self.loads;
         let services = self.services.clone();
-        let guild = self.guild;
+        let (guild, volume) = (self.guild, self.volume);
         let (wanted, foreseen) = (request.clone(), self.foreseen.clone());
         // What is reopened while it plays stays one stream: the new decoder
         // takes over as soon as it is ready.
         let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
         let task = crate::logging::spawn(async move {
             let result = async {
-                let opening = open(&services, guild, &wanted, &foreseen, held);
+                let opening = open(&services, guild, &wanted, &foreseen, held, volume);
                 let opened = AssertUnwindSafe(opening).catch_unwind().await;
                 // Someone waits for an answer, whatever happened.
                 opened.unwrap_or_else(|_| {
@@ -1114,7 +1130,9 @@ impl Worker {
         let Some(current) = &mut self.current else {
             return;
         };
-        let profile = self.services.profile_of(current.request.entry.owner).await;
+        let owner = current.request.entry.owner;
+        let profile = self.services.profile_of(owner).await;
+        let profile = profile.at_volume(self.volume);
         let mode = current.pipeline.mode();
         let blends = transition_of(&profile).is_some();
         if let Some(control) = &current.filters
@@ -1203,6 +1221,7 @@ async fn open(
     request: &StartRequest,
     foreseen: &ahead::Foreseen,
     held: Option<Arc<Admission>>,
+    volume: u16,
 ) -> Result<Loaded, Failure> {
     let entry = &request.entry;
     let failed = |kind, provider, why: Why, detail: String| Failure {
@@ -1262,7 +1281,7 @@ async fn open(
     }
 
     let bitrate = services.bitrate(guild, entry.owner).await;
-    let profile = services.profile_of(entry.owner).await;
+    let profile = services.profile_of(entry.owner).await.at_volume(volume);
     let (found, pending) = segments.map_or_else(Default::default, segments::Asked::now);
     let length = recording.duration.or(track.duration);
     let cuts = length.map_or_else(Cuts::default, |length| segments::cuts(&found, length));
@@ -1274,15 +1293,21 @@ async fn open(
     let (mut processor, mut control) = (None, None);
     if !profile.is_empty() {
         let begins = to_frames(cuts.start(Duration::ZERO));
-        match Filters::new(&profile, &services.budget, begins, duration) {
-            Ok((filters, handle)) => {
-                processor = Some(Box::new(filters) as Box<dyn serenya_audio::Processor>);
-                control = Some(handle);
-            }
+        let filters = |profile: &Profile| Filters::new(profile, &services.budget, begins, duration);
+        let made = match filters(&profile) {
+            Ok(made) => Some(made),
             Err(error) => {
                 tracing::warn!(%error, "playing without filters");
                 notices.push(Event::EffectFailed.card(crate::tr!("notice.no_filters")));
+                // The volume needs no room, and without it the song would be
+                // louder or quieter than the others.
+                let alone = Profile::new().at_volume(volume);
+                (!alone.is_empty()).then(|| filters(&alone).ok()).flatten()
             }
+        };
+        if let Some((filters, handle)) = made {
+            processor = Some(Box::new(filters) as Box<dyn serenya_audio::Processor>);
+            control = Some(handle);
         }
     }
     // A transition blends decoded audio.

@@ -159,6 +159,8 @@ pub enum Effect {
     LookAhead(u64),
     /// What goes on after a restart is another broadcast than before, or none.
     Station(Option<Box<NewEntry>>),
+    /// Play that loud, in percent, and remember it for the next run.
+    Volume(u16),
     /// A requested track actually started playing.
     Played(Box<Entry>),
     Notice(Box<Reply>),
@@ -254,6 +256,8 @@ pub struct SessionState {
     /// How often in a row it broke off soon.
     breaks: usize,
     station_token: u64,
+    /// Percent, for everything this session plays.
+    volume: u16,
     pub autoplay: bool,
     /// The language of who asked for what was played last.
     pub tongue: Tongue,
@@ -327,6 +331,7 @@ impl SessionState {
             interrupted: false,
             breaks: 0,
             station_token: 0,
+            volume: 100,
             autoplay: false,
             tongue: None,
             play: 0,
@@ -548,6 +553,7 @@ impl SessionState {
                 self.session_owner,
                 self.autoplay,
                 self.stay_247,
+                self.volume,
                 self.sleeping,
                 self.votes.len(),
                 self.choices,
@@ -1348,6 +1354,29 @@ impl SessionState {
             self.queue.drop_suggestions();
         }
         Ok(())
+    }
+
+    pub fn volume(&self) -> u16 {
+        self.volume
+    }
+
+    pub fn set_volume(&mut self, actor: Actor, percent: u16) -> Result<(), SessionError> {
+        self.gate(actor).manage_session()?;
+        self.restore_volume(percent);
+        Ok(())
+    }
+
+    /// The volume of the last run.
+    pub fn restore_volume(&mut self, percent: u16) {
+        if self.volume != percent {
+            self.volume = percent;
+            self.tell_volume();
+        }
+    }
+
+    /// Has the volume applied and written down.
+    pub fn tell_volume(&mut self) {
+        self.emit(Effect::Volume(self.volume));
     }
 
     pub fn deduplicate(&mut self, actor: Actor) -> Result<usize, SessionError> {

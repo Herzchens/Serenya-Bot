@@ -625,6 +625,7 @@ impl App {
                 Some(("control", name)) => self.press_control(caller, name).await,
                 Some(("advanced", menu)) => self.advanced(caller, menu, values).await,
                 Some(("modal", "tempo")) => self.tempo_typed(caller, values).await,
+                Some(("modal", "volume")) => self.volume_typed(caller, values).await,
                 Some(("modal", "seek")) => self.seek_to(caller, values).await,
                 Some(("modal", rest)) if rest.starts_with("move:") => {
                     self.queue_move(caller, &rest[5..], values).await
@@ -683,6 +684,7 @@ impl App {
             | "deduplicate" => self.queue(caller, invocation).await,
             "autoplay" => self.autoplay(caller, invocation).await,
             "sleep set" | "sleep cancel" => self.sleep(caller, invocation).await,
+            "volume" => self.volume(caller, invocation).await,
             "quality" => self.quality(caller, invocation).await,
             "reconnect" => self.reconnect(caller).await,
             "filter reset" => self.reset_filters(caller, invocation).await,

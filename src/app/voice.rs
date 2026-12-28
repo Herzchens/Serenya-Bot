@@ -322,8 +322,13 @@ impl App {
         if text_channel.is_some()
             && let Some(session) = self.session(guild).await
         {
-            // A session that has ended has no station.
-            let _ = session.run(|state, _| state.tell_station()).await;
+            // A session that has ended has neither.
+            let _ = session
+                .run(|state, _| {
+                    state.tell_station();
+                    state.tell_volume();
+                })
+                .await;
         }
     }
 
@@ -365,6 +370,7 @@ impl App {
             channel,
             text_channel,
             station,
+            volume,
         } = stay;
         if self.session(guild).await.is_some() {
             return Ok(());
@@ -385,6 +391,10 @@ impl App {
             return Ok(());
         }
         self.join_voice(guild, channel).await?;
+        session
+            .run(move |state, _| state.restore_volume(volume))
+            .await
+            .map_err(closed)?;
         if let Some(Station { user, entry }) = station {
             let station = NewEntry::by(user, entry.to_track_info(), entry.match_mode);
             session

@@ -1,12 +1,13 @@
 //! Per-user filter profiles and output quality.
 
 use crate::tr;
-use serenya_dsp::{Category, Effect, Profile, ProfileError, TEMPO_RANGE};
+use serenya_dsp::{Category, Effect, MAX_VOLUME, Profile, ProfileError, TEMPO_RANGE};
 use serenya_store::Quality;
 
 use super::{App, Caller, Failed, Outcome, refuse};
 use crate::commands::invocation::Invocation;
-use crate::ui::reply::{Button, ButtonStyle, Reply, Row};
+use crate::ui::events::Event;
+use crate::ui::reply::{Button, ButtonStyle, Reply, Row, Tone};
 
 pub(super) fn category(name: &str) -> Option<Category> {
     Some(match name {
@@ -210,6 +211,30 @@ impl App {
         }
         self.save_profile(caller, profile).await?;
         Ok(Reply::ok(describe(&profile)).private())
+    }
+
+    /// The volume of everything the bot plays in the server.
+    pub(super) async fn volume(&self, caller: Caller, invocation: &Invocation) -> Outcome {
+        let asked = match invocation.integer("percent") {
+            None => None,
+            Some(percent) => match u16::try_from(percent) {
+                Ok(percent) if percent <= MAX_VOLUME => Some(percent),
+                _ => return refuse(tr!("volume.out_of_range", most = MAX_VOLUME)),
+            },
+        };
+        let percent = self
+            .control(caller, move |state, actor, _| {
+                if let Some(percent) = asked {
+                    state.set_volume(actor, percent)?;
+                }
+                Ok(state.volume())
+            })
+            .await?;
+        let mut body = tr!("body.volume", percent = percent);
+        if percent > 100 {
+            body.push_str(&tr!("volume.loud"));
+        }
+        Ok(Event::Filters.card(body).toned(Tone::Success))
     }
 
     pub(super) async fn quality(&self, caller: Caller, invocation: &Invocation) -> Outcome {

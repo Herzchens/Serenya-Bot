@@ -559,6 +559,70 @@ async fn a_filter_profile_is_applied_and_released() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_volume_is_heard_even_without_room_for_the_filters() {
+    let mut services = services().await;
+    Arc::get_mut(&mut services).unwrap().budget = Budget::new(0);
+    services
+        .store
+        .update_user_settings(USER, |s| {
+            s.filter_profile = Some(r#"["bassboost"]"#.into());
+        })
+        .await
+        .unwrap();
+    let url = format!("{}/long.wav", serve());
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
+    let request = start_request(track, MatchMode::Exact);
+    for (volume, processed) in [(100, false), (50, true), (1000, true)] {
+        let opened = super::open(&services, 1, &request, &Default::default(), None, volume).await;
+        let Ok(loaded) = opened else {
+            panic!("the track should open");
+        };
+        assert_eq!(loaded.filters.is_some(), processed, "{volume}");
+        assert_eq!(loaded.notices.len(), 1, "the filters are missed");
+    }
+}
+
+/// Opus that is passed on as it is has to be decoded for that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_volume_set_while_a_song_plays_applies_to_it() {
+    let rig = Rig::new().await;
+    rig.heard.lock().unwrap().stalled = true;
+    let url = format!("{}/long.opus", rig.base);
+    let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "opus");
+    let actor = Actor {
+        user: USER,
+        in_channel: true,
+        ..Actor::default()
+    };
+    rig.session
+        .run(move |state, _| state.play(actor, vec![NewEntry::by(USER, track, MatchMode::Exact)]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(until_status(&rig, Status::Playing).await);
+    let inputs = || rig.heard.lock().unwrap().inputs.len();
+    let set = async |percent| {
+        rig.session
+            .run(move |state, _| state.set_volume(actor, percent))
+            .await
+            .unwrap()
+            .unwrap();
+    };
+    set(100).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(inputs(), 1, "nothing changed");
+    set(1000).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while inputs() != 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("it is opened anew where it is");
+    assert!(until_status(&rig, Status::Playing).await);
+}
+
 /// The panel says that it is on, so somebody has to say that it is not heard.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_filter_change_the_host_has_no_room_for_is_reported() {
@@ -1049,7 +1113,7 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
         opens.spawn(async move {
             let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
             let request = start_request(track, MatchMode::Exact);
-            super::open(&services, guild, &request, &Default::default(), None).await
+            super::open(&services, guild, &request, &Default::default(), None, 100).await
         });
     }
     // The pipelines stay alive until all of them have been decided.
@@ -1158,7 +1222,7 @@ async fn a_dead_substitute_stream_is_not_served_again() {
     let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
     for _ in 0..2 {
         assert!(
-            super::open(&services, 1, &request, &Default::default(), None)
+            super::open(&services, 1, &request, &Default::default(), None, 100)
                 .await
                 .is_err()
         );
@@ -1211,7 +1275,7 @@ async fn a_song_without_its_recording_says_what_can_be_done() {
         Resonare::with_providers(config, providers).unwrap();
     let refused = async |mode| {
         let request = start_request(recording(ProviderId::Spotify, "asked"), mode);
-        let failure = super::open(&services, 1, &request, &Default::default(), None)
+        let failure = super::open(&services, 1, &request, &Default::default(), None, 100)
             .await
             .err();
         failure.unwrap().why
@@ -1488,7 +1552,8 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
     let url = format!("{}/long.wav", serve());
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
     let request = start_request(track, MatchMode::Exact);
-    let Ok(loaded) = super::open(&services, 1, &request, &Default::default(), None).await else {
+    let Ok(loaded) = super::open(&services, 1, &request, &Default::default(), None, 100).await
+    else {
         panic!("the track should open");
     };
     let pipeline = loaded.pipeline.into_pipeline();

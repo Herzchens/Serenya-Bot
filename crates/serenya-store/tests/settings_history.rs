@@ -56,6 +56,7 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
             channel: 101,
             text_channel: 2,
             station: None,
+            volume: 100,
         }]
     );
     assert!(store.stays(8).await.unwrap().is_empty());
@@ -268,6 +269,22 @@ async fn spotify_tracks_are_kept_as_links_only() {
     let mut other = kept.clone();
     other.provider_item_id = "other".into();
     assert!(!kept.same_recording(&other));
+}
+
+#[tokio::test]
+async fn the_volume_belongs_to_where_an_account_stays() {
+    let store = store().await;
+    let kept = async || store.stays(7).await.unwrap().remove(0).volume;
+    store.set_stay_mode(7, 1, true).await.unwrap();
+    // It stays nowhere yet.
+    store.set_stay_volume(7, 1, 30).await.unwrap();
+    store.set_stay(7, 1, 100, Some(2)).await.unwrap();
+    assert_eq!(kept().await, 100);
+
+    store.set_stay_volume(7, 1, 1000).await.unwrap();
+    store.set_stay_volume(8, 1, 5).await.unwrap();
+    store.set_stay(7, 1, 101, Some(3)).await.unwrap();
+    assert_eq!(kept().await, 1000);
 }
 
 #[tokio::test]

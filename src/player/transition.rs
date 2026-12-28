@@ -262,7 +262,7 @@ impl Worker {
         let duration = current.duration().filter(|_| effect == Effect::SmartMix);
         let (playing, mode) = (current.recording.clone(), current.request.entry.mode);
         let (services, foreseen) = (self.services.clone(), self.foreseen.clone());
-        let guild = self.guild;
+        let (guild, volume) = (self.guild, self.volume);
         let plan = self.plan;
         let cuts = current.cuts.clone();
         let request = StartRequest {
@@ -279,7 +279,7 @@ impl Worker {
         self.planning = Some(crate::logging::spawn(async move {
             let next = async {
                 let tongue = services.tongue_of(request.entry.requester).await;
-                let opening = open(&services, guild, &request, &foreseen, None);
+                let opening = open(&services, guild, &request, &foreseen, None, volume);
                 let loaded = match language::speaking(tongue, opening).await {
                     Ok(loaded) if effect == Effect::SmartMix => loaded,
                     other => return (other, None),

@@ -428,6 +428,18 @@ Reset your filters.
 | --- | --- | --- |
 | `category` | `spatial`, `enhanced`, `reverb`, `stereo`, `speed`, `transition` | Only this category |
 
+### `/volume`
+
+Set how loud the bot plays.
+
+- Permission: Session owner, admin
+- Text: `s.volume [percent]`
+- Short for `volume`: `v`, `vol`
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `percent` | whole number | 0 to 1000, where 100 is normal; shows the volume without it |
+
 ### `/quality`
 
 Show or set the output quality.

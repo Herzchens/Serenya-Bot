@@ -620,6 +620,11 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
             ["favorite", "queue", "filters", "lyrics", "songinfo"],
         ]
         .map(|row| row.map(|name| format!("control:{name}")).to_vec())
+        .into_iter()
+        .chain([["quieter", "volume", "louder"]
+            .map(|name| format!("control:{name}"))
+            .to_vec()])
+        .collect::<Vec<_>>()
     );
     for row in &card.rows {
         if let Row::Buttons(buttons) = row {
@@ -645,6 +650,48 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
         .component(caller(ALICE), "control:resume", &[])
         .await;
     assert!(resumed.embed && resumed.in_place, "{}", resumed.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_volume_is_set_by_command_and_from_the_panel() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let shown = |card: &Reply| {
+        card.rows.iter().find_map(|row| match row {
+            Row::Buttons(buttons) => buttons
+                .iter()
+                .find(|b| b.action == "control:volume")
+                .map(|b| b.label.clone()),
+            _ => None,
+        })
+    };
+    let press = async |name: &str| {
+        let action = format!("control:{name}");
+        rig.app.component(caller(ALICE), &action, &[]).await
+    };
+    let typed = async |text: &str| {
+        let values = [text.to_owned()];
+        rig.app
+            .component(caller(ALICE), "modal:volume", &values)
+            .await
+    };
+    assert!(rig.say(ALICE, "volume").await.body.contains("100%"));
+    let louder = press("louder").await;
+    assert!(louder.in_place, "{louder:?}");
+    assert_eq!(shown(&louder).as_deref(), Some("110%"));
+    assert_eq!(shown(&press("quieter").await).as_deref(), Some("100%"));
+
+    // All of it, and with the sign people write.
+    assert!(rig.say(ALICE, "volume 1000%").await.body.contains("1000%"));
+    assert_eq!(shown(&press("louder").await).as_deref(), Some("1000%"));
+    refused(&rig.say(ALICE, "volume 1001").await, "1000%");
+    refused(&typed("loud").await, "1000%");
+    assert!(press("volume").await.modal.is_some());
+    assert_eq!(shown(&typed("35 %").await).as_deref(), Some("35%"));
+
+    // It is everybody's, so not everybody sets it.
+    refused(&rig.say(BOB, "volume 5").await, "session owner");
+    assert!(rig.say(BOB, "volume").await.body.contains("35%"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1299,6 +1346,10 @@ async fn the_panel_uses_icons_and_the_segment_bar() {
     let mut icons = Vec::new();
     for row in &card.rows {
         match row {
+            // Those of the volume are numbers.
+            Row::Buttons(buttons) if buttons.iter().any(|b| b.action == "control:volume") => {
+                assert!(buttons.iter().all(|b| b.label.ends_with('%')));
+            }
             Row::Buttons(buttons) => icons.extend(buttons.iter().map(|b| b.emoji.clone())),
             Row::Select { choices, .. } | Row::Toggles { choices, .. } => {
                 assert_eq!(choices.len(), 8);

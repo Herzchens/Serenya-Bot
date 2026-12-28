@@ -118,6 +118,7 @@ fn node(effect: Effect) -> Option<Box<dyn Node>> {
 pub(crate) struct Graph {
     speed: Option<Box<dyn Stretch>>,
     nodes: Vec<Box<dyn Node>>,
+    gain: f32,
     limiter: Option<Limiter>,
 }
 
@@ -130,11 +131,13 @@ impl Graph {
         let mut effects: Vec<Effect> = profile.effects().collect();
         effects.sort_by_key(|e| place(*e));
         let nodes: Vec<_> = effects.into_iter().filter_map(node).collect();
+        let gain = f32::from(profile.volume()) / 100.0;
         // An empty chain is a true bypass.
-        let limiter = (speed.is_some() || !nodes.is_empty()).then(Limiter::new);
+        let limiter = (speed.is_some() || !nodes.is_empty() || gain > 1.0).then(Limiter::new);
         Self {
             speed,
             nodes,
+            gain,
             limiter,
         }
     }
@@ -173,6 +176,11 @@ impl Graph {
         }
         for node in &mut self.nodes {
             node.process(output);
+        }
+        if self.gain != 1.0 {
+            for v in output.as_flattened_mut() {
+                *v *= self.gain;
+            }
         }
         if let Some(limiter) = &mut self.limiter {
             limiter.process(output);

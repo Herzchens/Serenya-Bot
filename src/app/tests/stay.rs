@@ -104,6 +104,26 @@ async fn a_stream_plays_again_after_a_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_volume_is_the_same_after_a_restart() {
+    let volume = async |rig: &Rig| act(rig, admin(ALICE), "volume").await.body;
+    let rig = Rig::new().await;
+    act(&rig, admin(ALICE), "join").await;
+    act(&rig, admin(ALICE), "volume 40").await;
+    // The mode may come after the volume.
+    act(&rig, admin(ALICE), "247 on").await;
+    let rig = restarted(&rig).await;
+    assert!(volume(&rig).await.contains("40%"));
+    act(&rig, admin(ALICE), "volume 250").await;
+    let rig = restarted(&rig).await;
+    assert!(volume(&rig).await.contains("250%"));
+
+    // Whoever calls the bot next does not get what others had set.
+    act(&rig, admin(ALICE), "leave").await;
+    act(&rig, admin(ALICE), "join").await;
+    assert!(volume(&rig).await.contains("100%"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_247_brings_the_bot_back() {
     let rig = Rig::new().await;
     act(&rig, admin(ALICE), "247 on").await;

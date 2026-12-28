@@ -71,7 +71,7 @@ pub use analysis::{Analysis, Bar, SmartPlan, TrackAnalyzer, smart_plan};
 pub use effect::{BEAT_STRETCH_UNITS, Category, Claim, Effect};
 pub use handover::BeatStretch;
 pub use processor::Processor;
-pub use profile::{Profile, ProfileError, TEMPO_RANGE, Toggle};
+pub use profile::{MAX_VOLUME, Profile, ProfileError, TEMPO_RANGE, Toggle};
 pub use smart::SmartMixer;
 pub use transition::TransitionMixer;
 

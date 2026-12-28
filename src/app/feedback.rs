@@ -66,7 +66,7 @@ pub(crate) fn command_event(command: &str) -> Event {
         ("search", _) => Event::Search,
         ("quality", _) => Event::Quality,
         ("filter", Some("reset")) => Event::FilterReset,
-        ("filter", _) => Event::Filters,
+        ("filter" | "volume", _) => Event::Filters,
         ("nowplaying", _) => Event::NothingPlaying,
         ("songinfo", _) => Event::SongInfo,
         ("lyrics", _) => Event::Lyrics,
