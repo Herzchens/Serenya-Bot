@@ -24,7 +24,7 @@ songbird = { version = "0.7.0", default-features = false, features = [
 ] }
 symphonia = { version = "0.6.1", default-features = false, features = [
     "aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mkv", "mp1", "mp2",
-    "mp3", "ogg", "pcm", "vorbis", "wav",
+    "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav",
 ] }
 opus2 = "0.4"
 rustfft = "6.4"
