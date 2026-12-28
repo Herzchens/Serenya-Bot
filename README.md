@@ -186,7 +186,34 @@ sudo journalctl -u serenya -f
 
 Exit status 78 means that starting again cannot help until you change something, such as the configuration, a token or a damaged database, so the unit above stays down then instead of restarting in a loop. A lost connection to Discord does not end the process; Serenya reconnects by itself, at most five minutes apart.
 
-This is an example service unit, rather than a bundled installer. Docker is used by the benchmark infrastructure; a production Docker deployment is not documented for this release.
+This is an example service unit, rather than a bundled installer.
+
+### Docker
+
+From the first release after v2.0.0 on, `ghcr.io/herzchens/serenya-bot` has an image of each release for x86-64 and ARM64. It has no shell and does not run as root. The configuration and the database are in `/data`, here a folder of your own:
+
+```bash
+mkdir serenya && cd serenya
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/herzchens/serenya-bot config init
+```
+
+Edit `config.yml`, then save this as `compose.yml` beside it, with the numbers that `id -u` and `id -g` print:
+
+```yaml
+services:
+  serenya:
+    image: ghcr.io/herzchens/serenya-bot:latest
+    user: "1000:1000"
+    volumes:
+      - .:/data
+    restart: on-failure
+    stop_grace_period: 2m
+```
+
+```bash
+docker compose up -d
+docker compose logs -f
+```
 
 ### Updating
 
@@ -202,7 +229,7 @@ sudo /opt/serenya/serenya update
 sudo systemctl start serenya
 ```
 
-The program keeps the name of its file. There is no file for Linux on ARM64, so build from source there.
+The program keeps the name of its file. There is no file for Linux on ARM64, so build from source or use the image there. An image is updated with `docker compose pull && docker compose up -d` instead.
 
 ### Stopping and restarting
 

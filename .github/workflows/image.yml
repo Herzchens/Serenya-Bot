@@ -1,0 +1,103 @@
+name: Image
+
+# Builds the container image for x86-64 and ARM64, each on a machine of its own
+# kind. Pull requests that change the image only build and try it. Publishing a
+# release pushes it to ghcr.io.
+on:
+  pull_request:
+    paths: [Dockerfile, .github/workflows/image.yml]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBOPUS_BUNDLED: "1"
+  LIBOPUS_STATIC: "1"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: amd64 }
+          - { os: ubuntu-22.04-arm, arch: arm64 }
+    # Has the glibc of the release for Linux, which is older than that of the image.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: serenya
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: serenya
+          persist-credentials: false
+      - uses: ./serenya/.github/actions/setup
+      - run: cargo build --release --locked
+      - name: Build the image and try it
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "image/$ARCH" data
+          cp target/release/serenya "image/$ARCH/"
+          docker build --build-arg "TARGETARCH=$ARCH" -t serenya -f Dockerfile image
+          docker run --rm serenya --version
+          # The user of the image may write to a new volume, and to a folder of the user it is given.
+          docker run --rm -v fresh:/data serenya config init
+          docker run --rm -v fresh:/data serenya status
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/data" serenya config init
+          test -s data/config.yml
+          if docker run --rm serenya update; then echo "an image must not change itself" >&2; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: serenya/image
+          retention-days: 1
+          if-no-files-found: error
+
+  push:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: image
+          merge-multiple: true
+      - name: Push one image for both systems
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          PREVIEW: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${TAG#v}"
+          tags=(--tag "$name:$version")
+          [[ "$PREVIEW" == true ]] || tags+=(--tag "$name:latest")
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          # The builder of the runner makes images for one system only.
+          docker buildx create --use
+          docker buildx build --push --platform linux/amd64,linux/arm64 "${tags[@]}" \
+            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --file Dockerfile image
