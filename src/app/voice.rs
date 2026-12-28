@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use futures_util::future::join_all;
-use serenya_store::Stay;
+use serenya_store::{Station, Stay};
 use tokio::sync::Notify;
 
 use super::App;
+use crate::domain::queue::NewEntry;
 use crate::session::actor::{SessionClosed, SessionHandle};
 use crate::session::quality::Sample;
 use crate::session::state::Departure;
@@ -316,6 +317,14 @@ impl App {
         {
             tracing::warn!(guild_id = guild, %error, "cannot remember the 24/7 channel");
         }
+        // One that already plays when the mode is switched on had no place to be
+        // written to until now.
+        if text_channel.is_some()
+            && let Some(session) = self.session(guild).await
+        {
+            // A session that has ended has no station.
+            let _ = session.run(|state, _| state.tell_station()).await;
+        }
     }
 
     async fn forget_stay(&self, guild: u64) {
@@ -341,21 +350,27 @@ impl App {
         };
         futures_util::stream::iter(stays)
             .for_each_concurrent(JOINS, |stay| async move {
+                let guild = stay.guild;
                 if let Err(error) = self.return_to(stay).await {
-                    tracing::warn!(guild_id = stay.guild, %error, "cannot return to the 24/7 channel");
-                    self.discard_unused(stay.guild).await;
+                    tracing::warn!(guild_id = guild, %error, "cannot return to the 24/7 channel");
+                    self.discard_unused(guild).await;
                 }
             })
             .await;
     }
 
     async fn return_to(&self, stay: Stay) -> Result<(), String> {
-        let Stay { guild, channel, .. } = stay;
+        let Stay {
+            guild,
+            channel,
+            text_channel,
+            station,
+        } = stay;
         if self.session(guild).await.is_some() {
             return Ok(());
         }
         let session = self
-            .open_session_for(guild, stay.text_channel, None)
+            .open_session_for(guild, text_channel, None)
             .await
             .map_err(|failed| failed.reply().body)?;
         let _moving = session.moving().await;
@@ -370,6 +385,13 @@ impl App {
             return Ok(());
         }
         self.join_voice(guild, channel).await?;
+        if let Some(Station { user, entry }) = station {
+            let station = NewEntry::by(user, entry.to_track_info(), entry.match_mode);
+            session
+                .run(|state, _| state.restore_station(station))
+                .await
+                .map_err(closed)?;
+        }
         self.arrived(&session, guild, channel, false)
             .await
             .map_err(closed)

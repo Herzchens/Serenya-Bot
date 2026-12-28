@@ -965,3 +965,207 @@ fn a_part_of_a_song_lasts_as_long_as_what_plays() {
     s.on_length(s.generation(), whole);
     assert_eq!(lasts(&s), Some(Duration::from_secs(200)));
 }
+
+fn station(title: &str) -> NewEntry {
+    let mut entry = entry(title, ALICE);
+    entry.track.url = format!("https://example.com/{title}");
+    entry.track.live = true;
+    entry.track.duration = None;
+    entry
+}
+
+/// What was last written down to go on after a restart, if anything was.
+fn written(effects: &[Effect]) -> Option<Option<&str>> {
+    effects.iter().rev().find_map(|e| match e {
+        Effect::Station(station) => Some(station.as_ref().map(|s| s.track.title.as_str())),
+        _ => None,
+    })
+}
+
+/// 24/7 mode with the station `r` on.
+fn on_air() -> SessionState {
+    let mut s = session(&[ALICE]);
+    s.set_247(true);
+    s.play(actor(ALICE), vec![station("r")]).unwrap();
+    s.on_started(s.generation(), false);
+    assert_eq!(written(&s.take_effects()), Some(Some("r")));
+    s
+}
+
+#[test]
+fn only_what_somebody_ends_is_no_longer_the_station() {
+    let ends: [fn(&mut SessionState); 6] = [
+        |s| s.stop(actor(ALICE)).unwrap(),
+        |s| s.leave(actor(ALICE)).unwrap(),
+        |s| s.set_247(false),
+        |s| {
+            s.skip(actor(ALICE), 1, false).unwrap();
+        },
+        |s| {
+            s.set_sleep(actor(ALICE), Some(Duration::from_secs(1)))
+                .unwrap();
+            let (_, token) = armed(&s.take_effects(), TimerKind::Sleep).unwrap();
+            s.on_timer(TimerKind::Sleep, token);
+        },
+        |s| {
+            // The broadcast ends, and a song follows.
+            s.play(actor(ALICE), vec![entry("song", ALICE)]).unwrap();
+            s.on_finished(s.generation());
+            s.on_started(s.generation(), true);
+        },
+    ];
+    for (index, end) in ends.into_iter().enumerate() {
+        let mut s = on_air();
+        end(&mut s);
+        assert_eq!(written(&s.take_effects()), Some(None), "{index}");
+    }
+
+    // The broadcaster stops, or cannot be reached.
+    let mut s = on_air();
+    s.on_finished(s.generation());
+    assert_eq!(written(&s.take_effects()), None);
+    let mut s = on_air();
+    while s.queue.current().is_some() {
+        s.on_failed(
+            s.generation(),
+            FailureKind::Delivery,
+            None,
+            Duration::ZERO,
+            "x",
+        );
+    }
+    assert_eq!(written(&s.take_effects()), None);
+    // Neither does the process say goodbye to it.
+    let mut s = on_air();
+    s.on_shutdown();
+    assert_eq!(written(&s.take_effects()), None);
+}
+
+#[test]
+fn a_station_is_kept_only_in_247_mode_also_when_that_comes_later() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![station("r")]).unwrap();
+    s.on_started(s.generation(), false);
+    assert_eq!(written(&s.take_effects()), None);
+    s.set_247(true);
+    assert_eq!(written(&s.take_effects()), Some(Some("r")));
+
+    let mut s = playing(&[ALICE], &[("song", ALICE)]);
+    s.set_247(true);
+    assert_eq!(written(&s.take_effects()), None);
+}
+
+#[test]
+fn a_station_goes_on_when_somebody_comes_back() {
+    let come = |s: &mut SessionState| {
+        s.on_presence(Presence([BOB].into()), Duration::ZERO);
+        !starts(&s.take_effects()).is_empty()
+    };
+    let mut s = on_air();
+    s.on_presence(Presence::default(), Duration::from_secs(9));
+    let (_, token) = armed(&s.take_effects(), TimerKind::EmptyChannel).unwrap();
+    assert!(come(&mut s));
+    assert_eq!(s.status(), Status::Loading);
+
+    // Also after the queue was cleared.
+    s.on_presence(Presence::default(), Duration::ZERO);
+    let (_, fresh) = armed(&s.take_effects(), TimerKind::EmptyChannel).unwrap();
+    assert_ne!(token, fresh);
+    s.on_timer(TimerKind::EmptyChannel, fresh);
+    assert!(s.queue.is_empty());
+    assert!(come(&mut s));
+    assert_eq!(current(&s), "r");
+
+    // Not one that was paused by hand, and not once it was stopped.
+    s.on_started(s.generation(), false);
+    s.pause(actor(BOB))
+        .unwrap_or_else(|_| s.pause(actor(ALICE)).unwrap());
+    s.on_presence(Presence::default(), Duration::ZERO);
+    assert!(!come(&mut s));
+    let mut s = on_air();
+    s.stop(actor(ALICE)).unwrap();
+    s.on_presence(Presence::default(), Duration::ZERO);
+    assert!(!come(&mut s));
+}
+
+#[test]
+fn the_station_of_the_last_run_begins_once_somebody_listens() {
+    let mut s = SessionState::new(SessionSettings::default());
+    s.stay_247 = true;
+    let mut kept = station("r");
+    // This is not written down.
+    kept.track.live = false;
+    s.restore_station(kept);
+    s.on_connected(1);
+    s.on_presence(Presence::default(), Duration::ZERO);
+    assert!(starts(&s.take_effects()).is_empty());
+    s.on_presence(Presence([BOB].into()), Duration::ZERO);
+    assert_eq!(starts(&s.take_effects()), [("r", Duration::ZERO)]);
+    assert!(s.queue.current().unwrap().track.live);
+}
+
+/// The station fails until the session has given up on it for now.
+fn breaks(s: &mut SessionState) {
+    while s.queue.current().is_some() {
+        s.on_failed(
+            s.generation(),
+            FailureKind::Delivery,
+            None,
+            Duration::ZERO,
+            "x",
+        );
+    }
+}
+
+#[test]
+fn a_station_that_breaks_off_is_tried_until_it_is_back() {
+    let mut s = on_air();
+    s.autoplay = true;
+    let mut last = Duration::ZERO;
+    for round in 0..8 {
+        if round % 2 == 0 {
+            breaks(&mut s);
+        } else {
+            // The broadcaster hangs up.
+            s.on_finished(s.generation());
+        }
+        let effects = s.take_effects();
+        // Said once, not each time.
+        let said = notices(&effects);
+        assert_eq!(said.len(), usize::from(round == 0), "{said:?}");
+        assert!(wanted(&effects).is_none());
+        let (after, token) = armed(&effects, TimerKind::Station).unwrap();
+        assert!(after >= last && after <= Duration::from_secs(300));
+        last = after;
+        s.on_timer(TimerKind::Station, token);
+        assert_eq!(starts(&s.take_effects()), [("r", Duration::ZERO)]);
+        // Good for a moment only.
+        s.on_started(s.generation(), false);
+        s.take_effects();
+    }
+
+    // Nobody is there to hear it: it waits for them instead.
+    breaks(&mut s);
+    let (_, token) = armed(&s.take_effects(), TimerKind::Station).unwrap();
+    s.on_presence(Presence::default(), Duration::ZERO);
+    s.on_timer(TimerKind::Station, token);
+    assert!(starts(&s.take_effects()).is_empty());
+    s.on_presence(Presence([ALICE].into()), Duration::ZERO);
+    assert_eq!(starts(&s.take_effects()).len(), 1);
+
+    // Not after somebody ended it.
+    breaks(&mut s);
+    let (_, token) = armed(&s.take_effects(), TimerKind::Station).unwrap();
+    s.stop(actor(ALICE)).unwrap();
+    s.on_timer(TimerKind::Station, token);
+    assert!(starts(&s.take_effects()).is_empty());
+}
+
+#[test]
+fn songs_that_wait_are_played_when_the_station_breaks_off() {
+    let mut s = on_air();
+    s.play(actor(ALICE), vec![entry("song", ALICE)]).unwrap();
+    s.on_finished(s.generation());
+    assert_eq!(current(&s), "song");
+    assert!(armed(&s.take_effects(), TimerKind::Station).is_none());
+}

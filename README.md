@@ -258,7 +258,7 @@ Serenya combines playback, discovery, library management and administration in o
 
 - **Playback control:** play a search result, URL, collection or Discord attachment. Pause, resume, skip, replay, return to previous tracks, seek, rewind or fast-forward. Use `/steer` to play a track now, next, or at a chosen queue position.
 - **Voice sessions:** join, leave, reconnect and, with bot-owner authorization, move an active session to another channel while retaining it. Reconnect attempts to resume playback at its previous position.
-- **24/7 mode:** stay connected while idle and return to the saved voice channel after a restart. Each bot account has its own switch in each server. This does not restore the previous playback queue.
+- **24/7 mode:** stay connected while idle and return to the saved voice channel after a restart. Each bot account has its own switch in each server. A radio station or live stream that was playing starts again by itself; the rest of the queue is not restored.
 - **Listener-aware behavior:** pause and retain the session when the channel becomes empty; disconnect after configurable timeouts where applicable. Queue ownership, track ownership, session ownership and skip voting determine who can change playback.
 
 ### Discovery & recording matching
@@ -694,7 +694,9 @@ No. Spotify is a catalog integration in this implementation. Credentials enable 
 <details>
 <summary>Does 24/7 restore my queue after a restart?</summary>
 
-It preserves the voice-channel association for reconnection, not the entire playback queue. It is distinct from retaining an active session during a temporary disconnect or empty-channel hold.
+Not the queue, but a radio station or live stream. If one was playing when the bot stopped, the bot returns to its voice channel and plays it again without a command, as soon as somebody is there to listen. `/stop`, `/leave`, skipping it or switching 24/7 mode off ends that.
+
+24/7 mode is distinct from retaining an active session during a temporary disconnect or empty-channel hold.
 
 </details>
 

@@ -1,9 +1,11 @@
 //! Per-guild settings and play statistics.
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 use crate::config::validate_prefix;
 use crate::db::{Store, StoreLimits};
+use crate::entry::Entry;
 use crate::error::{Error, Result};
 use crate::types::{Quality, db_i64, db_id, db_u64};
 
@@ -226,12 +228,20 @@ fn save_stay_mode(tx: &Transaction<'_>, key: (i64, i64), on: bool) -> Result<()>
     Ok(())
 }
 
+/// A broadcast that goes on after a restart, and who asked for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Station {
+    pub user: u64,
+    pub entry: Entry,
+}
+
 /// A voice channel the bot does not leave, and where it posts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stay {
     pub guild: u64,
     pub channel: u64,
     pub text_channel: u64,
+    pub station: Option<Station>,
 }
 
 impl Store {
@@ -327,6 +337,37 @@ impl Store {
         .await
     }
 
+    /// Remembers what `application` broadcasts where it stays in `guild`; if it
+    /// stays nowhere there, nothing. One that cannot be kept still replaces the
+    /// one before.
+    pub async fn set_station(
+        &self,
+        application: u64,
+        guild: u64,
+        station: Option<Station>,
+    ) -> Result<()> {
+        let (kept, refused) = match station {
+            Some(station) => match station.entry.validate() {
+                Ok(()) => (Some(station), Ok(())),
+                Err(error) => (None, Err(error)),
+            },
+            None => (None, Ok(())),
+        };
+        let kept = kept
+            .map(|station| serde_json::to_string(&station))
+            .transpose()
+            .map_err(|_| Error::invalid("station cannot be encoded"))?;
+        self.write(move |tx| {
+            tx.execute(
+                "UPDATE stays SET station = ?3 WHERE application_id = ?1 AND guild_id = ?2",
+                (db_id(application), db_id(guild), kept),
+            )?;
+            Ok(())
+        })
+        .await?;
+        refused
+    }
+
     pub async fn clear_stay(&self, application: u64, guild: u64) -> Result<()> {
         self.write(move |tx| {
             tx.execute(
@@ -342,20 +383,25 @@ impl Store {
     pub async fn stays(&self, application: u64) -> Result<Vec<Stay>> {
         self.read(move |tx| {
             let mut statement = tx.prepare(
-                "SELECT guild_id, channel_id, text_channel_id
+                "SELECT guild_id, channel_id, text_channel_id, station
                  FROM stays JOIN stay_modes USING (application_id, guild_id)
                  WHERE application_id = ?1",
             )?;
             let id = |row: &rusqlite::Row<'_>, at| row.get::<_, i64>(at).map(i64::cast_unsigned);
-            let stays = statement
-                .query_map([db_id(application)], |row| {
-                    Ok(Stay {
-                        guild: id(row, 0)?,
-                        channel: id(row, 1)?,
-                        text_channel: id(row, 2)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut rows = statement.query([db_id(application)])?;
+            let mut stays = Vec::new();
+            while let Some(row) = rows.next()? {
+                let station: Option<String> = row.get(3)?;
+                stays.push(Stay {
+                    guild: id(row, 0)?,
+                    channel: id(row, 1)?,
+                    text_channel: id(row, 2)?,
+                    station: station
+                        .map(|station| serde_json::from_str(&station))
+                        .transpose()
+                        .map_err(|_| Error::Corrupt("station".into()))?,
+                });
+            }
             Ok(stays)
         })
         .await

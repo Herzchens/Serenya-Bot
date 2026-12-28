@@ -1,6 +1,6 @@
 use serenya_store::{
     Config, Entry, Error, GuildSettings, GuildStats, LyricsFormat, MatchMode, ProviderId, Quality,
-    Stay, StoreLimits, UserSettings,
+    Station, Stay, StoreLimits, UserSettings,
 };
 use serenya_testkit::store::{entry, limited, store};
 
@@ -54,7 +54,8 @@ async fn guild_settings_round_trip_and_stats_survive_reset() {
         [Stay {
             guild: 1,
             channel: 101,
-            text_channel: 2
+            text_channel: 2,
+            station: None,
         }]
     );
     assert!(store.stays(8).await.unwrap().is_empty());
@@ -267,4 +268,33 @@ async fn spotify_tracks_are_kept_as_links_only() {
     let mut other = kept.clone();
     other.provider_item_id = "other".into();
     assert!(!kept.same_recording(&other));
+}
+
+#[tokio::test]
+async fn a_station_belongs_to_where_an_account_stays() {
+    let store = store().await;
+    let station = |id: &str| Station {
+        user: 5,
+        entry: entry(id),
+    };
+    let kept = async || store.stays(7).await.unwrap().remove(0).station;
+    store.set_stay_mode(7, 1, true).await.unwrap();
+    // It stays nowhere yet.
+    store.set_station(7, 1, Some(station("a"))).await.unwrap();
+    store.set_stay(7, 1, 100, Some(2)).await.unwrap();
+    assert_eq!(kept().await, None);
+
+    store.set_station(7, 1, Some(station("a"))).await.unwrap();
+    store.set_station(8, 1, None).await.unwrap();
+    // It moves along.
+    store.set_stay(7, 1, 101, None).await.unwrap();
+    store.set_stay(7, 1, 102, Some(3)).await.unwrap();
+    assert_eq!(kept().await, Some(station("a")));
+
+    // A link with a password is not written down, and the old one is over.
+    let mut secret = station("b");
+    secret.entry.url = "https://user:SECRET@example.com/live".into();
+    let refused = store.set_station(7, 1, Some(secret)).await.unwrap_err();
+    assert!(!refused.to_string().contains("SECRET"));
+    assert_eq!(kept().await, None);
 }

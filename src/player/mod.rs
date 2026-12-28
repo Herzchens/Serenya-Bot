@@ -671,6 +671,19 @@ impl Worker {
                     tracing::warn!(%error, "cannot record statistics");
                 }
             }
+            Effect::Station(station) => {
+                let station = station.map(|station| serenya_store::Station {
+                    user: station.requester,
+                    entry: serenya_store::Entry::from_track(&station.track, station.mode),
+                });
+                let store = &self.services.store;
+                if let Err(error) = store
+                    .set_station(self.application, self.guild, station)
+                    .await
+                {
+                    tracing::warn!(guild_id = self.guild, %error, "cannot remember the station");
+                }
+            }
             Effect::Notice(card) => (self.announce)(*card),
             // Timers belong to the session actor.
             Effect::Arm { .. } | Effect::Disarm(_) => {}

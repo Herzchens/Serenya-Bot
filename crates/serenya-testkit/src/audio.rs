@@ -31,6 +31,8 @@ pub struct Reply {
     pub stall: bool,
     /// Never answer.
     pub silent: bool,
+    /// Do not tell how long the body is, as a broadcast does not.
+    pub endless: bool,
     /// Send this many body bytes at a time, with a pause between them.
     pub trickle: Option<(usize, Duration)>,
 }
@@ -157,11 +159,10 @@ impl Server {
                     if reply.silent {
                         return left(&mut socket).await;
                     }
-                    let mut head = format!(
-                        "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
-                        reply.status,
-                        reply.body.len()
-                    );
+                    let mut head = format!("HTTP/1.1 {} X\r\nConnection: close\r\n", reply.status);
+                    if !reply.endless {
+                        head.push_str(&format!("Content-Length: {}\r\n", reply.body.len()));
+                    }
                     for (name, value) in &reply.headers {
                         head.push_str(&format!("{name}: {value}\r\n"));
                     }

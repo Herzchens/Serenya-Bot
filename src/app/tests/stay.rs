@@ -1,7 +1,10 @@
 //! 24/7 channels outlive the process.
 
+use serenya_testkit::audio::{ICY_INTERVAL, Reply as Answer, Server, fixture, with_title};
+
 use super::library::admin;
 use super::*;
+use crate::session::state::SessionState;
 
 /// The bot as it is after a restart: the same database and nothing else.
 async fn restarted(rig: &Rig) -> Rig {
@@ -45,6 +48,59 @@ async fn a_247_channel_is_joined_again_after_a_restart() {
     act(&rig, admin(ALICE), "leave").await;
     let rig = restarted(&rig).await;
     assert_eq!(channel(&rig).await, None);
+}
+
+/// What plays in server 1, once something does.
+async fn on_now(rig: &Rig) -> Option<(String, bool)> {
+    let session = rig.app.session(1).await?;
+    for _ in 0..200 {
+        let playing = |s: &mut SessionState, _| {
+            let track = &s
+                .queue
+                .current()
+                .filter(|_| s.status() == Status::Playing)?
+                .track;
+            Some((track.url.clone(), track.live))
+        };
+        if let Some(found) = session.run(playing).await.unwrap() {
+            return Some(found);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_plays_again_after_a_restart() {
+    let server = Server::start(|_| {
+        let mut answer = Answer::ok(with_title(&fixture("tone.mp3"), "Song"));
+        answer.headers = vec![
+            ("icy-name".into(), "Some Radio".into()),
+            ("icy-metaint".into(), ICY_INTERVAL.to_string()),
+        ];
+        answer.endless = true;
+        answer
+    })
+    .await;
+    let link = format!("{}/stream", server.base);
+    let rig = Rig::new().await;
+    act(&rig, admin(ALICE), "join").await;
+    act(&rig, admin(ALICE), &format!("play {link}")).await;
+    assert_eq!(on_now(&rig).await, Some((link.clone(), true)));
+    // The mode may come after the station.
+    act(&rig, admin(ALICE), "247 on").await;
+
+    // Twice, with nobody doing anything.
+    let rig = restarted(&rig).await;
+    assert_eq!(on_now(&rig).await, Some((link.clone(), true)));
+    let rig = restarted(&rig).await;
+    assert_eq!(on_now(&rig).await, Some((link, true)));
+
+    act(&rig, admin(ALICE), "stop").await;
+    let rig = restarted(&rig).await;
+    assert_eq!(channel(&rig).await, Some(ROOM));
+    let session = rig.app.session(1).await.unwrap();
+    assert!(session.run(|s, _| s.queue.is_empty()).await.unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

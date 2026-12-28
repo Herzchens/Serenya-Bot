@@ -141,8 +141,11 @@ const V8: &str = "ALTER TABLE guild_settings ADD COLUMN hints INTEGER NOT NULL D
 const V9: &str = "ALTER TABLE history ADD COLUMN excerpt INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE playlist_entries ADD COLUMN excerpt INTEGER NOT NULL DEFAULT 0;";
 
+/// The broadcast an account goes on with where it stays.
+const V10: &str = "ALTER TABLE stays ADD COLUMN station TEXT;";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;

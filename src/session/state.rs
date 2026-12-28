@@ -31,6 +31,16 @@ const REPAIR_WAITS: [Duration; 4] = [
 const CONDITION_FOLLOWED: Duration = Duration::from_secs(900);
 /// A connection that held this long starts again with the first wait.
 const REPAIRS_FORGOTTEN: Duration = Duration::from_secs(300);
+/// The waits before a station that broke off is tried again.
+const STATION_WAITS: [Duration; 5] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+/// A station heard this long starts again with the first wait.
+const STATION_STEADY: Duration = Duration::from_secs(60);
 /// Playback attempts for one entry before it is declared failed.
 const ATTEMPTS_PER_ENTRY: u8 = 3;
 /// Songs in a row that may fail before autoplay gives up.
@@ -68,6 +78,8 @@ pub enum TimerKind {
     EmptyChannel,
     Idle,
     Sleep,
+    /// A station that broke off is tried again.
+    Station,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +157,8 @@ pub enum Effect {
     },
     /// Something else follows the entry of this generation than before.
     LookAhead(u64),
+    /// What goes on after a restart is another broadcast than before, or none.
+    Station(Option<Box<NewEntry>>),
     /// A requested track actually started playing.
     Played(Box<Entry>),
     Notice(Box<Reply>),
@@ -232,6 +246,14 @@ pub struct SessionState {
     condition: Option<(Place, Instant)>,
     pub presence: Presence,
     pub stay_247: bool,
+    /// The broadcast that 24/7 mode goes on with after a restart and when
+    /// somebody comes back, until somebody ends it.
+    station: Option<NewEntry>,
+    /// It was heard until the last listener left.
+    interrupted: bool,
+    /// How often in a row it broke off soon.
+    breaks: usize,
+    station_token: u64,
     pub autoplay: bool,
     /// The language of who asked for what was played last.
     pub tongue: Tongue,
@@ -301,6 +323,10 @@ impl SessionState {
             repairs: None,
             presence: Presence::default(),
             stay_247: false,
+            station: None,
+            interrupted: false,
+            breaks: 0,
+            station_token: 0,
             autoplay: false,
             tongue: None,
             play: 0,
@@ -681,6 +707,101 @@ impl SessionState {
             let entry = entry.clone();
             self.emit(Effect::Played(Box::new(entry)));
         }
+        self.note_station();
+    }
+
+    /// Goes by what plays now. A suggestion does not replace a station: it only
+    /// fills in for one that has failed.
+    fn note_station(&mut self) {
+        if self.stay_247
+            && let Some(entry) = self.queue.current().filter(|entry| !entry.autoplay)
+        {
+            let station = entry.track.live.then(|| {
+                let mut station = NewEntry::by(entry.requester, entry.track.clone(), entry.mode);
+                station.owner = entry.owner;
+                station
+            });
+            self.keep_station(station);
+        }
+    }
+
+    fn keep_station(&mut self, station: Option<NewEntry>) {
+        let what = |station: &Option<NewEntry>| {
+            let station = station.as_ref()?;
+            Some((station.track.url.clone(), station.requester))
+        };
+        if what(&station) != what(&self.station) {
+            self.station = station;
+            self.breaks = 0;
+            self.tell_station();
+        }
+    }
+
+    /// Has the station written down. All of that goes through the backend, so
+    /// that the last one stands.
+    pub fn tell_station(&mut self) {
+        self.emit(Effect::Station(self.station.clone().map(Box::new)));
+    }
+
+    /// The station of the last run. It begins once somebody listens.
+    pub fn restore_station(&mut self, mut station: NewEntry) {
+        station.track.live = true;
+        self.station = Some(station);
+    }
+
+    /// The station does not play any more, though nobody ended it. False when
+    /// something else follows, or it is no station.
+    fn await_station(&mut self) -> bool {
+        let kept = self.station.as_ref().map(|station| &station.track.url);
+        let current = self.queue.current().map(|entry| &entry.track.url);
+        let others = self.queue.waiting().next().is_some();
+        if !self.stay_247 || kept.is_none() || kept != current || others {
+            return false;
+        }
+        if self.begun.is_some_and(|at| at.elapsed() >= STATION_STEADY) {
+            self.breaks = 0;
+        }
+        let after = STATION_WAITS[self.breaks.min(STATION_WAITS.len() - 1)];
+        if self.breaks == 0 {
+            self.tell(
+                "station_lost",
+                Event::PlaybackFailed,
+                crate::tr!("notice.station_lost"),
+            );
+        }
+        self.breaks += 1;
+        self.queue.advance(Ending::Failed);
+        self.generation += 1;
+        self.go_idle();
+        self.station_token += 1;
+        self.emit(Effect::Arm {
+            kind: TimerKind::Station,
+            after,
+            token: self.station_token,
+        });
+        true
+    }
+
+    /// Somebody is here, and 24/7 mode goes on with its station.
+    fn resume_station(&mut self) {
+        let interrupted = std::mem::take(&mut self.interrupted);
+        if !self.stay_247 {
+            return;
+        }
+        if self.queue.is_empty() {
+            if let Some(station) = self.station.clone()
+                && self
+                    .queue
+                    .push(vec![station], self.settings.queue_limit)
+                    .is_ok()
+            {
+                self.queue.start();
+                self.play_fresh();
+            }
+        } else if interrupted && self.held && self.queue.current().is_some_and(|e| e.track.live) {
+            self.held = false;
+            self.play_current(Duration::ZERO, false, false);
+        }
     }
 
     /// The broadcaster of `generation` plays something else now.
@@ -757,6 +878,9 @@ impl SessionState {
             return;
         }
         self.active = false;
+        if self.await_station() {
+            return;
+        }
         let seed = self.queue.current().map(|e| e.track.clone());
         let next = self.queue.advance(Ending::Natural).is_some();
         if next {
@@ -870,12 +994,15 @@ impl SessionState {
             self.play_current(resume, paused, true);
             return;
         }
+        self.settle(false);
+        if self.await_station() {
+            return;
+        }
         let title = self
             .queue
             .current()
             .map(|e| name(&e.track).to_owned())
             .unwrap_or_default();
-        self.settle(false);
         let why = why.into();
         let text = crate::tr!("notice.play_failed", title = title, reason = why.text);
         let card = Event::PlaybackFailed.card(text);
@@ -987,6 +1114,7 @@ impl SessionState {
 
     pub fn stop(&mut self, actor: Actor) -> Result<(), SessionError> {
         self.gate(actor).manage_session()?;
+        self.keep_station(None);
         self.stop_internal();
         Ok(())
     }
@@ -1025,7 +1153,9 @@ impl SessionState {
     fn do_skip(&mut self, amount: usize) -> Result<(), SessionError> {
         self.note_skip();
         let seed = self.queue.current().map(|e| e.track.clone());
-        if self.queue.skip(amount)?.is_some() {
+        let next = self.queue.skip(amount)?.is_some();
+        self.keep_station(None);
+        if next {
             self.play_fresh();
         } else {
             self.finish_queue(seed);
@@ -1263,6 +1393,11 @@ impl SessionState {
     /// Apply the persistent 24/7 mode (permission is checked by the caller).
     pub fn set_247(&mut self, on: bool) {
         self.stay_247 = on;
+        if !on {
+            self.keep_station(None);
+        } else if self.active && !self.loading {
+            self.note_station();
+        }
         if on {
             self.emit(Effect::Disarm(TimerKind::Idle));
             self.idle_token += 1;
@@ -1463,6 +1598,8 @@ impl SessionState {
         self.skips.clear();
         self.turn = 0;
         self.queue.reset();
+        self.keep_station(None);
+        self.interrupted = false;
         self.session_owner = None;
         self.paused = false;
         self.held = false;
@@ -1475,7 +1612,13 @@ impl SessionState {
         self.idle_token += 1;
         self.sleep_token += 1;
         self.autoplay_token += 1;
-        for kind in [TimerKind::EmptyChannel, TimerKind::Idle, TimerKind::Sleep] {
+        self.station_token += 1;
+        for kind in [
+            TimerKind::EmptyChannel,
+            TimerKind::Idle,
+            TimerKind::Sleep,
+            TimerKind::Station,
+        ] {
             self.emit(Effect::Disarm(kind));
         }
     }
@@ -1513,14 +1656,17 @@ impl SessionState {
                         Duration::ZERO
                     };
                 }
+                let live = self.queue.current().is_some_and(|e| e.track.live);
+                self.interrupted = self.stay_247 && live && !self.paused;
                 self.held = true;
                 self.paused = true;
                 self.release_audio();
-                self.tell(
-                    "room_empty",
-                    Event::HeldPaused,
-                    crate::tr!("notice.room_empty"),
-                );
+                let text = if self.interrupted {
+                    crate::tr!("notice.room_empty_station")
+                } else {
+                    crate::tr!("notice.room_empty")
+                };
+                self.tell("room_empty", Event::HeldPaused, text);
             }
             if self.is_session_active() || !self.stay_247 {
                 self.empty_token += 1;
@@ -1531,9 +1677,11 @@ impl SessionState {
                 });
             }
         } else if !empty && was_empty {
-            // Returning listeners cancel expiry; resuming stays manual.
+            // Returning listeners cancel expiry; resuming stays manual, except
+            // for a station that is to be on all the time.
             self.empty_token += 1;
             self.emit(Effect::Disarm(TimerKind::EmptyChannel));
+            self.resume_station();
         } else if !empty && !self.votes.is_empty() && self.tally().is_some() {
             // A departure may satisfy a pending vote.
             let _ = self.do_skip(1);
@@ -1590,8 +1738,12 @@ impl SessionState {
                 self.emit(Effect::Disconnect);
                 self.on_disconnected(Departure::Left);
             }
+            TimerKind::Station if token == self.station_token && self.presence.count() > 0 => {
+                self.resume_station();
+            }
             TimerKind::Sleep if token == self.sleep_token && self.sleeping => {
                 self.sleeping = false;
+                self.keep_station(None);
                 self.stop_internal();
                 self.tell(
                     "sleep_done",

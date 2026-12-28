@@ -207,7 +207,7 @@ Reconnect the voice session.
 
 ### `/247`
 
-Stay connected when idle.
+Stay connected when idle and go on with a radio station after a restart.
 
 - Permission: Admin to change
 - Text: `s.247 [mode]`
