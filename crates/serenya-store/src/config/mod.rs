@@ -28,7 +28,7 @@ pub use validate::validate_prefix;
 /// Environment variable that overrides `bot.bot-token`.
 pub const TOKEN_ENV: &str = "SERENYA_TOKEN";
 /// Emojis the bot can show besides one per provider.
-pub const UI_EMOJIS: [&str; 40] = [
+pub const UI_EMOJIS: [&str; 45] = [
     "q_first",
     "q_prev",
     "q_next",
@@ -62,6 +62,11 @@ pub const UI_EMOJIS: [&str; 40] = [
     "btn_loop_on",
     "btn_loop_one",
     "btn_autoplay_on",
+    "btn_muted",
+    "btn_sound",
+    "btn_quieter",
+    "btn_volume",
+    "btn_louder",
     "adv_seek",
     "adv_quality",
     "adv_save",

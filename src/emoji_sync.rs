@@ -110,6 +110,20 @@ const BUNDLED: &[(&str, &[u8])] = &[
         "btn_lyrics",
         include_bytes!("../assets/emoji/btn_lyrics.png"),
     ),
+    ("btn_muted", include_bytes!("../assets/emoji/btn_muted.png")),
+    ("btn_sound", include_bytes!("../assets/emoji/btn_sound.png")),
+    (
+        "btn_quieter",
+        include_bytes!("../assets/emoji/btn_quieter.png"),
+    ),
+    (
+        "btn_louder",
+        include_bytes!("../assets/emoji/btn_louder.png"),
+    ),
+    (
+        "btn_volume",
+        include_bytes!("../assets/emoji/btn_volume.png"),
+    ),
     ("btn_pause", include_bytes!("../assets/emoji/btn_pause.png")),
     (
         "btn_previous",

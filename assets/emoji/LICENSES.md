@@ -4,7 +4,8 @@ PNG files are rendered from `src/` (128x128, transparent). Nothing renders SVG a
 
 ## Tabler Icons v3.56.0 (MIT)
 
-`btn_*.svg` except `btn_autoplay_on.svg`, `adv_*.svg`, `q_*.svg` and `stay.svg`. Changes: recoloured and resized.
+`btn_*.svg` except `btn_autoplay_on.svg`, `adv_*.svg`, `q_*.svg` and `stay.svg`. Changes: recoloured and resized;
+`btn_quieter.svg` and `btn_louder.svg` combine the speaker with a minus and a plus.
 
 ```
 MIT License

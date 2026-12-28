@@ -621,7 +621,7 @@ async fn now_playing_shows_filters_and_has_playback_controls() {
         ]
         .map(|row| row.map(|name| format!("control:{name}")).to_vec())
         .into_iter()
-        .chain([["quieter", "volume", "louder"]
+        .chain([["mute", "quieter", "volume", "louder", "refresh"]
             .map(|name| format!("control:{name}"))
             .to_vec()])
         .collect::<Vec<_>>()
@@ -657,12 +657,15 @@ async fn the_volume_is_set_by_command_and_from_the_panel() {
     let rig = Rig::new().await;
     rig.queue_paused(ALICE, &["one", "two"]).await;
     let shown = |card: &Reply| {
-        card.rows.iter().find_map(|row| match row {
-            Row::Buttons(buttons) => buttons
-                .iter()
-                .find(|b| b.action == "control:volume")
-                .map(|b| b.label.clone()),
-            _ => None,
+        let mut fields = card.fields.iter();
+        let volume = fields.find(|(name, _)| name == "Volume");
+        volume.map(|(_, value)| value.clone())
+    };
+    let offers = |card: &Reply, name: &str| {
+        let action = format!("control:{name}");
+        card.rows.iter().any(|row| match row {
+            Row::Buttons(buttons) => buttons.iter().any(|b| b.action == action),
+            _ => false,
         })
     };
     let press = async |name: &str| {
@@ -688,6 +691,17 @@ async fn the_volume_is_set_by_command_and_from_the_panel() {
     refused(&typed("loud").await, "1000%");
     assert!(press("volume").await.modal.is_some());
     assert_eq!(shown(&typed("35 %").await).as_deref(), Some("35%"));
+
+    // One button silences it and brings it back, and so does turning it up.
+    for back in ["unmute", "louder"] {
+        let muted = press("mute").await;
+        assert_eq!(shown(&muted).as_deref(), Some("0%"));
+        assert!(offers(&muted, "unmute") && !offers(&muted, "mute"));
+        let heard = press(back).await;
+        assert_eq!(shown(&heard).as_deref(), Some("35%"), "{back}");
+        assert!(offers(&heard, "mute") && !offers(&heard, "unmute"));
+    }
+    assert!(press("refresh").await.in_place);
 
     // It is everybody's, so not everybody sets it.
     refused(&rig.say(BOB, "volume 5").await, "session owner");
@@ -1346,18 +1360,14 @@ async fn the_panel_uses_icons_and_the_segment_bar() {
     let mut icons = Vec::new();
     for row in &card.rows {
         match row {
-            // Those of the volume are numbers.
-            Row::Buttons(buttons) if buttons.iter().any(|b| b.action == "control:volume") => {
-                assert!(buttons.iter().all(|b| b.label.ends_with('%')));
-            }
             Row::Buttons(buttons) => icons.extend(buttons.iter().map(|b| b.emoji.clone())),
             Row::Select { choices, .. } | Row::Toggles { choices, .. } => {
-                assert_eq!(choices.len(), 8);
+                assert_eq!(choices.len(), 7);
                 assert!(choices.iter().all(|c| c.emoji.is_some()));
             }
         }
     }
-    assert_eq!(icons.len(), 15);
+    assert_eq!(icons.len(), 20);
     assert!(icons.iter().all(Option::is_some), "{icons:?}");
     for (seconds, first, last) in [
         (0, "<:bar_cursor:5>", "<:bar_end_empty:5>"),

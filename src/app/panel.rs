@@ -143,14 +143,13 @@ const SEGMENTS: usize = 12;
 pub const PLAYER_MENU: &str = "advanced:player:";
 
 /// The advanced actions, in the order of the specification.
-const ADVANCED: [(&str, &str); 8] = [
+const ADVANCED: [(&str, &str); 7] = [
     ("seek", "adv_seek"),
     ("quality", "adv_quality"),
     ("247", "stay"),
     ("save", "adv_save"),
     ("history", "adv_history"),
     ("reconnect", "adv_reconnect"),
-    ("refresh", "adv_refresh"),
     ("leave", "adv_leave"),
 ];
 
@@ -301,17 +300,15 @@ impl App {
             self.button("autoplay", "autoplay", Secondary)
         };
         let sleep = if now.sleeping { Success } else { Secondary };
-        // Numbers say more than icons here.
-        let plain = |name: &str| {
-            let label = crate::language::text(&format!("button.{name}"), &[]);
-            Button::new(format!("control:{name}"), label, Secondary)
+        let mute = if now.volume == 0 {
+            self.button("unmute", "btn_muted", Danger)
+        } else {
+            self.button("mute", "btn_sound", Success)
         };
-        let mut quieter = plain("quieter");
-        let mut louder = plain("louder");
+        let mut quieter = self.button("quieter", "btn_quieter", Secondary);
+        let mut louder = self.button("louder", "btn_louder", Secondary);
         quieter.disabled = now.volume == 0;
         louder.disabled = now.volume >= MAX_VOLUME;
-        let mut volume = plain("volume");
-        volume.label = tr!("value.volume", percent = now.volume);
         let advanced = ADVANCED
             .iter()
             .map(|(name, icon)| Choice {
@@ -343,7 +340,13 @@ impl App {
                 self.button("lyrics", "btn_lyrics", Secondary),
                 self.button("songinfo", "btn_songinfo", Secondary),
             ]),
-            Row::Buttons(vec![quieter, volume, louder]),
+            Row::Buttons(vec![
+                mute,
+                quieter,
+                self.button("volume", "btn_volume", Secondary),
+                louder,
+                self.button("refresh", "adv_refresh", Secondary),
+            ]),
             Row::Select {
                 action: format!("{PLAYER_MENU}{picked}"),
                 placeholder: tr!("advanced.placeholder"),
@@ -516,6 +519,10 @@ impl App {
                 preset = capital(quality.key()),
                 kbps = quality.bitrate_kbps()
             ),
+        ));
+        fields.push((
+            tr!("field.volume"),
+            tr!("value.volume", percent = now.volume),
         ));
         fields.push((tr!("field.seekable"), yes_no(now.seekable)));
         if let Some(isrc) = &track.isrc {
@@ -810,11 +817,17 @@ impl App {
                 let line = if on { "autoplay off" } else { "autoplay on" };
                 self.changed(caller, line).await
             }
-            "quieter" | "louder" => {
-                let now = self
-                    .control(caller, |state, _, _| Ok(state.volume()))
+            "mute" | "unmute" | "quieter" | "louder" => {
+                let (now, before) = self
+                    .control(caller, |state, _, _| {
+                        Ok((state.volume(), state.volume_unmuted()))
+                    })
                     .await?;
                 let next = match name {
+                    "mute" => 0,
+                    // Turning it up from silence brings back what there was.
+                    "unmute" | "louder" if now == 0 => before,
+                    "unmute" => now,
                     "quieter" => now.saturating_sub(VOLUME_STEP),
                     _ => (now + VOLUME_STEP).min(MAX_VOLUME),
                 };
@@ -829,6 +842,7 @@ impl App {
                 });
                 Ok(ask)
             }
+            "refresh" => Ok(self.now_playing(caller).await?.in_place()),
             "sleep" => {
                 let choices = SLEEP_MINUTES
                     .iter()
@@ -891,7 +905,6 @@ impl App {
             "history" => "history show",
             "reconnect" => "reconnect",
             "leave" => "leave",
-            "refresh" => return Ok(self.now_playing(caller).await?.in_place()),
             _ => return warn(Event::Expired, tr!("body.expired")),
         };
         let reply = self.run_line(caller, line).await?;

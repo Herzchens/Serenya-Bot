@@ -258,6 +258,8 @@ pub struct SessionState {
     station_token: u64,
     /// Percent, for everything this session plays.
     volume: u16,
+    /// What it was before it was turned down to nothing.
+    unmuted: u16,
     pub autoplay: bool,
     /// The language of who asked for what was played last.
     pub tongue: Tongue,
@@ -332,6 +334,7 @@ impl SessionState {
             breaks: 0,
             station_token: 0,
             volume: 100,
+            unmuted: 100,
             autoplay: false,
             tongue: None,
             play: 0,
@@ -1360,6 +1363,11 @@ impl SessionState {
         self.volume
     }
 
+    /// What to go back to from silence.
+    pub fn volume_unmuted(&self) -> u16 {
+        self.unmuted
+    }
+
     pub fn set_volume(&mut self, actor: Actor, percent: u16) -> Result<(), SessionError> {
         self.gate(actor).manage_session()?;
         self.restore_volume(percent);
@@ -1369,6 +1377,9 @@ impl SessionState {
     /// The volume of the last run.
     pub fn restore_volume(&mut self, percent: u16) {
         if self.volume != percent {
+            if percent > 0 {
+                self.unmuted = percent;
+            }
             self.volume = percent;
             self.tell_volume();
         }
