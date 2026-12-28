@@ -69,14 +69,7 @@ def image(n, **k):
 
 
 SPECS = {
-    "resonare": {
-        "image": "debian:bookworm-slim",
-        "cmd": ["/adapter"],
-        "binds": [
-            f"{HOST}/out/bin/resonare:/adapter:ro",
-            f"{HOST}/out/certs/public.crt:/etc/ssl/certs/ca-certificates.crt:ro",
-        ],
-    },
+    "resonare": image("resonare"),
     "yt-dlp": image("yt-dlp"),
     "yt-dlp-cli": image("yt-dlp", env=["CLI=1"]),
     "newpipe": image("newpipe"),

@@ -28,7 +28,6 @@ RESOLVERS = [
     "nodelink",
 ]
 PULLED = {
-    "resonare": "debian:bookworm-slim",  # what its adapter runs in
     "lavalink": LAVALINK,
     "nodelink": "ghcr.io/performanc/nodelink:3.10.0",
     "muse": "ghcr.io/museofficial/muse:2.12.2",
@@ -150,6 +149,10 @@ def build(options):
     if ours:
         sources(options)
         tool("bash", "/b/setup/build.sh", *ours, caches=True)
+    if "resonare" in ours:
+        # In an image like the others: a file of the host is slower to start.
+        recipe = HERE / "resolvers" / "adapters" / "resonare" / "Dockerfile"
+        docker("build", "-q", "-t", "serenya-bench-resonare", "-f", recipe, OUT / "bin")
     for s in wanted:
         if s in PULLED:
             docker("pull", "-q", PULLED[s])
