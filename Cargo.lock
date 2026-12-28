@@ -2456,6 +2456,7 @@ dependencies = [
  "discortp",
  "flume",
  "futures",
+ "libc",
  "nonmax",
  "opus2",
  "parking_lot",

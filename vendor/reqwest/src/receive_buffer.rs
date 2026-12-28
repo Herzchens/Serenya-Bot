@@ -13,9 +13,10 @@ use tokio::net::TcpStream;
 /// How much of a response the system may hold before it is read.
 ///
 /// Found in the [extensions](crate::Response::extensions) of a response that has
-/// its connection to itself, which is not so with HTTP/2, a proxy or
-/// `native-tls`. A server that sends faster than the response is read fills the
-/// buffer of the system, which grows to several MiB for each connection.
+/// its connection to itself, which is not so with HTTP/2. Missing as well with
+/// `native-tls` and with HTTPS through a proxy. A server that sends faster than
+/// the response is read fills the buffer of the system, which grows to several
+/// MiB for each connection.
 #[derive(Clone, Debug, Default)]
 pub struct ReceiveBuffer(Arc<AtomicUsize>);
 

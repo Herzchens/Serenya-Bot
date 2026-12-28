@@ -349,3 +349,6 @@ features = [
     "rt-multi-thread",
     "test-util",
 ]
+
+[target.'cfg(target_os = "linux")'.dependencies.libc]
+version = "0.2"

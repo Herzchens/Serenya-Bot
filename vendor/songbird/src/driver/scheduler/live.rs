@@ -737,6 +737,9 @@ impl Live {
     /// Spawn a new sync thread to manage `Mixer`s.
     fn spawn(mut self) {
         std::thread::spawn(move || {
+            if let Err(error) = super::slice::shorten() {
+                tracing::debug!("packets may leave a little later under load: {error}");
+            }
             self.run();
         });
     }
