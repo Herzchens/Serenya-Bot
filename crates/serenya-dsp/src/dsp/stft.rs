@@ -1,7 +1,7 @@
 //! Streaming STFT / ISTFT with square-root Hann windows.
 
 use std::f64::consts::PI;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
@@ -15,10 +15,31 @@ pub(crate) fn hann(n: usize) -> Vec<f32> {
         .collect()
 }
 
+type Forward = dyn RealToComplex<f32>;
+type Inverse = dyn ComplexToReal<f32>;
+
+/// The transforms of `n` samples. They never change, so whatever uses them at
+/// the same time shares them.
+fn plan(n: usize) -> (Arc<Forward>, Arc<Inverse>) {
+    static PLANS: Mutex<Vec<(Weak<Forward>, Weak<Inverse>)>> = Mutex::new(Vec::new());
+    let mut plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
+    plans.retain(|(forward, _)| forward.strong_count() > 0);
+    let mut known = plans
+        .iter()
+        .filter_map(|(forward, inverse)| Some((forward.upgrade()?, inverse.upgrade()?)));
+    if let Some(plan) = known.find(|(forward, _)| forward.len() == n) {
+        return plan;
+    }
+    let mut planner = RealFftPlanner::<f32>::new();
+    let (forward, inverse) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+    plans.push((Arc::downgrade(&forward), Arc::downgrade(&inverse)));
+    (forward, inverse)
+}
+
 /// Preallocated forward/inverse real FFT of one size.
 pub(crate) struct RealFft {
-    forward: Arc<dyn RealToComplex<f32>>,
-    inverse: Arc<dyn ComplexToReal<f32>>,
+    forward: Arc<Forward>,
+    inverse: Arc<Inverse>,
     time: Vec<f32>,
     freq: Spectrum,
     scratch_f: Spectrum,
@@ -27,9 +48,7 @@ pub(crate) struct RealFft {
 
 impl RealFft {
     pub(crate) fn new(n: usize) -> Self {
-        let mut planner = RealFftPlanner::<f32>::new();
-        let forward = planner.plan_fft_forward(n);
-        let inverse = planner.plan_fft_inverse(n);
+        let (forward, inverse) = plan(n);
         Self {
             time: vec![0.0; n],
             freq: forward.make_output_vec(),
@@ -164,5 +183,22 @@ impl<const IN: usize, const OUT: usize> Stft<IN, OUT> {
             overlap.copy_within(self.hop.., 0);
             overlap[self.n - self.hop..].fill(0.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transforms_of_one_size_are_shared_while_in_use() {
+        // No other test uses this size.
+        let (one, other) = (RealFft::new(1_234), RealFft::new(1_234));
+        assert!(Arc::ptr_eq(&one.forward, &other.forward));
+        assert!(Arc::ptr_eq(&one.inverse, &other.inverse));
+
+        let gone = Arc::downgrade(&one.forward);
+        drop((one, other));
+        assert!(gone.upgrade().is_none(), "kept for nobody");
     }
 }
