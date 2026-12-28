@@ -342,11 +342,19 @@ fn probe_query(provider: ProviderId) -> &'static str {
     }
 }
 
+/// Whether links of `provider` play while it refuses searches. Twitch wants a
+/// browser to vouch for those at times, and nothing for the rest.
+fn links_do_without_search(provider: ProviderId) -> bool {
+    provider == ProviderId::Twitch
+}
+
 /// Why the capability check of a provider failed.
 struct Failure {
     reason: String,
     /// The provider said that what it was given to sign in with is wrong.
     refused: bool,
+    /// It was the search that failed.
+    searching: bool,
     retry_after: Option<Duration>,
 }
 
@@ -355,6 +363,7 @@ impl Failure {
         Self {
             reason: format!("{step}{error}"),
             refused: matches!(error, resonare::Error::Auth { .. }),
+            searching: false,
             retry_after: match error {
                 resonare::Error::RateLimited { retry_after, .. } => *retry_after,
                 _ => None,
@@ -366,6 +375,7 @@ impl Failure {
         Self {
             reason: reason.into(),
             refused: false,
+            searching: false,
             retry_after: None,
         }
     }
@@ -394,7 +404,10 @@ async fn delivery(services: &Services, provider: &dyn Provider) -> Result<String
     let hits = provider
         .search(&SearchRequest::tracks(query, PROBE_HITS))
         .await
-        .map_err(|e| Failure::new("search: ", &e))?;
+        .map_err(|e| Failure {
+            searching: true,
+            ..Failure::new("search: ", &e)
+        })?;
     let mut last = Failure::other("search returned no track");
     for track in hits
         .into_iter()
@@ -432,7 +445,15 @@ pub async fn provider(services: &Services, id: ProviderId, deadline: Instant) ->
         // check. Without search there is nothing to fetch until a user links
         // it, so the health check is all there is.
         if capabilities.audio && capabilities.search {
-            delivery(services, provider.as_ref()).await
+            match delivery(services, provider.as_ref()).await {
+                Err(failure) if failure.searching && links_do_without_search(id) => {
+                    let healthy = services.resolver.health_check(id).await;
+                    healthy
+                        .map(|()| format!("links only; {}", failure.reason))
+                        .map_err(|_| failure)
+                }
+                result => result,
+            }
         } else {
             let healthy = services.resolver.health_check(id).await;
             healthy

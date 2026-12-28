@@ -215,3 +215,59 @@ async fn a_provider_works_when_it_delivers_whatever_it_found() {
     let check = provider(&services, ProviderId::YouTube, deadline).await;
     assert!(check.result.is_ok(), "{check:?}");
 }
+
+/// Refuses every search. Its links play, or they do not either.
+struct Unsearchable(ProviderId, bool);
+
+#[async_trait::async_trait]
+impl Provider for Unsearchable {
+    fn id(&self) -> ProviderId {
+        self.0
+    }
+    fn capabilities(&self) -> resonare::Capabilities {
+        let mut can = resonare::Capabilities::default();
+        can.search = true;
+        can.audio = true;
+        can
+    }
+    fn parse_url(&self, _: &reqwest::Url) -> Option<resonare::provider::Link> {
+        None
+    }
+    async fn search(&self, _: &SearchRequest) -> resonare::Result<Vec<SearchHit>> {
+        Err(resonare::Error::unavailable(
+            self.0,
+            "failed integrity check",
+        ))
+    }
+    async fn track(&self, id: &str) -> resonare::Result<resonare::TrackInfo> {
+        Err(resonare::Error::NotFound(id.into()))
+    }
+    async fn health(&self) -> resonare::Result<()> {
+        match self.1 {
+            true => Ok(()),
+            false => Err(resonare::Error::unavailable(self.0, "down")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn twitch_stays_for_its_links_when_it_refuses_searches() {
+    for (id, healthy, passes) in [
+        (ProviderId::Twitch, true, true),
+        (ProviderId::Twitch, false, false),
+        // Others are there to be searched.
+        (ProviderId::Deezer, true, false),
+    ] {
+        let mut services = Arc::into_inner(services().await).unwrap();
+        services.resolver = resonare::Resonare::with_providers(
+            Default::default(),
+            vec![Arc::new(Unsearchable(id, healthy))],
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let check = provider(&services, id, deadline).await;
+        assert_eq!(check.result.is_ok(), passes, "{check:?}");
+        // Either way it is said.
+        assert!(format!("{check:?}").contains("integrity"), "{check:?}");
+    }
+}
