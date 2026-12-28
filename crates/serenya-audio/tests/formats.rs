@@ -9,7 +9,7 @@ use resonare::Container;
 use serenya_audio::{Mode, OpenOptions, PipelineEvent};
 use serenya_testkit::audio::*;
 
-const FILES: [(&str, Container); 23] = [
+const FILES: [(&str, Container); 26] = [
     ("tone.webm", Container::WebM),
     ("tone_40ms.webm", Container::WebM),
     ("tone_vorbis.webm", Container::WebM),
@@ -19,6 +19,9 @@ const FILES: [(&str, Container); 23] = [
     ("tone.m4a", Container::Mp4),
     ("tone_moov_end.m4a", Container::Mp4),
     ("tone_frag.m4a", Container::Mp4),
+    ("tone_he.m4a", Container::Mp4),
+    ("tone_he_v2.m4a", Container::Mp4),
+    ("tone_he_frag.m4a", Container::Mp4),
     ("tone.mp3", Container::Mp3),
     ("tone.aac", Container::Aac),
     ("tone.flac", Container::Flac),
@@ -48,8 +51,10 @@ const HANDED_OVER: [(Option<u32>, Mode); 2] =
 
 /// Codec priming and padding that the container does not describe.
 fn assert_near(actual: f64, expected: f64, what: &str) {
+    // The frames of HE-AAC are twice as long.
+    let slack = if what.contains("_he") { 0.18 } else { 0.12 };
     assert!(
-        (actual - expected).abs() < 0.12,
+        (actual - expected).abs() < slack,
         "{what}: {actual:.3}s, expected {expected:.3}s"
     );
 }

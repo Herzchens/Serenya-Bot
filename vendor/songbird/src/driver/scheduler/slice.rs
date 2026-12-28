@@ -9,7 +9,6 @@
 ///
 /// Linux has this since 6.12. Older versions take the request and do nothing
 /// with it.
-#[cfg(target_os = "linux")]
 pub(super) fn shorten() -> std::io::Result<()> {
     /// `struct sched_attr` as it first was, which every version understands.
     #[derive(Default)]
@@ -45,12 +44,7 @@ pub(super) fn shorten() -> std::io::Result<()> {
     checked(unsafe { libc::syscall(libc::SYS_sched_setattr, 0, &raw const now, 0) })
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(super) fn shorten() -> std::io::Result<()> {
-    Ok(())
-}
-
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

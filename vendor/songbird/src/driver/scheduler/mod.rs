@@ -13,6 +13,7 @@ use crate::{constants::TIMESTEP_LENGTH, Config as DriverConfig};
 mod config;
 mod idle;
 mod live;
+#[cfg(target_os = "linux")]
 mod slice;
 mod stats;
 mod task;
