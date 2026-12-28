@@ -420,3 +420,22 @@ async fn a_long_playlist_is_deduplicated_in_reasonable_time() {
     println!("{took:?}");
     assert!(took < std::time::Duration::from_secs(20), "{took:?}");
 }
+
+#[tokio::test]
+async fn a_part_of_a_song_is_known_as_one_in_playlists_and_history() {
+    let store = store().await;
+    let mut part = entry("part");
+    part.excerpt = true;
+    let items = vec![part.clone(), entry("whole")];
+    let created = store
+        .create_playlist(OWNER, "Reels", items.clone())
+        .await
+        .unwrap();
+    let (_, kept) = store.load_playlist(OWNER, created.id.into()).await.unwrap();
+    assert_eq!(kept, items);
+    assert!(kept[0].to_track_info().excerpt);
+
+    store.add_history(OWNER, part.clone()).await.unwrap();
+    let page = store.history_page(OWNER, 1, 10).await.unwrap();
+    assert_eq!(page.items[0].entry, part);
+}

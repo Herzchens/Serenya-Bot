@@ -266,7 +266,7 @@ fn entries(
 fn insert_entries(tx: &Transaction<'_>, id: PlaylistId, after: usize, new: &[Entry]) -> Result<()> {
     let mut statement = tx.prepare_cached(&format!(
         "INSERT INTO playlist_entries (playlist_id, position, {COLUMNS})
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
     ))?;
     let id = id.to_string();
     for (index, entry) in new.iter().enumerate() {

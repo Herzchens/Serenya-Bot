@@ -77,6 +77,9 @@ pub struct Entry {
     pub isrc: Option<String>,
     #[serde(default)]
     pub match_mode: MatchMode,
+    /// See [`TrackInfo::excerpt`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub excerpt: bool,
 }
 
 fn ser_provider<S: Serializer>(provider: &ProviderId, s: S) -> Result<S::Ok, S::Error> {
@@ -168,6 +171,7 @@ impl Entry {
                 .and_then(|d| u64::try_from(d.as_millis()).ok()),
             isrc: track.isrc.clone(),
             match_mode,
+            excerpt: track.excerpt,
         }
     }
 
@@ -183,6 +187,7 @@ impl Entry {
         track.album = self.album.clone();
         track.duration = self.duration_ms.map(Duration::from_millis);
         track.isrc = self.isrc.clone();
+        track.excerpt = self.excerpt;
         track
     }
 
@@ -256,7 +261,7 @@ impl Entry {
     }
 
     /// Values of the shared entry columns, in [`COLUMNS`] order.
-    pub(crate) fn column_values(&self) -> Result<[Value; 9]> {
+    pub(crate) fn column_values(&self) -> Result<[Value; 10]> {
         let text = |s: &str| Value::Text(s.to_owned());
         let optional = |s: &Option<String>| s.as_ref().map_or(Value::Null, |s| text(s));
         if self.provider == ProviderId::Spotify {
@@ -270,6 +275,7 @@ impl Entry {
                 Value::Null,
                 Value::Null,
                 text(match_mode_key(self.match_mode)),
+                Value::Integer(0),
             ]);
         }
         let artists = serde_json::to_string(&self.artists)
@@ -288,6 +294,7 @@ impl Entry {
             duration,
             optional(&self.isrc),
             text(match_mode_key(self.match_mode)),
+            Value::Integer(self.excerpt.into()),
         ])
     }
 
@@ -306,12 +313,13 @@ impl Entry {
             duration_ms: duration.map(|d| db_u64(d, "duration")).transpose()?,
             isrc: row.get(first + 7)?,
             match_mode: match_mode_from_key(&row.get::<_, String>(first + 8)?)?,
+            excerpt: row.get(first + 9)?,
         })
     }
 }
 
-pub(crate) const COLUMNS: &str =
-    "provider, provider_item_id, url, title, artists, album, duration_ms, isrc, match_mode";
+pub(crate) const COLUMNS: &str = "provider, provider_item_id, url, title, artists, album, duration_ms, isrc, match_mode, \
+     excerpt";
 
 impl fmt::Debug for Entry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

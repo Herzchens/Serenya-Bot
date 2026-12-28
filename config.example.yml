@@ -107,6 +107,7 @@ resolver:
     - "hearthis"
     - "archive"
     - "gdrive"
+    - "facebook"
     - "twitch"
     - "radio"
     - "direct"

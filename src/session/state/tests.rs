@@ -938,3 +938,30 @@ fn one_message_follows_the_losses_until_it_is_too_old_to_be_seen() {
     s.on_loss(0.25);
     assert_ne!(place(&mut s), first);
 }
+
+#[test]
+fn a_part_of_a_song_lasts_as_long_as_what_plays() {
+    let mut s = session(&[ALICE]);
+    let mut part = entry("part", ALICE);
+    part.track.duration = Some(Duration::from_secs(17));
+    part.track.excerpt = true;
+    s.play(actor(ALICE), vec![part, entry("next", ALICE)])
+        .unwrap();
+    let whole = Some(Duration::from_secs(222));
+    s.on_length(s.generation(), whole);
+    s.on_started(s.generation(), true);
+    let lasts = |s: &SessionState| s.queue.current().and_then(|e| e.track.duration);
+    assert_eq!(lasts(&s), whole);
+    s.seek(actor(ALICE), Duration::from_secs(100)).unwrap();
+    assert_eq!(current(&s), "part");
+
+    // The song was gone: the sound of the video plays after all.
+    let clip = Some(Duration::from_secs(17));
+    s.on_length(s.generation(), clip);
+    assert_eq!(lasts(&s), clip);
+
+    // What a source says of its own recording still counts.
+    s.skip(actor(ALICE), 1, false).unwrap();
+    s.on_length(s.generation(), whole);
+    assert_eq!(lasts(&s), Some(Duration::from_secs(200)));
+}

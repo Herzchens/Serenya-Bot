@@ -22,6 +22,7 @@ fn entry(id: impl Into<String>) -> Entry {
         duration_ms: Some(200_000),
         isrc: None,
         match_mode: MatchMode::Exact,
+        excerpt: false,
         provider_item_id: id,
     }
 }

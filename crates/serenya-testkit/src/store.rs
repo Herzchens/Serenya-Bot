@@ -21,6 +21,7 @@ pub fn entry(id: &str) -> Entry {
         duration_ms: Some(200_000),
         isrc: None,
         match_mode: MatchMode::Exact,
+        excerpt: false,
     }
 }
 

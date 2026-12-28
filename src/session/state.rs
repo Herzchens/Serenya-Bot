@@ -656,7 +656,11 @@ impl SessionState {
             && let Some(track) = self.queue.current_track()
             && !track.live
         {
-            track.duration = track.duration.or(length);
+            // For a part of a song that is either the song or the part.
+            track.duration = match track.excerpt {
+                true => length.or(track.duration),
+                false => track.duration.or(length),
+            };
         }
     }
 
