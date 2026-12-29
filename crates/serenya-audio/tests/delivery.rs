@@ -731,6 +731,34 @@ async fn the_recording_of_a_broadcast_is_heard_from_its_end_on() {
     assert!((8996..9000).contains(&oldest), "{oldest}");
 }
 
+/// Regression: what a new list named was fetched when it was to be heard, which
+/// a server that takes longer than what is queued lasts made a gap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_segment_of_live_hls_is_there_before_it_is_needed() {
+    let began = Instant::now();
+    let server = Server::start(move |request| {
+        if request.path != "/live.m3u8" {
+            let whole: Vec<u8> = (0..3)
+                .flat_map(|n| fixture(&format!("hls_ts/seg{n}.ts")))
+                .collect();
+            let trickle = Some((whole.len().div_ceil(4), Duration::from_millis(400)));
+            return Reply {
+                trickle,
+                ..Reply::ok(whole)
+            };
+        }
+        let first = began.elapsed().as_secs() / 3;
+        let mut playlist =
+            format!("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:{first}\n");
+        for n in first..first + 4 {
+            playlist.push_str(&format!("#EXTINF:3,\n{n}.ts\n"));
+        }
+        Reply::ok(playlist.into_bytes())
+    })
+    .await;
+    assert_eq!(gaps(&server, 25).await, (vec![], vec![]));
+}
+
 /// Its address was found while it went on, and is used once it is over.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broadcast_that_is_over_is_not_heard_from_its_beginning() {

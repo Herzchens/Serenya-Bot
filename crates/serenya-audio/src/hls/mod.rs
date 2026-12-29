@@ -191,8 +191,39 @@ fn decrypt(key: [u8; 16], iv: [u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, Au
     Ok(data)
 }
 
-/// With the time it came.
-type Prefetch = JoinHandle<Result<(Body, Url, Instant), AudioError>>;
+type Prefetch = JoinHandle<Result<Body, AudioError>>;
+
+/// A playlist that was fetched ahead.
+struct Reload {
+    playlist: Playlist,
+    url: Url,
+    came: Instant,
+    /// What comes next in it, on its way already.
+    next: Option<(Resource, Prefetch)>,
+}
+
+/// Does it in the background, until the stream is given up.
+fn ahead<T: Send + 'static>(
+    fetch: &Fetcher,
+    get: impl Future<Output = Result<T, AudioError>> + Send + 'static,
+) -> JoinHandle<Result<T, AudioError>> {
+    let cancel = fetch.cancel.clone();
+    fetch.handle.spawn(async move {
+        tokio::select! {
+            () = cancel.cancelled() => Err(AudioError::Stopped),
+            result = get => result,
+        }
+    })
+}
+
+fn segment_ahead(fetch: &Fetcher, segment: &Segment) -> (Resource, Prefetch) {
+    let (wanted, get) = (segment.resource.clone(), fetch.clone());
+    let task = ahead(fetch, async move {
+        let (body, _) = get.get_all_ahead(&wanted, MAX_SEGMENT_BYTES).await?;
+        Ok(body)
+    });
+    (segment.resource.clone(), task)
+}
 
 pub(crate) struct HlsStream {
     fetch: Fetcher,
@@ -214,7 +245,7 @@ pub(crate) struct HlsStream {
     key: Option<(Url, [u8; 16])>,
     prefetch: Option<(Resource, Prefetch)>,
     /// The next playlist, once all of this one was fetched.
-    reload: Option<Prefetch>,
+    reload: Option<JoinHandle<Result<Reload, AudioError>>>,
     loaded: Instant,
     /// An advertisement was left out, and the programme begins at the edge.
     at_edge: bool,
@@ -224,8 +255,10 @@ pub(crate) struct HlsStream {
 
 impl Drop for HlsStream {
     fn drop(&mut self) {
-        let segment = self.prefetch.take().map(|(_, task)| task);
-        for task in segment.into_iter().chain(self.reload.take()) {
+        if let Some((_, task)) = self.prefetch.take() {
+            task.abort();
+        }
+        if let Some(task) = self.reload.take() {
             task.abort();
         }
     }
@@ -350,10 +383,11 @@ impl HlsStream {
     /// The playlist as it is after a pause since the last one.
     fn next_playlist(&mut self) -> Result<(Playlist, Url), AudioError> {
         if let Some(task) = self.reload.take()
-            && let Ok(Ok((body, url, came))) = self.fetch.block_on(task)?
+            && let Ok(Ok(reload)) = self.fetch.block_on(task)?
         {
-            self.loaded = came;
-            return read_playlist(&self.fetch, body, url, Some(self.next_sequence));
+            self.loaded = reload.came;
+            self.prefetch = reload.next;
+            return Ok((reload.playlist, reload.url));
         }
         // Tried again here, so that the error is classified once.
         let due = self.loaded + pause(&self.media);
@@ -367,30 +401,31 @@ impl HlsStream {
     fn reload_ahead(&mut self) {
         let (fetch, url) = (self.fetch.clone(), self.url.clone());
         let due = self.loaded + pause(&self.media);
-        self.reload = Some(self.ahead(async move {
+        let next = self.next_sequence;
+        self.reload = Some(ahead(&self.fetch, async move {
             tokio::time::sleep_until(due.into()).await;
-            fetch.get_text_ahead(&url, MAX_PLAYLIST_BYTES).await
+            let (body, url) = fetch.get_text_ahead(&url, MAX_PLAYLIST_BYTES).await?;
+            let came = Instant::now();
+            let (playlist, url) = read_playlist(&fetch, body, url, Some(next))?;
+            let segment = match &playlist {
+                Playlist::Media(media) => media.segments.iter().find(|s| s.sequence >= next),
+                Playlist::Master(_) => None,
+            };
+            let next = (segment.filter(|segment| !segment.advert))
+                .map(|segment| segment_ahead(&fetch, segment));
+            Ok(Reload {
+                playlist,
+                url,
+                came,
+                next,
+            })
         }));
-    }
-
-    /// Fetches in the background.
-    fn ahead(
-        &self,
-        get: impl Future<Output = Result<(Body, Url), AudioError>> + Send + 'static,
-    ) -> Prefetch {
-        let cancel = self.fetch.cancel.clone();
-        self.fetch.handle.spawn(async move {
-            tokio::select! {
-                () = cancel.cancelled() => Err(AudioError::Stopped),
-                result = get => result.map(|(body, url)| (body, url, Instant::now())),
-            }
-        })
     }
 
     fn download(&mut self, resource: &Resource) -> Result<Body, AudioError> {
         if let Some((wanted, task)) = self.prefetch.take() {
             if wanted == *resource {
-                if let Ok(Ok((body, _, _))) = self.fetch.block_on(task)? {
+                if let Ok(Ok(body)) = self.fetch.block_on(task)? {
                     return Ok(body);
                 }
                 // Retry synchronously so the error is classified once.
@@ -422,12 +457,7 @@ impl HlsStream {
     fn prefetch_next(&mut self) {
         match self.pending_segment() {
             Some(segment) if segment.advert => {}
-            Some(segment) => {
-                let (fetch, wanted) = (self.fetch.clone(), segment.resource.clone());
-                let task = self
-                    .ahead(async move { fetch.get_all_ahead(&wanted, MAX_SEGMENT_BYTES).await });
-                self.prefetch = Some((segment.resource, task));
-            }
+            Some(segment) => self.prefetch = Some(segment_ahead(&self.fetch, &segment)),
             None if self.media.ended => {}
             None => self.reload_ahead(),
         }
