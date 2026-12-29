@@ -1357,10 +1357,13 @@ impl Run {
             return Some(self);
         }
         // Not at every chunk taken: a thread then works once for many of them,
-        // and three quarters of the buffer are still there when it starts.
+        // and three quarters of the buffer are still there when it starts. Of
+        // packets that are only passed on, half is enough: to queue a second of
+        // them takes a fraction of a millisecond, less than to wake a thread.
         // A starved one goes on as soon as there is something to read.
         let refill_below = match full {
             _ if self.done => None,
+            true if self.worker.mode == Mode::Passthrough => Some(capacity / 2),
             true => Some(capacity - capacity / 4),
             false => Some(u64::MAX),
         };
