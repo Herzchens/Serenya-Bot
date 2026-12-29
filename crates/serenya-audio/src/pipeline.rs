@@ -42,6 +42,9 @@ pub(crate) const PCM_CHUNK_BYTES: usize = CHUNK_FRAMES * 2 * size_of::<f32>();
 /// DCA frame holding Opus silence.
 const SILENT_OPUS: [u8; 5] = [3, 0, 0xf8, 0xff, 0xfe];
 const SPARE_BUFFERS: usize = 8;
+/// Packets that were passed on and that a reader has taken: what a decoder needs
+/// to be where it would be had it decoded everything.
+const PAST_PACKETS: usize = 8;
 
 pub(crate) fn to_duration(frames48: u64) -> Duration {
     let rate = u64::from(OUTPUT_RATE);
@@ -142,6 +145,10 @@ pub(crate) struct Parked {
 pub(crate) struct State {
     pub queue: VecDeque<Item>,
     pub free: Vec<Vec<u8>>,
+    /// The last packets a reader took of those passed on as they are.
+    pub past: VecDeque<Chunk>,
+    /// Source position up to which a reader has taken chunks.
+    pub taken48: u64,
     pub commands: VecDeque<Command>,
     pub queued_frames: u64,
     /// The reader has received the end or failure marker.
@@ -162,6 +169,14 @@ impl State {
             buffer.clear();
             self.free.push(buffer);
         }
+    }
+
+    /// Keeps a packet that a reader took, in place of the oldest.
+    fn keep(&mut self, chunk: Chunk) {
+        if self.past.len() >= PAST_PACKETS {
+            self.past.pop_front();
+        }
+        self.past.push_back(chunk);
     }
 }
 
@@ -188,7 +203,10 @@ impl Shared {
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<PipelineEvent>) {
         let (events, receiver) = mpsc::unbounded_channel();
         let shared = Self {
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                taken48: start48,
+                ..State::default()
+            }),
             position48: AtomicU64::new(start48),
             cue48: AtomicU64::new(NO_CUE),
             underruns: AtomicU64::new(0),
@@ -236,6 +254,7 @@ impl Shared {
             state.closed = true;
             state.queue.clear();
             state.free.clear();
+            state.past.clear();
             state.queued_frames = 0;
             (std::mem::take(&mut state.commands), state.splice.take())
         };
@@ -387,6 +406,7 @@ impl Reader {
             {
                 state.queued_frames -= u64::from(chunk.frames);
                 samples(&chunk.data, &mut blend.head);
+                state.taken48 = chunk.end48;
                 state.recycle(chunk.data);
                 self.end48 = Some(chunk.end48);
                 if !self.started {
@@ -407,6 +427,7 @@ impl Reader {
                 Some(Item::Audio(chunk)) => {
                     state.queued_frames -= u64::from(chunk.frames);
                     samples(&chunk.data, &mut blend.tail);
+                    state.taken48 = chunk.end48;
                     state.recycle(chunk.data);
                     outgoing.position48.store(chunk.end48, Ordering::Relaxed);
                 }
@@ -462,8 +483,15 @@ impl Reader {
         match state.queue.pop_front() {
             Some(Item::Audio(chunk)) => {
                 state.queued_frames -= u64::from(chunk.frames);
-                state.recycle(std::mem::replace(&mut self.current, chunk.data));
+                state.taken48 = chunk.end48;
                 self.end48 = Some(chunk.end48);
+                if self.mode == Mode::Passthrough && !shared.converted.load(Ordering::Relaxed) {
+                    self.current.clear();
+                    self.current.extend_from_slice(&chunk.data);
+                    state.keep(chunk);
+                } else {
+                    state.recycle(std::mem::replace(&mut self.current, chunk.data));
+                }
                 if !self.started {
                     self.started = true;
                     let _ = shared.events.send(PipelineEvent::Started);
@@ -793,7 +821,7 @@ impl PipelineHandle {
     }
 
     /// Has a passthrough pipeline process its audio and encode it at `bitrate`
-    /// from almost at once, without asking the source for anything again.
+    /// from the next moment, without asking the source for anything again.
     /// [`NeedsRestart`](AudioError::NeedsRestart) when that is not possible; it
     /// then goes on as it was.
     pub async fn convert(

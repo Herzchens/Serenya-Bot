@@ -129,6 +129,66 @@ struct Numbered {
 
 const LARGEST: f32 = 200_000.0;
 
+impl Numbered {
+    fn new(step: f64) -> Self {
+        Self {
+            step,
+            next: 0.0,
+            began: 0,
+            fed: 0,
+        }
+    }
+}
+
+/// Every sample follows the one before it.
+#[track_caller]
+fn assert_counts(audio: &[f32], step: f64, what: &str) {
+    let numbers: Vec<f64> = (audio.as_chunks::<2>().0.iter())
+        .map(|frame| f64::from(frame[0] * LARGEST))
+        .collect();
+    for (at, pair) in numbers.windows(2).enumerate() {
+        let off = pair[1] - pair[0] - step;
+        assert!(off.abs() < 3.0, "{what}: {pair:?} at {at}");
+    }
+}
+
+/// Says so before each of the next `left` blocks, and waits to be let go on.
+struct Slow {
+    numbers: Numbered,
+    left: Arc<AtomicU32>,
+    waits: tokio::sync::mpsc::UnboundedSender<()>,
+    go_on: std::sync::mpsc::Receiver<()>,
+}
+
+impl Processor for Slow {
+    fn begin(&mut self, source_frame: u64) {
+        self.numbers.begin(source_frame);
+    }
+
+    fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        let order = Ordering::Relaxed;
+        let slow = self
+            .left
+            .try_update(order, order, |left| left.checked_sub(1));
+        if slow.is_ok() && self.waits.send(()).is_ok() {
+            self.go_on.recv().expect("somebody plays");
+        }
+        self.numbers.process(input, output);
+    }
+
+    fn flush(&mut self, output: &mut Vec<f32>) {
+        self.numbers.flush(output);
+    }
+
+    fn latency_frames(&self) -> u64 {
+        0
+    }
+
+    fn source_frame(&self, output_frame: u64) -> u64 {
+        self.numbers.source_frame(output_frame)
+    }
+}
+
 impl Processor for Numbered {
     fn begin(&mut self, source_frame: u64) {
         (self.began, self.fed, self.next) = (source_frame, 0, 0.0);
@@ -161,12 +221,7 @@ async fn nothing_is_skipped_or_repeated_at_another_speed() {
     let server = Server::fixtures().await;
     for step in [0.8, 1.0, 1.25, 2.0] {
         let options = OpenOptions {
-            processor: Some(Box::new(Numbered {
-                step,
-                next: 0.0,
-                began: 0,
-                fed: 0,
-            })),
+            processor: Some(Box::new(Numbered::new(step))),
             ..OpenOptions::default()
         };
         let engine = Engine::new(EngineConfig {
@@ -185,13 +240,99 @@ async fn nothing_is_skipped_or_repeated_at_another_speed() {
         handle.renew().unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
         audio.extend(consumer.take(0.6).await);
-        let numbers: Vec<f64> = (audio.as_chunks::<2>().0.iter())
-            .map(|frame| f64::from(frame[0] * LARGEST))
-            .collect();
-        for (at, pair) in numbers.windows(2).enumerate() {
-            let off = pair[1] - pair[0] - step;
-            assert!(off.abs() < 3.0, "{step}: {pair:?} at {at}");
+        assert_counts(&audio, step, &step.to_string());
+    }
+}
+
+/// Regression: so much of the queue was kept for the time that making the rest
+/// anew may take that a filter was heard a sixth of a second later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_is_heard_in_the_next_moment() {
+    let server = Server::fixtures().await;
+    let quiet = |what: &str, audio: &[f32]| {
+        let (before, after) = (level(part(audio, 0.3, 0.5)), level(part(audio, 0.58, 0.7)));
+        assert!(after < before * 0.4, "{what}: {before} {after}");
+    };
+    for file in FILES {
+        for encode in [None, Some(128_000)] {
+            let wanted = Arc::new(AtomicU32::new(100));
+            let options = processing(&wanted, encode);
+            let audio = play(source(&server, file), options, async |handle| {
+                wanted.store(30, Ordering::Relaxed);
+                handle.renew().unwrap();
+            });
+            quiet(&format!("{} {encode:?}", file.0), &audio.await);
         }
+    }
+    let file = ("tone_cues_front.webm", Container::WebM);
+    let wanted = Arc::new(AtomicU32::new(30));
+    let options = OpenOptions {
+        mode: Mode::Passthrough,
+        ..OpenOptions::default()
+    };
+    let audio = play(source(&server, file), options, async |handle| {
+        handle.convert(Volume::new(&wanted), 128_000).await.unwrap();
+    });
+    quiet("passed on", &audio.await);
+}
+
+/// The queue plays on while a slow machine makes it anew: so many chunks are
+/// heard for each block that is made, however fast this machine is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_that_takes_long_leaves_nothing_out() {
+    const CHUNK: f64 = 0.02;
+    const BLOCKS: u32 = 8;
+    let server = Server::fixtures().await;
+    for heard in [0, 1, 3] {
+        let slow = Arc::new(AtomicU32::new(0));
+        let (waits, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+        let (let_go, go_on) = std::sync::mpsc::channel();
+        let options = OpenOptions {
+            processor: Some(Box::new(Slow {
+                numbers: Numbered::new(1.0),
+                left: slow.clone(),
+                waits,
+                go_on,
+            })),
+            ..OpenOptions::default()
+        };
+        let engine = Engine::new(EngineConfig {
+            buffer: EngineConfig::default().buffer,
+            ..config()
+        })
+        .unwrap();
+        let pipeline = engine
+            .open(source(&server, FILES[0]), options)
+            .await
+            .unwrap();
+        let handle = pipeline.handle.clone();
+        let holds = async |wanted: u64| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while handle.buffered() < Duration::from_millis(wanted) {
+                assert!(Instant::now() < deadline, "{:?}", handle.buffered());
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let mut consumer = Consumer::new(pipeline.input, handle.clone()).await;
+        let mut audio = consumer.take(0.3).await;
+        // It may rest with three quarters of a second.
+        holds(700).await;
+        slow.store(BLOCKS, Ordering::Relaxed);
+        handle.renew().unwrap();
+        for _ in 0..BLOCKS {
+            let asked = tokio::time::timeout(Duration::from_secs(20), waiting.recv());
+            asked.await.unwrap().unwrap();
+            for _ in 0..heard {
+                audio.extend(consumer.take(CHUNK).await);
+            }
+            let_go.send(()).unwrap();
+        }
+        for _ in 0..30 {
+            holds(100).await;
+            audio.extend(consumer.take(CHUNK).await);
+        }
+        assert_eq!(handle.underruns(), 0, "{heard}");
+        assert_counts(&audio, 1.0, &heard.to_string());
     }
 }
 

@@ -17,8 +17,8 @@ use crate::engine::Active;
 use crate::engine::OpenOptions;
 use crate::error::AudioError;
 use crate::pipeline::{
-    CHUNK_FRAMES, Chunk, Command, Item, PCM_CHUNK_BYTES, Parked, Shared, StreamInfo, to_duration,
-    to_frames,
+    CHUNK_FRAMES, Chunk, Command, Item, PCM_CHUNK_BYTES, Parked, Shared, State, StreamInfo,
+    to_duration, to_frames,
 };
 use crate::plan::Mode;
 use crate::pool::{Job, Pool};
@@ -38,14 +38,39 @@ const CUT_RESERVE: u64 = 3 * OUTPUT_RATE as u64;
 /// Decoded audio fades out before a cut, and in after it.
 const CUT_FADE: u64 = OUTPUT_RATE as u64 / 100;
 
-/// How much of the queue is left as it is when the rest is made anew. The worker
-/// has that long to do it.
-const KEPT_CHUNKS: usize = 8;
+/// From how far behind the next moment it is made anew at most, where the packets
+/// for less are not there.
+const FARTHEST: usize = 8;
 /// Made anew ahead of that and not heard, so that the processor and the encoder
 /// are where they would be had they never done anything else.
 const LEAD_CHUNKS: usize = 4;
 /// At no more than twice the speed.
 const MOST_LEAD: u64 = 2 * (LEAD_CHUNKS * CHUNK_FRAMES) as u64;
+
+/// Chunks that are to replace the end of the queue.
+struct Fresh {
+    made: Vec<Chunk>,
+    /// So many are made before the queue is changed.
+    enough: usize,
+}
+
+/// Where the queue is to go on with what is made anew.
+#[derive(Clone, Copy)]
+struct Joint {
+    /// Source position. Taken from what is queued: a processor that has begun
+    /// again may not say at once where it is.
+    at: u64,
+    /// How much of the track a chunk covers, more or less at another speed.
+    step: u64,
+}
+
+impl Joint {
+    fn chunks_to(&self, position: u64) -> usize {
+        let step = self.step.max(1);
+        let chunks = (position.saturating_sub(self.at) + step / 2) / step;
+        usize::try_from(chunks).unwrap_or(usize::MAX)
+    }
+}
 
 type Reply = oneshot::Sender<Result<(), AudioError>>;
 
@@ -232,6 +257,9 @@ pub(crate) struct Worker {
     used: VecDeque<(u64, Packet)>,
     /// Chunks still to be made that are not heard.
     lead: usize,
+    /// What was asked for is being made, and not heard yet.
+    fresh: Option<Fresh>,
+    joint: Joint,
     skip_until: i64,
     cuts: Cuts,
     /// Where to go on, once a cut is reached.
@@ -301,6 +329,8 @@ impl Worker {
             taken: 0,
             used: VecDeque::new(),
             lead: 0,
+            fresh: None,
+            joint: Joint { at: 0, step: 0 },
             skip_until: 0,
             cuts,
             crossing: None,
@@ -501,6 +531,7 @@ impl Worker {
 
     fn go_to(&mut self, target48: u64) -> Result<(), AudioError> {
         self.move_source(target48)?;
+        self.fresh = None;
         self.end_lead();
         self.crossing = None;
         self.landing = false;
@@ -692,75 +723,35 @@ impl Worker {
         self.used.push_back((start, packet));
     }
 
-    /// Drops what is queued behind the next moment, to be made anew from the
-    /// packets it was made of. False, with nothing changed, when those are not
-    /// there any more.
+    /// Goes back to the next moment, to make what is queued behind it anew from
+    /// the packets it was made of. The queue stays until that is done. False, with
+    /// nothing changed, when those packets are not there any more.
     fn go_back(&mut self) -> Result<bool, AudioError> {
+        self.replace_queued(true);
         if self.swap.is_some() || self.drained || self.media.is_none() {
             return Ok(false);
         }
-        let passed_on = self.mode == Mode::Passthrough;
-        let (at, lead) = {
-            let mut state = self.shared.lock();
-            if state.queue.len() <= KEPT_CHUNKS {
-                return Ok(false);
-            }
-            let end = |item: Option<&Item>| match item {
-                Some(Item::Audio(chunk)) => Some(chunk.end48),
-                _ => None,
-            };
-            let Some(at) = end(state.queue.get(KEPT_CHUNKS - 1)) else {
-                return Ok(false);
-            };
-            if passed_on {
-                let frames = CHUNK_FRAMES as u64;
-                let mut used = VecDeque::with_capacity(state.queue.len());
-                for item in &state.queue {
-                    let Item::Audio(chunk) = item else {
-                        return Ok(false);
-                    };
-                    let Some(start) = chunk.end48.checked_sub(frames) else {
-                        return Ok(false);
-                    };
-                    let follows = used.back().is_none_or(|(last, _)| last + frames == start);
-                    if !follows {
-                        return Ok(false);
-                    }
-                    let data = chunk.data.get(2..).unwrap_or_default();
-                    let packet = Packet::new(0, Timestamp::ZERO, frames.into(), data);
-                    used.push_back((start, packet));
-                }
+        let (from, joint) = {
+            let state = self.shared.lock();
+            if self.mode == Mode::Passthrough {
+                let Some(used) = passed_on(&state) else {
+                    return Ok(false);
+                };
                 self.used = used;
             }
-            // Of the track, which may be heard faster or slower.
-            let next = end(state.queue.get(KEPT_CHUNKS));
-            let Some(step) = next.and_then(|next| next.checked_sub(at)) else {
+            let oldest = self.used.front().map(|(start, _)| *start);
+            let farthest = FARTHEST.min(state.queue.len().saturating_sub(1));
+            let mut places = (0..=farthest).filter_map(|kept| lead_to(&state, kept));
+            let reaches = |at: u64| oldest.is_some_and(|oldest| oldest <= at);
+            let place = places
+                .clone()
+                .find(|(from, _)| reaches(from.saturating_sub(to_frames(PREROLL))))
+                .or_else(|| places.rfind(|(from, _)| reaches(*from)));
+            let Some(place) = place else {
                 return Ok(false);
             };
-            // More of them say it more exactly, unless something is left out.
-            let more = state.queue.len() - KEPT_CHUNKS;
-            let all = end(state.queue.back()).and_then(|last| last.checked_sub(at));
-            let n = more as u64;
-            let lead = match all.filter(|all| all.abs_diff(step * n) <= n) {
-                Some(all) => (all * LEAD_CHUNKS as u64 + n / 2) / n,
-                None => step * LEAD_CHUNKS as u64,
-            };
-            if step == 0 || lead > MOST_LEAD {
-                return Ok(false);
-            }
-            let from = at.saturating_sub(lead);
-            if self.used.front().is_none_or(|(start, _)| *start > from) {
-                return Ok(false);
-            }
-            for item in state.queue.split_off(KEPT_CHUNKS) {
-                if let Item::Audio(chunk) = item {
-                    state.queued_frames -= u64::from(chunk.frames);
-                    state.recycle(chunk.data);
-                }
-            }
-            (at, lead)
+            place
         };
-        let from = at.saturating_sub(lead);
         let begin = from.saturating_sub(to_frames(PREROLL));
         let mut again = std::mem::take(&mut self.used);
         while again.get(1).is_some_and(|(start, _)| *start <= begin) {
@@ -787,12 +778,76 @@ impl Worker {
             dsp.flush(&mut self.processed);
             dsp.parts.clear();
         }
-        self.cuts.from(at);
+        self.cuts.from(joint.at);
+        self.joint = joint;
         self.lead = LEAD_CHUNKS;
         if let Some(encoder) = &mut self.encoder {
             encoder.start_over()?;
         }
         Ok(true)
+    }
+
+    /// Everything up to the joint is made anew. What follows it is to be heard,
+    /// unless the reader has got there meanwhile: the joint is moved to where it
+    /// is then, by the returned number of chunks. The queue stays as it was until
+    /// something is there to replace it, so a slow machine only makes the change
+    /// heard later.
+    fn move_joint(&mut self) -> usize {
+        let state = self.shared.lock();
+        let more = self.joint.chunks_to(state.taken48);
+        if more > 0 && state.queue.len() > 1 {
+            self.joint.at = state.taken48;
+            return more;
+        }
+        self.fresh = Some(Fresh {
+            made: Vec::new(),
+            enough: 1,
+        });
+        0
+    }
+
+    /// Puts what was made anew in the place of what is queued. Not before there
+    /// is enough of it, unless `now`.
+    fn replace_queued(&mut self, now: bool) {
+        let Some(fresh) = self
+            .fresh
+            .take_if(|fresh| now || fresh.made.len() >= fresh.enough)
+        else {
+            return;
+        };
+        let mut state = self.shared.lock();
+        if state.closed {
+            return;
+        }
+        // The reader may have come further than was thought.
+        let missed = self.joint.chunks_to(state.taken48);
+        if !now && missed >= fresh.made.len() {
+            self.fresh = Some(Fresh {
+                enough: fresh.made.len() + 1,
+                ..fresh
+            });
+            return;
+        }
+        let from = first_behind(&state.queue, self.joint.at);
+        for item in state.queue.split_off(from) {
+            if let Item::Audio(chunk) = item {
+                state.queued_frames -= u64::from(chunk.frames);
+                state.recycle(chunk.data);
+            }
+        }
+        for (index, chunk) in fresh.made.into_iter().enumerate() {
+            if index >= missed {
+                state.queued_frames += u64::from(chunk.frames);
+                state.queue.push_back(Item::Audio(chunk));
+            } else {
+                state.recycle(chunk.data);
+            }
+        }
+    }
+
+    /// Something is being made anew: there is work to do however much is queued.
+    fn remakes(&self) -> bool {
+        self.lead > 0 || self.fresh.is_some()
     }
 
     /// What is made from here on is heard.
@@ -833,6 +888,7 @@ impl Worker {
         self.encode = Some(bitrate);
         self.capacity = self.decoded_capacity;
         self.shared.converted.store(true, Ordering::Relaxed);
+        self.shared.lock().past.clear();
         Ok(())
     }
 
@@ -857,8 +913,18 @@ impl Worker {
         self.shared.lock().free.pop().unwrap_or_default()
     }
 
-    fn push(&mut self, item: Item) {
+    fn push(&mut self, mut item: Item) {
         let swap = self.swap.take();
+        if swap.is_none() {
+            match (&mut self.fresh, item) {
+                (Some(fresh), Item::Audio(chunk)) => {
+                    fresh.made.push(chunk);
+                    return self.replace_queued(false);
+                }
+                (_, other) => item = other,
+            }
+            self.replace_queued(true);
+        }
         let mut state = self.shared.lock();
         if state.closed {
             return;
@@ -873,6 +939,8 @@ impl Worker {
                 }
             }
             state.queued_frames = 0;
+            state.past.clear();
+            state.taken48 = target48;
             state.seeking = state
                 .commands
                 .iter()
@@ -920,6 +988,9 @@ impl Worker {
         if self.lead > 0 {
             self.shared.lock().recycle(data);
             self.lead -= 1;
+            if self.lead == 0 {
+                self.lead = self.move_joint();
+            }
             if self.lead == 0 {
                 self.release();
             }
@@ -1068,6 +1139,71 @@ impl Worker {
     }
 }
 
+/// Index of the first chunk that goes on behind `at`.
+fn first_behind(queue: &VecDeque<Item>, at: u64) -> usize {
+    let behind = |item: &Item| match item {
+        Item::Audio(chunk) => chunk.end48 > at,
+        _ => true,
+    };
+    queue.iter().position(behind).unwrap_or(queue.len())
+}
+
+/// Where to begin so that what follows the first `kept` chunks can be made anew,
+/// and the joint. What lies between the two is not heard.
+fn lead_to(state: &State, kept: usize) -> Option<(u64, Joint)> {
+    let queue = &state.queue;
+    let end = |item: Option<&Item>| match item {
+        Some(Item::Audio(chunk)) => Some(chunk.end48),
+        _ => None,
+    };
+    let at = match kept.checked_sub(1) {
+        Some(last) => end(queue.get(last))?,
+        None => state.taken48,
+    };
+    // Of the track, which may be heard faster or slower.
+    let step = end(queue.get(kept))?.checked_sub(at)?;
+    // More of them say it more exactly, unless something is left out.
+    let n = (queue.len() - kept) as u64;
+    let all = end(queue.back()).and_then(|last| last.checked_sub(at));
+    let lead = match all.filter(|all| all.abs_diff(step * n) <= n) {
+        Some(all) => (all * LEAD_CHUNKS as u64 + n / 2) / n,
+        None => step * LEAD_CHUNKS as u64,
+    };
+    (step > 0 && lead <= MOST_LEAD).then(|| (at.saturating_sub(lead), Joint { at, step }))
+}
+
+/// The packets that were passed on, those a reader took last and those queued,
+/// each with the source position at which it begins.
+fn passed_on(state: &State) -> Option<VecDeque<(u64, Packet)>> {
+    let frames = CHUNK_FRAMES as u64;
+    let mut used = VecDeque::with_capacity(state.past.len() + state.queue.len());
+    let mut add = |chunk: &Chunk| {
+        let start = chunk.end48.checked_sub(frames)?;
+        let follows = used
+            .back()
+            .is_none_or(|(last, _): &(u64, Packet)| last + frames == start);
+        if !follows {
+            used.clear();
+        }
+        let data = chunk.data.get(2..).unwrap_or_default();
+        used.push_back((start, Packet::new(0, Timestamp::ZERO, frames.into(), data)));
+        Some(follows)
+    };
+    for chunk in &state.past {
+        add(chunk)?;
+    }
+    for (index, item) in state.queue.iter().enumerate() {
+        let Item::Audio(chunk) = item else {
+            return None;
+        };
+        // Something is left out in what is still to be heard.
+        if !add(chunk)? && index > 0 {
+            return None;
+        }
+    }
+    Some(used)
+}
+
 /// Reports the end of a worker and returns what it was admitted with.
 pub(crate) struct Guard {
     shared: Arc<Shared>,
@@ -1177,7 +1313,8 @@ impl Run {
         let reserve = {
             let state = self.worker.shared.lock();
             // After a seek nothing of what is queued will be heard.
-            match self.worker.swap.is_some() || !state.commands.is_empty() {
+            let worker = &self.worker;
+            match worker.swap.is_some() || worker.remakes() || !state.commands.is_empty() {
                 true => Duration::ZERO,
                 false => to_duration(state.queued_frames),
             }
@@ -1208,9 +1345,9 @@ impl Run {
         // Looked at with the state locked: what arrives from here on finds the
         // worker parked.
         let starved = !self.done && self.ready.is_none() && self.worker.starved();
-        // A seek replaces what is queued, however much that is.
-        let seeking = self.worker.swap.is_some();
-        let full = !seeking && state.queued_frames >= capacity;
+        // A seek or a change replaces what is queued, however much that is.
+        let replaces = self.worker.swap.is_some() || self.worker.remakes();
+        let full = !replaces && state.queued_frames >= capacity;
         let idle = !state.closed
             && !state.consumed_end
             && !shared.cancel.is_cancelled()
@@ -1266,7 +1403,8 @@ impl Run {
                     return Pause::Over;
                 }
                 let command = state.commands.pop_front();
-                let wanted = worker.swap.is_some() || state.queued_frames < worker.wanted();
+                let replaces = worker.swap.is_some() || worker.remakes();
+                let wanted = replaces || state.queued_frames < worker.wanted();
                 if command.is_none() && (self.done || !wanted) {
                     return Pause::Waiting;
                 }
@@ -1277,6 +1415,7 @@ impl Run {
                 continue;
             }
             if self.ready.is_none() && worker.starved() {
+                worker.replace_queued(true);
                 return Pause::Waiting;
             }
             let produced = match worker.mode {
