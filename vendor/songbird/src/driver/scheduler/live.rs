@@ -115,7 +115,7 @@ impl Worker {
 const PACKETS_PER_BLOCK: usize = 16;
 const MEMORY_CULL_TIMER: Duration = Duration::from_secs(10);
 /// How long before a packet is due it is mixed at the latest, for a thread that
-/// wakes late. Mixing is given several times what it cost lately on top, so a
+/// wakes late. Mixing is given twice the most it cost lately on top, so a
 /// thread with much to do starts right after the last packet.
 const MIX_MARGIN: Duration = Duration::from_millis(2);
 
@@ -124,7 +124,45 @@ const MIX_MARGIN: Duration = Duration::from_millis(2);
 /// so for a while the packet is mixed right after the last one, and the thread
 /// only wakes to send it. Commands are heard up to a step later meanwhile.
 const CROWDED: Duration = Duration::from_millis(2);
-const CROWDED_FOR: Duration = Duration::from_secs(5);
+
+/// Whether the processors are taken to be crowded, and for how long. Being late
+/// once is over soon, since it may have been a single burst of work. Each time
+/// it happens again within `most`, it counts for twice as long.
+struct Crowd {
+    until: Option<Instant>,
+    last_late: Option<Instant>,
+    lasts: Duration,
+    first: Duration,
+    most: Duration,
+}
+
+impl Default for Crowd {
+    fn default() -> Self {
+        Self {
+            until: None,
+            last_late: None,
+            lasts: Duration::ZERO,
+            first: Duration::from_millis(200),
+            most: Duration::from_secs(5),
+        }
+    }
+}
+
+impl Crowd {
+    fn late(&mut self, now: Instant) {
+        let again = self
+            .last_late
+            .is_some_and(|last| now.saturating_duration_since(last) < self.most);
+        self.lasts = if again {
+            (self.lasts * 2).min(self.most)
+        } else {
+            self.first
+        };
+        self.last_late = Some(now);
+        self.until = Some(now + self.lasts);
+    }
+}
+
 /// Steps in a row that have to be too expensive before a thread gives up a call:
 /// one second.
 const EXPENSIVE_STEPS: u32 = 50;
@@ -148,8 +186,7 @@ pub struct Live {
     mix_cost: Duration,
     /// Why the last step was late, if it was.
     late: Option<Late>,
-    crowded_until: Option<Instant>,
-    crowded_for: Duration,
+    crowd: Crowd,
     /// The processor time of this thread at the last step.
     #[cfg(target_os = "linux")]
     thread_time: Option<Duration>,
@@ -199,8 +236,7 @@ impl Live {
             start_of_work: None,
             mix_cost: Duration::ZERO,
             late: None,
-            crowded_until: None,
-            crowded_for: CROWDED_FOR,
+            crowd: Crowd::default(),
             #[cfg(target_os = "linux")]
             thread_time: None,
             #[cfg(target_os = "linux")]
@@ -376,7 +412,7 @@ impl Live {
     #[inline]
     fn ran_late(&mut self, delay: Duration) {
         if delay >= CROWDED {
-            self.crowded_until = Some(Instant::now() + self.crowded_for);
+            self.crowd.late(Instant::now());
         }
     }
 
@@ -384,7 +420,7 @@ impl Live {
     #[inline]
     fn sleep_until_deadline(&mut self) {
         let ready = Instant::now();
-        while self.crowded_until.is_some() {
+        while self.crowd.until.is_some() {
             // Mixed ahead, so this is most of a step.
             let spare = self.deadline.saturating_duration_since(Instant::now());
             match self.rx.recv_timeout(spare) {
@@ -459,12 +495,12 @@ impl Live {
             return Ok(());
         }
         let crowded = |until: Instant| Instant::now() < until;
-        if self.crowded_until.is_some_and(crowded) {
+        if self.crowd.until.is_some_and(crowded) {
             return Ok(());
         }
-        self.crowded_until = None;
+        self.crowd.until = None;
         loop {
-            let lead = self.mix_cost * 4 + MIX_MARGIN;
+            let lead = self.mix_cost * 2 + MIX_MARGIN;
             let now = Instant::now();
             let spare = self
                 .deadline
@@ -1111,7 +1147,7 @@ mod test {
         let MockScheduler {
             mut core, tx, rx, ..
         } = MockScheduler::new(None);
-        core.crowded_for = Duration::ZERO;
+        (core.crowd.first, core.crowd.most) = (Duration::ZERO, Duration::ZERO);
         let worker = running(core);
         let parked = ParkedMixer {
             mixer: Box::new(mixer.0),
@@ -1171,6 +1207,26 @@ mod test {
         assert_eq!(next(&still_heard), SEEN, "{still_heard:?}");
     }
 
+    /// One late wake-up made every command of the next five seconds a step late.
+    #[test]
+    fn being_late_once_is_soon_forgotten_and_being_late_often_is_not() {
+        let mut crowd = Crowd::default();
+        let start = Instant::now();
+        crowd.late(start);
+        assert_eq!(crowd.until, Some(start + crowd.first));
+
+        let mut now = start;
+        for _ in 0..10 {
+            now += TIMESTEP_LENGTH;
+            crowd.late(now);
+        }
+        assert_eq!(crowd.until, Some(now + crowd.most));
+
+        now += crowd.most;
+        crowd.late(now);
+        assert_eq!(crowd.until, Some(now + crowd.first));
+    }
+
     /// Waking twice for a packet doubled what a busy machine makes it late.
     #[tokio::test]
     async fn a_worker_that_wakes_late_mixes_ahead_for_a_while() {
@@ -1184,8 +1240,8 @@ mod test {
             core.wait_to_mix().unwrap();
             let waited = start.elapsed();
             // This machine may be a busy one.
-            let was_late = core.crowded_until.is_some();
-            core.crowded_until = None;
+            let was_late = core.crowd.until.is_some();
+            core.crowd.until = None;
             core.ran_late(CROWDED);
             (waited, was_late)
         };
@@ -1194,7 +1250,7 @@ mod test {
         assert!(at_once, "waited though the machine is busy");
 
         // Until it is not busy any more, which shorter delays do not say.
-        core.crowded_until = Some(Instant::now());
+        core.crowd.until = Some(Instant::now());
         core.ran_late(CROWDED / 2);
         let start = Instant::now();
         core.deadline = start + TIMESTEP_LENGTH;
@@ -1304,7 +1360,12 @@ mod test {
         let MockScheduler { mut core, tx, .. } = MockScheduler::new(None);
         // There is no other worker that could take a call from a busy one.
         core.config.move_expensive_tasks = false;
-        (core.crowded_for, core.crowded_until) = (crowded_for, crowded_until);
+        core.crowd = Crowd {
+            until: crowded_until,
+            first: crowded_for,
+            most: crowded_for,
+            ..Crowd::default()
+        };
         let worker = running(core);
         let (first, parked, _first_listeners) = call(1);
         assert!(tx.send((TaskId::new(), parked)).is_ok());
