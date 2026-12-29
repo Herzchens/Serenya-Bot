@@ -16,8 +16,6 @@ export const tested: Record<string, Text> = {
   resolvers: { en: 'YouTube and SoundCloud lookups', vi: 'Tra cứu YouTube và SoundCloud' },
   bandcamp: { en: 'Bandcamp lookups', vi: 'Tra cứu Bandcamp' },
   'local-lookup': { en: 'Direct links from a local server', vi: 'Link trực tiếp từ server trên cùng máy' },
-  'memory-fix': { en: 'Giving memory back after everyone left', vi: 'Trả lại RAM sau khi mọi người rời phòng' },
-  dependencies: { en: 'Fewer dependencies', vi: 'Cắt bớt thư viện phụ thuộc' },
   tuning: { en: 'Playback before and after tuning', vi: 'Phần phát nhạc trước và sau khi tối ưu' },
   'tuning-codecs': { en: 'The same, by source format', vi: 'Như trên, theo định dạng nguồn' },
   'tuning-commands': { en: 'Commands before and after tuning', vi: 'Lệnh trước và sau khi tối ưu' },

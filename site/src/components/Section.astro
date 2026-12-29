@@ -18,7 +18,7 @@ const after = order[order.indexOf(section) + 1];
 const tables: Partial<Record<Section, Name[]>> = {
   reliability: ['faults'],
   'dave-validation': ['harness'],
-  'optimization-history': ['outage', 'memory', 'dependencies'],
+  'optimization-history': ['outage'],
 };
 const own = tables[section] ?? [];
 const { lead, tips } = guides[section];

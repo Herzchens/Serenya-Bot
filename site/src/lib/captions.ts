@@ -15,15 +15,15 @@ type Entry = {
 const T = (en: string, vi: string): Text => ({ en, vi });
 const THREE = T('Median of 3 runs, no DAVE.', 'Trung vị của 3 lượt đo, không bật DAVE.');
 const BUILDS = T(
-  'Serenya 2f0a75a before and 0170da5 after. Playback engine alone, without Discord commands.',
-  'Cột "Trước" là Serenya 2f0a75a, cột "Sau" là 0170da5. Chỉ đo phần phát nhạc, không qua lệnh Discord.',
+  'Serenya 2.0.0 before and the build of 28 December (46aaa0f) after. Playback engine alone, without Discord commands.',
+  'Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản ngày 28/12 (46aaa0f). Chỉ đo phần phát nhạc, không qua lệnh Discord.',
 );
 
 export const captions = {
   engineLoad: {
     extra: T(
-      'The session with 800 and 1000 players was noisier, so its values are not joined to the other lines.',
-      'Hai mức 800 và 1000 player được đo trong một buổi khác, kết quả dao động nhiều hơn, nên không nối chung vào các đường còn lại.',
+      'The 800 and 1000 player runs were made later the same night, so they are not joined to the other lines.',
+      'Hai mức 800 và 1000 player được đo riêng, muộn hơn trong cùng đêm, nên không nối chung vào các đường còn lại.',
     ),
     id: 'engine-load',
     spec: specs.engineLoad,
@@ -36,14 +36,14 @@ export const captions = {
       {
         mark: '**',
         text: T(
-          'The 10 player runs come right after the start, while the code that started Serenya is still in memory. In a separate check it fell from 22.6 to 8.8 MiB after 90 seconds, while RezaletLink stayed at about 17 MiB.',
-          'Mức 10 player được đo ngay sau khi bật, lúc phần mã khởi động của Serenya vẫn còn chiếm RAM. Trong một lần đo riêng, sau 90 giây Serenya giảm từ 22.6 xuống 8.8 MiB, còn RezaletLink vẫn ở khoảng 17 MiB.',
+          'The 10 player runs come right after the start, while the code that started Serenya is still in memory. In a separate check with the same 10 players it fell from 18.8 to 8.7 MiB within 90 seconds, while RezaletLink stayed at about 17 MiB (median of 3 runs).',
+          'Mức 10 player được đo ngay sau khi bật, lúc phần mã khởi động của Serenya vẫn còn chiếm RAM. Trong một bài đo riêng, vẫn với 10 player đó, sau 90 giây Serenya giảm từ 18.8 xuống 8.7 MiB, còn RezaletLink vẫn ở khoảng 17 MiB (trung vị của 3 lượt).',
         ),
       },
     ],
     source: T(
-      'Median of 3 runs, no DAVE. Serenya ran a day after the others, on the same machine. The 800 and 1000 player runs used Serenya 3e9c85a in a later, noisier session, so they are not joined to the other lines.',
-      'Trung vị của 3 lượt đo, không bật DAVE. Serenya được đo sau các chương trình khác một ngày, trên cùng một máy. Mức 800 và 1000 player dùng Serenya 3e9c85a, đo trong một buổi khác và dao động nhiều hơn, nên không nối chung vào các đường còn lại.',
+      'Median of 3 runs, no DAVE. The 800 and 1000 player runs were made later the same night, so they are not joined to the other lines.',
+      'Trung vị của 3 lượt đo, không bật DAVE. Mức 800 và 1000 player được đo riêng, muộn hơn trong cùng đêm, nên không nối chung vào các đường còn lại.',
     ),
   },
   engineEqual: {
@@ -54,7 +54,7 @@ export const captions = {
       "Lavalink has no bitrate setting, so every program was set to Lavalink's level. NodeLink was set to 99 kbps but sent less.",
       'Lavalink không cho chỉnh bitrate, nên các chương trình khác được chỉnh theo mức của Lavalink. NodeLink được đặt 99 kbps nhưng thực tế gửi ít hơn.',
     ),
-    source: T('Median of 3 runs, Serenya 3e9c85a, no DAVE.', 'Trung vị của 3 lượt đo, Serenya 3e9c85a, không bật DAVE.'),
+    source: THREE,
   },
   engineCommands: {
     extra: T('Times until heard use all samples of the 3 runs together.', 'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo.'),
@@ -75,8 +75,8 @@ export const captions = {
       },
     ],
     source: T(
-      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 17 seeks and 5 resumes.',
-      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Mỗi lệnh thử 150 lần, NodeLink có 17 lần seek và 5 lần resume không thành công.',
+      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 51 seeks and 2 resumes.',
+      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Mỗi lệnh thử 150 lần, NodeLink có 51 lần seek và 2 lần resume không thành công.',
     ),
   },
   engineStart: {
@@ -114,8 +114,8 @@ export const captions = {
       'Khi mã hóa lại, mỗi bot dùng bitrate mặc định của mình. Bạn có thể xem bitrate đó trong danh sách chỉ số.',
     ),
     source: T(
-      'Median of 3 runs, no DAVE. Serenya ran a day after the others, on the same machine. Bitrates differ between the bots and are in the metric menu.',
-      'Trung vị của 3 lượt đo, không bật DAVE. Serenya được đo sau các chương trình khác một ngày, trên cùng một máy. Mỗi bot dùng một mức bitrate khác nhau, xem trong danh sách chỉ số.',
+      'Median of 3 runs, no DAVE. Bitrates differ between the bots and are in the metric menu.',
+      'Trung vị của 3 lượt đo, không bật DAVE. Mỗi bot dùng một mức bitrate khác nhau, xem trong danh sách chỉ số.',
     ),
   },
   botCommands: {
@@ -144,8 +144,8 @@ export const captions = {
       'Công cụ này chỉ đếm gói, không kiểm tra âm thanh bên trong. Bạn chỉ nên so các số trong cùng biểu đồ này, vì nó cho kết quả CPU cao hơn công cụ đo chính mà chưa rõ lý do.',
     ),
     source: T(
-      'Median of 3 runs, Serenya 3e9c85a. Measured with a modified copy of rl-tools, the test tool published by RezaletLink, against a simulated Discord. Not tested on live Discord.',
-      'Trung vị của 3 lượt đo, Serenya 3e9c85a. Đo bằng rl-tools, công cụ do RezaletLink công bố, có chỉnh sửa, trên Discord giả lập. Chưa thử trên Discord thật.',
+      'Median of 3 runs. Measured with a modified copy of rl-tools, the test tool published by RezaletLink, against a simulated Discord. Not tested on live Discord.',
+      'Trung vị của 3 lượt đo. Đo bằng rl-tools, công cụ do RezaletLink công bố, có chỉnh sửa, trên Discord giả lập. Chưa thử trên Discord thật.',
     ),
   },
   daveOwn: {
@@ -212,19 +212,12 @@ export const captions = {
       'A program compared the sound that arrived with the original. Nobody listened to it.',
       'Phần mềm so âm thanh nhận được với file gốc, không có người nghe thử.',
     ),
-    source: T(
-      'Median of 3 runs, MP3 re-encoded to Opus. Default settings: Serenya 173e980. Equal settings: Serenya 3e9c85a.',
-      'Trung vị của 3 lượt đo, MP3 mã hóa lại sang Opus. Bài đo cấu hình mặc định dùng Serenya 173e980, bài đo cùng bitrate dùng Serenya 3e9c85a.',
-    ),
+    source: T('Median of 3 runs, MP3 re-encoded to Opus.', 'Trung vị của 3 lượt đo, MP3 mã hóa lại sang Opus.'),
   },
   tuning: {
     id: 'tuning',
     spec: specs.tuning,
     title: T('Load before and after', 'Mức tải trước và sau'),
-    context: T(
-      'The first and third workload were measured on different days, so small differences there mean nothing.',
-      'Ở bài đo thứ nhất và thứ ba, hai phiên bản được đo khác ngày, nên những chênh lệch nhỏ không nói lên điều gì.',
-    ),
     source: BUILDS,
     method: 'tuning',
   },
@@ -233,13 +226,9 @@ export const captions = {
     id: 'tuning-commands',
     spec: specs.tuningCommands,
     title: T('Commands before and after', 'Tốc độ lệnh trước và sau'),
-    context: T(
-      'The old build refused commands above 128 at once. The new one lets them wait in line, so its play is slower when everyone presses together.',
-      'Bản cũ từ chối khi có hơn 128 lệnh cùng lúc. Bản mới cho các lệnh xếp hàng chờ, nên play chậm hơn khi mọi người cùng gõ một lúc.',
-    ),
     source: T(
-      '600 tries per command. Serenya 2f0a75a before and 0170da5 after, the whole bot.',
-      'Mỗi lệnh thử 600 lần, đo trên cả bot. Cột "Trước" là Serenya 2f0a75a, cột "Sau" là 0170da5.',
+      '600 tries per command. Serenya 2.0.0 before and the build of 28 December (46aaa0f) after, the whole bot.',
+      'Mỗi lệnh thử 600 lần, đo trên cả bot. Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản ngày 28/12 (46aaa0f).',
     ),
     method: 'tuning',
   },
@@ -248,10 +237,6 @@ export const captions = {
     spec: specs.codecs,
     title: T('By source format', 'Theo định dạng nguồn'),
     source: BUILDS,
-    context: T(
-      'Two or three runs per value, taken in turns. The number of runs is in the data file.',
-      'Mỗi con số lấy từ hai hoặc ba lượt, hai phiên bản đo xen kẽ nhau. Số lượt cụ thể có trong file dữ liệu.',
-    ),
     method: 'tuning',
   },
   mix: {
@@ -259,8 +244,8 @@ export const captions = {
     spec: specs.mix,
     title: T('Mixed workloads', 'Vừa phát thẳng vừa mã hóa lại'),
     source: T(
-      'Median of 3 runs, Serenya 0170da5, playback engine alone.',
-      'Trung vị của 3 lượt đo, Serenya 0170da5, chỉ đo phần phát nhạc.',
+      'Median of 3 runs, Serenya 46aaa0f, playback engine alone.',
+      'Trung vị của 3 lượt đo, Serenya 46aaa0f, chỉ đo phần phát nhạc.',
     ),
     method: 'tuning',
   },
@@ -269,8 +254,8 @@ export const captions = {
     spec: specs.complexity,
     title: T('Re-encoding at lower complexity', 'Mã hóa lại với complexity thấp hơn'),
     source: T(
-      'Median of 3 runs, Serenya 0170da5, playback engine alone.',
-      'Trung vị của 3 lượt đo, Serenya 0170da5, chỉ đo phần phát nhạc.',
+      'Median of 3 runs, Serenya 46aaa0f, playback engine alone.',
+      'Trung vị của 3 lượt đo, Serenya 46aaa0f, chỉ đo phần phát nhạc.',
     ),
     method: 'tuning',
   },
@@ -283,8 +268,8 @@ export const captions = {
       'Mặc định Serenya chạy 16 mixer trên mỗi luồng. Mức cao hơn chưa được thử với nhạc phải mã hóa lại, nên mặc định vẫn giữ nguyên.',
     ),
     source: T(
-      'Median of 3 runs, Serenya 3e9c85a, playback engine alone.',
-      'Trung vị của 3 lượt đo, Serenya 3e9c85a, chỉ đo phần phát nhạc.',
+      'Median of 3 runs, Serenya 46aaa0f, playback engine alone.',
+      'Trung vị của 3 lượt đo, Serenya 46aaa0f, chỉ đo phần phát nhạc.',
     ),
     method: 'tuning',
   },

@@ -1,7 +1,7 @@
 ---
 import Layout from './Layout.astro';
 import manifest from '../../public/data/manifest.json';
-import { strings, type Lang } from '../lib/i18n';
+import { number, strings, type Lang } from '../lib/i18n';
 import { base, runs } from '../lib/paths';
 const { lang } = Astro.props as { lang: Lang };
 const t = strings[lang];
@@ -37,7 +37,9 @@ const kind = (path: string) => path.slice(path.lastIndexOf('.') + 1).toUpperCase
             <td>Ryzen 5 7535HS, WSL2</td>
             <td>
               {s.files.map((f) => (
-                <a href={base + f.path}>{kind(f.path)}</a>
+                <a href={base + f.path}>
+                  {kind(f.path)} ({number(lang, f.bytes / 1000, 0)} kB)
+                </a>
               ))}
             </td>
           </tr>

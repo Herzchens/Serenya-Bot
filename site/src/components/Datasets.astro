@@ -8,6 +8,7 @@ import { tested } from '../lib/tested';
 const { lang } = Astro.props as { lang: Lang };
 const t = strings[lang];
 const en = lang === 'en';
+const older = manifest.snapshots.slice(1);
 const days = (iso: string) =>
   iso
     .split('/')
@@ -36,6 +37,24 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
           <a href={`${base}data/manifest.json`}>manifest.json</a>
         </li>
       </ul>
+      {older.length > 0 && (
+        <>
+          <h2>{en ? 'Older runs' : 'Các lần đo cũ'}</h2>
+          <ul>
+            {older.map((s) =>
+              s.files.map((f) => (
+                <li>
+                  <a href={base + f.path} download>
+                    {en ? `Run of ${s.id}` : `Lần đo ${s.id}`}
+                  </a>
+                  , {f.path.slice(f.path.lastIndexOf('.') + 1).toUpperCase()}, {number(lang, f.bytes / 1000, 0)} kB
+                  <span class="hash">sha256 {f.sha256}</span>
+                </li>
+              )),
+            )}
+          </ul>
+        </>
+      )}
       <p>
         {en
           ? 'An empty median means that nothing succeeded. Empty lowest and highest values mean that all samples were pooled, so there is no range between runs.'
@@ -47,18 +66,20 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
       <ul class="prose">
         {(en
           ? [
-              'Measured again: bots, engines, resolvers, bandcamp and local-lookup. Everything else keeps the date and the version it had.',
-              'Serenya ran a day after the other bots and audio servers, with the same files and settings on the same machine.',
-              'Gone: the earlier Bandcamp session and Resonare with its old request limit. Both are in the archive of 18 December.',
-              'Corrected on 28 December: a run a little longer than 15 seconds was divided by a fraction of a packet too many, so complete runs showed 99.995%. All programs were calculated again from the same runs.',
-              'Resonare was measured again on 28 December, as a newer build. It now starts from an image like the other libraries.',
+              'Everything was measured again in one session, on the same machine. Nothing is carried over from an older run.',
+              'RezaletLink is now version 1.8.0.',
+              'Serenya and Resonare are the builds of 28 December. What was added to them later that day is not in these numbers.',
+              'The version history now compares Serenya 2.0.0 with that build.',
+              'Gone: "Giving memory back" and "Fewer dependencies", which compared builds from before 2.0.0. They are in the archive of 18 December.',
+              'One Lavalink run with DAVE ended in a timeout of the test tool and was repeated later the same day.',
             ]
           : [
-              'Đã đo lại: bots, engines, resolvers, bandcamp và local-lookup. Các nhóm còn lại giữ nguyên số đo, ngày đo và phiên bản cũ.',
-              'Serenya được đo sau các bot và audio server khác một ngày, với cùng file nhạc, cùng cấu hình và cùng máy.',
-              'Đã bỏ: lần đo Bandcamp trước và Resonare với giới hạn yêu cầu cũ. Cả hai vẫn còn trong file nén ngày 18/12.',
-              'Đã sửa ngày 28/12: lượt đo dài hơn 15 giây một chút bị chia dư ra một phần nhỏ của gói, nên lượt nhận đủ nhạc vẫn hiện 99.995%. Mọi chương trình được tính lại từ chính các lượt đó.',
-              'Resonare được đo lại ngày 28/12 với bản mới hơn, và nay chạy từ image như các thư viện khác.',
+              'Toàn bộ được đo lại trong một buổi, trên cùng một máy. Không còn số nào lấy từ lần đo cũ.',
+              'RezaletLink nay là bản 1.8.0.',
+              'Serenya và Resonare là bản ngày 28/12. Những gì được thêm sau đó trong ngày không có trong các số này.',
+              'Phần lịch sử tối ưu nay so Serenya 2.0.0 với bản đó.',
+              'Đã bỏ hai mục "Trả lại RAM" và "Cắt bớt thư viện phụ thuộc", vì chúng so các bản cũ hơn 2.0.0. Cả hai vẫn còn trong file nén ngày 18/12.',
+              'Một lượt đo Lavalink khi bật DAVE bị công cụ đo báo quá giờ và được đo lại sau đó trong cùng ngày.',
             ]
         ).map((x) => (
           <li>{x}</li>

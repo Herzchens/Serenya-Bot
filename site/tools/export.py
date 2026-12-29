@@ -267,11 +267,137 @@ def direct(experiment, data):
             add(experiment, n, "direct", None, metric, [get(r, *path) for r in rs])
 
 
+def stages(experiment, data, groups):
+    """Loads of the whole-system harness: `groups` maps a part of the result to its workload."""
+    for n in dict.fromkeys(d["system"] for d in data):
+        rs = [d["result"] for d in data if d["system"] == n and "failed" not in d["result"]]
+        for part, workload in groups.items():
+            load(experiment, workload, n, [s for r in rs for s in r[part]])
+
+
+def listened(experiment, data, kinds):
+    """Runs heard by the simulated Discord of rl-tools."""
+    for n in dict.fromkeys(d["system"] for d in data):
+        for kind in kinds:
+            v = [d["result"][kind] for d in data if d["system"] == n and kind in d["result"]]
+            if not v:
+                continue
+            put = functools.partial(add, experiment, n, kind, 300)
+            # rl-tools only counts one of the processes of NodeLink, so its own CPU number is left out.
+            if not (kind == "own_dave" and n == "nodelink"):
+                put("cores", [x["own"]["process_cores_avg"] if "own" in x else x["cores"] for x in v])
+            put("pss", [x.get("pss_mib") for x in v])
+            put("packets_delivered", [min(100, x["heard"]["packets_share"] * 100) for x in v])
+            put("interval_p99", [x["heard"]["p99_ms"] for x in v])
+            put("longest_gap", [x["heard"]["max_ms"] for x in v])
+            for metric, key, scale in (
+                ("dave_share", "dave_share", 100),
+                ("undecryptable", "undecryptable", 1),
+                ("lost", "lost", 1),
+                ("gaps_over_40ms", "long_gaps", 1),
+            ):
+                put(metric, [x["heard"][key] * scale for x in v])
+            put("errors", [x["errors"] for x in v])
+            if kind != "own_dave":
+                put("wakeups", [x["wakeups_s"] for x in v])
+                put("threads", [x["threads"] for x in v])
+
+
+def quality(experiment, data):
+    """What quality.py found in the captures: `quality-SYSTEM-ROUND.hex` and `equal-WORKLOAD-SYSTEM-ROUND.hex`."""
+    by = collections.defaultdict(list)
+    for d in data:
+        parts = d["file"].removesuffix(".hex").split("-")
+        if parts[0] == "quality":
+            by["default", parts[1]].append(d)
+        elif parts[0] == "equal":
+            by[parts[1], parts[2]].append(d)
+    for (workload, n), v in by.items():
+        for metric, key in (("snr", "snr_db"), ("spectral", "spectral_db"), ("kbps", "kbps")):
+            add(experiment, n, workload, None, metric, [d[key] for d in v])
+
+
+def playback(experiment, data, names, where):
+    """Runs of the playback part of Serenya alone. `where` gives the workload and the x of a run."""
+    by = collections.defaultdict(list)
+    for r in data:
+        by[(names[r["tree"]], *where(r))].append(r)
+    for (label, workload, x), rs in by.items():
+        put = functools.partial(add, experiment, label, workload, x)
+        put("cores", [r["cpu_cores"] for r in rs])
+        put("pss", [r["pss_kib"] / 1024 for r in rs])
+        put("rss", [r["rss_kib"] / 1024 for r in rs])
+        delivered(put, rs)
+        put("longest_gap", [r["listener"]["longest_gap_ms"] for r in rs])
+        put("gaps_over_40ms", [r["listener"]["gaps_over_40ms"] for r in rs])
+        put("threads", [r["threads"] for r in rs])
+        put("underruns", [r["underruns"] for r in rs])
+        put("damaged", [r["listener"]["totals"].get("undecryptable", 0) for r in rs])
+        put("wakeups", [r["switches_per_s"]["voluntary"] for r in rs])
+        put("first_audio_p50", [r["first_audio_ms"]["p50"] for r in rs if r["first_audio_ms"]])
+
+
+def pooled(experiment, data, names):
+    """Commands to the whole bot, all runs of a build together."""
+
+    def at(v, p):
+        return sorted(v)[round((len(v) - 1) * p)]
+
+    for (tree, how), group in itertools.groupby(sorted(data, key=lambda c: (c["tree"], c["how"])), lambda c: (c["tree"], c["how"])):
+        sets, label = list(group), names[tree]
+        for c in COMMANDS:
+            raw = [s["raw"][c] for s in sets if c in s["raw"]]
+            if not raw:
+                continue
+            heard_at, ack = [x for r in raw for x in r["audible"]], [x for r in raw for x in r["ack"]]
+            lost, name = sum(r["missing"] for r in raw), f"{how}-{c}"
+            for metric, v, q in (
+                ("audible_p50", heard_at, 0.5),
+                ("audible_p95", heard_at, 0.95),
+                ("audible_p99", heard_at, 0.99),
+                ("ack_p50", ack, 0.5),
+                ("ack_p99", ack, 0.99),
+            ):
+                one(experiment, label, name, metric, at(v, q), len(v), len(v) + (lost if v is heard_at else 0))
+            one(experiment, label, name, "refused", sum(r["refused"] for r in raw), len(heard_at), len(heard_at) + lost)
+
+
+def outage(experiment, data, names):
+    playback(experiment, [r for r in data if "opened_ms" not in r], names, lambda r: (r["name"], r["players"]))
+    for tree, label in names.items():
+        rs = [r for r in data if "opened_ms" in r and r["tree"] == tree]
+        put = functools.partial(add, experiment, label, "open", 200)
+        put("opened_p50", [r["opened_ms"]["p50"] for r in rs])
+        put("opened_p99", [r["opened_ms"]["p99"] for r in rs])
+        put("decoders_running", [r["running_max"] for r in rs])
+
+
+def builds(experiment, data, names):
+    for tree, label in names.items():
+        rs = [d for d in data if d["tree"] == tree]
+        add(experiment, label, "build", None, "build", [d["seconds"] for d in rs])
+        add(experiment, label, "build", None, "packages", [d["packages"] for d in rs])
+        add(experiment, label, "build", None, "binary", [d["bytes"] / 2**20 for d in rs])
+
+
+# How the playback runs name what the pages call otherwise.
+NAMES = {"passthrough": "pass", "limit-reencode": "limit", "reencode-rezalet": "encode"}
 KINDS = {
     "suite": lambda e, data, names: suite(e, names, data),
     "lookups": lambda e, data, names: lookups(e, data, CASES),
     "bandcamp": lambda e, data, names: lookups(e, data, BANDCAMP),
     "direct": lambda e, data, names: direct(e, data),
+    "load": lambda e, data, names: stages(e, data, {"pass": "pass"}),
+    "equal": lambda e, data, names: stages(e, data, {"c6": "c6", "c10": "c10"}),
+    "listened": lambda e, data, names: listened(e, data, ("plain",)),
+    "encrypted": lambda e, data, names: listened(e, data, ("plain", "dave", "own_dave")),
+    "quality": lambda e, data, names: quality(e, data),
+    "playback": lambda e, data, names: playback(e, data, names, lambda r: (NAMES.get(r["name"], r["name"]), r["players"])),
+    "share": lambda e, data, names: playback(e, data, names, lambda r: ("share", int(r["name"].split("-")[2]))),
+    "mixers": lambda e, data, names: playback(e, data, names, lambda r: ("pass", int(r["env"]["MIXERS"]))),
+    "pooled": pooled,
+    "outage": outage,
+    "builds": builds,
 }
 before = json.loads((SITE / "src/data/latest.json").read_text(encoding="utf-8"))
 plan = json.loads((RAW / "experiments.json").read_text(encoding="utf-8"))
@@ -376,7 +502,12 @@ mine = {
     "rows": len(out),
     "files": listed(sorted(public.glob(f"{SNAPSHOT}.*"))),
 }
-older = [pack(s) for s in manifest["snapshots"] if s["id"] != SNAPSHOT]
-manifest |= {"latest": SNAPSHOT, "snapshots": [mine, *older]}
+retired = plan.get("retired", [])
+for s in manifest["snapshots"]:
+    if s["id"] in retired:
+        print("no longer offered and to be removed:", *(Path(f["path"]).name for f in s["files"]))
+older = [pack(s) for s in manifest["snapshots"] if s["id"] not in (SNAPSHOT, *retired)]
+# Links to the pages of a retired run still lead somewhere.
+manifest |= {"latest": SNAPSHOT, "retired": sorted({*manifest.get("retired", []), *retired}), "snapshots": [mine, *older]}
 (public / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 print(len(out), "rows", dict(collections.Counter(r["experiment"] for r in out)))

@@ -109,8 +109,8 @@ const specs = {
   },
   outage: {
     caption: T(
-      'A limit on decoder threads for sources that hang. Serenya 982d489 before. Playback engine alone, 3 runs for opening and 2 for playing. Lower is better.',
-      'Giới hạn số luồng giải mã khi nguồn nhạc bị treo. Cột "Trước" là Serenya 982d489. Chỉ đo phần phát nhạc, 3 lượt lúc mở bài và 2 lượt lúc đang phát. Càng thấp càng tốt.',
+      'A limit on decoder threads for sources that hang. Serenya 2.0.0 before, the build of 28 December (46aaa0f) after. Playback engine alone, 3 runs for opening and 2 for playing. Lower is better, except for music heard.',
+      'Giới hạn số luồng giải mã khi nguồn nhạc bị treo. Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản ngày 28/12 (46aaa0f). Chỉ đo phần phát nhạc, 3 lượt lúc mở bài và 2 lượt lúc đang phát. Càng thấp càng tốt, trừ dòng nhạc nghe được.',
     ),
     columns: builds,
     lines: [
@@ -132,56 +132,7 @@ const specs = {
       line(T('CPU, 1000 players, Opus as is (cores)', 'CPU, 1000 player, phát thẳng Opus (nhân)'), 'outage', 'hold-pass', 1000, 'cores'),
       line(T('CPU, 100 players, re-encoding (cores)', 'CPU, 100 player, mã hóa lại (nhân)'), 'outage', 'hold-encode', 100, 'cores'),
       line(T('Longest gap, 1000 players (ms)', 'Lần khựng dài nhất, 1000 player (ms)'), 'outage', 'hold-pass', 1000, 'longest_gap'),
-    ],
-  },
-  memory: {
-    caption: T(
-      'Giving memory back after everyone left. Serenya 173e980 before, pull request 42 after. Load: 1 run per build. Commands: all samples of 3 runs. Lower is better.',
-      'Trả lại RAM sau khi mọi người rời phòng. Cột "Trước" là Serenya 173e980, cột "Sau" là pull request 42. Mức tải đo 1 lượt cho mỗi bản, độ trễ của lệnh tính trên toàn bộ mẫu của 3 lượt. Càng thấp càng tốt.',
-    ),
-    columns: builds,
-    lines: [
-      line(
-        T('Memory 20 s after 600 players left (MiB)', 'RAM sau khi 600 player rời phòng 20 giây (MiB)'),
-        'memory-fix',
-        'left',
-        20,
-        'pss',
-      ),
-      line(
-        T('Memory 90 s after 600 players left (MiB)', 'RAM sau khi 600 player rời phòng 90 giây (MiB)'),
-        'memory-fix',
-        'left',
-        90,
-        'pss',
-      ),
-      line(
-        T('Wakeups per second, 20 s after leaving', 'Số lần thức dậy mỗi giây, sau khi rời phòng 20 giây'),
-        'memory-fix',
-        'left',
-        20,
-        'wakeups',
-      ),
-      line(T('Memory, 600 players (MiB)', 'RAM, 600 player (MiB)'), 'memory-fix', 'pass', 600, 'pss'),
-      line(T('CPU, 600 players (cores)', 'CPU, 600 player (nhân)'), 'memory-fix', 'pass', 600, 'cores'),
-      line(T('Play until heard, p50 (ms)', 'Độ trễ âm thanh của play, p50 (ms)'), 'memory-fix', 'play', null, 'audible_p50'),
-      line(T('Skip until heard, p50 (ms)', 'Độ trễ âm thanh của skip, p50 (ms)'), 'memory-fix', 'skip', null, 'audible_p50'),
-      line(T('Filter until heard, p99 (ms)', 'Độ trễ âm thanh của filter, p99 (ms)'), 'memory-fix', 'filter', null, 'audible_p99'),
-    ],
-  },
-  dependencies: {
-    caption: T(
-      'Fewer dependencies. Serenya 9e26b3e before and 173e980 after, Linux x86-64, median of 2 runs. Lower is better.',
-      'Cắt bớt thư viện phụ thuộc. Cột "Trước" là Serenya 9e26b3e, cột "Sau" là 173e980. Linux x86-64, trung vị của 2 lượt đo. Càng thấp càng tốt.',
-    ),
-    columns: builds,
-    lines: [
-      line(T('Packages', 'Số thư viện'), 'dependencies', 'build', null, 'packages'),
-      line(T('Binary (MiB)', 'Binary (MiB)'), 'dependencies', 'build', null, 'binary'),
-      line(T('Clean build, 4 vCPU (s)', 'Build từ đầu, 4 vCPU (giây)'), 'dependencies', 'build', null, 'build'),
-      line(T('Memory while idle (MiB)', 'RAM khi không phát nhạc (MiB)'), 'dependencies', 'start', null, 'idle_pss'),
-      line(T('Memory, 600 players (MiB)', 'RAM, 600 player (MiB)'), 'dependencies', 'pass', 600, 'pss'),
-      line(T('CPU, 600 players (cores)', 'CPU, 600 player (nhân)'), 'dependencies', 'pass', 600, 'cores'),
+      line(T('Music heard, 1000 players (%)', 'Nhạc nghe được, 1000 player (%)'), 'outage', 'hold-pass', 1000, 'audio_delivered'),
     ],
   },
 } satisfies Record<string, Spec>;

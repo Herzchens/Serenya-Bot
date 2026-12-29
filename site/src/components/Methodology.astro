@@ -58,7 +58,7 @@ const parts =
             <li>Every program was restarted for each run, and the order rotated between runs.</li>
             <li>
               CPU and memory cover the whole container, child processes included. Memory is PSS, which leaves out the music that Linux holds
-              in its network buffers. With 600 players that was 207 MiB for Serenya and 120 MiB for RezaletLink.
+              in its network buffers. With 600 players that was 203 MiB for Serenya and 115 MiB for RezaletLink.
             </li>
             <li>
               The listener recorded when each packet arrived and decoded it. Two shares come out of this. <strong>Packets delivered</strong>{' '}
@@ -116,12 +116,8 @@ const parts =
               This is a cross-check, not an independent audit.
             </li>
             <li>
-              In a paired check, memory and the share of packets delivered matched the main test tool. CPU was about 1.1 to 1.7 times higher
+              In a paired check, memory and the share of packets delivered matched the main test tool. CPU was about 1.2 to 2.5 times higher
               in rl-tools, and the cause was not found.
-            </li>
-            <li>
-              A first set of runs was thrown out: the tool's own log slowed the listener down. All three runs were repeated with the log
-              written elsewhere.
             </li>
           </ul>
         </section>
@@ -132,10 +128,6 @@ const parts =
             <li>
               Audio servers play tracks themselves and do not hand out audio addresses, so they are missing from the audio address results.
             </li>
-            <li>
-              Resonare's slowest YouTube case came from waiting for an anonymous session that could only fetch the start of each track. That
-              was fixed afterwards. The numbers here are from before the fix.
-            </li>
           </ul>
         </section>
         <section aria-labelledby="tuning">
@@ -145,15 +137,16 @@ const parts =
               Most of these runs call the playback engine directly, without Discord commands. They show changes between two builds, not what
               a whole bot uses.
             </li>
-            <li>Two builds were run in turns, except where a chart says they come from different days.</li>
+            <li>
+              Two builds were run in turns. A mistake in the test script skipped 12 steps, which were made up at the end of the same
+              session.
+            </li>
           </ul>
         </section>
         <section aria-labelledby="left-out">
           <h2 id="left-out">Left out</h2>
           <ul>
-            <li>An older table of direct link lookups, replaced by the later one that includes Resonare.</li>
             <li>The numbers RezaletLink publishes itself. They come from another machine and cannot be compared.</li>
-            <li>The NodeLink runs with its request limits on and the first DAVE runs, for the reasons above.</li>
             <li>Docker image sizes. Some images were built for this test, and the size depends on the build.</li>
           </ul>
         </section>
@@ -272,7 +265,7 @@ const parts =
             <li>Trước mỗi lượt, chương trình được đo đều được khởi động lại. Thứ tự đo giữa các chương trình được xoay vòng.</li>
             <li>
               CPU và RAM được tính cho cả container, kể cả các tiến trình con. RAM là PSS, chưa kể phần nhạc mà Linux giữ trong bộ đệm mạng.
-              Ở 600 player, phần đó là 207 MiB với Serenya và 120 MiB với RezaletLink.
+              Ở 600 player, phần đó là 203 MiB với Serenya và 115 MiB với RezaletLink.
             </li>
             <li>
               Chương trình nghe ghi lại lúc nhận từng gói rồi giải mã gói đó. Từ đó tính ra hai tỷ lệ. <strong>Gói tới nơi</strong> đếm mọi
@@ -332,12 +325,8 @@ const parts =
               Đây là phép đo đối chiếu, không phải kiểm định độc lập.
             </li>
             <li>
-              Khi đo xen kẽ bằng cả hai công cụ, RAM và tỷ lệ gói tới nơi khớp nhau. Riêng CPU đo bằng rl-tools cao hơn khoảng 1.1 đến 1.7
+              Khi đo xen kẽ bằng cả hai công cụ, RAM và tỷ lệ gói tới nơi khớp nhau. Riêng CPU đo bằng rl-tools cao hơn khoảng 1.2 đến 2.5
               lần, chưa rõ nguyên nhân.
-            </li>
-            <li>
-              Những lượt đo đầu tiên đã bị bỏ, vì công cụ ghi log làm chậm chương trình nghe. Cả ba lượt được đo lại sau khi chuyển log sang
-              nơi khác.
             </li>
           </ul>
         </section>
@@ -346,10 +335,6 @@ const parts =
           <ul>
             <li>Mọi kết quả đều được kiểm tra lại. Với đường dẫn nhạc, bài đo còn tải thử đoạn đầu và đoạn giữa bài.</li>
             <li>Audio server tự phát nhạc chứ không đưa ra đường dẫn nhạc, nên không có trong phần kết quả đó.</li>
-            <li>
-              Lần tra YouTube chậm nhất của Resonare là do phải chờ một phiên ẩn danh, mà phiên này lại chỉ tải được đoạn đầu của mỗi bài.
-              Lỗi này đã được sửa, nhưng số ở đây đo từ trước khi sửa.
-            </li>
           </ul>
         </section>
         <section aria-labelledby="tuning">
@@ -359,15 +344,13 @@ const parts =
               Phần lớn các lượt ở đây gọi thẳng phần phát nhạc, không qua lệnh Discord. Kết quả cho thấy hai phiên bản khác nhau thế nào,
               chứ không phải cả bot tốn bao nhiêu tài nguyên.
             </li>
-            <li>Hai phiên bản được đo xen kẽ, trừ những biểu đồ có ghi là đo khác ngày.</li>
+            <li>Hai phiên bản được đo xen kẽ. Có 12 bước bị bỏ sót vì lỗi trong script đo, và được đo bù vào cuối cùng buổi đó.</li>
           </ul>
         </section>
         <section aria-labelledby="left-out">
           <h2 id="left-out">Những số liệu bị loại</h2>
           <ul>
-            <li>Bảng tra cứu link trực tiếp cũ, đã được thay bằng bảng mới có thêm Resonare.</li>
             <li>Số liệu do RezaletLink tự công bố, vì đo trên máy khác nên không so được.</li>
-            <li>Các lượt đo NodeLink khi còn bật giới hạn yêu cầu và các lượt đo DAVE đầu tiên, với lý do đã nêu ở trên.</li>
             <li>Dung lượng image Docker, vì một số image được build riêng cho bài đo và dung lượng phụ thuộc vào cách build.</li>
           </ul>
         </section>

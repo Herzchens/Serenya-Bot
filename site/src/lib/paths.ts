@@ -11,4 +11,4 @@ export const languages: { params: { lang: string | undefined }; props: { lang: L
   { params: { lang: 'vi' }, props: { lang: 'vi' } },
 ];
 /** Every run that ever had pages, the newest first. */
-export const published = manifest.snapshots.map((s) => s.id);
+export const published = [...manifest.snapshots.map((s) => s.id), ...manifest.retired];

@@ -1,34 +1,33 @@
 {
   "schemaVersion": 2,
-  "latest": "2026-12-27",
+  "latest": "2026-12-29",
   "snapshots": [
     {
-      "id": "2026-12-27",
-      "revision": 2,
+      "id": "2026-12-29",
+      "revision": 1,
       "changes": [
-        "Measured again: engines, bots, resolvers, bandcamp and local-lookup. The rest is carried over from 2026-12-18 with its own date and versions.",
-        "Dropped: bandcamp-first, and resonare-paced in local-lookup. Both are in the archive of 2026-12-18.",
-        "Revision 2: audio_delivered and packets_delivered count whole packets. A run of 15.0007 seconds was divided by 750.04 packets, so a system that sent all 750 showed 99.995%. Every system was calculated again from the same raw runs, and nothing was measured again. The rl-tools runs count for themselves and did not change.",
-        "Revision 2: Resonare was measured again on 28 December in resolvers and bandcamp, as a newer build and started from an image like the others."
+        "Everything was measured again in one session, with RezaletLink 1.8.0. Nothing is carried over.",
+        "The version history now compares Serenya 2.0.0 with the build of 28 December.",
+        "Dropped: memory-fix and dependencies, which compared builds from before 2.0.0. They are in the archive of 2026-12-18."
       ],
-      "measured": "2026-12-17/2026-12-28",
-      "serenya": "c410f27",
-      "rows": 3280,
+      "measured": "2026-12-29",
+      "serenya": "46aaa0f",
+      "rows": 2798,
       "files": [
         {
-          "path": "data/2026-12-27.csv",
-          "bytes": 217810,
-          "sha256": "878f62ba6825df773affb848ab29b3d0b7651400d70c75507807daab9a2f5a8e"
+          "path": "data/2026-12-29.csv",
+          "bytes": 184785,
+          "sha256": "7580f2fe0bea96e4cdf8941e3c2249bf2b4cdce9a267a58587b316a47b0ebeb0"
         },
         {
-          "path": "data/2026-12-27.json",
-          "bytes": 632125,
-          "sha256": "8676e771ae6d8f27e3c82d26225bc366fc1d34bad98634aaa7c81a4d0a2f0288"
+          "path": "data/2026-12-29.json",
+          "bytes": 538837,
+          "sha256": "d5605d770a48925bc8f3d354d4a6e36b5308b82f5674db448452056b7a660ff0"
         },
         {
-          "path": "data/2026-12-27.md",
-          "bytes": 265119,
-          "sha256": "887da8f043f840f8092d65ad92d0fd967174f41ab9e7b3f72edb859ca97d24af"
+          "path": "data/2026-12-29.md",
+          "bytes": 227033,
+          "sha256": "3e1112d79a5cee1539fba953fc9b5027e363d72acd201658017dad21acfaaa42"
         }
       ]
     },
@@ -51,5 +50,8 @@
       ],
       "serenya": "173e980, 3e9c85a"
     }
+  ],
+  "retired": [
+    "2026-12-27"
   ]
 }

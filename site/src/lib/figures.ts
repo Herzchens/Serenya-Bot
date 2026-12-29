@@ -66,7 +66,7 @@ export const engineLoad: Spec = {
     mp3,
     {
       id: 'top',
-      name: T('Opus sent as is, 800 and 1000 players (later session)', 'Phát thẳng Opus, 800 và 1000 player (đo buổi khác)'),
+      name: T('Opus sent as is, 800 and 1000 players (own runs)', 'Phát thẳng Opus, 800 và 1000 player (đo riêng)'),
       experiment: 'engines-top',
       workload: 'pass',
       rows: 'x',
@@ -305,7 +305,7 @@ export const tuning: Spec = {
 };
 export const codecs: Spec = {
   menu: 'workload',
-  runs: null,
+  runs: 3,
   metrics: [...ENGINE],
   loads: (
     [
@@ -336,7 +336,7 @@ export const codecs: Spec = {
 const each = (how: string): Case[] => COMMANDS.filter((c) => c !== 'replay').map((c) => C(`${how}-${c}`, c, c));
 export const tuningCommands: Spec = {
   menu: 'workload',
-  runs: 1,
+  runs: 3,
   metrics: [...HEARD, 'refused'],
   loads: [
     {
