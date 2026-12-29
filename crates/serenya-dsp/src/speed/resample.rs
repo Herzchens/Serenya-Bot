@@ -1,5 +1,7 @@
 //! Band-limited varispeed: Kaiser-windowed sinc with interpolated phases.
 
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
 use super::{MAX_PUSH, Stretch, Window};
 use crate::calibration::speed as cal;
 use crate::dsp::Frame;
@@ -10,9 +12,49 @@ const TAPS: usize = 2 * cal::SINC_HALF;
 const ROLLOFF: f64 = 0.91;
 const BETA: f64 = 9.0;
 
+/// The table for `cutoff`, one for all players that need it at the same time: it
+/// is 128 KiB and takes longer to make than any other part of an effect.
+fn shared_table(cutoff: f64) -> Arc<[f32]> {
+    static TABLES: Mutex<Vec<(f64, Weak<[f32]>)>> = Mutex::new(Vec::new());
+    let mut tables = TABLES.lock().unwrap_or_else(PoisonError::into_inner);
+    tables.retain(|(_, table)| table.strong_count() > 0);
+    let known = tables.iter().find(|(of, _)| *of == cutoff);
+    if let Some(table) = known.and_then(|(_, table)| table.upgrade()) {
+        return table;
+    }
+    let table: Arc<[f32]> = table(cutoff).into();
+    tables.push((cutoff, Arc::downgrade(&table)));
+    table
+}
+
+fn table(cutoff: f64) -> Vec<f32> {
+    let half = cal::SINC_HALF as f64;
+    let window = Kaiser::new(BETA);
+    let row = |p: usize| -> [f64; TAPS] {
+        let frac = p as f64 / cal::SINC_PHASES as f64;
+        std::array::from_fn(|j| {
+            let d = frac + half - 1.0 - j as f64;
+            cutoff * sinc(cutoff * d) * window.at(d / half)
+        })
+    };
+    // The second half has the same rows as the first, backwards.
+    let first: Vec<_> = (0..=cal::SINC_PHASES / 2).map(row).collect();
+    let second = first.iter().rev().skip(1).map(|row| {
+        let mut row = *row;
+        row.reverse();
+        row
+    });
+    let mut table = Vec::with_capacity((cal::SINC_PHASES + 1) * TAPS);
+    for row in first.iter().copied().chain(second) {
+        let sum: f64 = row.iter().sum();
+        table.extend(row.iter().map(|v| (v / sum) as f32));
+    }
+    table
+}
+
 /// `y[k] = x_c(k * num / den)`.
 pub(crate) struct Resampler {
-    table: Vec<f32>,
+    table: Arc<[f32]>,
     num: f64,
     den: f64,
     input: Window,
@@ -21,26 +63,12 @@ pub(crate) struct Resampler {
 
 impl Resampler {
     pub(crate) fn new(num: f64, den: f64) -> Self {
-        let cutoff = (den / num).min(1.0) * ROLLOFF;
-        let half = cal::SINC_HALF;
-        let window = Kaiser::new(BETA);
-        let mut table = Vec::with_capacity((cal::SINC_PHASES + 1) * TAPS);
-        for p in 0..=cal::SINC_PHASES {
-            let frac = p as f64 / cal::SINC_PHASES as f64;
-            let row: Vec<f64> = (0..TAPS)
-                .map(|j| {
-                    let d = frac + half as f64 - 1.0 - j as f64;
-                    cutoff * sinc(cutoff * d) * window.at(d / half as f64)
-                })
-                .collect();
-            let sum: f64 = row.iter().sum();
-            table.extend(row.iter().map(|v| (v / sum) as f32));
-        }
+        let table = shared_table((den / num).min(1.0) * ROLLOFF);
         Self {
             table,
             num,
             den,
-            input: Window::new(half, 8 * MAX_PUSH + 4 * TAPS),
+            input: Window::new(cal::SINC_HALF, 8 * MAX_PUSH + 4 * TAPS),
             produced: 0,
         }
     }
@@ -86,5 +114,38 @@ impl Stretch for Resampler {
 
     fn rate(&self) -> f64 {
         self.num / self.den
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mirrored_half_of_the_table_is_what_it_would_be_if_calculated() {
+        for cutoff in [0.91, 0.73, 0.455] {
+            let table = table(cutoff);
+            let window = Kaiser::new(BETA);
+            let half = cal::SINC_HALF as f64;
+            for p in 0..=cal::SINC_PHASES {
+                let row: Vec<f64> = (0..TAPS)
+                    .map(|j| {
+                        let d = p as f64 / cal::SINC_PHASES as f64 + half - 1.0 - j as f64;
+                        cutoff * sinc(cutoff * d) * window.at(d / half)
+                    })
+                    .collect();
+                let sum: f64 = row.iter().sum();
+                let expected: Vec<f32> = row.iter().map(|v| (v / sum) as f32).collect();
+                assert_eq!(table[p * TAPS..][..TAPS], expected[..], "phase {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn players_at_the_same_speed_share_a_table() {
+        let speed = || Resampler::new(1.234, 1.0);
+        let (one, two) = (speed(), speed());
+        assert!(Arc::ptr_eq(&one.table, &two.table));
+        assert!(!Arc::ptr_eq(&one.table, &Resampler::new(1.235, 1.0).table));
     }
 }
