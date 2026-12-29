@@ -1360,20 +1360,23 @@ impl EventHandler for Handler {
             if self.registered.swap(true, Ordering::SeqCst) {
                 return;
             }
-            self.app.provision_emojis(&ctx.http).await;
             let config = self.app.config();
             let wanted = commands::registrations(&config.features);
-            match Command::set_global_commands(&ctx.http, wanted).await {
-                Ok(registered) => {
-                    tracing::info!(count = registered.len(), "commands registered");
-                    self.app.mark_ready();
+            let register = async {
+                match Command::set_global_commands(&ctx.http, wanted).await {
+                    Ok(registered) => {
+                        tracing::info!(count = registered.len(), "commands registered");
+                        self.app.mark_ready();
+                    }
+                    Err(error) => {
+                        // Try again on the next ready event.
+                        self.registered.store(false, Ordering::SeqCst);
+                        tracing::error!(error = causes(&error), "cannot register commands");
+                    }
                 }
-                Err(error) => {
-                    // Try again on the next ready event.
-                    self.registered.store(false, Ordering::SeqCst);
-                    tracing::error!(error = causes(&error), "cannot register commands");
-                }
-            }
+            };
+            // A new application has dozens of emojis to upload, one by one.
+            tokio::join!(register, self.app.provision_emojis(&ctx.http));
         }
         .instrument(span)
         .await
