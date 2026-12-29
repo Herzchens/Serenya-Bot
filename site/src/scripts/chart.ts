@@ -306,8 +306,21 @@ export function draw(figure: HTMLElement, views: View[]): void {
     if (log?.checked || relative.value) find<HTMLDetailsElement>('.tune').open = true;
   }
 
-  figure.addEventListener('change', () => {
+  /** Paints another view. A shorter one at the end of the page must not pull the page down under the reader. */
+  function repaint(): void {
+    const height = figure.offsetHeight;
+    figure.style.minHeight = `${height}px`;
     paint(true);
+    const below = document.documentElement.scrollHeight - innerHeight - scrollY;
+    const { paddingBottom, borderBottomWidth } = getComputedStyle(figure);
+    const content = figure.lastElementChild!.getBoundingClientRect().bottom - figure.getBoundingClientRect().top;
+    const natural = content + parseFloat(paddingBottom) + parseFloat(borderBottomWidth);
+    const least = height - Math.max(below, 0);
+    figure.style.minHeight = natural < least ? `${least}px` : '';
+  }
+
+  figure.addEventListener('change', () => {
+    repaint();
     remember();
   });
   figure.addEventListener('click', async (e) => {
