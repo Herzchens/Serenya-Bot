@@ -612,14 +612,11 @@ async fn a_volume_set_while_a_song_plays_applies_to_it() {
     set(100).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(inputs(), 1, "nothing changed");
-    set(1000).await;
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while inputs() != 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("it is opened anew where it is");
+    for percent in [1000, 30, 31, 32, 0, 100] {
+        set(percent).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(inputs(), 1, "nobody waits until it is opened again");
+    }
     assert!(until_status(&rig, Status::Playing).await);
 }
 
@@ -1498,8 +1495,9 @@ async fn a_filter_needs_no_second_stream_at_the_limit() {
     .expect("the place is free again");
 }
 
-/// Turns a filter on while a passthrough track plays on a host that allows one
-/// stream, and gives the player time to reopen it.
+/// Turns a transition on, which needs decoded audio, while a passthrough track
+/// plays on a host that allows one stream, and gives the player time to reopen
+/// it.
 async fn filtered_while_playing(name: &str, withdraw: bool) -> Rig {
     let mut rig = Rig::new().await;
     let mut services = services().await;
@@ -1532,7 +1530,7 @@ async fn filtered_while_playing(name: &str, withdraw: bool) -> Rig {
     rig.services
         .store
         .update_user_settings(USER, |s| {
-            s.filter_profile = Some(r#"["bassboost"]"#.into());
+            s.filter_profile = Some(r#"["crossfade"]"#.into());
         })
         .await
         .unwrap();

@@ -167,6 +167,27 @@ impl Effect {
             .find(|e| e.key().eq_ignore_ascii_case(key))
     }
 
+    /// Whether it sounds otherwise for a while when it starts anew within a
+    /// track: it goes around, has a long tail, or cuts the sound into pieces
+    /// that then lie elsewhere.
+    pub fn remembers(self) -> bool {
+        use Effect::*;
+        self.category() == Category::Reverb
+            || matches!(
+                self,
+                EightD
+                    | SixteenD
+                    | AutoPan
+                    | Lofi
+                    | Slowed
+                    | SuperSlowed
+                    | SpedUp
+                    | Tempo
+                    | Pitch
+                    | SlowedReverb
+            )
+    }
+
     /// Whether the two effects cannot be active together.
     pub fn conflicts_with(self, other: Effect) -> bool {
         self != other && self.claims().iter().any(|c| other.claims().contains(c))

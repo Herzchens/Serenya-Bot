@@ -280,3 +280,44 @@ fn changes_around_the_edge_of_a_packet_lose_nothing() {
         }
     }
 }
+
+/// A changed volume starts the filters anew a moment before it is heard.
+#[test]
+fn what_sounds_otherwise_after_a_restart_says_so() {
+    const LEAD: usize = 3840;
+    let rate = 48_000;
+    let mut low = 0.0;
+    let input: Vec<f32> = (0..rate * 6)
+        .flat_map(|n| {
+            low += (noise_value(n) - low) * 0.1;
+            let t = n as f32 / rate as f32;
+            let beat = (1.0 - (t * 2.0).fract()).powi(4);
+            let tone = |hz: f32| (t * hz * std::f32::consts::TAU).sin();
+            let sample = low * beat + 0.15 * tone(220.0) + 0.1 * tone(1330.0);
+            [sample * 0.8, sample * 0.7]
+        })
+        .collect();
+    for effect in Effect::ALL {
+        let heard = |from: usize| {
+            let mut p = processor(&[effect]);
+            p.set_track_duration(Some(200 * rate as u64));
+            p.seek(from as u64);
+            run(&mut p, &input[from * 2..], 960, true)
+        };
+        let from = rate * 337 / 100;
+        let (whole, again) = (heard(0), heard(from));
+        let shared = whole.len().min(again.len());
+        let after = shared - LEAD * 3;
+        let (whole, again) = (&whole[whole.len() - after..], &again[again.len() - after..]);
+        let part = 0..9600;
+        let energy: f32 = whole[part.clone()].iter().map(|s| s * s).sum();
+        let pairs = whole[part.clone()].iter().zip(&again[part]);
+        let error: f32 = pairs.map(|(a, b)| (a - b).powi(2)).sum();
+        let ratio = 10.0 * (error / energy).log10();
+        // What starts anew must not be heard, and nothing waits without need.
+        // In between either is right.
+        let remembers = effect.remembers();
+        assert!(remembers || ratio < -25.0, "{effect:?}: {ratio} dB");
+        assert!(!remembers || ratio > -30.0, "{effect:?}: {ratio} dB");
+    }
+}

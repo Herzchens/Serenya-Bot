@@ -110,6 +110,14 @@ impl Profile {
         Effect::ALL.into_iter().filter(|&e| self.is_active(e))
     }
 
+    /// Whether nobody hears that everything starts anew within a track where
+    /// this changes to `next`. What only one of them has changes anyway.
+    pub fn restarts_unheard(&self, next: &Profile) -> bool {
+        !self
+            .effects()
+            .any(|effect| effect.remembers() && next.is_active(effect))
+    }
+
     /// The speed factor of `Tempo`, if it is active.
     pub fn tempo(&self) -> Option<f64> {
         (self.tempo != 0).then(|| f64::from(self.tempo) / 100.0)

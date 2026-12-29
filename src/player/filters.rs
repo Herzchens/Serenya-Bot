@@ -18,23 +18,30 @@ pub struct Heard {
 }
 
 struct Orders {
-    /// How fast the track plays with the profile asked for last.
-    speed: f64,
+    /// The profile asked for last.
+    asked: Profile,
     profile: Option<(Profile, oneshot::Sender<AdmissionError>)>,
+    /// That profile waits until the pipeline has gone back to where it is to be
+    /// heard.
+    held: bool,
     analyse: Option<oneshot::Sender<Option<Heard>>>,
     end: Option<u64>,
     /// Takes effect at the next jump.
     stretch: Option<(BeatStretch, Reservation)>,
+    /// The tempo is matched to another song since the last jump.
+    matched: bool,
 }
 
 impl Default for Orders {
     fn default() -> Self {
         Self {
-            speed: 1.0,
+            asked: Profile::new(),
             profile: None,
+            held: false,
             analyse: None,
             end: None,
             stretch: None,
+            matched: false,
         }
     }
 }
@@ -51,16 +58,34 @@ impl FilterControl {
     /// Takes effect with the next block. Answered only if there is no room for
     /// the profile, and what was heard until then stays.
     pub fn set(&self, profile: Profile) -> oneshot::Receiver<AdmissionError> {
+        self.order(profile, false)
+    }
+
+    fn order(&self, profile: Profile, held: bool) -> oneshot::Receiver<AdmissionError> {
         let (refuse, refused) = oneshot::channel();
         let mut orders = self.orders();
-        orders.speed = profile.speed();
+        orders.asked = profile;
         orders.profile = Some((profile, refuse));
+        orders.held = held;
         refused
+    }
+
+    /// [`set`](Self::set), but only when the pipeline releases it: to be
+    /// followed by [`renew`](serenya_audio::PipelineHandle::renew).
+    pub fn set_held(&self, profile: Profile) -> oneshot::Receiver<AdmissionError> {
+        self.order(profile, true)
+    }
+
+    /// Whether the change to `next` may start everything anew where it is to be
+    /// heard. That would also lose a tempo matched to the song before.
+    pub fn may_restart(&self, next: &Profile) -> bool {
+        let orders = self.orders();
+        !orders.matched && orders.asked.restarts_unheard(next)
     }
 
     /// Seconds of the track that are heard in one second.
     pub fn speed(&self) -> f64 {
-        self.orders().speed
+        self.orders().asked.speed()
     }
 
     /// Asks for the analysis; answered with the next block processed.
@@ -114,7 +139,7 @@ impl Filters {
         inner.set_track_start(start);
         inner.set_track_duration(duration);
         let control = FilterControl::default();
-        control.orders().speed = profile.speed();
+        control.orders().asked = *profile;
         let filters = Self {
             inner,
             control: control.clone(),
@@ -171,7 +196,10 @@ impl serenya_audio::Processor for Filters {
         self.origin = source_frame;
         self.base_in = self.fed;
         self.base_out = self.produced;
-        self.stretch = self.control.orders().stretch.take();
+        let mut orders = self.control.orders();
+        self.stretch = orders.stretch.take();
+        orders.matched = self.stretch.is_some();
+        drop(orders);
         self.unheard = 0;
         if let Some(analyzer) = &mut self.analyzer {
             *analyzer = TrackAnalyzer::new();
@@ -194,7 +222,11 @@ impl serenya_audio::Processor for Filters {
             if let Some(end) = orders.end.take() {
                 self.inner.set_track_duration(Some(end));
             }
-            (orders.profile.take(), orders.analyse.take())
+            let profile = match orders.held {
+                true => None,
+                false => orders.profile.take(),
+            };
+            (profile, orders.analyse.take())
         };
         if let Some((profile, refuse)) = profile {
             let before = self.inner.rate();
@@ -202,7 +234,7 @@ impl serenya_audio::Processor for Filters {
                 tracing::warn!(%error, "filter change refused");
                 let mut orders = self.control.orders();
                 if orders.profile.is_none() {
-                    orders.speed = before;
+                    orders.asked = *self.inner.profile();
                 }
                 drop(orders);
                 // Nobody waiting any more is not an error.
@@ -237,6 +269,10 @@ impl serenya_audio::Processor for Filters {
             // Nobody waiting any more is not an error.
             let _ = reply.send(self.analysis());
         }
+    }
+
+    fn release(&mut self) {
+        self.control.orders().held = false;
     }
 
     fn flush(&mut self, output: &mut Vec<f32>) {
@@ -317,6 +353,31 @@ mod tests {
                 .abs_diff(SECOND as u64)
                 < 4800
         );
+    }
+
+    /// Regression: a block between the two halves of the call took the change
+    /// before the pipeline had gone back.
+    #[test]
+    fn a_held_change_is_never_taken_early() {
+        let budget = Budget::new(1000);
+        let (mut playing, control) = Filters::new(&Profile::new(), &budget, 0, None).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut output = Vec::new();
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    output.clear();
+                    playing.process(&[], &mut output);
+                }
+            });
+            let early = (0..200_000).filter(|_| {
+                let _refused = control.set_held(Profile::new());
+                control.orders().profile.is_none()
+            });
+            let early = early.count();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(early, 0);
+        });
     }
 
     /// Everybody wants the dearest filter at once, and there is room for one.

@@ -341,6 +341,28 @@ impl Media {
         self.decoder = None;
     }
 
+    /// Makes the decoder again that [`drop_decoder`](Self::drop_decoder) freed.
+    pub fn restore_decoder(&mut self) -> Result<(), AudioError> {
+        if self.decoder.is_none() {
+            self.decoder = Some(select(self.format.as_ref(), self.gapless)?.decoder);
+        }
+        Ok(())
+    }
+
+    /// The next packet does not follow the last one.
+    pub fn reset_decoder(&mut self) -> Result<(), AudioError> {
+        match &mut self.decoder {
+            None => {}
+            Some(TrackDecoder::Opus { decoder, .. }) => {
+                decoder
+                    .reset_state()
+                    .map_err(|e| AudioError::Internal(e.to_string()))?;
+            }
+            Some(TrackDecoder::Native { decoder, .. }) => decoder.reset(),
+        }
+        Ok(())
+    }
+
     /// Next packet of the audio track; `None` only at a genuine end of stream.
     pub fn next_packet(&mut self) -> Result<Option<Packet>, AudioError> {
         let mut bad = 0;
@@ -473,15 +495,7 @@ impl Media {
         self.fault.check()?;
         let seeked = result.map_err(decode_error)?;
         let landed48 = self.heard48(seeked.actual_ts.get());
-        match &mut self.decoder {
-            None => {}
-            Some(TrackDecoder::Opus { decoder, .. }) => {
-                decoder
-                    .reset_state()
-                    .map_err(|e| AudioError::Internal(e.to_string()))?;
-            }
-            Some(TrackDecoder::Native { decoder, .. }) => decoder.reset(),
-        }
+        self.reset_decoder()?;
         Ok(landed48)
     }
 }

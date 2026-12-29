@@ -112,6 +112,12 @@ pub(crate) enum Command {
         reply: oneshot::Sender<Result<(), AudioError>>,
     },
     Processor(Option<Box<dyn Processor>>),
+    Renew,
+    Convert {
+        processor: Box<dyn Processor>,
+        bitrate: u32,
+        reply: oneshot::Sender<Result<(), AudioError>>,
+    },
     Cuts(Cuts),
 }
 
@@ -166,6 +172,8 @@ pub(crate) struct Shared {
     cue48: AtomicU64,
     underruns: AtomicU64,
     pub decode_done: AtomicBool,
+    /// What was passed on is now decoded, processed and encoded.
+    pub converted: AtomicBool,
     pub counters: Arc<Counters>,
     pub cancel: CancellationToken,
     events: mpsc::UnboundedSender<PipelineEvent>,
@@ -185,6 +193,7 @@ impl Shared {
             cue48: AtomicU64::new(NO_CUE),
             underruns: AtomicU64::new(0),
             decode_done: AtomicBool::new(false),
+            converted: AtomicBool::new(false),
             counters,
             cancel,
             events,
@@ -645,7 +654,10 @@ impl PipelineHandle {
     }
 
     pub fn mode(&self) -> Mode {
-        self.info.mode
+        match self.info.mode {
+            Mode::Passthrough if self.shared.converted.load(Ordering::Relaxed) => Mode::Encode,
+            mode => mode,
+        }
     }
 
     /// Raises [`PipelineEvent::Reached`] once consumption passes `at`.
@@ -764,13 +776,38 @@ impl PipelineHandle {
     /// Installs, replaces or removes the processor of a transcoding pipeline.
     /// Takes effect after the audio already buffered.
     pub fn set_processor(&self, processor: Option<Box<dyn Processor>>) -> Result<(), AudioError> {
-        if self.info.mode == Mode::Passthrough {
+        if self.mode() == Mode::Passthrough {
             return match processor {
                 Some(_) => Err(AudioError::NeedsRestart),
                 None => Ok(()),
             };
         }
         self.send(Command::Processor(processor))
+    }
+
+    /// Lets a change that the processor holds back be heard almost at once: what
+    /// is queued is made anew, except for the next moment. Where that is not
+    /// possible the change follows what is queued.
+    pub fn renew(&self) -> Result<(), AudioError> {
+        self.send(Command::Renew)
+    }
+
+    /// Has a passthrough pipeline process its audio and encode it at `bitrate`
+    /// from almost at once, without asking the source for anything again.
+    /// [`NeedsRestart`](AudioError::NeedsRestart) when that is not possible; it
+    /// then goes on as it was.
+    pub async fn convert(
+        &self,
+        processor: Box<dyn Processor>,
+        bitrate: u32,
+    ) -> Result<(), AudioError> {
+        let (reply, result) = oneshot::channel();
+        self.send(Command::Convert {
+            processor,
+            bitrate,
+            reply,
+        })?;
+        result.await.unwrap_or(Err(AudioError::Stopped))
     }
 
     /// Leaves `cuts` out from here on, instead of those set before. One that

@@ -398,6 +398,12 @@ struct Failure {
     detail: String,
 }
 
+/// How long a pipeline may take to go over from passing audio on to processing
+/// it before the track is opened again instead.
+const CONVERSION: Duration = Duration::from_millis(500);
+/// Smart Mix wants to have heard this much of a track, and prepares ahead.
+const BEAT_HEARD: Duration = Duration::from_secs(60);
+
 struct Current {
     session: SessionHandle,
     request: StartRequest,
@@ -442,6 +448,19 @@ impl Current {
     fn passes(&self, heard: Duration) -> Duration {
         let speed = self.filters.as_ref().map_or(1.0, FilterControl::speed);
         heard.mul_f64(speed)
+    }
+
+    /// Whether what is queued may be made anew: what was heard of the beat so
+    /// far is forgotten, and the next song counts on it.
+    fn may_go_back(&self) -> bool {
+        let far = match &self.overlap {
+            Overlap::Off | Overlap::Alone => true,
+            Overlap::Waiting { at, .. } => {
+                at.saturating_sub(self.pipeline.position()) > self.passes(BEAT_HEARD)
+            }
+            Overlap::Opening { .. } | Overlap::Ready { .. } | Overlap::Aligned { .. } => false,
+        };
+        self.pipeline.mode() != Mode::Transcode || far
     }
 
     fn count(&mut self, affected: bool) {
@@ -639,16 +658,17 @@ impl Worker {
             } => self.seek(&session, position, generation),
             Effect::Refilter => self.refilter().await,
             Effect::Volume(percent) => {
+                // It is also told again to be written down, for which nobody
+                // waits.
+                if std::mem::replace(&mut self.volume, percent) != percent {
+                    self.refilter().await;
+                }
                 let store = &self.services.store;
                 if let Err(error) = store
                     .set_stay_volume(self.application, self.guild, percent)
                     .await
                 {
                     tracing::warn!(guild_id = self.guild, %error, "cannot remember the volume");
-                }
-                // It is also told again to be written down.
-                if std::mem::replace(&mut self.volume, percent) != percent {
-                    self.refilter().await;
                 }
             }
             Effect::Autoplay { from, token, early } => {
@@ -1139,21 +1159,57 @@ impl Worker {
             && !(blends && mode == Mode::Encode)
         {
             let affected = !profile.is_empty();
-            let refused = control.set(profile);
-            let announce = self.announce.clone();
-            crate::logging::spawn(async move {
-                if refused.await.is_ok() {
-                    announce(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
-                }
-            });
+            let refused = if control.may_restart(&profile) && current.may_go_back() {
+                let refused = control.set_held(profile);
+                // It has ended, or this one is replaced: both start anew.
+                let _ = current.pipeline.renew();
+                refused
+            } else {
+                control.set(profile)
+            };
             current.count(affected);
+            self.tell_refused(refused);
             self.arm().await;
             return;
         }
         if profile.is_empty() {
             return;
         }
-        if mode == Mode::Passthrough || (blends && mode == Mode::Encode) {
+        let start = to_frames(current.cuts.start(Duration::ZERO));
+        let duration = current.duration().map(to_frames);
+        if !(blends && mode != Mode::Transcode) {
+            // From what is heard now to what was asked for.
+            let made = Filters::new(&Profile::new(), &self.services.budget, start, duration);
+            if let Ok((filters, control)) = made {
+                let early = mode == Mode::Passthrough || current.may_go_back();
+                let refused = match early {
+                    true => control.set_held(profile),
+                    false => control.set(profile),
+                };
+                let filters = Box::new(filters);
+                let installed = if mode == Mode::Passthrough {
+                    let bitrate = self.services.bitrate(self.guild, owner).await;
+                    let converted = current.pipeline.convert(filters, bitrate);
+                    // One that waits for its source answers when that does.
+                    let converted = tokio::time::timeout(CONVERSION, converted).await;
+                    converted.unwrap_or(Err(AudioError::NeedsRestart))
+                } else {
+                    let installed = current.pipeline.set_processor(Some(filters));
+                    installed.and_then(|()| match early {
+                        true => current.pipeline.renew(),
+                        false => Ok(()),
+                    })
+                };
+                if installed.is_ok() {
+                    current.filters = Some(control);
+                    current.count(true);
+                    self.tell_refused(refused);
+                    self.arm().await;
+                    return;
+                }
+            }
+        }
+        if mode != Mode::Transcode {
             // Processing needs decoded audio: reopen where we are.
             let mut request = current.request.clone();
             request.position = current.pipeline.position();
@@ -1161,29 +1217,19 @@ impl Worker {
             self.load(session, request);
             return;
         }
-        let start = to_frames(current.cuts.start(Duration::ZERO));
-        let duration = current.duration().map(to_frames);
-        match Filters::new(&profile, &self.services.budget, start, duration) {
-            Ok((filters, control)) => {
-                match current.pipeline.set_processor(Some(Box::new(filters))) {
-                    Ok(()) => {
-                        current.filters = Some(control);
-                        current.count(true);
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "cannot apply filters");
-                        (self.announce)(
-                            Event::EffectFailed.card(crate::tr!("notice.filters_failed")),
-                        );
-                    }
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "cannot apply filters");
-                (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
-            }
-        }
+        tracing::warn!("cannot apply filters");
+        (self.announce)(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
         self.arm().await;
+    }
+
+    /// Says so when there is no room for the filters that were asked for.
+    fn tell_refused(&self, refused: tokio::sync::oneshot::Receiver<serenya_dsp::AdmissionError>) {
+        let announce = self.announce.clone();
+        crate::logging::spawn(async move {
+            if refused.await.is_ok() {
+                announce(Event::EffectFailed.card(crate::tr!("notice.filters_failed")));
+            }
+        });
     }
 
     fn autoplay(&mut self, session: SessionHandle, taste: Taste, token: u64, after: Duration) {

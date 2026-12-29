@@ -17,6 +17,9 @@ pub trait Processor: Send {
     /// Consumes `input` and appends any produced samples to `output`.
     fn process(&mut self, input: &[f32], output: &mut Vec<f32>);
 
+    /// A change that was held back until now takes effect with the next block.
+    fn release(&mut self) {}
+
     /// Appends buffered latency and tail. Called when the processor is replaced,
     /// at the end of the stream, and on seek (output discarded); the instance
     /// must accept further input afterwards.

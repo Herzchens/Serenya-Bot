@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use resonare::Codec;
 use symphonia::core::packet::Packet;
+use symphonia::core::units::Timestamp;
 use tokio::sync::oneshot;
 
 use crate::cuts::Cuts;
@@ -36,6 +37,15 @@ const CUT_NEAR: u64 = 6 * OUTPUT_RATE as u64;
 const CUT_RESERVE: u64 = 3 * OUTPUT_RATE as u64;
 /// Decoded audio fades out before a cut, and in after it.
 const CUT_FADE: u64 = OUTPUT_RATE as u64 / 100;
+
+/// How much of the queue is left as it is when the rest is made anew. The worker
+/// has that long to do it.
+const KEPT_CHUNKS: usize = 8;
+/// Made anew ahead of that and not heard, so that the processor and the encoder
+/// are where they would be had they never done anything else.
+const LEAD_CHUNKS: usize = 4;
+/// At no more than twice the speed.
+const MOST_LEAD: u64 = 2 * (LEAD_CHUNKS * CHUNK_FRAMES) as u64;
 
 type Reply = oneshot::Sender<Result<(), AudioError>>;
 
@@ -175,6 +185,13 @@ impl PacketEncoder {
         Ok(())
     }
 
+    /// What comes next follows something that others have encoded.
+    fn start_over(&mut self) -> Result<(), AudioError> {
+        self.encoder
+            .reset_state()
+            .map_err(|e| AudioError::Internal(e.to_string()))
+    }
+
     /// Appends the packet to `out` behind its length, as in a DCA stream.
     fn encode(&mut self, samples: &mut [f32], out: &mut Vec<u8>) -> Result<(), AudioError> {
         self.clip.apply(samples);
@@ -197,6 +214,8 @@ pub(crate) struct Worker {
     spec: SourceSpec,
     mode: Mode,
     capacity: u64,
+    /// The capacity where audio is decoded.
+    decoded_capacity: u64,
     passthrough_capacity: u64,
     media: Option<Media>,
     base48: i64,
@@ -206,6 +225,13 @@ pub(crate) struct Worker {
     /// Source position of the first frame produced since the last jump.
     anchor: Option<i64>,
     produced: u64,
+    /// Frames decoded since then, at the rate of the source.
+    taken: u64,
+    /// Packets that what is queued was made of, each with the source position
+    /// at which it begins.
+    used: VecDeque<(u64, Packet)>,
+    /// Chunks still to be made that are not heard.
+    lead: usize,
     skip_until: i64,
     cuts: Cuts,
     /// Where to go on, once a cut is reached.
@@ -262,6 +288,7 @@ impl Worker {
                 mode
             },
             capacity,
+            decoded_capacity: capacity,
             passthrough_capacity,
             media: None,
             base48: 0,
@@ -270,6 +297,9 @@ impl Worker {
             peeked: VecDeque::new(),
             anchor: None,
             produced: 0,
+            taken: 0,
+            used: VecDeque::new(),
+            lead: 0,
             skip_until: 0,
             cuts,
             crossing: None,
@@ -393,6 +423,8 @@ impl Worker {
                 next.drop_decoder();
             }
             *media = next;
+            // Its decoder is not the one for what came before.
+            self.used.clear();
             packet = media.next_packet()?;
         }
         if let Some(packet) = &packet {
@@ -412,6 +444,8 @@ impl Worker {
         self.peeked.clear();
         self.anchor = None;
         self.produced = 0;
+        self.taken = 0;
+        self.used.clear();
         self.resampler = None;
     }
 
@@ -466,6 +500,7 @@ impl Worker {
 
     fn go_to(&mut self, target48: u64) -> Result<(), AudioError> {
         self.move_source(target48)?;
+        self.end_lead();
         self.crossing = None;
         self.landing = false;
         self.fade_in_at = None;
@@ -594,12 +629,12 @@ impl Worker {
         }
     }
 
-    fn consume(&mut self, packet: &Packet) -> Result<(), AudioError> {
+    fn consume(&mut self, packet: Packet) -> Result<(), AudioError> {
         let Some(media) = &mut self.media else {
             return Err(AudioError::Stopped);
         };
-        let timestamp = media.timestamp48(packet);
-        let rate = match media.decode(packet, &mut self.decoded)? {
+        let timestamp = media.timestamp48(&packet);
+        let rate = match media.decode(&packet, &mut self.decoded)? {
             Some(rate) => rate,
             // Conceal a damaged packet with silence to keep the timeline.
             None => {
@@ -607,7 +642,8 @@ impl Worker {
                     return Ok(());
                 };
                 let rate = resampler.rate();
-                let frames = media.duration48(packet).min(u64::from(OUTPUT_RATE)) * u64::from(rate)
+                let frames = media.duration48(&packet).min(u64::from(OUTPUT_RATE))
+                    * u64::from(rate)
                     / u64::from(OUTPUT_RATE);
                 self.decoded.resize(frames as usize * 2, 0.0);
                 rate
@@ -626,14 +662,176 @@ impl Worker {
                     .anchor
                     .map(|a| a.saturating_add_unsigned(self.produced));
                 self.produced = 0;
+                self.taken = 0;
+                self.used.clear();
             }
             self.resampler = Some(To48k::new(rate)?);
         }
-        self.anchor.get_or_insert(self.base48 + timestamp);
+        let anchor = *self.anchor.get_or_insert(self.base48 + timestamp);
+        let start = anchor
+            .saturating_add_unsigned(self.taken * u64::from(OUTPUT_RATE) / u64::from(rate.max(1)));
+        self.taken += self.decoded.len() as u64 / 2;
         if let Some(resampler) = &mut self.resampler {
             resampler.push(&self.decoded, &mut self.resampled);
         }
         self.emit_resampled();
+        if start >= 0 {
+            self.remember(start as u64, packet);
+        }
+        Ok(())
+    }
+
+    /// Keeps `packet` for as long as what it holds is not heard.
+    fn remember(&mut self, start: u64, packet: Packet) {
+        let heard = self.shared.position48.load(Ordering::Relaxed);
+        let needed = heard.saturating_sub(MOST_LEAD + to_frames(PREROLL));
+        while self.used.get(1).is_some_and(|(start, _)| *start <= needed) {
+            self.used.pop_front();
+        }
+        self.used.push_back((start, packet));
+    }
+
+    /// Drops what is queued behind the next moment, to be made anew from the
+    /// packets it was made of. False, with nothing changed, when those are not
+    /// there any more.
+    fn go_back(&mut self) -> Result<bool, AudioError> {
+        if self.swap.is_some() || self.drained || self.media.is_none() {
+            return Ok(false);
+        }
+        let passed_on = self.mode == Mode::Passthrough;
+        let (at, lead) = {
+            let mut state = self.shared.lock();
+            if state.queue.len() <= KEPT_CHUNKS {
+                return Ok(false);
+            }
+            let end = |item: Option<&Item>| match item {
+                Some(Item::Audio(chunk)) => Some(chunk.end48),
+                _ => None,
+            };
+            let Some(at) = end(state.queue.get(KEPT_CHUNKS - 1)) else {
+                return Ok(false);
+            };
+            if passed_on {
+                let frames = CHUNK_FRAMES as u64;
+                let mut used = VecDeque::with_capacity(state.queue.len());
+                for item in &state.queue {
+                    let Item::Audio(chunk) = item else {
+                        return Ok(false);
+                    };
+                    let Some(start) = chunk.end48.checked_sub(frames) else {
+                        return Ok(false);
+                    };
+                    let follows = used.back().is_none_or(|(last, _)| last + frames == start);
+                    if !follows {
+                        return Ok(false);
+                    }
+                    let data = chunk.data.get(2..).unwrap_or_default();
+                    let packet = Packet::new(0, Timestamp::ZERO, frames.into(), data);
+                    used.push_back((start, packet));
+                }
+                self.used = used;
+            }
+            // Of the track, which may be heard faster or slower.
+            let next = end(state.queue.get(KEPT_CHUNKS));
+            let Some(step) = next.and_then(|next| next.checked_sub(at)) else {
+                return Ok(false);
+            };
+            // More of them say it more exactly, unless something is left out.
+            let more = state.queue.len() - KEPT_CHUNKS;
+            let all = end(state.queue.back()).and_then(|last| last.checked_sub(at));
+            let n = more as u64;
+            let lead = match all.filter(|all| all.abs_diff(step * n) <= n) {
+                Some(all) => (all * LEAD_CHUNKS as u64 + n / 2) / n,
+                None => step * LEAD_CHUNKS as u64,
+            };
+            if step == 0 || lead > MOST_LEAD {
+                return Ok(false);
+            }
+            let from = at.saturating_sub(lead);
+            if self.used.front().is_none_or(|(start, _)| *start > from) {
+                return Ok(false);
+            }
+            for item in state.queue.split_off(KEPT_CHUNKS) {
+                if let Item::Audio(chunk) = item {
+                    state.queued_frames -= u64::from(chunk.frames);
+                    state.recycle(chunk.data);
+                }
+            }
+            (at, lead)
+        };
+        let from = at.saturating_sub(lead);
+        let begin = from.saturating_sub(to_frames(PREROLL));
+        let mut again = std::mem::take(&mut self.used);
+        while again.get(1).is_some_and(|(start, _)| *start <= begin) {
+            again.pop_front();
+        }
+        let first = again.front().map(|(start, _)| *start as i64);
+        let ahead = std::mem::take(&mut self.peeked);
+        self.reset_timeline();
+        self.anchor = first;
+        self.peeked = again.into_iter().map(|(_, packet)| packet).collect();
+        self.peeked.extend(ahead);
+        if let Some(media) = &mut self.media {
+            media.restore_decoder()?;
+            media.reset_decoder()?;
+        }
+        self.skip_until = from as i64;
+        self.crossing = None;
+        self.landing = false;
+        self.fade_in_at = None;
+        self.pending.clear();
+        self.pending_start = from;
+        self.pending_end = from;
+        if let Some(dsp) = &mut self.dsp {
+            dsp.flush(&mut self.processed);
+            dsp.parts.clear();
+        }
+        self.cuts.from(at);
+        self.lead = LEAD_CHUNKS;
+        if let Some(encoder) = &mut self.encoder {
+            encoder.start_over()?;
+        }
+        Ok(true)
+    }
+
+    /// What is made from here on is heard.
+    fn end_lead(&mut self) {
+        if std::mem::take(&mut self.lead) > 0 {
+            self.release();
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(dsp) = &mut self.dsp {
+            dsp.processor.release();
+        }
+    }
+
+    fn renew(&mut self) -> Result<(), AudioError> {
+        // Two in a row: the first is not even heard yet.
+        if self.lead == 0 && !self.go_back()? {
+            self.release();
+        }
+        Ok(())
+    }
+
+    fn convert(&mut self, processor: Box<dyn Processor>, bitrate: u32) -> Result<(), AudioError> {
+        if self.mode != Mode::Passthrough {
+            return Err(AudioError::NeedsRestart);
+        }
+        let encoder = PacketEncoder::new(bitrate)?;
+        if !self.go_back()? {
+            return Err(AudioError::NeedsRestart);
+        }
+        self.encoder = Some(encoder);
+        if let Some(encoder) = &mut self.encoder {
+            encoder.start_over()?;
+        }
+        self.dsp = Some(Dsp::new(processor));
+        self.mode = Mode::Encode;
+        self.encode = Some(bitrate);
+        self.capacity = self.decoded_capacity;
+        self.shared.converted.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -718,6 +916,14 @@ impl Worker {
         }
         self.pending.drain(..samples);
         self.pending_start = end48;
+        if self.lead > 0 {
+            self.shared.lock().recycle(data);
+            self.lead -= 1;
+            if self.lead == 0 {
+                self.release();
+            }
+            return Ok(());
+        }
         self.push(Item::Audio(Chunk {
             data,
             end48,
@@ -760,7 +966,7 @@ impl Worker {
             return Ok(None);
         }
         match self.next_packet()? {
-            Some(packet) => self.consume(&packet)?,
+            Some(packet) => self.consume(packet)?,
             None => self.drain()?,
         }
         Ok(Some(false))
@@ -811,6 +1017,21 @@ impl Worker {
     fn handle(&mut self, command: Command, failure: &mut Option<AudioError>, done: &mut bool) {
         match command {
             Command::Processor(processor) => self.set_processor(processor),
+            Command::Renew => {
+                if let Err(error) = self.renew() {
+                    *failure = Some(error.clone());
+                    self.push(Item::Failed(error));
+                    *done = true;
+                }
+            }
+            Command::Convert {
+                processor,
+                bitrate,
+                reply,
+            } => {
+                // Whoever asked opens the source anew after an error.
+                let _ = reply.send(self.convert(processor, bitrate));
+            }
             Command::Cuts(cuts) => {
                 self.cuts = cuts;
                 self.cuts.from(self.decoded_to());
