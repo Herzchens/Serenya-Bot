@@ -67,6 +67,27 @@ pub(super) fn match_mode(text: &str) -> Option<MatchMode> {
     }
 }
 
+/// Tells a session that a song is being looked up, for as long as this lives.
+struct Awaited(SessionHandle);
+
+impl Awaited {
+    /// None for a session that has ended.
+    async fn new(session: SessionHandle) -> Option<Self> {
+        session.run(|state, _| state.on_lookup(true)).await.ok()?;
+        Some(Self(session))
+    }
+}
+
+impl Drop for Awaited {
+    fn drop(&mut self) {
+        let session = self.0.clone();
+        crate::logging::spawn(async move {
+            // A closed session waits for nothing.
+            let _ = session.post(|state, _| state.on_lookup(false)).await;
+        });
+    }
+}
+
 impl App {
     /// Shared media options, falling back to the caller's preferences.
     pub(super) async fn request(
@@ -238,6 +259,11 @@ impl App {
     }
 
     async fn play_request(&self, caller: Caller, request: Request) -> Outcome {
+        // The queue may end before the song is found.
+        let _awaited = match self.session(caller.guild).await {
+            Some(session) => Awaited::new(session).await,
+            None => None,
+        };
         let mode = request.options.mode;
         let find = async {
             let asked = Instant::now();

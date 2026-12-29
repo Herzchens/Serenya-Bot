@@ -290,6 +290,10 @@ pub struct SessionState {
     /// The song after which the queue was empty, until something plays again or
     /// somebody ends the music.
     ended_with: Option<TrackInfo>,
+    /// Requests for songs that are still being looked up.
+    awaited: usize,
+    /// The queue ended meanwhile, which is told when nothing comes of them.
+    end_untold: bool,
     /// What autoplay suggested last, so that one that was removed or did not
     /// play does not return.
     suggested: VecDeque<Suggestion>,
@@ -357,6 +361,8 @@ impl SessionState {
             sleep_token: 0,
             autoplay_token: 0,
             ended_with: None,
+            awaited: 0,
+            end_untold: false,
             suggested: VecDeque::new(),
             turn: 0,
             skips: Vec::new(),
@@ -608,6 +614,7 @@ impl SessionState {
             return;
         };
         self.ended_with = None;
+        self.end_untold = false;
         self.idle_token += 1;
         self.emit(Effect::Disarm(TimerKind::Idle));
         self.checkpoint = position;
@@ -909,12 +916,36 @@ impl SessionState {
             && self.channel.is_some()
         {
             self.suggest(seed, false);
-        } else if self.channel.is_some() {
+        } else if self.awaited > 0 {
+            self.end_untold = true;
+        } else {
+            self.tell_ended();
+        }
+    }
+
+    fn tell_ended(&mut self) {
+        if self.channel.is_some() {
             self.tell(
                 "queue_ended",
                 Event::QueueEnded,
                 crate::tr!("notice.queue_ended"),
             );
+        }
+    }
+
+    /// Somebody's request for a song is being looked up, or no longer is.
+    pub fn on_lookup(&mut self, begins: bool) {
+        if begins {
+            self.awaited += 1;
+            return;
+        }
+        self.awaited = self.awaited.saturating_sub(1);
+        if self.awaited == 0
+            && std::mem::take(&mut self.end_untold)
+            && self.ended_with.is_some()
+            && self.queue.current().is_none()
+        {
+            self.tell_ended();
         }
     }
 

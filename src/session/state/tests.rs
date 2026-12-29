@@ -1169,3 +1169,31 @@ fn songs_that_wait_are_played_when_the_station_breaks_off() {
     assert_eq!(current(&s), "song");
     assert!(armed(&s.take_effects(), TimerKind::Station).is_none());
 }
+
+/// The end was announced, and the song somebody had asked for came after it.
+#[test]
+fn the_end_of_the_queue_waits_for_songs_that_are_being_looked_up() {
+    let ended = |s: &mut SessionState| {
+        let text = crate::language::text("notice.queue_ended", &[]);
+        notices(&s.take_effects()).contains(&text.as_str())
+    };
+    let mut s = playing(&[ALICE], &[("a", ALICE)]);
+    s.on_lookup(true);
+    s.on_lookup(true);
+    s.on_finished(s.generation());
+    assert!(!ended(&mut s));
+    s.play(actor(ALICE), vec![entry("b", ALICE)]).unwrap();
+    s.on_lookup(false);
+    s.on_lookup(false);
+    assert!(!ended(&mut s), "it goes on");
+
+    // Nothing was found.
+    s.on_lookup(true);
+    s.on_finished(s.generation());
+    assert!(!ended(&mut s));
+    s.on_lookup(false);
+    assert!(ended(&mut s));
+    s.on_lookup(true);
+    s.on_lookup(false);
+    assert!(!ended(&mut s), "once is enough");
+}

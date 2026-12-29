@@ -17,7 +17,7 @@ use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 
-use super::autoplay::{another_lead, first_unheard};
+use super::autoplay::{another_lead, first_found, first_unheard};
 use super::timings::Stage;
 use super::{Player, Playing, Services, Voice};
 use crate::domain::perms::{Actor, Presence};
@@ -1742,6 +1742,45 @@ fn autoplay_does_not_repeat_a_song_under_another_address() {
     assert_eq!(first_unheard(radio(), &[video], &nobody).unwrap().id, "new");
     let live = song(ProviderId::YouTube, "live", "Song (Live at Wembley)");
     assert_eq!(first_unheard(radio(), &[live], &nobody).unwrap().id, "same");
+}
+
+/// Songs that lead nowhere were tried one after the other, for 15 s after the
+/// music had ended.
+#[tokio::test(start_paused = true)]
+async fn autoplay_does_not_wait_for_songs_that_lead_nowhere() {
+    let find = async |answers: &[(u64, Option<&'static str>)]| {
+        let began = tokio::time::Instant::now();
+        let lookups = answers.iter().map(|&(ms, found)| {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                found
+            }) as futures_util::future::BoxFuture<'_, _>
+        });
+        let found = first_found(lookups.collect()).await;
+        (found, began.elapsed().as_millis())
+    };
+    // One that answers in time is the only one asked.
+    assert_eq!(
+        find(&[(900, Some("a")), (0, Some("b"))]).await,
+        (Some("a"), 900)
+    );
+    assert_eq!(
+        find(&[(500, None), (900, Some("b"))]).await,
+        (Some("b"), 1400)
+    );
+    let slow = [(5000, None), (5000, None), (5000, None), (900, Some("d"))];
+    assert_eq!(find(&slow).await, (Some("d"), 1200 * 3 + 900 + 1500));
+    // The song that says best what is wanted has a little longer.
+    assert_eq!(
+        find(&[(2500, Some("a")), (300, Some("b"))]).await,
+        (Some("a"), 2500)
+    );
+    assert_eq!(
+        find(&[(9000, Some("a")), (300, Some("b"))]).await,
+        (Some("b"), 1200 + 300 + 1500)
+    );
+    assert_eq!(find(&[(5000, None), (100, None)]).await, (None, 5000));
+    assert_eq!(find(&[]).await, (None, 0));
 }
 
 /// Who listened to fast music all day and turned to calm music got fast music.

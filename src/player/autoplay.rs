@@ -4,6 +4,12 @@
 //! listened to fast music all day and turns to calm music wants calm music.
 
 use std::collections::HashSet;
+use std::pin::Pin;
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
+use futures_util::stream::FuturesUnordered;
 
 use resonare::matching::verify;
 use resonare::{TrackInfo, Verdict};
@@ -20,6 +26,63 @@ const SEEDS: usize = 2;
 const AS_GOOD: usize = 5;
 /// The newest songs of a listening history it goes by.
 const FROM_HISTORY: usize = 20;
+
+/// A song mostly leads on within this long. The next one is then tried too.
+const OVERLAP: Duration = Duration::from_millis(1200);
+/// How long an answer waits for those of songs that say better what is wanted.
+const GRACE: Duration = Duration::from_millis(1500);
+
+/// What the first of `lookups` finds that finds anything. Each starts when the
+/// one before has failed or taken a while, and all go on until one is chosen.
+pub(super) async fn first_found<T>(lookups: Vec<BoxFuture<'_, Option<T>>>) -> Option<T> {
+    let mut waiting = lookups.into_iter().enumerate();
+    let mut running = FuturesUnordered::new();
+    // Those before it are still looked up.
+    let mut best: Option<(usize, T)> = None;
+    let mut pending: Vec<usize> = Vec::new();
+    let mut timer: Pin<Box<tokio::time::Sleep>> = Box::pin(tokio::time::sleep(OVERLAP));
+    let mut start = true;
+    loop {
+        if std::mem::take(&mut start)
+            && best.is_none()
+            && let Some((at, lookup)) = waiting.next()
+        {
+            pending.push(at);
+            running.push(async move { (at, lookup.await) });
+            timer.as_mut().reset(tokio::time::Instant::now() + OVERLAP);
+        }
+        if let Some((at, found)) = best.take_if(|(at, _)| pending.iter().all(|p| p > at)) {
+            tracing::debug!(at, "autoplay found a song");
+            return Some(found);
+        }
+        if pending.is_empty() {
+            return None;
+        }
+        tokio::select! {
+            Some((at, found)) = running.next() => {
+                pending.retain(|p| *p != at);
+                match found {
+                    Some(found) if best.as_ref().is_none_or(|(b, _)| at < *b) => {
+                        if best.is_none() {
+                            timer.as_mut().reset(tokio::time::Instant::now() + GRACE);
+                        }
+                        best = Some((at, found));
+                    }
+                    Some(_) => {}
+                    None => start = true,
+                }
+            }
+            () = &mut timer => {
+                if let Some((_, found)) = best {
+                    return Some(found);
+                }
+                start = true;
+                // Until there is something new to wait for.
+                timer.as_mut().reset(tokio::time::Instant::now() + OVERLAP);
+            }
+        }
+    }
+}
 
 /// The first of `tracks` that is none of `heard`, also under another address.
 /// One by an artist of `liked` goes first if it is about as good.
@@ -90,38 +153,55 @@ impl Services {
             None => Vec::new(),
         };
         let liked: HashSet<String> = known.iter().flat_map(artists).collect();
-        if let Some(newest) = own.first() {
-            let around = self.around(newest).await;
-            if let Some(lead) = another_lead(&own, turn, &around)
-                && let Some(found) = self.follow(lead, &heard, &liked).await
-            {
-                return Some(found);
-            }
-            if let Some(found) = first_unheard(around, &heard, &liked) {
-                return Some((found, key_of(newest)));
-            }
-        }
         // All of those are known. What played last is nearer to them than what
         // was added long before.
         let newest = own.first().map(key_of);
         let lately = heard.iter().rev().take(SEEDS);
         let before = own.iter().skip(1).take(SEEDS);
+        let mut seeds: Vec<&TrackInfo> = Vec::new();
         for seed in lately.chain(before) {
             let key = key_of(seed);
-            if Some(&key) == newest.as_ref() || tired.contains(&key) {
-                continue;
+            let known = seeds.iter().any(|seed| key_of(seed) == key);
+            if !known && Some(&key) != newest.as_ref() && !tired.contains(&key) {
+                seeds.push(seed);
             }
-            if let Some(found) = self.follow(seed, &heard, &liked).await {
-                return Some(found);
-            }
+        }
+        let (heard, liked) = (&heard, &liked);
+        let mut lookups: Vec<BoxFuture<'_, _>> = Vec::with_capacity(seeds.len() + 1);
+        if let Some(newest) = own.first() {
+            lookups.push(Box::pin(self.near(newest, &own, turn, heard, liked)));
+        }
+        for seed in seeds {
+            lookups.push(Box::pin(self.follow(seed, heard, liked)));
+        }
+        if let Some(found) = first_found(lookups).await {
+            return Some(found);
         }
         tired.extend(own.iter().map(key_of));
-        for seed in self.history_seeds(known, turn, &tired).await {
-            if let Some(found) = self.follow(&seed, &heard, &liked).await {
-                return Some(found);
-            }
+        let seeds = self.history_seeds(known, turn, &tired).await;
+        let mut lookups: Vec<BoxFuture<'_, _>> = Vec::with_capacity(seeds.len());
+        for seed in &seeds {
+            lookups.push(Box::pin(self.follow(seed, heard, liked)));
         }
-        None
+        first_found(lookups).await
+    }
+
+    /// Goes by the newest song, or by one like it when it is that one's turn.
+    async fn near(
+        &self,
+        newest: &TrackInfo,
+        own: &[TrackInfo],
+        turn: usize,
+        heard: &[TrackInfo],
+        liked: &HashSet<String>,
+    ) -> Option<(TrackInfo, TrackKey)> {
+        let around = self.around(newest).await;
+        if let Some(lead) = another_lead(own, turn, &around)
+            && let Some(found) = self.follow(lead, heard, liked).await
+        {
+            return Some(found);
+        }
+        first_unheard(around, heard, liked).map(|found| (found, key_of(newest)))
     }
 
     async fn follow(
