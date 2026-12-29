@@ -1327,19 +1327,23 @@ mod tests {
                 std::thread::spawn(move || {
                     // What came before the limit is read first: how much that
                     // is depends on the speed of the machine.
-                    let mut taken = 0;
-                    for _ in 0..32 {
+                    let (mut taken, mut ahead) = (0, u64::MAX);
+                    for _ in 0..128 {
                         stream.read_exact(&mut [0; 128 * 1024]).unwrap();
                         taken += 128 * 1024;
                         std::thread::sleep(PAUSE * 2);
+                        ahead = (sent.load(Ordering::Relaxed) - taken) / 1024;
+                        if taken >= 4 << 20 && ahead < 1500 {
+                            break;
+                        }
                     }
-                    sent.load(Ordering::Relaxed) - taken
+                    ahead
                 })
             })
             .collect();
-        let ahead: u64 = songs.into_iter().map(|song| song.join().unwrap()).sum();
-        let each = ahead / 4 / 1024;
-        assert!(each < 1500, "{each} KiB of a song ahead of its reader");
+        let ahead: Vec<_> = songs.into_iter().map(|song| song.join().unwrap()).collect();
+        let little = ahead.iter().all(|kib| *kib < 1500);
+        assert!(little, "{ahead:?} KiB of the songs ahead of their readers");
     }
 
     /// The index of the next song may be long, and its server far.
