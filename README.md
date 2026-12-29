@@ -10,7 +10,7 @@ A full-featured Discord music bot, engineered for efficiency.
 [![Rust](https://img.shields.io/badge/Rust-1.100.1-B7410E)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/github/license/Herzchens/Serenya-Bot?label=License&color=3B82F6)](LICENSE)
 
-[Install](#-installation) · [Features](#-features) · [Providers](#supported-providers) · [Commands](#commands) · [Configuration](#configuration) · [Performance](#-performance) · [FAQ](#-faq) · [Issues](https://github.com/Herzchens/Serenya-Bot/issues)
+[Try it](#-try-it-first) · [Install](#-installation) · [Features](#-features) · [Providers](#supported-providers) · [Commands](#commands) · [Configuration](#configuration) · [Performance](#-performance) · [FAQ](#-faq) · [Issues](https://github.com/Herzchens/Serenya-Bot/issues)
 
 </div>
 
@@ -27,6 +27,20 @@ Search across music catalogs, manage queues and personal libraries, customize th
 - **Up to 10 bot accounts** in one process, with separate voice sessions and queues.
 - **50 audio effects** with per-user profiles, plus tempo and pitch control.
 - **English and Vietnamese** built in; each person can choose the language of their answers.
+
+## 🎧 Try it first
+
+Hearing is believing. Before you host anything yourself, invite Serenya to your server, join a voice channel, play a few songs and judge with your own ears.
+
+| Bot | Invite |
+| --- | --- |
+| Serenya Serenata | [Add to Discord](https://discord.com/oauth2/authorize?client_id=1221358862007931011) |
+| Serenya Allegro | [Add to Discord](https://discord.com/oauth2/authorize?client_id=1578515475112140972) |
+| Serenya Adagio | [Add to Discord](https://discord.com/oauth2/authorize?client_id=1579406835520249889) |
+
+One is enough to start. Each bot plays in one voice channel of a server at a time, so invite more of them to listen in several channels at once. Type `/play` and the name of a song, or `/help` to look around.
+
+These bots run on the author's server and restart now and then for updates. If you like what you hear, [host your own](#-installation).
 
 ## 📦 Installation
 
