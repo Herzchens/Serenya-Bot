@@ -122,8 +122,7 @@ pub(crate) fn save(tx: &Transaction<'_>, user_id: u64, s: &UserSettings) -> Resu
 impl Store {
     /// Defaults when the user has saved nothing.
     pub async fn user_settings(&self, user_id: u64) -> Result<UserSettings> {
-        self.read(move |tx| Ok(load(tx, user_id)?.unwrap_or_default()))
-            .await
+        self.known(&self.users, user_id, load).await
     }
 
     /// Atomic read-modify-write.
@@ -131,7 +130,7 @@ impl Store {
     where
         F: FnOnce(&mut UserSettings) + Send + 'static,
     {
-        self.write(move |tx| {
+        self.change_known(&self.users, user_id, "FULL", move |tx| {
             let mut settings = load(tx, user_id)?.unwrap_or_default();
             change(&mut settings);
             settings.validate()?;
@@ -144,25 +143,28 @@ impl Store {
     /// Keeps the filters of a user. They are switched while music plays and
     /// heard at once, so this does not wait for the disk.
     pub async fn set_filter_profile(&self, user_id: u64, profile: Option<String>) -> Result<()> {
-        self.write_soon(move |tx| {
+        self.change_known(&self.users, user_id, "NORMAL", move |tx| {
             let mut settings = load(tx, user_id)?.unwrap_or_default();
             settings.filter_profile = profile;
             settings.validate()?;
-            save(tx, user_id, &settings)
+            save(tx, user_id, &settings)?;
+            Ok(settings)
         })
-        .await
+        .await?;
+        Ok(())
     }
 
     /// Restores defaults, including the filter profile. Playlists, favorites
     /// and history are not touched.
     pub async fn reset_user_settings(&self, user_id: u64) -> Result<()> {
-        self.write(move |tx| {
+        self.change_known(&self.users, user_id, "FULL", move |tx| {
             tx.execute(
                 "DELETE FROM user_settings WHERE user_id = ?1",
                 [db_id(user_id)],
             )?;
-            Ok(())
+            Ok(UserSettings::default())
         })
-        .await
+        .await?;
+        Ok(())
     }
 }

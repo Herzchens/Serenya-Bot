@@ -249,8 +249,7 @@ pub struct Stay {
 impl Store {
     /// Defaults when the guild has never been configured.
     pub async fn guild_settings(&self, guild_id: u64) -> Result<GuildSettings> {
-        self.read(move |tx| Ok(load(tx, guild_id)?.unwrap_or_default()))
-            .await
+        self.known(&self.guilds, guild_id, load).await
     }
 
     /// Atomic read-modify-write. Only changed fields are validated.
@@ -259,7 +258,7 @@ impl Store {
         F: FnOnce(&mut GuildSettings) + Send + 'static,
     {
         let limits = self.limits;
-        self.write(move |tx| {
+        self.change_known(&self.guilds, guild_id, "FULL", move |tx| {
             let old = load(tx, guild_id)?.unwrap_or_default();
             let mut new = old.clone();
             change(&mut new);
@@ -274,8 +273,13 @@ impl Store {
 
     /// Restores default settings; statistics are kept.
     pub async fn reset_guild_settings(&self, guild_id: u64) -> Result<()> {
-        self.write(move |tx| save(tx, guild_id, &GuildSettings::default()))
-            .await
+        self.change_known(&self.guilds, guild_id, "FULL", move |tx| {
+            let settings = GuildSettings::default();
+            save(tx, guild_id, &settings)?;
+            Ok(settings)
+        })
+        .await?;
+        Ok(())
     }
 
     /// Whether the account `application` has 24/7 mode in `guild`.

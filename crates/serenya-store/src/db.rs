@@ -11,7 +11,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::config::{Config, LimitsConfig, VoiceConfig};
 use crate::error::{Error, Result};
+use crate::guild::GuildSettings;
+use crate::known::Known;
 use crate::schema;
+use crate::user::UserSettings;
 
 const QUEUE_DEPTH: usize = 64;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -70,6 +73,8 @@ pub struct Store {
     tx: mpsc::Sender<Message>,
     pub(crate) limits: StoreLimits,
     pub(crate) imports: Arc<Mutex<HashSet<u64>>>,
+    pub(crate) guilds: Arc<Known<GuildSettings>>,
+    pub(crate) users: Arc<Known<UserSettings>>,
 }
 
 impl std::fmt::Debug for Store {
@@ -136,6 +141,8 @@ impl Store {
             tx,
             limits,
             imports: Arc::default(),
+            guilds: Arc::default(),
+            users: Arc::default(),
         })
     }
 
@@ -209,14 +216,8 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.call(move |conn| {
-            conn.pragma_update(None, "synchronous", synchronous)?;
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let value = operation(&tx)?;
-            tx.commit()?;
-            Ok(value)
-        })
-        .await
+        self.call(move |conn| committed(conn, synchronous, operation))
+            .await
     }
 
     /// Runs `operation` on one consistent snapshot.
@@ -231,6 +232,19 @@ impl Store {
         })
         .await
     }
+}
+
+/// What `operation` returned, once its changes are in the database.
+pub(crate) fn committed<T>(
+    conn: &mut Connection,
+    synchronous: &str,
+    operation: impl FnOnce(&Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    conn.pragma_update(None, "synchronous", synchronous)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let value = operation(&tx)?;
+    tx.commit()?;
+    Ok(value)
 }
 
 fn connect(path: Option<&Path>) -> Result<Connection> {
