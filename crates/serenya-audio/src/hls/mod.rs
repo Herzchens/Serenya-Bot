@@ -247,7 +247,7 @@ pub(crate) struct HlsStream {
     /// The next playlist, once all of this one was fetched.
     reload: Option<JoinHandle<Result<Reload, AudioError>>>,
     loaded: Instant,
-    /// An advertisement was left out, and the programme begins at the edge.
+    /// After an advertisement, the programme begins at the edge.
     at_edge: bool,
     last_progress: Instant,
     fault: Fault,
@@ -329,18 +329,13 @@ impl HlsStream {
     /// Reloads a live playlist until it has something new.
     fn refresh(&mut self) -> Result<Option<Segment>, AudioError> {
         loop {
-            while let Some(segment) = self.pending_segment() {
-                if !segment.advert {
-                    if self.at_edge && !self.has_reserve(segment.sequence) {
-                        break;
-                    }
-                    self.at_edge = false;
-                    self.fetch.tell_advert(false);
-                    return Ok(Some(segment));
-                }
-                self.at_edge = true;
-                self.next_sequence = segment.sequence + 1;
-                self.last_progress = Instant::now();
+            let ready = self.pending_segment().filter(|segment| {
+                !self.at_edge || segment.advert || self.has_reserve(segment.sequence)
+            });
+            if let Some(segment) = ready {
+                self.at_edge = segment.advert;
+                self.fetch.tell_advert(segment.advert);
+                return Ok(Some(segment));
             }
             if self.media.ended {
                 return Ok(None);
@@ -349,9 +344,6 @@ impl HlsStream {
                 Duration::try_from_secs_f64(self.media.target_duration).unwrap_or_default();
             if self.last_progress.elapsed() > stall_after(target) {
                 return Err(AudioError::Network("live playlist stalled".into()));
-            }
-            if self.at_edge {
-                self.fetch.tell_advert(true);
             }
             match self.next_playlist()? {
                 (Playlist::Media(media), url) => {
@@ -411,8 +403,7 @@ impl HlsStream {
                 Playlist::Media(media) => media.segments.iter().find(|s| s.sequence >= next),
                 Playlist::Master(_) => None,
             };
-            let next = (segment.filter(|segment| !segment.advert))
-                .map(|segment| segment_ahead(&fetch, segment));
+            let next = segment.map(|segment| segment_ahead(&fetch, segment));
             Ok(Reload {
                 playlist,
                 url,
@@ -456,7 +447,6 @@ impl HlsStream {
 
     fn prefetch_next(&mut self) {
         match self.pending_segment() {
-            Some(segment) if segment.advert => {}
             Some(segment) => self.prefetch = Some(segment_ahead(&self.fetch, &segment)),
             None if self.media.ended => {}
             None => self.reload_ahead(),
@@ -483,6 +473,12 @@ impl HlsStream {
                 }
                 // A live segment can leave the window before it is fetched.
                 Err(AudioError::HttpStatus(404)) if !self.media.ended => continue,
+                Err(AudioError::Stopped) => return Err(AudioError::Stopped),
+                // The programme does not end with an advertisement that fails.
+                Err(error) if segment.advert => {
+                    tracing::debug!(%error, "left an advertisement out");
+                    self.last_progress = Instant::now();
+                }
                 Err(e) => return Err(e),
             }
         };

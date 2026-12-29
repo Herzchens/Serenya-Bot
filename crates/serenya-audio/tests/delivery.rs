@@ -550,10 +550,13 @@ async fn live_hls_is_refreshed_until_it_ends() {
 }
 
 /// Before the programme and in the middle of it. The advertisements are
-/// segments that do not exist, so fetching one would fail.
+/// segments that the server refuses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn advertisements_put_into_live_hls_are_left_out() {
+async fn an_advertisement_that_fails_does_not_end_live_hls() {
     let server = Server::start(|request| {
+        if request.path == "/nowhere.ts" {
+            return Reply::status(403);
+        }
         if request.path != "/live.m3u8" {
             return Reply::ranged(&fixture(&request.path[1..]), request);
         }
@@ -590,17 +593,22 @@ async fn advertisements_put_into_live_hls_are_left_out() {
     );
     let played = seconds(&audio);
     assert!((2.8..3.3).contains(&played), "{played}");
-    let fetched = server.log.lock().unwrap();
-    assert!(fetched.iter().all(|r| !r.path.contains("nowhere")));
 }
 
 /// A live playlist as Twitch has it: segments much shorter than the target it
 /// names, each listed once it is over, for as long as `WINDOW` says.
-/// `adverts` is when a break begins and ends, in segments.
+/// `adverts` is when a break begins and ends, in segments. None of them is there.
 async fn broadcast(adverts: &'static [(u64, u64)]) -> Server {
+    broadcast_with("nowhere.ts", adverts).await
+}
+
+async fn broadcast_with(file: &'static str, adverts: &'static [(u64, u64)]) -> Server {
     const WINDOW: u64 = 15;
     let began = Instant::now();
     Server::start(move |request| {
+        if request.path == "/nowhere.ts" {
+            return Reply::status(403);
+        }
         if request.path != "/live.m3u8" {
             let name = request.path.split('?').next().unwrap_or_default();
             return Reply::ranged(&fixture(&name[1..]), request);
@@ -616,7 +624,7 @@ async fn broadcast(adverts: &'static [(u64, u64)]) -> Server {
         }
         for n in first..newest {
             playlist.push_str(&match advert(n) {
-                true => "#EXTINF:1,Amazon|1\nnowhere.ts\n".to_owned(),
+                true => format!("#EXTINF:1,Amazon|1\n{file}\n"),
                 false => format!("#EXTINF:1,live\nhls_ts/seg{}.ts?{n}\n", n % 3),
             });
         }
@@ -786,11 +794,24 @@ async fn live_hls_goes_on_without_gaps_after_an_advertisement() {
     assert_eq!(gaps(&server, 15).await, (vec![], vec![true, false]));
 }
 
+/// It is of another kind than the programme, and heard at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_advertisement_that_cannot_be_avoided_is_heard() {
+    let server = broadcast_with("hls_other/seg.ts", &[(0, 20)]).await;
+    let began = Instant::now();
+    let (missed, told) = gaps(&server, 20).await;
+    assert!(began.elapsed() < Duration::from_secs(23), "it began late");
+    // The programme may begin after a single silence.
+    let whole = missed.windows(2).all(|pair| pair[0] + 1 == pair[1]);
+    assert!(whole && missed.len() <= 3, "{missed:?}");
+    assert_eq!(told, [true, false]);
+}
+
 /// One in the middle is over before what was fetched is, or a single silence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_advertisement_in_the_middle_of_live_hls_is_one_silence_at_most() {
     let server = broadcast(&[(15, 20)]).await;
-    assert_eq!(gaps(&server, 20).await, (vec![], vec![]));
+    assert_eq!(gaps(&server, 20).await, (vec![], vec![true, false]));
     let server = broadcast(&[(15, 33)]).await;
     let (missed, told) = gaps(&server, 35).await;
     let whole = missed.windows(2).all(|pair| pair[0] + 1 == pair[1]);

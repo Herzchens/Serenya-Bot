@@ -276,7 +276,7 @@ pub struct SessionState {
     seekable: bool,
     /// What a broadcaster says it plays now.
     on_air: Option<String>,
-    /// A live stream has an advertisement now, which is left out.
+    /// A live stream has an advertisement now.
     advert: bool,
     /// How much of the track is left out because it is not music.
     left_out: Duration,
@@ -831,8 +831,8 @@ impl SessionState {
         }
     }
 
-    /// An advertisement in the stream of `generation` begins or ends. It is
-    /// silent meanwhile, for half a minute and more.
+    /// An advertisement in the stream of `generation` begins or ends. It
+    /// may come with gaps, which are not the fault of the connection.
     pub fn on_advert(&mut self, generation: u64, now: bool) {
         if generation != self.generation || self.queue.current().is_none() {
             return;
