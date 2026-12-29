@@ -2256,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "serenya"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "serenya-audio"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "aes",
  "bytes",
@@ -2317,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "serenya-dsp"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "dhat",
  "realfft",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "serenya-store"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "rand",
  "resonare",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "serenya-testkit"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "resonare",
  "serenya-audio",

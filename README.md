@@ -14,7 +14,7 @@ A full-featured Discord music bot, engineered for efficiency.
 
 </div>
 
-Serenya is a self-hosted music bot for Discord, written in Rust. Version 2.0 is a rewrite that brings media resolution, audio processing, Discord voice transport and bot functionality into one application. It is designed for both small private servers and deployments with multiple simultaneous listening sessions, with built-in English and Vietnamese interfaces.
+Serenya is a self-hosted music bot for Discord, written in Rust. Version 2 is a rewrite that brings media resolution, audio processing, Discord voice transport and bot functionality into one application. It is designed for both small private servers and deployments with multiple simultaneous listening sessions, with built-in English and Vietnamese interfaces.
 
 Search across music catalogs, manage queues and personal libraries, customize the sound of your tracks, and run multiple Discord bot accounts without deploying a separate audio server. [Resonare](https://github.com/Herzchens/resonare) is the built-in Rust library that finds recordings, metadata and playable audio sources; audio is decoded and processed in-process, without requiring FFmpeg or yt-dlp at runtime.
 
@@ -26,7 +26,7 @@ Search across music catalogs, manage queues and personal libraries, customize th
 - **Light on resources.** In our full-bot benchmark (25 concurrent players, development build, simulated Discord), Serenya used about 0.03 CPU cores and 13 MiB of memory. [Methodology and limits →](#-performance)
 - **Up to 10 bot accounts** in one process, with separate voice sessions and queues.
 - **50 audio effects** with per-user profiles, plus tempo and pitch control.
-- **English and Vietnamese** built in.
+- **English and Vietnamese** built in; each person can choose the language of their answers.
 
 ## 📦 Installation
 
@@ -42,9 +42,9 @@ Check [GitHub Releases](https://github.com/Herzchens/Serenya-Bot/releases) for p
 
 | Platform | Asset | Minimum target |
 | --- | --- | --- |
-| Windows x86-64 | `serenya_v2.0.0_windows.exe` | Windows 10 |
-| Linux x86-64 | `serenya_v2.0.0_linux.tar.gz` | glibc 2.35 (Ubuntu 22.04, Debian 12) |
-| macOS Intel & Apple Silicon | `serenya_v2.0.0_macOS.dmg` | macOS 11 |
+| Windows x86-64 | `serenya_v2.1.0_windows.exe` | Windows 10 |
+| Linux x86-64 | `serenya_v2.1.0_linux.tar.gz` | glibc 2.35 (Ubuntu 22.04, Debian 12) |
+| macOS Intel & Apple Silicon | `serenya_v2.1.0_macOS.dmg` | macOS 11 |
 
 > [!IMPORTANT]
 > Release binaries are not publisher-signed or notarized (the macOS binary has an ad-hoc signature). Verify the downloaded asset against the SHA-256 hash and build provenance in the release before running it. Windows and macOS may display security warnings.
@@ -84,13 +84,13 @@ Serenya creates its SQLite database when needed and includes translations and em
 Open PowerShell in the directory containing the downloaded executable:
 
 ```powershell
-.\serenya_v2.0.0_windows.exe config init
+.\serenya_v2.1.0_windows.exe config init
 ```
 
 Edit the generated `config.yml`, then run:
 
 ```powershell
-.\serenya_v2.0.0_windows.exe run
+.\serenya_v2.1.0_windows.exe run
 ```
 
 #### Linux
@@ -98,7 +98,7 @@ Edit the generated `config.yml`, then run:
 Check your glibc version with `ldd --version` (2.35 or newer is required for the prebuilt Linux binary).
 
 ```bash
-tar -xzf serenya_v2.0.0_linux.tar.gz
+tar -xzf serenya_v2.1.0_linux.tar.gz
 cd Serenya-Linux
 ./serenya config init
 ```
@@ -111,7 +111,7 @@ Edit `config.yml`, then:
 
 #### macOS
 
-1. Verify the DMG against its published release checksum using `shasum -a 256 serenya_v2.0.0_macOS.dmg` in the download directory.
+1. Verify the DMG against its published release checksum using `shasum -a 256 serenya_v2.1.0_macOS.dmg` in the download directory.
 2. Open the DMG, copy its contents to a writable folder, and change to that folder in Terminal.
 3. If Gatekeeper blocks the verified binary when you try to run it, check **System Settings → Privacy & Security → Open Anyway**, if offered. Follow [Apple's guidance](https://support.apple.com/en-us/102445). If macOS reports damage or malware, re-download and investigate instead of bypassing the warning. Keep Gatekeeper enabled.
 
@@ -190,7 +190,7 @@ This is an example service unit, rather than a bundled installer.
 
 ### Docker
 
-From the first release after v2.0.0 on, `ghcr.io/herzchens/serenya-bot` has an image of each release for x86-64 and ARM64. It has no shell and does not run as root. The configuration and the database are in `/data`, here a folder of your own:
+`ghcr.io/herzchens/serenya-bot` has an image of each release for x86-64 and ARM64. It has no shell and does not run as root. The configuration and the database are in `/data`, here a folder of your own:
 
 ```bash
 mkdir serenya && cd serenya
@@ -217,7 +217,7 @@ docker compose logs -f
 
 ### Updating
 
-From the first release after v2.0.0 on, `serenya update` replaces the program with the newest release from this repository. It checks the SHA-256 that GitHub gives for the file and starts the new version once before anything is replaced. The old version stays beside it with `.old` at the end of its name. `serenya update --check` only looks.
+`serenya update` replaces the program with the newest release from this repository. It checks the SHA-256 that GitHub gives for the file and starts the new version once before anything is replaced. The old version stays beside it with `.old` at the end of its name. `serenya update --check` only looks.
 
 A new version may change the database, so stop the bot and [back the database up](docs/CONFIGURATION.md) first. With the service above:
 
@@ -264,7 +264,7 @@ Serenya combines playback, discovery, library management and administration in o
 ### Discovery & recording matching
 
 - **Multi-provider discovery:** search tracks, albums, artists, playlists and videos where the selected provider supports them. Play, queue next or save a result from the selection interface.
-- **Recording preferences:** choose from 24 vocal-language options, eight recording versions (original, cover, remix, live, instrumental, sped-up, slowed and acoustic), and three matching modes: `strict`, `exact` and `best`.
+- **Recording preferences:** choose from 24 vocal-language options, eight recording versions (original, cover, remix, live, instrumental, sped-up, slowed and acoustic), and three matching modes: `strict`, `exact` and `best`. When no source has exactly that recording, Serenya shows the closest ones to pick from.
 - **Audio fallback:** resolve metadata-only catalog links to a matching recording on a configured audio source. The provider supplying audio may differ from the original catalog.
 - **Internet radio:** find stations by name, genre, country or language. Live streams are subject to different seeking and duration constraints from recorded tracks.
 
@@ -272,15 +272,16 @@ Serenya combines playback, discovery, library management and administration in o
 
 - **Queue management:** remove individual entries, ranges or a user's queued tracks; move, swap, jump, shuffle, deduplicate or clear the queue. Repeat a track or the queue.
 - **Interactive queue:** paginated entries, All / Mine / Others / Autoplay filters, requester and source information, waiting duration and entry-specific actions.
-- **Now playing:** artwork, progress, playback status, active filters, transport buttons and an advanced menu for seeking, quality, 24/7, saving, history, reconnecting, refreshing and leaving.
+- **Now playing:** artwork, progress, playback status, active filters, transport and volume buttons and an advanced menu for seeking, quality, 24/7, saving, history, reconnecting, refreshing and leaving.
 - **Interactive safeguards:** caller-scoped selections, confirmation for destructive actions where applicable, and permission checks on interactive controls as well as commands.
 
 ### Audio engine & effects
 
 - **Native audio pipeline:** compatible streams encoded in Opus (Discord’s voice audio codec) can be forwarded without re-encoding (passthrough); other inputs are decoded, resampled and encoded in-process. Buffered streaming, shared decoding workers and prefetch help manage playback workloads.
-- **Format coverage:** WebM, Ogg, MP3, AAC, MP4/M4A, FLAC, WAV, MKA, MP2, AIFF, CAF and HLS are represented in the audio format test suite. Support depends on the actual codec/container combination.
+- **Format coverage:** WebM, Ogg, MP3, AAC (including HE-AAC), MP4/M4A, FLAC, WAV, MKA, MP2, AIFF, CAF and HLS are represented in the audio format test suite. Support depends on the actual codec/container combination.
 - **Personal effect profiles:** digital signal processing (DSP) provides 50 effects across six categories. Effects apply to tracks queued by the user who selected them; conflicting effects can be replaced after confirmation.
 - **Speed & transitions:** independent tempo adjustment from 0.1× to 3.0×, pitch effects, fade-in/out, smooth transitions and crossfade. Overlapping transitions require compatible adjacent profiles and suitable tracks. Smart Mix lines up the beats and the drums of both tracks, matches their tempo and loudness, and falls back to a smooth transition when they do not fit.
+- **Volume:** set it from 0% to 1000% with `/volume` or the volume row of the player, which also mutes.
 - **Output quality:** six presets from Performance to Max. The user's preference takes precedence over the guild default. Target bitrate does not guarantee delivered bitrate or restore detail missing from the source.
 
 #### Audio effects (50)
@@ -311,7 +312,7 @@ Availability is subject to the host's feature configuration and DSP resource bud
 
 - **Playlists:** create a collection from scratch or snapshot the current queue. Add recordings, remove entries, reorder, shuffle, deduplicate, play, clone, import and export. Control visibility with private, unlisted and public playlists.
 - **Favorites & listening history:** save favorites, play them as a collection, review or replay listening history, and clear or disable history. History retains up to 100 entries per user by default.
-- **Personal preferences:** store preferred provider, vocal language, matching mode, lyrics format, output quality and autoplay preference independently from guild settings.
+- **Personal preferences:** store the language of the bot's answers, preferred provider, vocal language, matching mode, lyrics format, output quality and autoplay preference independently from guild settings.
 - **Private replies:** personal library and history responses are delivered privately where supported by the command surface.
 
 ### Lyrics & automation
@@ -330,13 +331,18 @@ Availability is subject to the host's feature configuration and DSP resource bud
 ### Administration & self-hosting
 
 - **Guild controls:** configure command prefix, announcements (of each song that starts, also when it repeats), vote threshold, allowed text channels, queue limits, idle timeout, quality and autoplay defaults.
+- **Connection notices:** Serenya tells the listeners when the voice connection or the host is too unstable for smooth music. While packets get lost, it sends them more than once.
+- **Cleanup:** remove command messages and the bot's answers from up to 2,000 recent messages with `/cleanup`; player panels in use stay.
+- **Status:** shows under the bot's name how many people are listening with it, if you leave that on.
+- **Logging webhooks:** send warnings and errors to a Discord channel, and optionally a list of who asked for which song, separately for each bot account if you like.
 - **Operational tools:** list the servers the bot is in, inspect provider health, guild/voice diagnostics, active sessions, cache state and runtime statistics. Bot owners can run preflight (startup readiness checks), supported configuration reloads, maintenance and benchmarks. `/benchmark` samples the memory and CPU of the running process and attaches every sample as JSON; it tests providers and audio processing only when asked to with `probes`.
+- **Easy to keep current:** `serenya update` installs the newest release and keeps the old program beside it; container images are available for x86-64 and ARM64.
 - **Portable deployment:** embedded English and Vietnamese messages, custom TOML translations, bundled application emojis, SQLite persistence, a CLI for config initialization and validation, and provider credential management.
 - **Runtime safeguards:** startup capability checks, bounded caches, stream and DSP admission limits, timeouts and playback recovery. Discord voice transport supports DAVE end-to-end encryption.
 
 ## Supported providers
 
-Serenya uses Resonare to integrate **20 provider identifiers**. Not every music catalog supplies the audio that you hear.
+Serenya uses Resonare to integrate **22 provider identifiers**. Not every music catalog supplies the audio that you hear.
 
 **Metadata** is recording information such as title, artist, album, duration and artwork, when available. **Direct audio** comes from the selected provider itself. **Matched audio** comes from another configured audio provider after recording matching. A provider may offer both paths, depending on the recording and credentials.
 
@@ -418,7 +424,7 @@ Personal replies are private where supported. Buttons and menus have their own p
 
 ## Commands
 
-**88 registered command paths across 49 top-level commands and 13 categories.** All are registered as slash commands; 77 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
+**89 registered command paths across 50 top-level commands and 13 categories.** All are registered as slash commands; 78 also support prefix invocation, with a default prefix of `s.`. Mention-based invocation is supported for compatible commands. Availability depends on configuration, permissions and the command surface.
 
 | Category | Commands |
 | --- | --- |
@@ -426,7 +432,7 @@ Personal replies are private where supported. Buttons and menus have their own p
 | Voice (4) | `/join`, `/leave`, `/reconnect`, `/247` |
 | Queue (9) | `/queue`, `/remove`, `/move`, `/swap`, `/jump`, `/clear`, `/shuffle`, `/loop`, `/deduplicate` |
 | Discovery (1) | `/search` |
-| Audio (9) | `/filter`: `spatial`, `enhanced`, `reverb`, `stereo`, `speed`, `transition`, `panel`, `reset`; `/quality` |
+| Audio (10) | `/filter`: `spatial`, `enhanced`, `reverb`, `stereo`, `speed`, `transition`, `panel`, `reset`; `/volume`, `/quality` |
 | Playlist (16) | `/playlist`: `create`, `delete`, `rename`, `list`, `info`, `add`, `remove`, `move`, `swap`, `shuffle`, `deduplicate`, `play`, `import`, `export`, `clone`, `visibility` |
 | Personal (7) | `/favorite`: `add`, `remove`, `list`, `play`; `/history`: `show`, `replay`, `clear` |
 | Information (3) | `/nowplaying`, `/songinfo`, `/lyrics` |
@@ -446,7 +452,7 @@ The commented [configuration template](config.example.yml) is the reference for 
 | --- | --- |
 | `bot` | Tokens, additional accounts, owner, prefix, language, status |
 | `features` | DSP, lyrics, history, playlists, import and autoplay |
-| `resolver` | Providers, search and audio priority, markets, request limits |
+| `resolver` | Providers, search and audio priority, whether a search asks which result to play, markets, request limits |
 | `providers.credentials` | Optional or required provider credentials |
 | `cache` | TTL, entry counts, memory budgets and stream expiry margin |
 | `voice` | Idle timeout, empty-channel hold and reconnect cooldown |
