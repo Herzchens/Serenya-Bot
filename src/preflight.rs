@@ -283,8 +283,8 @@ async fn codecs() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Runs every permitted effect over a short tone, on as many threads as the
-/// host has cores for.
+/// Runs every permitted effect over a tone until something is heard, on as many
+/// threads as the host has cores for.
 async fn filters(config: &Config, budget: u32) -> Result<String, String> {
     let effects: Vec<Effect> = Effect::ALL
         .into_iter()
@@ -307,8 +307,12 @@ async fn filters(config: &Config, budget: u32) -> Result<String, String> {
 
 const FILTER_THREADS: usize = 4;
 
+/// Some effects collect most of a second before the first sound.
+const LONGEST_SILENCE: usize = 100;
+
 fn try_effects(effects: &[Effect], budget: u32) -> Result<(), String> {
-    let tone: Vec<f32> = (0..4_800)
+    // 20 ms, as in playback.
+    let tone: Vec<f32> = (0..960)
         .flat_map(|i| {
             let sample = (i as f32 * 0.0576).sin() * 0.5;
             [sample, sample]
@@ -317,16 +321,25 @@ fn try_effects(effects: &[Effect], budget: u32) -> Result<(), String> {
     let budget = Budget::new(budget);
     let mut output = Vec::new();
     for effect in effects {
+        let failed = |why: &dyn fmt::Display| format!("{}: {why}", effect.key());
         let mut profile = Profile::new();
-        profile
-            .on(*effect)
-            .map_err(|e| format!("{}: {e}", effect.key()))?;
-        let mut processor = serenya_dsp::Processor::new(&profile, &budget)
-            .map_err(|e| format!("{}: {e}", effect.key()))?;
-        output.clear();
-        processor.process(&tone, &mut output);
-        if !output.iter().all(|s| s.is_finite()) {
-            return Err(format!("{} produced invalid samples", effect.key()));
+        profile.on(*effect).map_err(|e| failed(&e))?;
+        let mut processor =
+            serenya_dsp::Processor::new(&profile, &budget).map_err(|e| failed(&e))?;
+        let mut heard = false;
+        for _ in 0..LONGEST_SILENCE {
+            output.clear();
+            processor.process(&tone, &mut output);
+            if !output.iter().all(|s| s.is_finite()) {
+                return Err(failed(&"produced invalid samples"));
+            }
+            heard = output.iter().any(|s| *s != 0.0);
+            if heard {
+                break;
+            }
+        }
+        if !heard {
+            return Err(failed(&"produced no sound"));
         }
     }
     Ok(())
