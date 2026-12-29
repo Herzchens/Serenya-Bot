@@ -982,6 +982,11 @@ figcaption {
   font-size: 0.8125rem;
 }
 
+/* The room for the header is for links and the keyboard. A click must not scroll the page. */
+.figure :is(select, input, button, summary):not(:focus-visible) {
+  scroll-margin-top: -8rem;
+}
+
 .controls > label:not(.check) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1980,6 +1985,13 @@ td a {
 
   .name .sub {
     display: none;
+  }
+}
+
+@media (width <= 48rem) {
+  /* A menu that is as wide as its value would change lines with it. */
+  .controls > label:not(.check) {
+    flex: 1 1 100%;
   }
 }
 
