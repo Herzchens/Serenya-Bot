@@ -5,7 +5,7 @@ use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime};
 
-use resonare::{Container, ProviderId};
+use resonare::{Container, MediaSource, ProviderId};
 use serenya_audio::{AudioError, Engine, EngineConfig, OpenOptions, PipelineEvent};
 use serenya_testkit::audio::*;
 use songbird::input::{Input, LiveInput};
@@ -624,6 +624,10 @@ async fn broadcast(adverts: &'static [(u64, u64)]) -> Server {
 /// Listens as the mixer does, one packet every 20 ms, and returns in which
 /// seconds there was nothing to hear.
 async fn gaps(server: &Server, listen: u64) -> (Vec<u64>, Vec<bool>) {
+    gaps_of(server.source("live.m3u8", Container::Unknown), listen).await
+}
+
+async fn gaps_of(source: MediaSource, listen: u64) -> (Vec<u64>, Vec<bool>) {
     // With the buffers of the bot.
     let engine = Engine::new(EngineConfig {
         allow_private_network: true,
@@ -643,7 +647,6 @@ async fn gaps(server: &Server, listen: u64) -> (Vec<u64>, Vec<bool>) {
         encode: Some(128_000),
         ..plain()
     };
-    let source = server.source("live.m3u8", Container::Unknown);
     let pipeline = engine.open(source, options).await.unwrap();
     let handle = pipeline.handle.clone();
     let mut heard = Consumer::new(pipeline.input, handle.clone()).await;
@@ -670,6 +673,16 @@ async fn gaps(server: &Server, listen: u64) -> (Vec<u64>, Vec<bool>) {
 async fn live_hls_with_short_segments_has_no_gaps() {
     let server = broadcast(&[]).await;
     assert_eq!(gaps(&server, 20).await, (vec![], vec![]));
+}
+
+/// Regression: what lets a stream be opened ends after twenty minutes at Twitch,
+/// and the stream was opened again then, with an advertisement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_hls_goes_on_after_the_right_to_open_it_ends() {
+    let server = broadcast(&[]).await;
+    let mut source = server.source("live.m3u8", Container::Unknown);
+    source.expires_at = Some(SystemTime::now() + Duration::from_secs(4));
+    assert_eq!(gaps_of(source, 15).await, (vec![], vec![]));
 }
 
 /// Regression: after an advertisement every segment was heard as soon as it was

@@ -210,13 +210,15 @@ impl Drop for HlsStream {
 impl HlsStream {
     /// Opens at segment `index` (ignored for live streams) and loads it.
     pub fn open(
-        fetch: Fetcher,
+        mut fetch: Fetcher,
         source: &HlsSource,
         index: usize,
         fault: Fault,
     ) -> Result<Self, AudioError> {
         let segments = &source.media.segments;
         let index = if source.is_live() {
+            // The right to open it ends, a broadcast that is open goes on.
+            fetch.expires_at = None;
             live_edge(&source.media)
         } else {
             index
