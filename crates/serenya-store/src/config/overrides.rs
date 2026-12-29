@@ -8,7 +8,7 @@ use resonare::ProviderId;
 use super::{Config, ConfigError, Credentials, LogLevel, Secret};
 
 /// Credential keys under `providers.credentials`.
-pub const CREDENTIAL_KEYS: [&str; 12] = [
+pub const CREDENTIAL_KEYS: [&str; 13] = [
     "spotify-sp-dc",
     "spotify-client-id",
     "spotify-client-secret",
@@ -21,6 +21,7 @@ pub const CREDENTIAL_KEYS: [&str; 12] = [
     "qqmusic-cookie",
     "bilibili-cookie",
     "soundcloud-client-id",
+    "twitch-auth-token",
 ];
 
 /// The environment variable that overrides a credential key.
@@ -44,6 +45,7 @@ impl Credentials {
             &mut self.qqmusic_cookie,
             &mut self.bilibili_cookie,
             &mut self.soundcloud_client_id,
+            &mut self.twitch_auth_token,
         ]
     }
 

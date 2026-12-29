@@ -90,6 +90,7 @@ impl Config {
             &c.qqmusic_cookie,
             &c.bilibili_cookie,
             &c.soundcloud_client_id,
+            &c.twitch_auth_token,
         ];
         let credentials: Map<String, Value> = CREDENTIAL_KEYS
             .iter()

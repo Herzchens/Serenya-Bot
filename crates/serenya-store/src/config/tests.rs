@@ -146,6 +146,7 @@ providers:
     audiomack-consumer-secret: AS-SECRET
     youtube-cookie: YT-SECRET
     netease-cookie: NE-SECRET
+    twitch-auth-token: TW-SECRET
 "#,
     )
     .unwrap();
@@ -161,6 +162,8 @@ providers:
             .as_deref(),
         Some("DC-SECRET")
     );
+    let twitch = config.resonare_config().credentials.twitch_auth_token;
+    assert_eq!(twitch.as_deref(), Some("TW-SECRET"));
 }
 
 #[test]

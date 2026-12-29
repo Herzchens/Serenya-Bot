@@ -93,6 +93,7 @@ pub(crate) fn register_secrets(config: &Config) {
         &c.qqmusic_cookie,
         &c.bilibili_cookie,
         &c.soundcloud_client_id,
+        &c.twitch_auth_token,
     ];
     let tokens = config.bot.accounts().into_iter().map(|(_, token)| token);
     let secrets = optional

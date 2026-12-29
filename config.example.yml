@@ -161,6 +161,10 @@ providers:
     qqmusic-cookie: ""
     bilibili-cookie: ""
     soundcloud-client-id: ""
+    # Twitch: the auth-token cookie of an account. Twitch plays about half a minute
+    # of advertisements before a live stream, but not to an account with Turbo or a
+    # subscription to that channel.
+    twitch-auth-token: ""
 
 cache:
   # A cached stream is dropped this long before the provider says it expires.

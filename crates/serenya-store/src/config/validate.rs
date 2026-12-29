@@ -129,6 +129,7 @@ fn credentials(mut c: Credentials, problems: &mut Problems) -> Credentials {
         &mut c.qqmusic_cookie,
         &mut c.bilibili_cookie,
         &mut c.soundcloud_client_id,
+        &mut c.twitch_auth_token,
     ] {
         unset_if_empty(value);
     }

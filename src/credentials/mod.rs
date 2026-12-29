@@ -108,7 +108,7 @@ const fn site(
     })
 }
 
-pub static TARGETS: [Target; 10] = [
+pub static TARGETS: [Target; 11] = [
     // Official client credentials: no user sign-in, tokens renew themselves.
     keys_only(
         "spotify-app",
@@ -171,6 +171,17 @@ pub static TARGETS: [Target; 10] = [
         &["audiomack-consumer-key", "audiomack-consumer-secret"],
     ),
     keys_only("audius", &["audius-app-name"]),
+    Target {
+        name: "twitch",
+        keys: &["twitch-auth-token"],
+        site: site(
+            "https://www.twitch.tv/login",
+            "twitch.tv",
+            &["auth-token"],
+            true,
+        ),
+        qr: None,
+    },
 ];
 
 pub fn target(name: &str) -> Result<&'static Target, CredentialError> {
@@ -429,7 +440,7 @@ const fn step(target: &'static str, default_yes: bool, account: bool, gain: &'st
 }
 
 /// In the order asked: what something does not work without comes first.
-static STEPS: [Step; 10] = [
+static STEPS: [Step; 11] = [
     step(
         "jamendo",
         true,
@@ -470,6 +481,12 @@ static STEPS: [Step; 10] = [
         "your client id instead of the one read from the website",
     ),
     step("audius", false, false, "names your application to Audius"),
+    step(
+        "twitch",
+        false,
+        true,
+        "no advertisements before a stream with Turbo or a subscription to the channel",
+    ),
 ];
 
 fn is_spotify(name: &str) -> bool {

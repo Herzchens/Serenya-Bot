@@ -440,6 +440,7 @@ pub struct Credentials {
     pub qqmusic_cookie: Option<Secret>,
     pub bilibili_cookie: Option<Secret>,
     pub soundcloud_client_id: Option<Secret>,
+    pub twitch_auth_token: Option<Secret>,
 }
 
 /// What a search does when nobody says it: show its results or take the best.
@@ -752,6 +753,7 @@ impl Config {
         out.qqmusic_cookie = reveal(&c.qqmusic_cookie);
         out.bilibili_cookie = reveal(&c.bilibili_cookie);
         out.soundcloud_client_id = reveal(&c.soundcloud_client_id);
+        out.twitch_auth_token = reveal(&c.twitch_auth_token);
         config
     }
 }

@@ -92,6 +92,7 @@ All optional and all secret. `serenya login` fills them in; see [provider creden
 | `providers.credentials.qqmusic-cookie` | `""` | Cookies of a QQ Music account |
 | `providers.credentials.bilibili-cookie` | `""` | Cookies of a Bilibili account |
 | `providers.credentials.soundcloud-client-id` | `""` | Your own SoundCloud client ID |
+| `providers.credentials.twitch-auth-token` | `""` | Cookie `auth-token` of a Twitch account; no advertisements before a stream if it has Turbo or a subscription to the channel |
 
 ### Cache
 
@@ -196,7 +197,7 @@ flags:
   --only-provider <name>     run, check, doctor, status (repeatable)
   --exclude-provider <name>  run, check, doctor, status (repeatable)
 
-credential providers: spotify-app, spotify, youtube, netease, qqmusic, bilibili, soundcloud, jamendo, audiomack, audius
+credential providers: spotify-app, spotify, youtube, netease, qqmusic, bilibili, soundcloud, jamendo, audiomack, audius, twitch
 ```
 
 `run` is the default command. `--only-provider` and `--exclude-provider` cannot be used together.

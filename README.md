@@ -386,7 +386,7 @@ Serenya uses Resonare to integrate **22 provider identifiers**. Not every music 
 | Google Drive | Accessible file links; no catalog search | Direct file audio | No configured credentials; file must be accessible |
 | Facebook | Links to public videos and Reels; no search | Direct audio; the full song when a Reel names it and a verified recording is found | None; videos that need a login are not supported |
 | TikTok | Links to public videos and photo posts; no search | Direct audio; the full song when a video uses a released one and a verified recording is found | None; private videos are not supported |
-| Twitch | Search (which Twitch refuses at times), channels, media collections | Direct live/recorded audio | None required for supported public media |
+| Twitch | Search (which Twitch refuses at times), channels, media collections | Direct live/recorded audio | None required for supported public media; Twitch plays about 30 seconds of advertisements before a live stream, unless an account with Turbo or a subscription is [set up](#provider-credentials) |
 | Internet radio | Station search and metadata | Direct live audio | None required |
 | Direct URL | Accessible media links; no catalog search | Direct audio | No configured credentials; URL must be accessible |
 
@@ -492,6 +492,7 @@ Provider credentials are separate from your Discord bot token. They are optional
 | Jamendo | [Jamendo Developer Portal](https://devportal.jamendo.com/). Register an application for a Client ID | `jamendo` |
 | Audiomack | [Audiomack API documentation](https://audiomack.com/data-api/docs). Use the consumer key and secret of an approved application; approval is not guaranteed | `audiomack` |
 | QQ Music, YouTube, NetEase, Bilibili | Supported account sign-in, only where you have authorization | `qqmusic`, `youtube`, `netease`, `bilibili` |
+| Twitch | Optional account sign-in. An account with Turbo or a subscription to the channel gets no advertisements before a live stream | `twitch` |
 | SoundCloud | Optional Client ID; no manual key required for the default path | `soundcloud` |
 | Audius | Optional application name; no authentication key required | `audius` |
 
