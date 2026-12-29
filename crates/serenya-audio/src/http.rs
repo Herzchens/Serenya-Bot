@@ -39,7 +39,7 @@ const READ_AHEAD_CHUNKS: usize = READ_AHEAD_MAX_KIB as usize;
 ///
 /// The pipeline queues one or two seconds more after the demuxer, and what waits
 /// for room here is another one. All of it covers [`STALL`] twice over.
-const READ_AHEAD_SECONDS: u64 = 5;
+const READ_AHEAD_SECONDS: u64 = 7;
 /// Silence of a connection after which the rest is asked for on another one.
 ///
 /// The socket is full most of the time. The kernel then drops what arrives, and
@@ -63,10 +63,13 @@ const READ_AHEAD_MAX_KIB: u32 = 256;
 /// what was read ahead ran down meanwhile.
 const PIECE: usize = 16 * 1024;
 
-/// What the system may hold of a song beyond the read-ahead: 8 s at 128 kbit/s,
-/// for which Linux sets aside twice the memory. Left alone, it held up to 6 MiB
-/// of each song that came from a fast server.
-const SYSTEM_BUFFER: usize = 128 * 1024;
+/// Seconds of audio that the system may hold beyond the read-ahead, for which
+/// Linux sets aside twice the memory. Left alone, it held up to 6 MiB of each song
+/// that came from a fast server. This is what plays on when a source hangs.
+const SYSTEM_SECONDS: usize = 20;
+/// The most for a song of a high bitrate. Where `net.core.rmem_max` is lower, as
+/// the 208 KiB of older kernels, Linux grants that much.
+const SYSTEM_MAX: usize = 288 * 1024;
 /// A song is played, and not still opened, once there was no room for more of it
 /// for so long.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -83,6 +86,11 @@ pub(crate) fn read_ahead_kib(bitrate_bps: Option<u32>) -> u32 {
             .unwrap_or(READ_AHEAD_MAX_KIB)
             .clamp(READ_AHEAD_MIN_KIB, READ_AHEAD_MAX_KIB)
     })
+}
+
+/// What the system may hold of a source that is read `ahead_kib` ahead.
+fn system_buffer(ahead_kib: u32) -> usize {
+    (ahead_kib as usize * 1024 * SYSTEM_SECONDS / READ_AHEAD_SECONDS as usize).min(SYSTEM_MAX)
 }
 /// Forward gaps up to this size are skipped on the open connection.
 const SKIP_LIMIT: u64 = 256 * 1024;
@@ -658,7 +666,7 @@ impl Transfer {
                         && wanted < READ_AHEAD_MAX_KIB
                         && let Some(system) = &system
                     {
-                        system.limit(SYSTEM_BUFFER);
+                        system.limit(system_buffer(wanted));
                     }
                 }
             }
@@ -1423,9 +1431,9 @@ mod tests {
         assert_eq!(kib(), READ_AHEAD_MAX_KIB);
         // 128 kbit/s for a minute, then a claim that would raise it again.
         fetch.measured(960_000, Duration::from_secs(60));
-        assert_eq!(kib(), 79);
+        assert_eq!(kib(), 110);
         fetch.measured(9_600_000, Duration::from_secs(60));
-        assert_eq!(kib(), 79);
+        assert_eq!(kib(), 110);
     }
 
     #[test]
@@ -1440,10 +1448,22 @@ mod tests {
     }
 
     #[test]
+    fn a_usual_stream_outlasts_a_source_that_hangs_for_25_seconds() {
+        let queued = crate::EngineConfig::default().passthrough_buffer.as_secs();
+        for bps in [48_000, 96_000, 128_000] {
+            let ahead = read_ahead_kib(Some(bps));
+            let bytes = ahead as usize * 1024 + system_buffer(ahead);
+            let seconds = bytes as u64 * 8 / u64::from(bps);
+            assert!(seconds + queued >= 25, "{seconds} s at {bps} bit/s");
+        }
+        assert_eq!(system_buffer(READ_AHEAD_MAX_KIB), SYSTEM_MAX);
+    }
+
+    #[test]
     fn read_ahead_covers_seconds_of_audio_within_bounds() {
         assert_eq!(read_ahead_kib(Some(16_000)), READ_AHEAD_MIN_KIB);
-        assert_eq!(read_ahead_kib(Some(160_000)), 98);
-        assert_eq!(read_ahead_kib(Some(320_000)), 196);
+        assert_eq!(read_ahead_kib(Some(160_000)), 137);
+        assert_eq!(read_ahead_kib(Some(300_000)), READ_AHEAD_MAX_KIB);
         assert_eq!(read_ahead_kib(Some(900_000)), READ_AHEAD_MAX_KIB);
         assert_eq!(read_ahead_kib(None), READ_AHEAD_MAX_KIB);
     }
