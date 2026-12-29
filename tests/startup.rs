@@ -84,21 +84,19 @@ async fn checks_in_a_child_process_report_a_pass() {
 }
 
 /// A check process that breaks after the start is an error, never a pass.
+///
+/// The scripts are files of the repository: one written here could not be run
+/// while another test starts a process, which holds it open for writing until then.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_check_process_that_breaks_later_is_noticed() {
-    use std::os::unix::fs::PermissionsExt;
-
     let config = scratch_config("child-breaks", "");
-    let program = config.with_file_name("check.sh");
-    let empty = r#"{"passed":true,"checks":[],"skipped":[]}"#;
-    for (more, expected) in [
-        ("exit 1".to_owned(), "without a report"),
-        (format!("echo '{empty}'; exit 1"), "against its report"),
+    let scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/checks");
+    for (script, expected) in [
+        ("without-a-report.sh", "without a report"),
+        ("against-its-report.sh", "against its report"),
     ] {
-        std::fs::write(&program, format!("#!/bin/sh\necho '{empty}'\n{more}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let (first, others) = serenya::preflight::in_child(&program, &config)
+        let (first, others) = serenya::preflight::in_child(&scripts.join(script), &config)
             .await
             .unwrap();
         assert!(first.passed());
