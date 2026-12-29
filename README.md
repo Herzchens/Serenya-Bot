@@ -323,7 +323,7 @@ Availability is subject to the host's feature configuration and DSP resource bud
 | Performance | 32 kbps |
 | Turbo | 48 kbps |
 | Balanced | 64 kbps |
-| Quality (built-in default) | 128 kbps |
+| Quality (built-in default) | 160 kbps |
 | Premium | 256 kbps |
 | Max | 320 kbps |
 

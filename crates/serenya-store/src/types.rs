@@ -44,7 +44,7 @@ impl Quality {
             Self::Performance => 32,
             Self::Turbo => 48,
             Self::Balanced => 64,
-            Self::Quality => 128,
+            Self::Quality => 160,
             Self::Premium => 256,
             Self::Max => 320,
         }

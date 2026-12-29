@@ -172,7 +172,7 @@ impl Rig {
 }
 
 /// Bytes in a second of what is encoded for the call, at a constant bitrate.
-const OPUS_SECOND: f64 = 16_170.0;
+const OPUS_SECOND: f64 = 20_170.0;
 
 /// `EQ` changes neither the length nor what is audible at all.
 const PLAIN: &str = "bassboost";
