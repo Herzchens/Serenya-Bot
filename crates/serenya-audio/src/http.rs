@@ -15,7 +15,7 @@ use reqwest::{ReceiveBuffer, StatusCode, Url, Version};
 use resonare::ProviderId;
 use symphonia::core::io::MediaSource as SymphoniaSource;
 use tokio::runtime::Handle;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -203,6 +203,8 @@ pub(crate) struct Fetcher {
     pub large_bodies: Arc<Semaphore>,
     /// From [`piece`].
     pub piece: Option<u64>,
+    /// Says whether an advertisement in a live stream is being left out.
+    pub adverts: Option<Arc<watch::Sender<bool>>>,
 }
 
 pub(crate) fn parse_url(url: &str, allow_private: bool) -> Result<Url, AudioError> {
@@ -357,6 +359,12 @@ impl Fetcher {
         };
         tokio::time::sleep(delay).await;
         self.counters.reconnects.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn tell_advert(&self, now: bool) {
+        if let Some(adverts) = &self.adverts {
+            adverts.send_if_modified(|told| std::mem::replace(told, now) != now);
+        }
     }
 
     /// Fetches a whole bounded resource (playlist or segment) with retries.
@@ -1163,6 +1171,7 @@ mod tests {
             read_ahead_kib: Arc::new(READ_AHEAD_MAX_KIB.into()),
             large_bodies: large_bodies(),
             piece: None,
+            adverts: None,
         }
     }
 

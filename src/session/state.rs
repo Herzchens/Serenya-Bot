@@ -276,6 +276,8 @@ pub struct SessionState {
     seekable: bool,
     /// What a broadcaster says it plays now.
     on_air: Option<String>,
+    /// A live stream has an advertisement now, which is left out.
+    advert: bool,
     /// How much of the track is left out because it is not music.
     left_out: Duration,
     checkpoint: Duration,
@@ -350,6 +352,7 @@ impl SessionState {
             server_muted: false,
             seekable: true,
             on_air: None,
+            advert: false,
             left_out: Duration::ZERO,
             checkpoint: Duration::ZERO,
             attempts: 0,
@@ -554,7 +557,7 @@ impl SessionState {
                 self.held,
                 self.checkpoint,
                 self.seeking,
-                (self.on_air.clone(), self.left_out),
+                (self.on_air.clone(), self.advert, self.left_out),
             ),
             (
                 self.channel,
@@ -633,6 +636,7 @@ impl SessionState {
         self.active = true;
         self.loading = true;
         self.on_air = None;
+        self.advert = false;
         self.left_out = Duration::ZERO;
         self.seeking = None;
         if self.server_muted && !self.paused {
@@ -827,6 +831,22 @@ impl SessionState {
         }
     }
 
+    /// An advertisement in the stream of `generation` begins or ends. It is
+    /// silent meanwhile, for half a minute and more.
+    pub fn on_advert(&mut self, generation: u64, now: bool) {
+        if generation != self.generation || self.queue.current().is_none() {
+            return;
+        }
+        if now && !self.advert {
+            self.tell("advert", Event::Advert, crate::tr!("notice.advert"));
+        }
+        self.advert = now;
+    }
+
+    pub fn has_advert(&self) -> bool {
+        self.advert
+    }
+
     pub fn on_left_out(&mut self, generation: u64, left_out: Duration) {
         if generation == self.generation {
             self.left_out = left_out;
@@ -871,6 +891,7 @@ impl SessionState {
         self.excluded.clear();
         self.seekable = true;
         self.on_air = None;
+        self.advert = false;
         self.left_out = Duration::ZERO;
         self.loading = true;
         self.checkpoint = Duration::ZERO;
@@ -1563,7 +1584,7 @@ impl SessionState {
     }
 
     fn audible(&self) -> bool {
-        self.active && !(self.loading || self.paused || self.held || self.voice_lost)
+        self.active && !(self.loading || self.paused || self.held || self.voice_lost || self.advert)
     }
 
     /// Losses come and go. One message follows them, so that the channel is not

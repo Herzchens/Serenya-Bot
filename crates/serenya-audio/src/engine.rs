@@ -9,7 +9,7 @@ use songbird::input::codecs::get_codec_registry;
 use songbird::input::{AudioStream, Input, LiveInput, Parsed, RawAdapter};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::cuts::Cuts;
@@ -222,6 +222,7 @@ pub struct Engine {
     active: Arc<AtomicUsize>,
     pool: Arc<Pool>,
     large_bodies: Arc<Semaphore>,
+    adverts: Option<Arc<watch::Sender<bool>>>,
 }
 
 /// Closes a pipeline whose opening was given up, whatever its worker is doing.
@@ -289,7 +290,18 @@ impl Engine {
             active: Arc::new(AtomicUsize::new(0)),
             pool: Arc::new(Pool::new()),
             large_bodies: crate::http::large_bodies(),
+            adverts: None,
         })
+    }
+
+    /// The same engine for a stream that tells `adverts` whenever it begins or
+    /// ends to leave out an advertisement of a live stream, which is silent for
+    /// as long. That is let go when the stream ends.
+    pub fn telling(&self, adverts: watch::Sender<bool>) -> Self {
+        Self {
+            adverts: Some(Arc::new(adverts)),
+            ..self.clone()
+        }
     }
 
     /// Threads decoding now or kept for the next piece of work.
@@ -328,6 +340,7 @@ impl Engine {
             read_ahead_kib: Arc::new(crate::http::read_ahead_kib(source.bitrate_bps).into()),
             large_bodies: self.large_bodies.clone(),
             piece: crate::http::piece(source.provider),
+            adverts: self.adverts.clone(),
         };
         Ok(SourceSpec::new(source, fetch, url))
     }

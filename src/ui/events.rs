@@ -50,6 +50,7 @@ events! {
     Added = "added", Info;
     Started = "started", Success;
     Preparing = "preparing", Loading;
+    Advert = "advert", Info;
     Reconnecting = "reconnecting", Loading;
     VoteSkip = "vote_skip", Info;
     Queue = "queue", Info;

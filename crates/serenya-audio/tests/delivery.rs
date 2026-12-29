@@ -590,6 +590,109 @@ async fn advertisements_put_into_live_hls_are_left_out() {
     assert!(fetched.iter().all(|r| !r.path.contains("nowhere")));
 }
 
+/// A live playlist as Twitch has it: segments much shorter than the target it
+/// names, each listed once it is over, for as long as `WINDOW` says.
+/// `adverts` is when a break begins and ends, in segments.
+async fn broadcast(adverts: &'static [(u64, u64)]) -> Server {
+    const WINDOW: u64 = 15;
+    let began = Instant::now();
+    Server::start(move |request| {
+        if request.path != "/live.m3u8" {
+            let name = request.path.split('?').next().unwrap_or_default();
+            return Reply::ranged(&fixture(&name[1..]), request);
+        }
+        // Some were there before anybody listened.
+        let newest = began.elapsed().as_secs() + WINDOW;
+        let first = newest - WINDOW;
+        let mut playlist =
+            format!("#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:{first}\n");
+        let advert = |n: u64| adverts.iter().any(|(from, to)| (from..to).contains(&&n));
+        if (first..newest).any(advert) {
+            playlist.push_str("#EXT-X-DATERANGE:ID=\"a\",CLASS=\"twitch-stitched-ad\"\n");
+        }
+        for n in first..newest {
+            playlist.push_str(&match advert(n) {
+                true => "#EXTINF:1,Amazon|1\nnowhere.ts\n".to_owned(),
+                false => format!("#EXTINF:1,live\nhls_ts/seg{}.ts?{n}\n", n % 3),
+            });
+        }
+        Reply::ok(playlist.into_bytes())
+    })
+    .await
+}
+
+/// Listens as the mixer does, one packet every 20 ms, and returns in which
+/// seconds there was nothing to hear.
+async fn gaps(server: &Server, listen: u64) -> (Vec<u64>, Vec<bool>) {
+    // With the buffers of the bot.
+    let engine = Engine::new(EngineConfig {
+        allow_private_network: true,
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let (tell, mut adverts) = tokio::sync::watch::channel(false);
+    let told = tokio::spawn(async move {
+        let mut told = Vec::new();
+        while adverts.changed().await.is_ok() {
+            told.push(*adverts.borrow());
+        }
+        told
+    });
+    let engine = engine.telling(tell);
+    let options = OpenOptions {
+        encode: Some(128_000),
+        ..plain()
+    };
+    let source = server.source("live.m3u8", Container::Unknown);
+    let pipeline = engine.open(source, options).await.unwrap();
+    let handle = pipeline.handle.clone();
+    let mut heard = Consumer::new(pipeline.input, handle.clone()).await;
+    let mut clock = tokio::time::interval(Duration::from_millis(20));
+    let mut missed = Vec::new();
+    let mut before = 0;
+    for step in 0..listen * 50 {
+        clock.tick().await;
+        heard.due().await.expect("it goes on");
+        let now = handle.underruns();
+        if now > before && missed.last() != Some(&(step / 50)) {
+            missed.push(step / 50);
+        }
+        before = now;
+    }
+    handle.stop();
+    drop((heard, engine));
+    (missed, told.await.unwrap())
+}
+
+/// Regression: at the end of what was listed it waited for half the target,
+/// longer than a segment and than what was queued.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_hls_with_short_segments_has_no_gaps() {
+    let server = broadcast(&[]).await;
+    assert_eq!(gaps(&server, 20).await, (vec![], vec![]));
+}
+
+/// Regression: after an advertisement every segment was heard as soon as it was
+/// listed, so that the next one was always late.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_hls_goes_on_without_gaps_after_an_advertisement() {
+    // Only advertisements at first, and the programme three seconds later.
+    let server = broadcast(&[(0, 18)]).await;
+    assert_eq!(gaps(&server, 15).await, (vec![], vec![true, false]));
+}
+
+/// One in the middle is over before what was fetched is, or a single silence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_advertisement_in_the_middle_of_live_hls_is_one_silence_at_most() {
+    let server = broadcast(&[(15, 20)]).await;
+    assert_eq!(gaps(&server, 20).await, (vec![], vec![]));
+    let server = broadcast(&[(15, 33)]).await;
+    let (missed, told) = gaps(&server, 35).await;
+    let whole = missed.windows(2).all(|pair| pair[0] + 1 == pair[1]);
+    assert!(whole && (2..12).contains(&missed.len()), "{missed:?}");
+    assert_eq!(told, [true, false]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hls_segment_refusal_is_typed() {
     let server = Server::start(|request| {

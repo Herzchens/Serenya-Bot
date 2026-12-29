@@ -279,7 +279,7 @@ impl Worker {
         self.planning = Some(crate::logging::spawn(async move {
             let next = async {
                 let tongue = services.tongue_of(request.entry.requester).await;
-                let opening = open(&services, guild, &request, &foreseen, None, volume);
+                let opening = open(&services, guild, &request, &foreseen, None, volume, None);
                 let loaded = match language::speaking(tongue, opening).await {
                     Ok(loaded) if effect == Effect::SmartMix => loaded,
                     other => return (other, None),

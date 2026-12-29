@@ -574,7 +574,16 @@ async fn a_volume_is_heard_even_without_room_for_the_filters() {
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
     let request = start_request(track, MatchMode::Exact);
     for (volume, processed) in [(100, false), (50, true), (1000, true)] {
-        let opened = super::open(&services, 1, &request, &Default::default(), None, volume).await;
+        let opened = super::open(
+            &services,
+            1,
+            &request,
+            &Default::default(),
+            None,
+            volume,
+            None,
+        )
+        .await;
         let Ok(loaded) = opened else {
             panic!("the track should open");
         };
@@ -1110,7 +1119,16 @@ async fn simultaneous_opens_stay_within_the_stream_limit() {
         opens.spawn(async move {
             let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
             let request = start_request(track, MatchMode::Exact);
-            super::open(&services, guild, &request, &Default::default(), None, 100).await
+            super::open(
+                &services,
+                guild,
+                &request,
+                &Default::default(),
+                None,
+                100,
+                None,
+            )
+            .await
         });
     }
     // The pipelines stay alive until all of them have been decided.
@@ -1219,7 +1237,7 @@ async fn a_dead_substitute_stream_is_not_served_again() {
     let request = start_request(recording(ProviderId::Spotify, "asked"), MatchMode::Best);
     for _ in 0..2 {
         assert!(
-            super::open(&services, 1, &request, &Default::default(), None, 100)
+            super::open(&services, 1, &request, &Default::default(), None, 100, None)
                 .await
                 .is_err()
         );
@@ -1272,7 +1290,7 @@ async fn a_song_without_its_recording_says_what_can_be_done() {
         Resonare::with_providers(config, providers).unwrap();
     let refused = async |mode| {
         let request = start_request(recording(ProviderId::Spotify, "asked"), mode);
-        let failure = super::open(&services, 1, &request, &Default::default(), None, 100)
+        let failure = super::open(&services, 1, &request, &Default::default(), None, 100, None)
             .await
             .err();
         failure.unwrap().why
@@ -1550,7 +1568,8 @@ async fn a_burst_of_seeks_settles_and_leaves_nothing_behind() {
     let url = format!("{}/long.wav", serve());
     let track = TrackInfo::new(ProviderId::Direct, url.clone(), url, "long");
     let request = start_request(track, MatchMode::Exact);
-    let Ok(loaded) = super::open(&services, 1, &request, &Default::default(), None, 100).await
+    let Ok(loaded) =
+        super::open(&services, 1, &request, &Default::default(), None, 100, None).await
     else {
         panic!("the track should open");
     };

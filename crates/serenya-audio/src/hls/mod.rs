@@ -25,8 +25,16 @@ use crate::http::{Body, Fetcher};
 
 const MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES: usize = 32 * 1024 * 1024;
-/// A live stream starts this many segments behind its edge.
+/// A live stream starts at least this many segments behind its edge, and as
+/// many times the length that its playlist names for them.
 const LIVE_EDGE_SEGMENTS: usize = 3;
+/// After an advertisement, which ends at the edge, two segments of this length
+/// together are waited for, or [`LIVE_EDGE_SEGMENTS`] shorter ones. Twitch has
+/// segments of 2 s, and one more of them would be 2 s more of silence.
+const LIVE_RESERVE: f64 = 3.5;
+/// Between two looks at a playlist that had nothing new.
+const MIN_PAUSE: Duration = Duration::from_millis(250);
+const MAX_PAUSE: Duration = Duration::from_millis(2500);
 const KEY_BYTES: usize = 16;
 const MIN_STALL: Duration = Duration::from_secs(15);
 /// The playlist names its segment length, and so how long a live stream may
@@ -40,11 +48,38 @@ fn stall_after(target: Duration) -> Duration {
     target.saturating_mul(3).clamp(MIN_STALL, MAX_STALL)
 }
 
+/// How long to leave a live playlist alone. Its segments may be much shorter
+/// than the longest one it allows itself.
+fn pause(media: &MediaPlaylist) -> Duration {
+    let newest = media.segments.last().map(|segment| segment.duration);
+    let length = newest.map_or(media.target_duration, |d| d.min(media.target_duration));
+    let length = Duration::try_from_secs_f64(length).unwrap_or_default();
+    (length / 2).clamp(MIN_PAUSE, MAX_PAUSE)
+}
+
+/// Where to begin with a live stream.
+fn live_edge(media: &MediaPlaylist) -> usize {
+    let wanted = media.target_duration * LIVE_EDGE_SEGMENTS as f64;
+    let mut behind = 0.0;
+    let mut newer = 0;
+    for segment in media.segments.iter().rev() {
+        if newer >= LIVE_EDGE_SEGMENTS && behind >= wanted {
+            break;
+        }
+        newer += 1;
+        behind += segment.duration;
+    }
+    let start = media.segments.len() - newer;
+    // The oldest is the next to go.
+    start.max(usize::from(newer > LIVE_EDGE_SEGMENTS))
+}
+
 /// A resolved media playlist, reusable across seeks.
 #[derive(Debug, Clone)]
 pub(crate) struct HlsSource {
     url: Url,
     media: Arc<MediaPlaylist>,
+    loaded: Instant,
 }
 
 impl HlsSource {
@@ -62,6 +97,7 @@ impl HlsSource {
                     return Ok(Self {
                         url: final_url,
                         media: Arc::new(media),
+                        loaded: Instant::now(),
                     });
                 }
             }
@@ -106,6 +142,14 @@ impl HlsSource {
 
 fn fetch_playlist(fetch: &Fetcher, url: &Url) -> Result<(Playlist, Url), AudioError> {
     let (body, final_url) = fetch.get_all(url, None, MAX_PLAYLIST_BYTES)?;
+    read_playlist(fetch, body, final_url)
+}
+
+fn read_playlist(
+    fetch: &Fetcher,
+    body: Body,
+    final_url: Url,
+) -> Result<(Playlist, Url), AudioError> {
     let mut playlist = playlist::parse(&String::from_utf8_lossy(&body.bytes), &final_url)?;
     drop(body);
     if let Playlist::Media(media) = &mut playlist {
@@ -123,7 +167,8 @@ fn decrypt(key: [u8; 16], iv: [u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, Au
     Ok(data)
 }
 
-type Prefetch = JoinHandle<Result<(Body, Url), AudioError>>;
+/// With the time it came.
+type Prefetch = JoinHandle<Result<(Body, Url, Instant), AudioError>>;
 
 pub(crate) struct HlsStream {
     fetch: Fetcher,
@@ -144,13 +189,19 @@ pub(crate) struct HlsStream {
     /// The last key fetched, by address.
     key: Option<(Url, [u8; 16])>,
     prefetch: Option<(Resource, Prefetch)>,
+    /// The next playlist, once all of this one was fetched.
+    reload: Option<Prefetch>,
+    loaded: Instant,
+    /// An advertisement was left out, and the programme begins at the edge.
+    at_edge: bool,
     last_progress: Instant,
     fault: Fault,
 }
 
 impl Drop for HlsStream {
     fn drop(&mut self) {
-        if let Some((_, task)) = self.prefetch.take() {
+        let segment = self.prefetch.take().map(|(_, task)| task);
+        for task in segment.into_iter().chain(self.reload.take()) {
             task.abort();
         }
     }
@@ -166,7 +217,7 @@ impl HlsStream {
     ) -> Result<Self, AudioError> {
         let segments = &source.media.segments;
         let index = if source.is_live() {
-            segments.len().saturating_sub(LIVE_EDGE_SEGMENTS)
+            live_edge(&source.media)
         } else {
             index
         };
@@ -184,6 +235,9 @@ impl HlsStream {
             cut: false,
             key: None,
             prefetch: None,
+            reload: None,
+            loaded: source.loaded,
+            at_edge: false,
             last_progress: Instant::now(),
             fault,
         };
@@ -218,8 +272,14 @@ impl HlsStream {
         loop {
             while let Some(segment) = self.pending_segment() {
                 if !segment.advert {
+                    if self.at_edge && !self.has_reserve(segment.sequence) {
+                        break;
+                    }
+                    self.at_edge = false;
+                    self.fetch.tell_advert(false);
                     return Ok(Some(segment));
                 }
+                self.at_edge = true;
                 self.next_sequence = segment.sequence + 1;
                 self.last_progress = Instant::now();
             }
@@ -231,10 +291,10 @@ impl HlsStream {
             if self.last_progress.elapsed() > stall_after(target) {
                 return Err(AudioError::Network("live playlist stalled".into()));
             }
-            let pause = (target / 2).clamp(Duration::from_millis(250), Duration::from_secs(10));
-            self.fetch
-                .block_on(async { tokio::time::sleep(pause).await })?;
-            match fetch_playlist(&self.fetch, &self.url)? {
+            if self.at_edge {
+                self.fetch.tell_advert(true);
+            }
+            match self.next_playlist()? {
                 (Playlist::Media(media), url) => {
                     self.media = Arc::new(media);
                     self.url = url;
@@ -246,10 +306,69 @@ impl HlsStream {
         }
     }
 
+    /// Whether enough is listed from `sequence` on to play without waiting for
+    /// each segment, or there will never be more.
+    fn has_reserve(&self, sequence: u64) -> bool {
+        let segments = &self.media.segments;
+        let oldest = segments.first().is_none_or(|s| s.sequence >= sequence);
+        let ahead = || segments.iter().filter(|s| s.sequence >= sequence);
+        let seconds: f64 = ahead().map(|s| s.duration).sum();
+        let count = ahead().count();
+        self.media.ended
+            || oldest
+            || ahead().any(|s| s.advert)
+            || count >= LIVE_EDGE_SEGMENTS
+            || (count > 1 && seconds >= LIVE_RESERVE)
+    }
+
+    /// The playlist as it is after a pause since the last one.
+    fn next_playlist(&mut self) -> Result<(Playlist, Url), AudioError> {
+        if let Some(task) = self.reload.take()
+            && let Ok(Ok((body, url, came))) = self.fetch.block_on(task)?
+        {
+            self.loaded = came;
+            return read_playlist(&self.fetch, body, url);
+        }
+        // Tried again here, so that the error is classified once.
+        let due = self.loaded + pause(&self.media);
+        self.fetch
+            .block_on(async { tokio::time::sleep_until(due.into()).await })?;
+        let answer = fetch_playlist(&self.fetch, &self.url)?;
+        self.loaded = Instant::now();
+        Ok(answer)
+    }
+
+    fn reload_ahead(&mut self) {
+        let playlist = Resource {
+            url: self.url.clone(),
+            range: None,
+        };
+        let due = self.loaded + pause(&self.media);
+        self.reload = Some(self.ahead(playlist, MAX_PLAYLIST_BYTES, Some(due)));
+    }
+
+    /// Fetches `resource` in the background, not before `due`.
+    fn ahead(&self, resource: Resource, limit: usize, due: Option<Instant>) -> Prefetch {
+        let fetch = self.fetch.clone();
+        self.fetch.handle.spawn(async move {
+            let get = async {
+                if let Some(due) = due {
+                    tokio::time::sleep_until(due.into()).await;
+                }
+                let (body, url) = fetch.get_all_ahead(&resource, limit).await?;
+                Ok((body, url, Instant::now()))
+            };
+            tokio::select! {
+                () = fetch.cancel.cancelled() => Err(AudioError::Stopped),
+                result = get => result,
+            }
+        })
+    }
+
     fn download(&mut self, resource: &Resource) -> Result<Body, AudioError> {
         if let Some((wanted, task)) = self.prefetch.take() {
             if wanted == *resource {
-                if let Ok(Ok((body, _))) = self.fetch.block_on(task)? {
+                if let Ok(Ok((body, _, _))) = self.fetch.block_on(task)? {
                     return Ok(body);
                 }
                 // Retry synchronously so the error is classified once.
@@ -279,19 +398,15 @@ impl HlsStream {
     }
 
     fn prefetch_next(&mut self) {
-        let Some(segment) = self.pending_segment().filter(|s| !s.advert) else {
-            return;
-        };
-        let resource = segment.resource;
-        let fetch = self.fetch.clone();
-        let wanted = resource.clone();
-        let task = self.fetch.handle.spawn(async move {
-            tokio::select! {
-                () = fetch.cancel.cancelled() => Err(AudioError::Stopped),
-                result = fetch.get_all_ahead(&wanted, MAX_SEGMENT_BYTES) => result,
+        match self.pending_segment() {
+            Some(segment) if segment.advert => {}
+            Some(segment) => {
+                let task = self.ahead(segment.resource.clone(), MAX_SEGMENT_BYTES, None);
+                self.prefetch = Some((segment.resource, task));
             }
-        });
-        self.prefetch = Some((resource, task));
+            None if self.media.ended => {}
+            None => self.reload_ahead(),
+        }
     }
 
     /// Loads the next segment into the buffer. `false` at the end of a stream.

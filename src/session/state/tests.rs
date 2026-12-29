@@ -876,6 +876,38 @@ fn a_new_title_on_air_is_shown() {
     assert!(s.fingerprint() != shown);
 }
 
+/// A Twitch channel begins with half a minute of them, and the bot said that
+/// the source was too slow.
+#[test]
+fn an_advertisement_is_told_and_not_taken_for_a_fault() {
+    let mut s = playing(&[ALICE], &[("channel", ALICE)]);
+    let text = crate::language::text("notice.advert", &[]);
+    let told = |s: &mut SessionState| {
+        let effects = s.take_effects();
+        let told = notices(&effects);
+        (told.len(), told.contains(&text.as_str()))
+    };
+    let shown = s.fingerprint();
+    s.take_effects();
+    s.on_advert(s.generation + 1, true);
+    assert_eq!(told(&mut s), (0, false), "another one's");
+    s.on_advert(s.generation, true);
+    assert!(s.has_advert() && s.fingerprint() != shown);
+    assert_eq!(told(&mut s), (1, true));
+    let gaps = |gaps| Sample {
+        round_trip: Some(Duration::from_millis(20)),
+        gaps,
+        ..Sample::default()
+    };
+    for heartbeat in 0..5 {
+        s.on_heartbeat(gaps(heartbeat * 700));
+    }
+    assert_eq!(told(&mut s), (0, false));
+    s.on_advert(s.generation, false);
+    assert!(!s.has_advert());
+    assert_eq!(told(&mut s), (0, false));
+}
+
 /// Listeners heard the music break up for minutes, and the bot said nothing.
 #[test]
 fn a_bad_path_to_discord_is_told_while_music_plays() {

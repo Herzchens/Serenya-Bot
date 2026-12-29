@@ -30,7 +30,7 @@ use serenya_audio::{
 use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildSettings, GuildStats, Quality, Store};
 use songbird::input::Input;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::domain::queue::{EntryId, NewEntry};
@@ -742,9 +742,29 @@ impl Worker {
         // What is reopened while it plays stays one stream: the new decoder
         // takes over as soon as it is ready.
         let held = self.current.as_ref().and_then(|c| c.admission.upgrade());
+        // Whoever opened a live stream may have to wait for its programme.
+        let (tell, mut adverts) = watch::channel(false);
+        let (listening, generation) = (session.clone(), request.generation);
+        crate::logging::spawn(language::carried(async move {
+            while adverts.changed().await.is_ok() {
+                let now = *adverts.borrow_and_update();
+                let told = listening.post(move |state, _| state.on_advert(generation, now));
+                if told.await.is_err() {
+                    return;
+                }
+            }
+        }));
         let task = crate::logging::spawn(async move {
             let result = async {
-                let opening = open(&services, guild, &wanted, &foreseen, held, volume);
+                let opening = open(
+                    &services,
+                    guild,
+                    &wanted,
+                    &foreseen,
+                    held,
+                    volume,
+                    Some(tell),
+                );
                 let opened = AssertUnwindSafe(opening).catch_unwind().await;
                 // Someone waits for an answer, whatever happened.
                 opened.unwrap_or_else(|_| {
@@ -1268,6 +1288,7 @@ async fn open(
     foreseen: &ahead::Foreseen,
     held: Option<Arc<Admission>>,
     volume: u16,
+    adverts: Option<watch::Sender<bool>>,
 ) -> Result<Loaded, Failure> {
     let entry = &request.entry;
     let failed = |kind, provider, why: Why, detail: String| Failure {
@@ -1358,6 +1379,10 @@ async fn open(
     }
     // A transition blends decoded audio.
     let encode = transition_of(&profile).is_none().then_some(bitrate);
+    let engine = match adverts {
+        Some(adverts) if entry.track.live => services.engine.telling(adverts),
+        _ => services.engine.clone(),
+    };
     let small = match &processor {
         Some(_) => None,
         None => lighter(&source, bitrate),
@@ -1371,10 +1396,7 @@ async fn open(
                 encode,
                 cuts: cuts.clone(),
             };
-            let opened = services
-                .engine
-                .prepare_holding(small, options, permit.clone())
-                .await;
+            let opened = engine.prepare_holding(small, options, permit.clone()).await;
             opened
                 .inspect_err(|error| tracing::debug!(%error, "the lighter rendition does not play"))
                 .ok()
@@ -1391,10 +1413,7 @@ async fn open(
                 encode,
                 cuts: cuts.clone(),
             };
-            services
-                .engine
-                .prepare_holding(source, options, permit)
-                .await
+            engine.prepare_holding(source, options, permit).await
         }
     };
     let pipeline = match pipeline {
