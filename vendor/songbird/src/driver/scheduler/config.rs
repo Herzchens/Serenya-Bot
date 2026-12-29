@@ -34,6 +34,18 @@ impl Default for Config {
 pub enum Mode {
     /// Allows at most `n` tasks to run per thread.
     MaxPerThread(NonZeroUsize),
+    /// Allows `least` tasks per thread whatever they cost, and up to `most`
+    /// while all of them together take little of a step.
+    ///
+    /// Tasks that only pass packets on are so cheap that waking a thread costs
+    /// more than what it does then. Those that encode stay on more threads. If
+    /// the tasks of a thread become too expensive, it gives some of them back.
+    ByCost {
+        /// Tasks that every thread takes.
+        least: NonZeroUsize,
+        /// Tasks that no thread exceeds.
+        most: NonZeroUsize,
+    },
 }
 
 impl Mode {
@@ -42,6 +54,7 @@ impl Mode {
     pub(crate) fn prealloc_size(&self) -> usize {
         match self {
             Self::MaxPerThread(n) => n.get(),
+            Self::ByCost { least, .. } => least.get(),
         }
     }
 
@@ -53,6 +66,7 @@ impl Mode {
     pub(crate) fn task_limit(&self) -> Option<usize> {
         match self {
             Self::MaxPerThread(n) => Some(n.get()),
+            Self::ByCost { most, .. } => Some(most.get()),
         }
     }
 }

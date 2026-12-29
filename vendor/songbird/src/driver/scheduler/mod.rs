@@ -3,6 +3,7 @@ use std::{
     fmt::Display,
     num::NonZeroUsize,
     sync::{Arc, OnceLock},
+    time::Duration,
 };
 
 use flume::{Receiver, RecvError, Sender};
@@ -26,6 +27,10 @@ pub use task::*;
 
 /// A soft maximum of 90% of the 20ms budget to account for variance in execution time.
 const RESCHEDULE_THRESHOLD: u64 = ((TIMESTEP_LENGTH.subsec_nanos() as u64) * 9) / 10;
+
+/// What the tasks of a thread may cost together when [`Mode::ByCost`] adds to
+/// them: a tenth of a step. Above twice of that it gives some back.
+const CHEAP: Duration = Duration::from_millis(2);
 
 const DEFAULT_MIXERS_PER_THREAD: NonZeroUsize = match NonZeroUsize::new(16) {
     Some(v) => v,

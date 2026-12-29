@@ -186,6 +186,8 @@ Restart=on-failure
 RestartSec=10s
 RestartPreventExitStatus=78
 TimeoutStopSec=120s
+# Lets the threads that send music go first when the processor is busy.
+LimitNICE=-10
 
 [Install]
 WantedBy=multi-user.target
@@ -222,6 +224,9 @@ services:
       - .:/data
     restart: on-failure
     stop_grace_period: 2m
+    # Lets the threads that send music go first when the processor is busy.
+    ulimits:
+      nice: 30
 ```
 
 ```bash

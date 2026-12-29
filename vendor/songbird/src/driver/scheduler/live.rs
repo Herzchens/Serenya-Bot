@@ -119,6 +119,16 @@ const MEMORY_CULL_TIMER: Duration = Duration::from_secs(10);
 /// thread with much to do starts right after the last packet.
 const MIX_MARGIN: Duration = Duration::from_millis(2);
 
+/// A thread that runs so much later than it asked to shares its processor with
+/// others that keep it busy. Whoever wakes twice for a packet waits twice then,
+/// so for a while the packet is mixed right after the last one, and the thread
+/// only wakes to send it. Commands are heard up to a step later meanwhile.
+const CROWDED: Duration = Duration::from_millis(2);
+const CROWDED_FOR: Duration = Duration::from_secs(5);
+/// Steps in a row that have to be too expensive before a thread gives up a call:
+/// one second.
+const EXPENSIVE_STEPS: u32 = 50;
+
 /// A synchronous thread responsible for mixing, encoding, encrypting, and
 /// sending the audio output of many `Mixer`s.
 ///
@@ -138,6 +148,15 @@ pub struct Live {
     mix_cost: Duration,
     /// Why the last step was late, if it was.
     late: Option<Late>,
+    crowded_until: Option<Instant>,
+    crowded_for: Duration,
+    /// The processor time of this thread at the last step.
+    #[cfg(target_os = "linux")]
+    thread_time: Option<Duration>,
+    #[cfg(target_os = "linux")]
+    turns: super::slice::Turns,
+    /// Steps in a row that cost too much for [`Mode::ByCost`].
+    expensive_steps: u32,
 
     id: WorkerId,
     config: Config,
@@ -180,6 +199,13 @@ impl Live {
             start_of_work: None,
             mix_cost: Duration::ZERO,
             late: None,
+            crowded_until: None,
+            crowded_for: CROWDED_FOR,
+            #[cfg(target_os = "linux")]
+            thread_time: None,
+            #[cfg(target_os = "linux")]
+            turns: super::slice::Turns::default(),
+            expensive_steps: 0,
 
             id,
             config,
@@ -282,6 +308,8 @@ impl Live {
             self.stats.store_compute_cost(end_of_work - start_of_work) >= RESCHEDULE_THRESHOLD
         });
 
+        let too_expensive = self.count_step(end_of_work);
+
         self.timed_remove_excess_blocks(end_of_work);
 
         // Wait till the right time to send this packet:
@@ -311,19 +339,64 @@ impl Live {
 
         // Only now: a mixer takes the last one's place and its packet header,
         // but not its packet, so both must have been sent.
-        if overloaded && self.config.move_expensive_tasks && self.ids.len() > 1 {
+        if (overloaded && self.config.move_expensive_tasks && self.ids.len() > 1) || too_expensive {
             self.offload_mixer(worst_task.0, worst_task.1);
         }
 
         true
     }
 
+    /// Tells the scheduler what this step cost. Returns whether one of the calls
+    /// has to go because all of them together have cost too much for a while.
+    fn count_step(&mut self, end_of_work: Instant) -> bool {
+        let passed = self.start_of_work.map(|start| end_of_work - start);
+        let cost = passed.unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let cost = self.own_cost().unwrap_or(cost);
+        let Mode::ByCost { least, .. } = self.config.strategy else {
+            return false;
+        };
+        self.stats.store_step(cost, self.tasks.len());
+        let expensive = cost > 2 * CHEAP && self.tasks.len() > least.get();
+        self.expensive_steps = if expensive { self.expensive_steps + 1 } else { 0 };
+        self.expensive_steps >= EXPENSIVE_STEPS
+    }
+
+    /// What the last step cost, without what others took of the processor.
+    #[cfg(target_os = "linux")]
+    fn own_cost(&mut self) -> Option<Duration> {
+        let now = super::slice::thread_time().ok();
+        let before = std::mem::replace(&mut self.thread_time, now);
+        let cost = now?.saturating_sub(before?);
+        self.turns.fit(cost);
+        Some(cost)
+    }
+
+    /// The thread ran `delay` later than it asked to.
+    #[inline]
+    fn ran_late(&mut self, delay: Duration) {
+        if delay >= CROWDED {
+            self.crowded_until = Some(Instant::now() + self.crowded_for);
+        }
+    }
+
     /// Waits until the step is due, and counts it if that was missed.
     #[inline]
     fn sleep_until_deadline(&mut self) {
         let ready = Instant::now();
-        std::thread::sleep(self.deadline.saturating_duration_since(ready));
-        self.late = Late::judge(self.deadline, ready, Instant::now(), self.late);
+        while self.crowded_until.is_some() {
+            // Mixed ahead, so this is most of a step.
+            let spare = self.deadline.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(spare) {
+                Ok((id, task)) => self.let_in_mixed(task, id),
+                // Without a scheduler the next step ends this thread.
+                Err(_) => break,
+            }
+        }
+        std::thread::sleep(self.deadline.saturating_duration_since(Instant::now()));
+        let sending = Instant::now();
+        self.ran_late(sending.saturating_duration_since(self.deadline.max(ready)));
+        self.late = Late::judge(self.deadline, ready, sending, self.late);
         if let Some(cause) = self.late {
             self.global_stats.add_late_step(cause);
         }
@@ -385,6 +458,11 @@ impl Live {
         if cfg!(feature = "internals") {
             return Ok(());
         }
+        let crowded = |until: Instant| Instant::now() < until;
+        if self.crowded_until.is_some_and(crowded) {
+            return Ok(());
+        }
+        self.crowded_until = None;
         loop {
             let lead = self.mix_cost * 4 + MIX_MARGIN;
             let now = Instant::now();
@@ -401,7 +479,10 @@ impl Live {
             self.start_of_work = self.start_of_work.map(|start| start + slept);
             match arrived {
                 Ok((id, task)) => self.let_in(task, id),
-                Err(RecvTimeoutError::Timeout) => return Ok(()),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.ran_late(slept.saturating_sub(spare));
+                    return Ok(());
+                },
                 Err(RecvTimeoutError::Disconnected) => return Err(()),
             }
         }
@@ -429,6 +510,22 @@ impl Live {
         });
         rebuild_if_err(mixer, sent, &mut self.to_cull, i);
         advance_rtp_counters(packet);
+    }
+
+    /// Takes a call in when the packets of this step are mixed already.
+    fn let_in_mixed(&mut self, task: ParkedMixer, id: TaskId) {
+        self.let_in(task, id);
+        let i = self.tasks.len() - 1;
+        let (block, inner) = get_memory_indices(i);
+        let packet = &mut self.packets[block][inner..][..VOICE_PACKET_MAX];
+        let mixer = &mut self.tasks[i];
+        let written = mixer
+            .audio_commands_events()
+            .and_then(|()| mixer.mix_and_build_packet(packet));
+        match written {
+            Ok(len) => self.packet_lens[i] = len,
+            failed => rebuild_if_err(mixer, failed, &mut self.to_cull, i),
+        }
     }
 
     #[inline]
@@ -738,8 +835,8 @@ impl Live {
     fn spawn(mut self) {
         std::thread::spawn(move || {
             #[cfg(target_os = "linux")]
-            if let Err(error) = super::slice::shorten() {
-                tracing::debug!("packets may leave a little later under load: {error}");
+            if let Err(error) = super::slice::go_first() {
+                tracing::debug!("the sending threads have no higher priority: {error}");
             }
             self.run();
         });
@@ -1011,7 +1108,10 @@ mod test {
         conn.dave_protocol_version
             .store(0, std::sync::atomic::Ordering::Relaxed);
 
-        let MockScheduler { core, tx, rx, .. } = MockScheduler::new(None);
+        let MockScheduler {
+            mut core, tx, rx, ..
+        } = MockScheduler::new(None);
+        core.crowded_for = Duration::ZERO;
         let worker = running(core);
         let parked = ParkedMixer {
             mixer: Box::new(mixer.0),
@@ -1071,6 +1171,69 @@ mod test {
         assert_eq!(next(&still_heard), SEEN, "{still_heard:?}");
     }
 
+    /// Waking twice for a packet doubled what a busy machine makes it late.
+    #[tokio::test]
+    async fn a_worker_that_wakes_late_mixes_ahead_for_a_while() {
+        let (mut mixer, _track) = Mixer::test_with_float_unending(Handle::current(), false);
+        mixer.0.config = Arc::new(crate::Config::default());
+        let (mut sched, _listeners) = MockScheduler::from_mixers(None, vec![mixer]);
+        let core = &mut sched.core;
+        let mut waited = || {
+            let start = Instant::now();
+            core.deadline = start + TIMESTEP_LENGTH;
+            core.wait_to_mix().unwrap();
+            let waited = start.elapsed();
+            // This machine may be a busy one.
+            let was_late = core.crowded_until.is_some();
+            core.crowded_until = None;
+            core.ran_late(CROWDED);
+            (waited, was_late)
+        };
+        assert!(waited().0 >= TIMESTEP_LENGTH / 2);
+        let at_once = (0..ATTEMPTS).any(|_| waited().0 < TIMESTEP_LENGTH / 4);
+        assert!(at_once, "waited though the machine is busy");
+
+        // Until it is not busy any more, which shorter delays do not say.
+        core.crowded_until = Some(Instant::now());
+        core.ran_late(CROWDED / 2);
+        let start = Instant::now();
+        core.deadline = start + TIMESTEP_LENGTH;
+        core.wait_to_mix().unwrap();
+        assert!(start.elapsed() >= TIMESTEP_LENGTH / 2);
+    }
+
+    #[tokio::test]
+    async fn a_worker_gives_up_calls_that_have_become_expensive() {
+        const LEAST: usize = 2;
+        let limit = |n: usize| NonZeroUsize::new(n).unwrap();
+        let (mut sched, _listeners) = MockScheduler::from_mixers(
+            Some(Mode::ByCost {
+                least: limit(LEAST),
+                most: limit(8),
+            }),
+            (0..4)
+                .map(|_| Mixer::test_with_float_unending(Handle::current(), false).0)
+                .collect(),
+        );
+        let core = &mut sched.core;
+        core.config.move_expensive_tasks = false;
+        for _ in 0..3 {
+            core.run_once();
+        }
+        assert_eq!(core.ids.len(), 4, "cheap ones stay");
+        // Others may take most of the processor meanwhile.
+        for _ in 0..4 * EXPENSIVE_STEPS {
+            let start = Instant::now();
+            while start.elapsed() < 6 * CHEAP {
+                std::hint::spin_loop();
+            }
+            core.run_once();
+        }
+        assert_eq!(core.ids.len(), LEAST);
+        let moved = |m: &SchedulerMessage| matches!(m, SchedulerMessage::Overspill(..));
+        assert_eq!(sched.rx.try_iter().filter(moved).count(), 2);
+    }
+
     /// Whatever step the worker is in: the call goes on, or it is given back with
     /// what tells the scheduler to let it go on. Otherwise it would be silent
     /// until somebody asks again.
@@ -1101,10 +1264,20 @@ mod test {
         assert!(stayed > 0 && returned > 0, "{stayed} stayed, {returned} returned");
     }
 
-    /// A call that starts to play next to others once waited for their step:
-    /// 10 ms on average, though nobody hears it any earlier.
     #[tokio::test]
     async fn a_call_that_starts_is_heard_at_once() {
+        starts_at_once(Duration::ZERO, None);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_starts_on_a_busy_machine_is_heard_at_once() {
+        let long = Duration::from_secs(600);
+        starts_at_once(long, Some(Instant::now() + long));
+    }
+
+    /// A call that starts to play next to others once waited for their step:
+    /// 10 ms on average, though nobody hears it any earlier.
+    fn starts_at_once(crowded_for: Duration, crowded_until: Option<Instant>) {
         let call = |ssrc| {
             let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             listener
@@ -1131,6 +1304,7 @@ mod test {
         let MockScheduler { mut core, tx, .. } = MockScheduler::new(None);
         // There is no other worker that could take a call from a busy one.
         core.config.move_expensive_tasks = false;
+        (core.crowded_for, core.crowded_until) = (crowded_for, crowded_until);
         let worker = running(core);
         let (first, parked, _first_listeners) = call(1);
         assert!(tx.send((TaskId::new(), parked)).is_ok());

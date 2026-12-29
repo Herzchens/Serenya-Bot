@@ -513,9 +513,13 @@ async fn connect(
     }
 }
 
-/// Calls that one thread sends for. With 1000 of them, twice songbird's 16 wake the
-/// processor two fifths less often, and the packets leave as evenly.
-const CALLS_PER_THREAD: NonZeroUsize = NonZeroUsize::new(32).unwrap();
+/// Calls that one thread sends for. All threads together wake far less often with
+/// 128, which cost less to send for than the waking. Calls that encode are not so
+/// cheap: 16 of them have a thread, as songbird has it.
+const CALLS_PER_THREAD: SchedulerMode = SchedulerMode::ByCost {
+    least: NonZeroUsize::new(16).unwrap(),
+    most: NonZeroUsize::new(128).unwrap(),
+};
 
 /// What the voice connections of all accounts share.
 fn voice_config() -> songbird::Config {
@@ -524,7 +528,7 @@ fn voice_config() -> songbird::Config {
     // calls here only copy or encode, so a round is late when the processors
     // are busy elsewhere, and hundreds of threads more would not help then.
     scheduling.move_expensive_tasks = false;
-    scheduling.strategy = SchedulerMode::MaxPerThread(CALLS_PER_THREAD);
+    scheduling.strategy = CALLS_PER_THREAD;
     songbird::Config::default()
         .scheduler(Scheduler::new(scheduling))
         // Songbird starts a thread per instance unless given one to share.
