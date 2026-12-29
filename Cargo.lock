@@ -2298,6 +2298,7 @@ dependencies = [
  "cbc",
  "cpu-time",
  "dhat",
+ "flate2",
  "futures-util",
  "http",
  "opus2",

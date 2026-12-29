@@ -34,7 +34,7 @@ const LIVE_EDGE_SEGMENTS: usize = 3;
 const LIVE_RESERVE: f64 = 3.5;
 /// Between two looks at a playlist that had nothing new.
 const MIN_PAUSE: Duration = Duration::from_millis(250);
-const MAX_PAUSE: Duration = Duration::from_millis(2500);
+const MAX_PAUSE: Duration = Duration::from_secs(5);
 const KEY_BYTES: usize = 16;
 const MIN_STALL: Duration = Duration::from_secs(15);
 /// The playlist names its segment length, and so how long a live stream may
@@ -74,20 +74,35 @@ fn live_edge(media: &MediaPlaylist) -> usize {
     start.max(usize::from(newer > LIVE_EDGE_SEGMENTS))
 }
 
+/// A broadcast that is being recorded lists all of it, from hours ago on.
+fn forget_played(media: &mut MediaPlaylist, next: Option<u64>) {
+    let next = match next {
+        Some(next) => media.segments.partition_point(|s| s.sequence < next),
+        None => live_edge(media),
+    };
+    // One before it says that it is not the oldest.
+    if next > 1 {
+        media.segments.drain(..next - 1);
+        media.segments.shrink_to_fit();
+    }
+}
+
 /// A resolved media playlist, reusable across seeks.
 #[derive(Debug, Clone)]
 pub(crate) struct HlsSource {
     url: Url,
     media: Arc<MediaPlaylist>,
     loaded: Instant,
+    live: bool,
 }
 
 impl HlsSource {
-    pub fn load(fetch: &Fetcher, url: &Url) -> Result<Self, AudioError> {
+    /// `live` for a broadcast, whatever the playlist says about its end.
+    pub fn load(fetch: &Fetcher, url: &Url, live: bool) -> Result<Self, AudioError> {
         let mut url = url.clone();
         // At most master -> media.
         for _ in 0..3 {
-            let (playlist, final_url) = fetch_playlist(fetch, &url)?;
+            let (playlist, final_url) = fetch_playlist(fetch, &url, None)?;
             match playlist {
                 Playlist::Master(next) => url = next,
                 Playlist::Media(media) => {
@@ -95,6 +110,7 @@ impl HlsSource {
                         return Err(AudioError::Unsupported("empty HLS playlist".into()));
                     }
                     return Ok(Self {
+                        live: live || !media.ended,
                         url: final_url,
                         media: Arc::new(media),
                         loaded: Instant::now(),
@@ -106,13 +122,12 @@ impl HlsSource {
     }
 
     pub fn is_live(&self) -> bool {
-        !self.media.ended
+        self.live
     }
 
     pub fn duration(&self) -> Option<Duration> {
         let total: f64 = self.media.segments.iter().map(|s| s.duration).sum();
-        self.media
-            .ended
+        (!self.live)
             .then(|| Duration::try_from_secs_f64(total).ok())
             .flatten()
     }
@@ -140,19 +155,28 @@ impl HlsSource {
     }
 }
 
-fn fetch_playlist(fetch: &Fetcher, url: &Url) -> Result<(Playlist, Url), AudioError> {
-    let (body, final_url) = fetch.get_all(url, None, MAX_PLAYLIST_BYTES)?;
-    read_playlist(fetch, body, final_url)
+fn fetch_playlist(
+    fetch: &Fetcher,
+    url: &Url,
+    next: Option<u64>,
+) -> Result<(Playlist, Url), AudioError> {
+    let (body, final_url) = fetch.get_text(url, MAX_PLAYLIST_BYTES)?;
+    read_playlist(fetch, body, final_url, next)
 }
 
+/// `next` is the segment to be played next, if it is known.
 fn read_playlist(
     fetch: &Fetcher,
     body: Body,
     final_url: Url,
+    next: Option<u64>,
 ) -> Result<(Playlist, Url), AudioError> {
     let mut playlist = playlist::parse(&String::from_utf8_lossy(&body.bytes), &final_url)?;
     drop(body);
     if let Playlist::Media(media) = &mut playlist {
+        if !media.ended {
+            forget_played(media, next);
+        }
         media.charged = fetch.charge(media.weight())?.map(Arc::new);
     }
     Ok((playlist, final_url))
@@ -329,40 +353,36 @@ impl HlsStream {
             && let Ok(Ok((body, url, came))) = self.fetch.block_on(task)?
         {
             self.loaded = came;
-            return read_playlist(&self.fetch, body, url);
+            return read_playlist(&self.fetch, body, url, Some(self.next_sequence));
         }
         // Tried again here, so that the error is classified once.
         let due = self.loaded + pause(&self.media);
         self.fetch
             .block_on(async { tokio::time::sleep_until(due.into()).await })?;
-        let answer = fetch_playlist(&self.fetch, &self.url)?;
+        let answer = fetch_playlist(&self.fetch, &self.url, Some(self.next_sequence))?;
         self.loaded = Instant::now();
         Ok(answer)
     }
 
     fn reload_ahead(&mut self) {
-        let playlist = Resource {
-            url: self.url.clone(),
-            range: None,
-        };
+        let (fetch, url) = (self.fetch.clone(), self.url.clone());
         let due = self.loaded + pause(&self.media);
-        self.reload = Some(self.ahead(playlist, MAX_PLAYLIST_BYTES, Some(due)));
+        self.reload = Some(self.ahead(async move {
+            tokio::time::sleep_until(due.into()).await;
+            fetch.get_text_ahead(&url, MAX_PLAYLIST_BYTES).await
+        }));
     }
 
-    /// Fetches `resource` in the background, not before `due`.
-    fn ahead(&self, resource: Resource, limit: usize, due: Option<Instant>) -> Prefetch {
-        let fetch = self.fetch.clone();
+    /// Fetches in the background.
+    fn ahead(
+        &self,
+        get: impl Future<Output = Result<(Body, Url), AudioError>> + Send + 'static,
+    ) -> Prefetch {
+        let cancel = self.fetch.cancel.clone();
         self.fetch.handle.spawn(async move {
-            let get = async {
-                if let Some(due) = due {
-                    tokio::time::sleep_until(due.into()).await;
-                }
-                let (body, url) = fetch.get_all_ahead(&resource, limit).await?;
-                Ok((body, url, Instant::now()))
-            };
             tokio::select! {
-                () = fetch.cancel.cancelled() => Err(AudioError::Stopped),
-                result = get => result,
+                () = cancel.cancelled() => Err(AudioError::Stopped),
+                result = get => result.map(|(body, url)| (body, url, Instant::now())),
             }
         })
     }
@@ -403,7 +423,9 @@ impl HlsStream {
         match self.pending_segment() {
             Some(segment) if segment.advert => {}
             Some(segment) => {
-                let task = self.ahead(segment.resource.clone(), MAX_SEGMENT_BYTES, None);
+                let (fetch, wanted) = (self.fetch.clone(), segment.resource.clone());
+                let task = self
+                    .ahead(async move { fetch.get_all_ahead(&wanted, MAX_SEGMENT_BYTES).await });
                 self.prefetch = Some((segment.resource, task));
             }
             None if self.media.ended => {}

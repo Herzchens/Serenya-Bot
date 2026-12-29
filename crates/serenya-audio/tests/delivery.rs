@@ -2,9 +2,13 @@
 
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
-use std::io::Read;
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use resonare::{Container, MediaSource, ProviderId};
 use serenya_audio::{AudioError, Engine, EngineConfig, OpenOptions, PipelineEvent};
 use serenya_testkit::audio::*;
@@ -683,6 +687,66 @@ async fn live_hls_goes_on_after_the_right_to_open_it_ends() {
     let mut source = server.source("live.m3u8", Container::Unknown);
     source.expires_at = Some(SystemTime::now() + Duration::from_secs(4));
     assert_eq!(gaps_of(source, 15).await, (vec![], vec![]));
+}
+
+/// A broadcast that is being recorded: all of it is listed, for `OLD` segments
+/// already, and one more every second until `over` have come.
+async fn recorded(over: u64) -> (Server, Arc<AtomicU64>) {
+    const OLD: u64 = 9000;
+    let oldest = Arc::new(AtomicU64::new(u64::MAX));
+    let asked = oldest.clone();
+    let began = Instant::now();
+    let server = Server::start(move |request| {
+        if request.path != "/live.m3u8" {
+            let (name, n) = request.path.split_once('?').unwrap();
+            asked.fetch_min(n.parse().unwrap(), Ordering::Relaxed);
+            return Reply::ranged(&fixture(&name[1..]), request);
+        }
+        let more = began.elapsed().as_secs().min(over);
+        let mut playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n\
+                            #EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MEDIA-SEQUENCE:0\n"
+            .to_owned();
+        for n in 0..OLD + more {
+            playlist.push_str(&format!("#EXTINF:1,\nhls_ts/seg{}.ts?{n}\n", n % 3));
+        }
+        if more == over {
+            playlist.push_str("#EXT-X-ENDLIST\n");
+        }
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(playlist.as_bytes()).unwrap();
+        let mut reply = Reply::ok(packed.finish().unwrap());
+        let encoding = ("Content-Encoding".to_owned(), "gzip".to_owned());
+        reply.headers.push(encoding);
+        reply
+    })
+    .await;
+    (server, oldest)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_recording_of_a_broadcast_is_heard_from_its_end_on() {
+    let (server, oldest) = recorded(1000).await;
+    assert_eq!(gaps(&server, 12).await, (vec![], vec![]));
+    let oldest = oldest.load(Ordering::Relaxed);
+    assert!((8996..9000).contains(&oldest), "{oldest}");
+}
+
+/// Its address was found while it went on, and is used once it is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broadcast_that_is_over_is_not_heard_from_its_beginning() {
+    let (server, oldest) = recorded(0).await;
+    let source = server.source("live.m3u8", Container::Unknown);
+    let options = OpenOptions {
+        live: true,
+        ..plain()
+    };
+    let pipeline = engine().open(source, options).await.unwrap();
+    let audio = Consumer::new(pipeline.input, pipeline.handle)
+        .await
+        .rest()
+        .await;
+    assert!((2.5..3.5).contains(&seconds(&audio)), "{}", seconds(&audio));
+    assert_eq!(oldest.load(Ordering::Relaxed), 8997);
 }
 
 /// Regression: after an advertisement every segment was heard as soon as it was

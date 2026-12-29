@@ -69,6 +69,9 @@ pub struct OpenOptions {
     pub encode: Option<u32>,
     /// Parts of the source that are not played.
     pub cuts: Cuts,
+    /// It is a broadcast. One that has a recording of itself begins at the end
+    /// of that, even when it is over by now.
+    pub live: bool,
 }
 
 pub struct Pipeline {
@@ -375,7 +378,8 @@ impl Engine {
     ) -> Result<Prepared, AudioError> {
         let cancel = CancellationToken::new();
         let counters = Arc::new(Counters::default());
-        let spec = self.source(&source, cancel.clone(), counters.clone())?;
+        let mut spec = self.source(&source, cancel.clone(), counters.clone())?;
+        spec.live = options.live;
         let (shared, events) = Shared::new(cancel.clone(), counters, to_frames(options.start));
         shared.counters.supply.set_reader(Arc::downgrade(&shared));
         let floor = u64::from(OUTPUT_RATE) / 25;

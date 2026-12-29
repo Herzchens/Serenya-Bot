@@ -274,6 +274,7 @@ impl Worker {
     ) -> Self {
         let OpenOptions {
             start: _,
+            live: _,
             mode,
             processor,
             encode,

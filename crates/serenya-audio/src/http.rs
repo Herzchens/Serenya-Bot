@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bytes::{Buf, Bytes};
 use reqwest::header::{
-    ACCEPT_ENCODING, ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, COOKIE,
-    HeaderMap, HeaderName, HeaderValue, RANGE, TRANSFER_ENCODING,
+    ACCEPT_ENCODING, ACCEPT_RANGES, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE,
+    COOKIE, HeaderMap, HeaderName, HeaderValue, RANGE, TRANSFER_ENCODING,
 };
 use reqwest::{ReceiveBuffer, StatusCode, Url, Version};
 use resonare::ProviderId;
@@ -305,6 +305,17 @@ impl Fetcher {
         range: Option<(u64, Option<u64>)>,
         patience: Duration,
     ) -> Result<reqwest::Response, AudioError> {
+        // Byte offsets must refer to the stored representation.
+        self.send_for(url, range, "identity", patience).await
+    }
+
+    async fn send_for(
+        &self,
+        url: &Url,
+        range: Option<(u64, Option<u64>)>,
+        encoding: &'static str,
+        patience: Duration,
+    ) -> Result<reqwest::Response, AudioError> {
         self.check_expiry()?;
         resonare::net::validate_url(url, self.allow_private)
             .map_err(|e| AudioError::Blocked(e.to_string()))?;
@@ -313,8 +324,7 @@ impl Fetcher {
             headers.remove(AUTHORIZATION);
             headers.remove(COOKIE);
         }
-        // Byte offsets must refer to the stored representation.
-        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static(encoding));
         if let Some((first, last)) = range {
             let value = match last {
                 Some(last) => format!("bytes={first}-{last}"),
@@ -375,13 +385,23 @@ impl Fetcher {
         range: Option<(u64, u64)>,
         limit: usize,
     ) -> Result<(Body, Url), AudioError> {
-        self.block_on(self.get_patiently(url, range, limit))?
+        self.block_on(self.get_patiently(url, range, false, limit))?
+    }
+
+    /// The same for text, which may come compressed.
+    pub fn get_text(&self, url: &Url, limit: usize) -> Result<(Body, Url), AudioError> {
+        self.block_on(self.get_patiently(url, None, true, limit))?
+    }
+
+    pub async fn get_text_ahead(&self, url: &Url, limit: usize) -> Result<(Body, Url), AudioError> {
+        self.get_patiently(url, None, true, limit).await
     }
 
     async fn get_patiently(
         &self,
         url: &Url,
         range: Option<(u64, u64)>,
+        text: bool,
         limit: usize,
     ) -> Result<(Body, Url), AudioError> {
         let mut attempt = 0;
@@ -390,7 +410,7 @@ impl Fetcher {
                 true => STALL,
                 false => Duration::MAX,
             };
-            match self.get_once(url, range, limit, patience).await {
+            match self.get_once(url, range, text, limit, patience).await {
                 Err(e) if e.is_transient() && attempt < self.max_retries => {
                     attempt += 1;
                     self.part();
@@ -408,7 +428,7 @@ impl Fetcher {
         resource: &crate::hls::Resource,
         limit: usize,
     ) -> Result<(Body, Url), AudioError> {
-        self.get_patiently(&resource.url, resource.range, limit)
+        self.get_patiently(&resource.url, resource.range, false, limit)
             .await
     }
 
@@ -416,6 +436,7 @@ impl Fetcher {
         &self,
         url: &Url,
         range: Option<(u64, u64)>,
+        text: bool,
         limit: usize,
         patience: Duration,
     ) -> Result<(Body, Url), AudioError> {
@@ -424,7 +445,10 @@ impl Fetcher {
             return Err(too_big());
         }
         let wanted = range.map(|(offset, len)| (offset, Some(offset + len.saturating_sub(1))));
-        let mut response = self.send(url, wanted, patience).await?;
+        let encoding = if text { "gzip" } else { "identity" };
+        let mut response = self.send_for(url, wanted, encoding, patience).await?;
+        let packed = (response.headers().get(CONTENT_ENCODING))
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gzip"));
         let final_url = response.url().clone();
         // A server that ignores `Range` returns the whole resource.
         let partial = response.status() == StatusCode::PARTIAL_CONTENT;
@@ -495,7 +519,29 @@ impl Fetcher {
                 expected: Some(offset + len),
             });
         }
+        if text && packed {
+            body = self.unpack(&body, limit)?;
+        }
         Ok((body, final_url))
+    }
+
+    fn unpack(&self, packed: &Body, limit: usize) -> Result<Body, AudioError> {
+        let mut plain = Body::default();
+        let mut reader = flate2::read::MultiGzDecoder::new(packed.bytes.as_slice());
+        let mut chunk = [0; 8192];
+        loop {
+            let read = (reader.read(&mut chunk))
+                .map_err(|e| AudioError::Network(format!("compressed answer: {e}")))?;
+            if read == 0 {
+                return Ok(plain);
+            }
+            if read > limit - plain.bytes.len() {
+                let error = format!("resource larger than {limit} bytes");
+                return Err(AudioError::Unsupported(error));
+            }
+            plain.grow(read, &self.large_bodies)?;
+            plain.bytes.extend_from_slice(&chunk[..read]);
+        }
     }
 }
 
@@ -1179,20 +1225,24 @@ mod tests {
     #[test]
     fn a_long_playlist_is_charged_to_the_budget_of_all_streams() {
         let text = format!("#EXTM3U\n{}", "#EXTINF:1,\na/b/c/d\n".repeat(20_000));
-        let text: &'static [u8] = Box::leak(text.into_bytes().into_boxed_slice());
-        assert!(text.len() < FREE_BODY);
+        let over = format!("{text}#EXT-X-ENDLIST\n");
+        let [text, over] = [text, over]
+            .map(|text| -> &'static [u8] { Box::leak(text.into_bytes().into_boxed_slice()) });
+        assert!(over.len() < FREE_BODY);
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let load = |budget: &Arc<Semaphore>| {
+        let load = |text: &'static [u8], budget: &Arc<Semaphore>| {
             let url = serve(text);
             let fetch = Fetcher {
                 large_bodies: budget.clone(),
                 ..fetcher(runtime.handle().clone(), &url)
             };
-            crate::hls::HlsSource::load(&fetch, &url)
+            crate::hls::HlsSource::load(&fetch, &url, false)
         };
-        assert!(load(&Arc::new(Semaphore::new(1))).is_err());
+        assert!(load(over, &Arc::new(Semaphore::new(1))).is_err());
+        // Of one that goes on, only the end is kept.
+        load(text, &Arc::new(Semaphore::new(1))).unwrap();
         let budget = large_bodies();
-        let playlist = load(&budget).unwrap();
+        let playlist = load(over, &budget).unwrap();
         assert!(budget.available_permits() < LARGE_BODY_STEPS);
         drop(playlist);
         assert_eq!(budget.available_permits(), LARGE_BODY_STEPS);

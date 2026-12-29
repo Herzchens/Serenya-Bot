@@ -21,6 +21,8 @@ pub(crate) struct SourceSpec {
     container: Container,
     content_length: Option<u64>,
     seekable: bool,
+    /// Whether to begin at the end of an HLS playlist that is over.
+    pub live: bool,
     hls: Option<HlsSource>,
     rest: HlsRest,
 }
@@ -99,6 +101,7 @@ impl SourceSpec {
             container: source.container,
             content_length: source.content_length,
             seekable: source.seekable,
+            live: false,
             hls: None,
             rest: HlsRest::new(),
         }
@@ -123,7 +126,7 @@ impl SourceSpec {
         if self.delivery == Delivery::Hls {
             let source = match &self.hls {
                 Some(source) => source.clone(),
-                None => HlsSource::load(&self.fetch, &self.url)?,
+                None => HlsSource::load(&self.fetch, &self.url, self.live)?,
             };
             let (index, base) = source.locate(at);
             let stream = HlsStream::open(self.fetch.clone(), &source, index, fault.clone())?;

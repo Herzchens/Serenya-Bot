@@ -1395,6 +1395,7 @@ async fn open(
                 processor: None,
                 encode,
                 cuts: cuts.clone(),
+                live: track.live,
             };
             let opened = engine.prepare_holding(small, options, permit.clone()).await;
             opened
@@ -1412,6 +1413,7 @@ async fn open(
                 processor,
                 encode,
                 cuts: cuts.clone(),
+                live: track.live,
             };
             engine.prepare_holding(source, options, permit).await
         }
