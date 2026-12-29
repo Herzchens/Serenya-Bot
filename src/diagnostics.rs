@@ -53,9 +53,13 @@ pub async fn check(path: &Path, output: Output) -> Result<(), String> {
 
 /// The check process of a start.
 async fn check_in_parts(config: &Config) -> Result<(), String> {
-    let services = startup::services(config).await.map_err(|e| e.to_string())?;
+    let services = async {
+        preflight::database_is_ready().await?;
+        startup::services(config).await.map_err(|e| e.to_string())
+    };
     let print = |part: &Report| println!("{}", part.to_json());
-    match preflight::in_parts(config, &services, print).await.passed() {
+    let report = preflight::in_parts(config, services, print).await?;
+    match report.passed() {
         true => Ok(()),
         false => Err("a required check failed".into()),
     }

@@ -186,9 +186,18 @@ fn client_tuning() -> resonare::ClientTuning {
 pub async fn services(config: &Config) -> Result<Services, StartError> {
     let mut resonare_config = config.resonare_config();
     resonare_config.client_tuning = Some(client_tuning());
-    let resolver = Resonare::new(resonare_config)?;
-    let engine = Engine::with_client(EngineConfig::default(), resolver.http().client().clone())?;
-    let store = Store::open(&config.storage.path, StoreLimits::from_config(config)).await?;
+    // The database opens on a thread of its own, and so while the others are made.
+    let (store, made) = tokio::join!(
+        Store::open(&config.storage.path, StoreLimits::from_config(config)),
+        async {
+            let resolver = Resonare::new(resonare_config)?;
+            let client = resolver.http().client().clone();
+            let engine = Engine::with_client(EngineConfig::default(), client)?;
+            Ok::<_, StartError>((resolver, engine))
+        }
+    );
+    let (resolver, engine) = made?;
+    let store = store?;
     let lyrics = config
         .features
         .lyrics
@@ -234,15 +243,14 @@ async fn prepare(
     config: &Config,
     path: &Path,
 ) -> Result<(Services, preflight::Others), StartError> {
+    let program = std::env::current_exe()
+        .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
+    let checks = preflight::in_child(&program, path).map_err(StartError::Internal)?;
     let services = services(config).await?;
     let resolver = services.resolver.clone();
     // What the checks look up stays in the child.
     crate::logging::spawn(keep_warm(resolver));
-    let program = std::env::current_exe()
-        .map_err(|e| StartError::Internal(format!("cannot locate this program: {e}")))?;
-    let (report, others) = preflight::in_child(&program, path)
-        .await
-        .map_err(StartError::Internal)?;
+    let (report, others) = checks.decisive().await.map_err(StartError::Internal)?;
     Ok((admit(config, services, report)?, others))
 }
 

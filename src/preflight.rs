@@ -7,8 +7,11 @@
 //! provider and [`crate::recovery`] brings it back. The start does not wait
 //! for such a check either.
 
+use std::borrow::Borrow;
+use std::convert::Infallible;
 use std::fmt;
 use std::future::Future;
+use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -19,7 +22,7 @@ use resonare::{Provider, ProviderId};
 use serde_json::{Value, json};
 use serenya_dsp::{Budget, Effect, Profile};
 use serenya_store::Config;
-use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout};
 use tokio::time::Instant;
 
@@ -162,9 +165,9 @@ pub(crate) const IN_PARTS: &str = "SERENYA_CHECK_IN_PARTS";
 /// leaves a heap behind; done in a child, all of it goes when the child ends,
 /// and the bot that keeps running starts from what it actually uses.
 ///
-/// Returns once everything that may stop the start is known. [`Others`] has the
-/// rest, which often takes many times as long.
-pub async fn in_child(program: &Path, config: &Path) -> Result<(Report, Others), String> {
+/// The checks that need no database begin at once, the others with
+/// [`Checks::decisive`].
+pub fn in_child(program: &Path, config: &Path) -> Result<Checks, String> {
     let mut command = tokio::process::Command::new(program);
     command
         .arg("check")
@@ -181,7 +184,7 @@ pub async fn in_child(program: &Path, config: &Path) -> Result<(Report, Others),
         }
     }
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .kill_on_drop(true)
@@ -191,12 +194,50 @@ pub async fn in_child(program: &Path, config: &Path) -> Result<(Report, Others),
         .stdout
         .take()
         .ok_or("the check process has no output")?;
-    let mut others = Others {
-        lines: BufReader::new(output).lines(),
-        child,
-    };
-    let report = others.next().await?;
-    Ok((report, others))
+    Ok(Checks {
+        others: Others {
+            lines: BufReader::new(output).lines(),
+            child,
+        },
+    })
+}
+
+/// A check process that waits for the database. Dropped, it ends the process.
+#[derive(Debug)]
+pub struct Checks {
+    others: Others,
+}
+
+impl Checks {
+    /// Lets the process open the database, which has to be up to date by now.
+    ///
+    /// Returns once everything that may stop the start is known. [`Others`] has
+    /// the rest, which often takes many times as long.
+    pub async fn decisive(self) -> Result<(Report, Others), String> {
+        let mut others = self.others;
+        let mut input = others.child.stdin.take().ok_or("the checks have begun")?;
+        if let Err(error) = input.write_all(GO).await {
+            // It has ended. What it said until then tells more than this.
+            tracing::debug!(%error, "the check process does not listen");
+        }
+        let report = others.next().await?;
+        Ok((report, others))
+    }
+}
+
+/// What a check process reads before it opens the database.
+const GO: &[u8] = b"go\n";
+
+/// Waits in a check process until the start has the database ready.
+pub(crate) async fn database_is_ready() -> Result<(), String> {
+    let heard = tokio::task::spawn_blocking(|| {
+        let mut told = [0; GO.len()];
+        std::io::stdin().read_exact(&mut told)
+    });
+    match heard.await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err("the start ended before the checks".to_owned()),
+    }
 }
 
 /// The part of a check process that goes on after the start. Dropped, it ends
@@ -258,6 +299,13 @@ struct Clock {
 }
 
 impl Clock {
+    fn new(config: &Config) -> Self {
+        Self {
+            per_check: Duration::from_millis(config.startup.check_timeout_ms),
+            end: Instant::now() + Duration::from_millis(config.startup.total_timeout_ms),
+        }
+    }
+
     fn deadline(self) -> Instant {
         self.end.min(Instant::now() + self.per_check)
     }
@@ -490,20 +538,51 @@ pub async fn provider(services: &Services, id: ProviderId, deadline: Instant) ->
 }
 
 pub async fn run(config: &Config, services: &Services) -> Report {
-    in_parts(config, services, |_| {}).await
+    let ready = std::future::ready(Ok::<_, Infallible>(services));
+    match in_parts(config, ready, |_| {}).await {
+        Ok(report) => report,
+        Err(never) => match never {},
+    }
 }
 
 /// Runs every check at once and returns all of them. `told` first gets those
 /// that may stop the start, as soon as they are done, and then the others.
-pub async fn in_parts(
+/// What needs no `services` does not wait for them.
+pub async fn in_parts<S: Borrow<Services>, E>(
+    config: &Config,
+    services: impl Future<Output = Result<S, E>>,
+    told: impl FnMut(&Report),
+) -> Result<Report, E> {
+    let clock = Clock::new(config);
+    let (tell, basics) = tokio::sync::oneshot::channel();
+    let basic_checks = async {
+        let checks = tokio::join!(clock.check("audio codecs", true, codecs()), async {
+            if !config.features.dsp {
+                return None;
+            }
+            let work = filters(config, config.limits.dsp_budget_units);
+            Some(clock.check("filters", true, work).await)
+        });
+        // Nobody asks for them when there are no services.
+        drop(tell.send(checks));
+    };
+    let ((), report) = tokio::join!(basic_checks, async {
+        let services = services.await?;
+        Ok(with_services(config, services.borrow(), basics, told).await)
+    });
+    report
+}
+
+type Basics = tokio::sync::oneshot::Receiver<(Check, Option<Check>)>;
+
+async fn with_services(
     config: &Config,
     services: &Services,
+    basics: Basics,
     mut told: impl FnMut(&Report),
 ) -> Report {
-    let clock = Clock {
-        per_check: Duration::from_millis(config.startup.check_timeout_ms),
-        end: Instant::now() + Duration::from_millis(config.startup.total_timeout_ms),
-    };
+    // An update may have to copy the database before there are services.
+    let clock = Clock::new(config);
     let enabled: Vec<ProviderId> = services.resolver.status().iter().map(|s| s.id).collect();
     let (keyed, open): (Vec<_>, Vec<_>) = enabled
         .iter()
@@ -517,8 +596,8 @@ pub async fn in_parts(
     // None of them needs another, and most of the time goes to waiting for the
     // providers.
     let decisive = async {
-        let (codecs, database, filters, providers) = tokio::join!(
-            clock.check("audio codecs", true, codecs()),
+        let (basics, database, providers) = tokio::join!(
+            basics,
             clock.check("database", true, async {
                 services
                     .store
@@ -527,15 +606,12 @@ pub async fn in_parts(
                     .map(|()| "integrity ok".to_owned())
                     .map_err(|e| e.to_string())
             }),
-            async {
-                if !config.features.dsp {
-                    return None;
-                }
-                let work = filters(config, services.budget.capacity());
-                Some(clock.check("filters", true, work).await)
-            },
             providers(services, clock, keyed),
         );
+        let (codecs, filters) = basics.unwrap_or_else(|_| {
+            let lost = Err("the check ended without a result".to_owned());
+            (Check::new("audio codecs", true, lost), None)
+        });
         let mut checks = vec![codecs, database];
         checks.extend(filters);
         checks.extend(nothing_to_play);

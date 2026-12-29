@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use serenya_dsp::Budget;
 use serenya_store::Config;
 
 use super::*;
@@ -67,11 +66,13 @@ async fn the_start_waits_only_for_what_may_stop_it() {
         |report: &Report| -> Vec<String> { report.checks.iter().map(|c| c.name.clone()).collect() };
     let mut parts = Vec::new();
     // Deezer answers only after the first part is out.
-    let all = in_parts(&config, &services, |part| {
+    let ready = std::future::ready(Ok::<_, Infallible>(&services));
+    let all = in_parts(&config, ready, |part| {
         parts.push(names(part));
         tell.send_replace(true);
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(parts[0], ["audio codecs", "database", "provider jamendo"]);
     assert_eq!(parts[1], ["provider deezer"]);
     assert!(all.passed(), "{all}");
@@ -97,10 +98,8 @@ async fn an_enabled_feature_that_cannot_work_fails_the_start() {
 
 #[tokio::test]
 async fn filters_that_exceed_the_host_budget_fail_the_start() {
-    let mut services = Arc::into_inner(services().await).unwrap();
-    services.budget = Budget::new(0);
-    let config = config("features:\n  lyrics: false\n");
-    let report = run(&config, &services).await;
+    let config = config("features:\n  lyrics: false\nlimits:\n  dsp-budget-units: 1\n");
+    let report = run(&config, &*services().await).await;
     assert!(!report.passed());
     assert!(
         named(&report, "filters").unwrap().result.is_err(),

@@ -69,6 +69,8 @@ async fn checks_in_a_child_process_report_a_pass() {
     let config = scratch_config("child-ok", "");
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_serenya"));
     let (report, others) = serenya::preflight::in_child(program, &config)
+        .unwrap()
+        .decisive()
         .await
         .unwrap();
     assert!(report.passed(), "{report}");
@@ -97,6 +99,8 @@ async fn a_check_process_that_breaks_later_is_noticed() {
         ("against-its-report.sh", "against its report"),
     ] {
         let (first, others) = serenya::preflight::in_child(&scripts.join(script), &config)
+            .unwrap()
+            .decisive()
             .await
             .unwrap();
         assert!(first.passed());
@@ -111,6 +115,8 @@ async fn checks_in_a_child_process_report_a_failure() {
     let config = scratch_config("child-fail", "limits:\n  dsp-budget-units: 1\n");
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_serenya"));
     let (report, _) = serenya::preflight::in_child(program, &config)
+        .unwrap()
+        .decisive()
         .await
         .unwrap();
     assert!(!report.passed(), "{report}");
@@ -120,7 +126,6 @@ async fn checks_in_a_child_process_report_a_failure() {
 async fn a_missing_check_program_is_an_error_not_a_pass() {
     let config = scratch_config("child-none", "");
     let error = serenya::preflight::in_child(std::path::Path::new("/nonexistent/serenya"), &config)
-        .await
         .unwrap_err();
     assert!(error.contains("could not start"), "{error}");
 }
