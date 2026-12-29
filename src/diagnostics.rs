@@ -89,7 +89,7 @@ pub async fn doctor(path: &Path, output: Output) -> Result<(), String> {
             }
             report
                 .checks
-                .extend(startup::check_accounts(&config).await.checks);
+                .extend(startup::check_accounts(&config).await.0.checks);
             let browser = crate::credentials::browser_path();
             report.checks.push(entry("sign-in browser", false, browser));
         }

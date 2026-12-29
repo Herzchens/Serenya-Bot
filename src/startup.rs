@@ -5,12 +5,15 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use resonare::Resonare;
 use resonare::lyrics::{LyricsConfig, LyricsService};
 use serenity::client::ClientBuilder;
 use serenity::http::Http;
+use serenity::model::gateway::BotGateway;
+use serenity::model::id::UserId;
+use serenity::model::user::CurrentUser;
 use serenya_audio::{Engine, EngineConfig};
 use serenya_dsp::Budget;
 use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits};
@@ -348,34 +351,47 @@ fn account_http(token: &str) -> Result<Http, reqwest::Error> {
         .build())
 }
 
+/// What Discord says of an account before it connects.
+type SignIn = (BotGateway, UserId);
+
+async fn sign_in(http: &Http) -> serenity::Result<(BotGateway, CurrentUser)> {
+    tokio::try_join!(http.get_bot_gateway(), http.get_current_user())
+}
+
 /// Signs every account in once.
-pub(crate) async fn check_accounts(config: &Config) -> preflight::Report {
+pub(crate) async fn check_accounts(
+    config: &Config,
+) -> (preflight::Report, HashMap<String, SignIn>) {
+    let signed_in = Mutex::new(HashMap::new());
     let accounts = config.bot.accounts().into_iter().map(|(key, token)| {
         let http = account_http(token.expose());
+        let (signed_in, account) = (&signed_in, key.clone());
         let identity = async move {
             let http = http.map_err(|error| Failure {
                 reason: error.to_string(),
                 fatal: true,
             })?;
-            http.get_current_user()
-                .await
-                .map(|user| (user.id.get(), user.name.clone()))
-                .map_err(failure)
+            let (gateway, user) = sign_in(&http).await.map_err(failure)?;
+            let mut signed_in = signed_in.lock().unwrap_or_else(PoisonError::into_inner);
+            signed_in.insert(account, (gateway, user.id));
+            Ok((user.id.get(), user.name.clone()))
         };
         (key, identity)
     });
     let limit = Duration::from_millis(config.startup.check_timeout_ms);
-    preflight::accounts(accounts, limit).await
+    let report = preflight::accounts(accounts, limit).await;
+    let signed_in = signed_in.into_inner();
+    (report, signed_in.unwrap_or_else(PoisonError::into_inner))
 }
 
 /// A refused or repeated account stops the start before any of them connects.
-async fn verify_accounts(config: &Config) -> Result<(), StartError> {
-    let report = check_accounts(config).await;
+async fn verify_accounts(config: &Config) -> Result<HashMap<String, SignIn>, StartError> {
+    let (report, signed_in) = check_accounts(config).await;
     if !report.passed() {
         return Err(StartError::Preflight(report));
     }
     tracing::info!("accounts checked\n{report}");
-    Ok(())
+    Ok(signed_in)
 }
 
 /// What every account is built from.
@@ -455,6 +471,7 @@ async fn connect(
     index: usize,
     key: String,
     token: Secret,
+    signed_in: Option<SignIn>,
     mut stop: watch::Receiver<bool>,
 ) -> Result<(), Failure> {
     let Account {
@@ -478,7 +495,15 @@ async fn connect(
         reason: error.to_string(),
         fatal: true,
     })?;
+    let (gateway, user) = match signed_in {
+        Some(signed_in) => signed_in,
+        None => {
+            let (gateway, user) = sign_in(&http).await.map_err(failure)?;
+            (gateway, user.id)
+        }
+    };
     let mut client = ClientBuilder::new_with_http(http, intents)
+        .signed_in(gateway, user)
         .cache_settings(cache)
         .event_handler(handler)
         .register_songbird_with(songbird)
@@ -583,7 +608,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
     let (services, accounts) = tokio::join!(prepare(&config, &path), verify_accounts(&config));
     let (services, others) = services?;
     let services = Arc::new(services);
-    accounts?;
+    let mut signed_in = accounts?;
     crate::logging::spawn(finish_checks(services.clone(), others));
     let limit = Duration::from_millis(config.startup.check_timeout_ms);
     tokio::spawn(crate::recovery::keep_checking(services.clone(), limit));
@@ -620,6 +645,8 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
             }),
             None => None,
         };
+        // Of use once: a connection that ended may have to go elsewhere.
+        let mut signed_in = signed_in.remove(&key);
         let span = crate::logging::account_span(&key);
         accounts.spawn(tracing::Instrument::instrument(
             async move {
@@ -632,6 +659,7 @@ async fn serve(config: Config, path: PathBuf) -> Result<(), StartError> {
                         index,
                         key.clone(),
                         token.clone(),
+                        signed_in.take(),
                         stop,
                     )
                 })

@@ -56,8 +56,8 @@ use crate::gateway::{ShardManager, ShardManagerOptions};
 use crate::http::Http;
 use crate::internal::prelude::*;
 #[cfg(feature = "gateway")]
-use crate::model::gateway::GatewayIntents;
-use crate::model::id::ApplicationId;
+use crate::model::gateway::{BotGateway, GatewayIntents};
+use crate::model::id::{ApplicationId, UserId};
 use crate::model::user::OnlineStatus;
 
 /// A builder implementing [`IntoFuture`] building a [`Client`] to interact with Discord.
@@ -76,6 +76,7 @@ pub struct ClientBuilder {
     event_handlers: Vec<Arc<dyn EventHandler>>,
     raw_event_handlers: Vec<Arc<dyn RawEventHandler>>,
     presence: PresenceData,
+    signed_in: Option<(BotGateway, UserId)>,
 }
 
 #[cfg(feature = "gateway")]
@@ -94,7 +95,19 @@ impl ClientBuilder {
             event_handlers: vec![],
             raw_event_handlers: vec![],
             presence: PresenceData::default(),
+            signed_in: None,
         }
+    }
+
+    /// Hands over what Discord has said already, so that the client does not ask for the gateway
+    /// and the bot's own user, one after the other, before it connects.
+    ///
+    /// The number of shards is that of the first [`Client::start_autosharded`]; one after it asks
+    /// again.
+    pub fn signed_in(mut self, gateway: BotGateway, user: UserId) -> Self {
+        self.signed_in = Some((gateway, user));
+
+        self
     }
 
     /// Construct a new builder to call methods on for the client construction. The `token` will
@@ -339,6 +352,7 @@ impl IntoFuture for ClientBuilder {
         let raw_event_handlers = self.raw_event_handlers;
         let intents = self.intents;
         let presence = self.presence;
+        let signed_in = self.signed_in;
 
         let mut http = self.http;
 
@@ -361,13 +375,19 @@ impl IntoFuture for ClientBuilder {
         let cache = Arc::new(Cache::new_with_settings(self.cache_settings));
 
         Box::pin(async move {
-            let ws_url = Arc::new(Mutex::new(match http.get_gateway().await {
-                Ok(response) => response.url,
-                Err(err) => {
-                    tracing::warn!("HTTP request to get gateway URL failed: {}", err);
-                    "wss://gateway.discord.gg".to_string()
+            #[cfg(feature = "voice")]
+            let own_user = signed_in.as_ref().map(|(_, user)| *user);
+            let (url, recommended_shards) = match signed_in {
+                Some((gateway, _)) => (gateway.url, Some(gateway.shards)),
+                None => match http.get_gateway().await {
+                    Ok(response) => (response.url, None),
+                    Err(err) => {
+                        tracing::warn!("HTTP request to get gateway URL failed: {}", err);
+                        ("wss://gateway.discord.gg".to_string(), None)
+                    },
                 },
-            }));
+            };
+            let ws_url = Arc::new(Mutex::new(url));
 
             #[cfg(feature = "framework")]
             let framework_cell = Arc::new(OnceLock::new());
@@ -400,6 +420,9 @@ impl IntoFuture for ClientBuilder {
                 #[cfg(feature = "cache")]
                 cache,
                 http,
+                #[cfg(feature = "voice")]
+                own_user,
+                recommended_shards,
             };
             #[cfg(feature = "framework")]
             if let Some(mut framework) = framework {
@@ -626,6 +649,11 @@ pub struct Client {
     pub cache: Arc<Cache>,
     /// An HTTP client.
     pub http: Arc<Http>,
+    /// The bot's own user, if [`ClientBuilder::signed_in`] was given it.
+    #[cfg(feature = "voice")]
+    own_user: Option<UserId>,
+    /// The number of shards for the first [`Self::start_autosharded`], if known.
+    recommended_shards: Option<u32>,
 }
 
 impl Client {
@@ -713,13 +741,12 @@ impl Client {
     /// [gateway docs]: crate::gateway#sharding
     #[instrument(skip(self))]
     pub async fn start_autosharded(&mut self) -> Result<()> {
-        let (end, total) = {
-            let res = self.http.get_bot_gateway().await?;
-
-            (res.shards - 1, res.shards)
+        let total = match self.recommended_shards.take() {
+            Some(shards) => shards,
+            None => self.http.get_bot_gateway().await?.shards,
         };
 
-        self.start_connection(0, end, total).await
+        self.start_connection(0, total - 1, total).await
     }
 
     /// Establish a sharded connection and start listening for events.
@@ -882,9 +909,12 @@ impl Client {
     ) -> Result<()> {
         #[cfg(feature = "voice")]
         if let Some(voice_manager) = &self.voice_manager {
-            let user = self.http.get_current_user().await?;
+            let user = match self.own_user {
+                Some(user) => user,
+                None => self.http.get_current_user().await?.id,
+            };
 
-            voice_manager.initialise(total_shards, user.id).await;
+            voice_manager.initialise(total_shards, user).await;
         }
 
         let init = end_shard - start_shard + 1;
