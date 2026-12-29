@@ -163,21 +163,28 @@ pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize
     Ok(version)
 }
 
-/// Applies each pending migration in its own transaction together with its
-/// version number, so a failure leaves the previous version intact.
+/// Applies all pending migrations and the version number in one transaction, so
+/// a failure leaves the database as it was.
 pub(crate) fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<()> {
-    loop {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Read under the write lock in case another process migrates too.
-        let version = check_version(&tx, migrations.len())?;
-        let Some(sql) = migrations.get(version) else {
-            return Ok(());
-        };
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", version as i64 + 1)?;
-        tx.commit()?;
-        tracing::info!(version = version + 1, "database schema migrated");
+    if check_version(conn, migrations.len())? == migrations.len() {
+        return Ok(());
     }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Read again under the write lock in case another process migrates too.
+    let version = check_version(&tx, migrations.len())?;
+    for sql in &migrations[version..] {
+        tx.execute_batch(sql)?;
+    }
+    tx.pragma_update(None, "user_version", migrations.len() as i64)?;
+    tx.commit()?;
+    if version < migrations.len() {
+        tracing::info!(
+            from = version,
+            to = migrations.len(),
+            "database schema migrated"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -302,6 +309,18 @@ mod tests {
 
         assert_eq!(version(&conn), 1);
         assert!(!has_table(&conn, "half"));
+    }
+
+    #[test]
+    fn an_update_that_fails_half_way_leaves_the_version_it_came_from() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, &[V1]).unwrap();
+
+        let broken = [V1, "CREATE TABLE first (x);", "THIS IS NOT SQL;"];
+        assert!(migrate(&mut conn, &broken).is_err());
+
+        assert_eq!(version(&conn), 1);
+        assert!(!has_table(&conn, "first"));
     }
 
     #[test]
