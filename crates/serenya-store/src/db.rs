@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tokio::sync::{mpsc, oneshot};
@@ -234,13 +234,22 @@ impl Store {
 }
 
 fn connect(path: Option<&Path>) -> Result<Connection> {
+    connect_after(path, keep_copy)
+}
+
+/// Updates an older database only after `copy` has saved it.
+fn connect_after(
+    path: Option<&Path>,
+    copy: fn(&Connection, &Path) -> Result<PathBuf>,
+) -> Result<Connection> {
     let mut conn = match path {
         Some(path) => Connection::open(path)?,
         None => Connection::open_in_memory()?,
     };
     conn.busy_timeout(BUSY_TIMEOUT)?;
     // Checked before anything that could modify a newer database.
-    schema::check_version(&conn, schema::MIGRATIONS.len())?;
+    let latest = schema::MIGRATIONS.len();
+    let version = schema::check_version(&conn, latest)?;
     let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
     if path.is_some() && !mode.eq_ignore_ascii_case("wal") {
         return Err(Error::invalid(format!(
@@ -249,8 +258,66 @@ fn connect(path: Option<&Path>) -> Result<Connection> {
     }
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "trusted_schema", false)?;
+    // A new one has nothing to lose.
+    if let Some(path) = path.filter(|_| (1..latest).contains(&version)) {
+        let copy = copy(&conn, path).map_err(|error| {
+            Error::invalid(format!(
+                "cannot copy the database, which an update has to come after: {error}"
+            ))
+        })?;
+        tracing::info!(copy = %copy.display(), "copied the database before updating it");
+    }
     schema::migrate(&mut conn, schema::MIGRATIONS)?;
     Ok(conn)
+}
+
+/// Copies the database as it is to a file next to it. An older version of the
+/// bot refuses an updated database, so this is the way back to it.
+fn keep_copy(conn: &Connection, path: &Path) -> Result<PathBuf> {
+    let beside = |end: String| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(end);
+        PathBuf::from(name)
+    };
+    // Processes that share the database may be updated at the same time.
+    let partial = beside(format!(".{}.partial", uuid::Uuid::new_v4()));
+    let kept = write_copy(conn, &partial).and_then(|version| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let seconds = now.unwrap_or_default().as_secs();
+        let copy = beside(format!(".v{version}-{seconds}.bak"));
+        std::fs::rename(&partial, &copy)
+            .map_err(|error| Error::invalid(format!("{}: {error}", copy.display())))?;
+        Ok(copy)
+    });
+    if kept.is_err()
+        && partial.exists()
+        && let Err(error) = std::fs::remove_file(&partial)
+    {
+        tracing::warn!(%error, copy = %partial.display(), "cannot remove an incomplete copy");
+    }
+    kept
+}
+
+/// Returns the schema version of what was copied, which another process may have
+/// updated by then.
+fn write_copy(conn: &Connection, to: &Path) -> Result<i64> {
+    let into = to
+        .to_str()
+        .ok_or_else(|| Error::invalid("its path is not valid Unicode"))?;
+    // It holds what users saved, so it is for the owner of the file alone.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(to)
+        .map_err(|error| Error::invalid(format!("{into}: {error}")))?;
+    conn.execute("VACUUM INTO ?1", [into])?;
+    let copy = Connection::open(to)?;
+    let version = copy.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    // Closed here, or Windows would not rename it.
+    copy.close().map_err(|(_, error)| error)?;
+    Ok(version)
 }
 
 #[cfg(test)]
@@ -366,6 +433,113 @@ mod tests {
         store.write_soon(insert).await.unwrap();
         let other = Store::open(&path, StoreLimits::default()).await.unwrap();
         assert_eq!(rows(&other).await, 1);
+    }
+
+    /// The copies made next to the database at `path`.
+    fn copies(path: &Path) -> Vec<PathBuf> {
+        let files = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        files
+            .filter(|file| file.extension().is_some_and(|e| e == "bak"))
+            .collect()
+    }
+
+    /// What users of 2.0.0 have, in the schema that 2.0.0 made.
+    fn as_2_0_0(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(include_str!("../tests/data/2.0.0.sql"))
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_database_of_2_0_0_is_copied_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        as_2_0_0(&path);
+        let store = Store::open(&path, StoreLimits::default()).await.unwrap();
+
+        let guild = store.guild_settings(1).await.unwrap();
+        assert_eq!(guild.prefix.as_deref(), Some("s."));
+        assert_eq!(guild.allowed_text_channels, [11, 12]);
+        assert_eq!(guild.queue_limit, Some(50));
+        assert!(!guild.announce && guild.hints && guild.skip_segments);
+        let user = store.user_settings(5).await.unwrap();
+        assert_eq!(user.vocal_language.as_deref(), Some("ja"));
+        assert_eq!(user.filter_profile.as_deref(), Some("{}"));
+        assert_eq!((user.autoplay, user.history_enabled), (Some(true), true));
+        let stays = store.stays(7).await.unwrap();
+        assert_eq!(stays.len(), 1);
+        assert_eq!((stays[0].channel, stays[0].volume), (10, 100));
+        let count = |table: &'static str| {
+            store.read(move |tx| {
+                let sql = format!("SELECT count(*) FROM {table}");
+                Ok(tx.query_row(&sql, [], |row| row.get::<_, i64>(0))?)
+            })
+        };
+        assert_eq!(count("playlists").await.unwrap(), 1);
+        assert_eq!(count("playlist_entries").await.unwrap(), 2);
+        assert_eq!(count("history").await.unwrap(), 1);
+        store.health_check().await.unwrap();
+
+        let found = copies(&path);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let copy = Connection::open(&found[0]).unwrap();
+        // 2.0.0 opens this one.
+        assert_eq!(schema::check_version(&copy, 4).unwrap(), 4);
+        let titles: i64 = copy
+            .query_row("SELECT count(*) FROM playlist_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(titles, 2);
+        // Nothing to update, nothing to copy.
+        store.close().await.unwrap();
+        Store::open(&path, StoreLimits::default()).await.unwrap();
+        assert_eq!(copies(&path).len(), 1);
+    }
+
+    #[test]
+    fn a_database_that_cannot_be_copied_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        as_2_0_0(&path);
+        let refused = connect_after(Some(&path), |_, _| Err(Error::invalid("the disk is full")));
+        let reason = refused.unwrap_err().to_string();
+        assert!(reason.contains("the disk is full"), "{reason}");
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(schema::check_version(&conn, 4).unwrap(), 4);
+
+        // SQLite refuses this only after the file is there.
+        conn.execute_batch("BEGIN").unwrap();
+        keep_copy(&conn, &path).unwrap_err();
+        let files = std::fs::read_dir(dir.path()).unwrap();
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let left: Vec<_> = names
+            .filter(|name| !name.starts_with("store.db-"))
+            .collect();
+        assert_eq!(left, ["store.db"]);
+    }
+
+    #[test]
+    fn a_copy_is_named_after_what_is_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        as_2_0_0(&path);
+        let ours = Connection::open(&path).unwrap();
+        assert_eq!(schema::check_version(&ours, 4).unwrap(), 4);
+        // Another process is faster.
+        let mut other = Connection::open(&path).unwrap();
+        schema::migrate(&mut other, schema::MIGRATIONS).unwrap();
+        let copy = keep_copy(&ours, &path).unwrap();
+        let name = copy.file_name().unwrap().to_str().unwrap();
+        let latest = schema::MIGRATIONS.len();
+        assert!(name.starts_with(&format!("store.db.v{latest}-")), "{name}");
+    }
+
+    #[tokio::test]
+    async fn a_new_database_is_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        Store::open(&path, StoreLimits::default()).await.unwrap();
+        assert!(copies(&path).is_empty());
     }
 
     #[tokio::test]

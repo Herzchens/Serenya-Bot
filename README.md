@@ -750,6 +750,17 @@ The configuration file contains host settings and saved credentials. SQLite stor
 </details>
 
 <details>
+<summary>Which versions are supported, and is it safe to update?</summary>
+
+2.x is supported for the long term: configurations and databases from 2.0.0 on keep working in every later 2.x. 1.x is no longer supported.
+
+When an update has to change the database, the bot first saves a copy next to it, named like `serenya.db.v4-1798560000.bak`. To go back to an older version, stop the bot, move the database and its `-wal` and `-shm` files away and rename the copy to the original name. What changed since the update is not in the copy. Delete old copies when you no longer need them.
+
+`serenya doctor` checks the configuration, database, providers and accounts, and tells what is wrong.
+
+</details>
+
+<details>
 <summary>Why spend so much time optimizing a music bot?</summary>
 
 It was supposed to be a small music bot. Things escalated.

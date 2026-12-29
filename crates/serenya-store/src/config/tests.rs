@@ -674,3 +674,11 @@ fn a_search_asks_unless_the_operator_lets_the_bot_pick() {
     );
     assert!(with("resolver:\n  search-select: maybe\n").is_err());
 }
+
+/// Whoever updates keeps the file they have, so no later 2.x may refuse it.
+#[test]
+fn a_configuration_of_2_0_0_still_works() {
+    let old = include_str!("../../tests/data/2.0.0.yml");
+    let config = Config::from_yaml(old, Some("t")).unwrap();
+    assert_eq!(config.bot.prefix, "s.");
+}
