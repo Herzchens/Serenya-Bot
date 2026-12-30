@@ -1,5 +1,6 @@
 //! The decode worker: demux, decode, resample, process and fill the queue.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -234,6 +235,51 @@ impl PacketEncoder {
 /// The largest Opus packet of one frame.
 const MAX_PACKET: usize = 1275;
 
+/// Room for the audio of one packet on its way through a worker. A thread lends it
+/// to whichever worker it runs, which has less than a chunk to keep when it rests.
+#[derive(Default)]
+struct Bench {
+    decoded: Vec<f32>,
+    resampled: Vec<f32>,
+    processed: Vec<f32>,
+    pending: Vec<f32>,
+}
+
+/// Samples a thread keeps room for in each part of its bench, more than a packet
+/// of nearly any file has.
+const BENCH_KEPT: usize = 32 * 1024;
+
+thread_local! {
+    static BENCH: RefCell<Bench> = RefCell::default();
+}
+
+impl Bench {
+    fn lend(worker: &mut Worker) {
+        let mut bench = BENCH.take();
+        bench.pending.clear();
+        bench.pending.append(&mut worker.pending);
+        worker.pending = std::mem::take(&mut bench.pending);
+        worker.bench = bench;
+    }
+
+    fn take_back(worker: &mut Worker) {
+        let mut bench = std::mem::take(&mut worker.bench);
+        let rest = worker.pending.as_slice().to_vec();
+        bench.pending = std::mem::replace(&mut worker.pending, rest);
+        for part in [
+            &mut bench.decoded,
+            &mut bench.resampled,
+            &mut bench.processed,
+            &mut bench.pending,
+        ] {
+            if part.capacity() > BENCH_KEPT {
+                *part = Vec::new();
+            }
+        }
+        BENCH.set(bench);
+    }
+}
+
 pub(crate) struct Worker {
     shared: Arc<Shared>,
     spec: SourceSpec,
@@ -271,9 +317,7 @@ pub(crate) struct Worker {
     fade_in_at: Option<u64>,
     resampler: Option<To48k>,
     dsp: Option<Dsp>,
-    decoded: Vec<f32>,
-    resampled: Vec<f32>,
-    processed: Vec<f32>,
+    bench: Bench,
     pending: Vec<f32>,
     pending_start: u64,
     pending_end: u64,
@@ -338,9 +382,7 @@ impl Worker {
             fade_in_at: None,
             resampler: None,
             dsp: processor.map(Dsp::new),
-            decoded: Vec::new(),
-            resampled: Vec::new(),
-            processed: Vec::new(),
+            bench: Bench::default(),
             pending: Vec::new(),
             pending_start: 0,
             pending_end: 0,
@@ -354,6 +396,11 @@ impl Worker {
         }
     }
 
+    /// A whole chunk is decoded. It takes less room when it is queued.
+    fn has_chunk(&self) -> bool {
+        self.pending.len() >= CHUNK_FRAMES * 2
+    }
+
     /// Bytes the next packet can be expected to need, with room to spare.
     fn needs(&self) -> u64 {
         (self.last_packet * 2).clamp(1, MAX_NEED)
@@ -362,8 +409,7 @@ impl Worker {
     /// Whether the next packet would probably have to wait for the network.
     /// A guess: when it is wrong, the thread waits as it would have anyway.
     fn starved(&self) -> bool {
-        let chunk_left = self.pending.len() >= CHUNK_FRAMES * 2;
-        if chunk_left || self.drained || !self.peeked.is_empty() || self.media.is_none() {
+        if self.has_chunk() || self.drained || !self.peeked.is_empty() || self.media.is_none() {
             return false;
         }
         let supply = &self.shared.counters.supply;
@@ -540,7 +586,7 @@ impl Worker {
         self.pending_start = target48;
         self.pending_end = target48;
         if let Some(dsp) = &mut self.dsp {
-            dsp.flush(&mut self.processed);
+            dsp.flush(&mut self.bench.processed);
             dsp.parts.clear();
         }
         Ok(())
@@ -577,8 +623,8 @@ impl Worker {
 
     fn set_processor(&mut self, processor: Option<Box<dyn Processor>>) {
         if let Some(mut old) = self.dsp.take() {
-            old.flush(&mut self.processed);
-            self.pending.extend_from_slice(&self.processed);
+            old.flush(&mut self.bench.processed);
+            self.pending.extend_from_slice(&self.bench.processed);
             if !old.parts.is_empty() {
                 self.pending_end = self.pending_end.max(old.source_of(old.fed));
             }
@@ -588,7 +634,7 @@ impl Worker {
 
     /// Sends `resampled[from..]`, which starts at source position `start`, on.
     fn feed(&mut self, from: usize, start: u64) {
-        let block = &self.resampled[from * 2..];
+        let block = &self.bench.resampled[from * 2..];
         let end = start + block.len() as u64 / 2;
         let Some(dsp) = &mut self.dsp else {
             if self.pending.is_empty() {
@@ -599,17 +645,17 @@ impl Worker {
             return;
         };
         dsp.continue_at(start);
-        self.processed.clear();
-        dsp.processor.process(block, &mut self.processed);
+        self.bench.processed.clear();
+        dsp.processor.process(block, &mut self.bench.processed);
         dsp.fed += block.len() as u64 / 2;
-        dsp.produced += self.processed.len() as u64 / 2;
-        self.pending.extend_from_slice(&self.processed);
+        dsp.produced += self.bench.processed.len() as u64 / 2;
+        self.pending.extend_from_slice(&self.bench.processed);
         let position = dsp.source_of(dsp.processor.source_frame(dsp.produced));
         self.pending_end = position.min(end).max(self.pending_end);
     }
 
     fn emit_resampled(&mut self) {
-        let frames = self.resampled.len() / 2;
+        let frames = self.bench.resampled.len() / 2;
         // What follows the start of a cut is not heard.
         let (Some(anchor), None) = (self.anchor, self.crossing) else {
             return;
@@ -628,7 +674,7 @@ impl Worker {
         if let Some(cut) = self.cuts.reached(first + left as u64) {
             self.crossing = Some(cut.end);
             left = cut.start.saturating_sub(first) as usize;
-            self.resampled.truncate((skip as usize + left) * 2);
+            self.bench.resampled.truncate((skip as usize + left) * 2);
         }
         let ends = self.crossing.map(|_| first + left as u64);
         let ends = ends.or(self.cuts.next().map(|cut| cut.start));
@@ -642,7 +688,7 @@ impl Worker {
     /// Fades `resampled[from..]`, which starts at source position `start`, at
     /// the edges of cuts.
     fn fade(&mut self, from: usize, start: u64, ends: Option<u64>) {
-        let frames = self.resampled[from * 2..].as_chunks_mut::<2>().0;
+        let frames = self.bench.resampled[from * 2..].as_chunks_mut::<2>().0;
         let end = start + frames.len() as u64;
         let fades_in = self.fade_in_at.is_some_and(|at| start < at + CUT_FADE);
         if !fades_in && ends.is_none_or(|at| at > end + CUT_FADE) {
@@ -666,7 +712,7 @@ impl Worker {
             return Err(AudioError::Stopped);
         };
         let timestamp = media.timestamp48(&packet);
-        let rate = match media.decode(&packet, &mut self.decoded)? {
+        let rate = match media.decode(&packet, &mut self.bench.decoded)? {
             Some(rate) => rate,
             // Conceal a damaged packet with silence to keep the timeline.
             None => {
@@ -677,19 +723,19 @@ impl Worker {
                 let frames = media.duration48(&packet).min(u64::from(OUTPUT_RATE))
                     * u64::from(rate)
                     / u64::from(OUTPUT_RATE);
-                self.decoded.resize(frames as usize * 2, 0.0);
+                self.bench.decoded.resize(frames as usize * 2, 0.0);
                 rate
             }
         };
-        if self.decoded.is_empty() {
+        if self.bench.decoded.is_empty() {
             return Ok(());
         }
-        self.resampled.clear();
+        self.bench.resampled.clear();
         if self.resampler.as_ref().is_none_or(|r| r.rate() != rate) {
             if let Some(mut old) = self.resampler.take() {
-                old.finish(&mut self.resampled);
+                old.finish(&mut self.bench.resampled);
                 self.emit_resampled();
-                self.resampled.clear();
+                self.bench.resampled.clear();
                 self.anchor = self
                     .anchor
                     .map(|a| a.saturating_add_unsigned(self.produced));
@@ -702,9 +748,9 @@ impl Worker {
         let anchor = *self.anchor.get_or_insert(self.base48 + timestamp);
         let start = anchor
             .saturating_add_unsigned(self.taken * u64::from(OUTPUT_RATE) / u64::from(rate.max(1)));
-        self.taken += self.decoded.len() as u64 / 2;
+        self.taken += self.bench.decoded.len() as u64 / 2;
         if let Some(resampler) = &mut self.resampler {
-            resampler.push(&self.decoded, &mut self.resampled);
+            resampler.push(&self.bench.decoded, &mut self.bench.resampled);
         }
         self.emit_resampled();
         if start >= 0 {
@@ -775,7 +821,7 @@ impl Worker {
         self.pending_start = from;
         self.pending_end = from;
         if let Some(dsp) = &mut self.dsp {
-            dsp.flush(&mut self.processed);
+            dsp.flush(&mut self.bench.processed);
             dsp.parts.clear();
         }
         self.cuts.from(joint.at);
@@ -893,14 +939,14 @@ impl Worker {
     }
 
     fn drain(&mut self) -> Result<(), AudioError> {
-        self.resampled.clear();
+        self.bench.resampled.clear();
         if let Some(mut resampler) = self.resampler.take() {
-            resampler.finish(&mut self.resampled);
+            resampler.finish(&mut self.bench.resampled);
             self.emit_resampled();
         }
         if let Some(dsp) = &mut self.dsp {
-            dsp.flush(&mut self.processed);
-            self.pending.extend_from_slice(&self.processed);
+            dsp.flush(&mut self.bench.processed);
+            self.pending.extend_from_slice(&self.bench.processed);
             if !dsp.parts.is_empty() {
                 self.pending_end = self.pending_end.max(dsp.source_of(dsp.fed));
             }
@@ -1025,8 +1071,7 @@ impl Worker {
     /// Does a bounded step of work. `Ok(None)` once the source is exhausted,
     /// `Some(true)` when a chunk was queued.
     fn produce_pcm(&mut self) -> Result<Option<bool>, AudioError> {
-        let full = self.pending.len() >= CHUNK_FRAMES * 2;
-        if full || (self.drained && !self.pending.is_empty()) {
+        if self.has_chunk() || (self.drained && !self.pending.is_empty()) {
             self.push_pcm()?;
             return Ok(Some(true));
         }
@@ -1268,7 +1313,10 @@ pub(crate) struct Run {
 impl Job for Run {
     fn resume(mut self: Box<Self>) {
         loop {
-            match catch_unwind(AssertUnwindSafe(|| self.advance())) {
+            Bench::lend(&mut self.worker);
+            let pause = catch_unwind(AssertUnwindSafe(|| self.advance()));
+            Bench::take_back(&mut self.worker);
+            match pause {
                 Ok(Pause::Waiting) => match self.park() {
                     Some(run) => self = run,
                     None => return,
@@ -1407,7 +1455,8 @@ impl Run {
                 }
                 let command = state.commands.pop_front();
                 let replaces = worker.swap.is_some() || worker.remakes();
-                let wanted = replaces || state.queued_frames < worker.wanted();
+                let wanted =
+                    replaces || worker.has_chunk() || state.queued_frames < worker.wanted();
                 if command.is_none() && (self.done || !wanted) {
                     return Pause::Waiting;
                 }

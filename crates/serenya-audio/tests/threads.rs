@@ -221,3 +221,54 @@ async fn tracks_start_before_others_fill_their_buffers() {
         .count();
     assert!(filled < streams / 4, "{filled} of {streams} went first");
 }
+
+/// Threads lend their buffers to whichever track they work on, so none may hear
+/// what another left there, not even where its own audio is damaged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tracks_that_share_threads_do_not_hear_each_other() {
+    const FILES: [(&str, Container); 6] = [
+        ("tone.flac", Container::Flac),
+        ("tone.mp3", Container::Mp3),
+        ("tone.webm", Container::WebM),
+        ("tone_vorbis.ogg", Container::Ogg),
+        ("tone.m4a", Container::Mp4),
+        ("tone_adpcm.wav", Container::Wav),
+    ];
+    let server = Server::start(|request| {
+        let mut data = fixture(request.path.trim_start_matches('/'));
+        // A damaged page of Ogg ends the track.
+        if !request.path.ends_with(".ogg") {
+            let middle = data.len() / 2;
+            data[middle..middle + 600].fill(0x55);
+        }
+        Reply::ranged(&data, request)
+    })
+    .await;
+    let engine = engine();
+    let listen = async |(file, container): (&str, Container)| {
+        let options = OpenOptions {
+            mode: Mode::Transcode,
+            ..OpenOptions::default()
+        };
+        let source = server.source(file, container);
+        let pipeline = engine.open(source, options).await.unwrap();
+        let mut consumer = Consumer::new(pipeline.input, pipeline.handle).await;
+        consumer.rest().await
+    };
+    let mut alone = Vec::new();
+    for file in FILES {
+        alone.push(listen(file).await);
+    }
+    for _ in 0..3 {
+        let [a, b, c, d, e, f] = FILES.map(&listen);
+        let (a, b, c, d, e, f) = tokio::join!(a, b, c, d, e, f);
+        for ((file, _), (alone, together)) in FILES.iter().zip(alone.iter().zip([a, b, c, d, e, f]))
+        {
+            assert!(
+                alone.iter().any(|sample| sample.abs() > 0.01),
+                "{file} is silent"
+            );
+            assert!(*alone == together, "{file} sounds different among others");
+        }
+    }
+}
