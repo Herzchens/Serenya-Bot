@@ -89,6 +89,11 @@ pub(crate) fn read_ahead_kib(bitrate_bps: Option<u32>) -> u32 {
     })
 }
 
+/// Room that a full read-ahead waits for before it is filled again.
+fn refill_kib(budget_kib: u32) -> u32 {
+    budget_kib / 4
+}
+
 /// What the system may hold of a source that is read `ahead_kib` ahead.
 fn system_buffer(ahead_kib: u32) -> usize {
     (ahead_kib as usize * 1024 * SYSTEM_SECONDS / READ_AHEAD_SECONDS as usize).min(SYSTEM_MAX)
@@ -740,6 +745,14 @@ impl Transfer {
         // would wait.
         let held_back = budget.available_permits() < kib as usize || self.tx.capacity() == 0;
         supply.arrived(self.number, bytes, held_back);
+        if held_back {
+            // The system goes on receiving meanwhile. For room for one piece at a
+            // time, a thread would wake as often as there are pieces.
+            let room = refill_kib(budget_kib).max(kib);
+            if budget.acquire_many(room).await.is_err() {
+                return false;
+            }
+        }
         let Ok(permit) = budget.clone().acquire_many_owned(kib).await else {
             return false;
         };
@@ -1249,46 +1262,54 @@ mod tests {
         assert_eq!(budget.available_permits(), LARGE_BODY_STEPS);
     }
 
+    type Queued = mpsc::Receiver<Result<(Bytes, OwnedSemaphorePermit), AudioError>>;
+
+    /// A transfer of chunks of this size that a server sends at once.
+    fn pump(limit: Arc<AtomicU32>, chunk_kib: usize) -> (Queued, tokio::task::JoinHandle<()>) {
+        // Each is a slice of a larger block, as hyper reads them.
+        let size = chunk_kib * 1024;
+        let chunk = move |_| Bytes::from(vec![7u8; size.max(32 * 1024)]).slice(..size);
+        let chunks = (0..256).map(move |n| Ok::<_, io::Error>(chunk(n)));
+        let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
+        let response = reqwest::Response::from(http::Response::new(body));
+        let (tx, rx) = mpsc::channel(READ_AHEAD_CHUNKS);
+        let url = Url::parse("http://127.0.0.1/track").unwrap();
+        let reply = Reply {
+            response,
+            at: 0,
+            end: None,
+            total: None,
+            ranged: false,
+            icy: None,
+        };
+        let transfer = Transfer {
+            fetch: Fetcher {
+                read_ahead_kib: limit,
+                ..fetcher(Handle::current(), &url)
+            },
+            url,
+            at: 0,
+            total: None,
+            ranged: Arc::default(),
+            reconnects: Arc::default(),
+            failures: 0,
+            hurried: false,
+            number: 0,
+            tx,
+            broadcast: false,
+            title: String::new(),
+        };
+        let task = tokio::spawn(transfer.run(reply));
+        (rx, task)
+    }
+
     /// Bytes the pump queues for a reader that never reads, or that reads what
     /// was queued once and lowers the budget to `then`.
     fn queued_ahead(budget_kib: u32, chunk_kib: usize, then: Option<u32>) -> usize {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            // Each is a slice of a larger block, as hyper reads them.
-            let size = chunk_kib * 1024;
-            let chunk = move |_| Bytes::from(vec![7u8; size.max(32 * 1024)]).slice(..size);
-            let chunks = (0..256).map(move |n| Ok::<_, io::Error>(chunk(n)));
-            let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
-            let response = reqwest::Response::from(http::Response::new(body));
-            let (tx, mut rx) = mpsc::channel(READ_AHEAD_CHUNKS);
-            let url = Url::parse("http://127.0.0.1/track").unwrap();
-            let reply = Reply {
-                response,
-                at: 0,
-                end: None,
-                total: None,
-                ranged: false,
-                icy: None,
-            };
             let limit = Arc::new(AtomicU32::new(budget_kib));
-            let transfer = Transfer {
-                fetch: Fetcher {
-                    read_ahead_kib: limit.clone(),
-                    ..fetcher(Handle::current(), &url)
-                },
-                url,
-                at: 0,
-                total: None,
-                ranged: Arc::default(),
-                reconnects: Arc::default(),
-                failures: 0,
-                hurried: false,
-                number: 0,
-                tx,
-                broadcast: false,
-                title: String::new(),
-            };
-            let task = tokio::spawn(transfer.run(reply));
+            let (mut rx, task) = pump(limit.clone(), chunk_kib);
             // Give the pump time to fill whatever it may.
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Some(then) = then {
@@ -1462,6 +1483,32 @@ mod tests {
         assert_eq!(queued_ahead(96, 24, None), 96 * 1024);
     }
 
+    /// It was filled again for every piece that was read, and a thread woke for
+    /// each of them.
+    #[test]
+    fn a_full_read_ahead_is_filled_again_in_large_steps() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let limit = Arc::new(AtomicU32::new(READ_AHEAD_MAX_KIB));
+            let (mut rx, task) = pump(limit, 16);
+            let (full, step) = (
+                READ_AHEAD_MAX_KIB as usize * 1024 / PIECE,
+                64 * 1024 / PIECE,
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(rx.len(), full);
+            for left in (full - step + 1..full).rev() {
+                drop(rx.recv().await.unwrap().unwrap());
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                assert_eq!(rx.len(), left);
+            }
+            drop(rx.recv().await.unwrap().unwrap());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(rx.len(), full);
+            task.abort();
+        });
+    }
+
     #[test]
     fn a_chunk_gives_back_room_as_it_is_read() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1505,7 +1552,8 @@ mod tests {
         // YouTube's Opus is at 128 to 160 kbit/s.
         let queued = crate::EngineConfig::default().passthrough_buffer.as_secs();
         for bps in [48_000, 128_000, 160_000] {
-            let bits = u64::from(read_ahead_kib(Some(bps))) * 1024 * 8;
+            let ahead = read_ahead_kib(Some(bps));
+            let bits = u64::from(ahead - refill_kib(ahead)) * 1024 * 8;
             let seconds = bits / u64::from(bps);
             assert!(seconds + queued >= 2 * STALL.as_secs(), "{seconds} s");
         }
@@ -1516,7 +1564,7 @@ mod tests {
         let queued = crate::EngineConfig::default().passthrough_buffer.as_secs();
         for bps in [48_000, 96_000, 128_000] {
             let ahead = read_ahead_kib(Some(bps));
-            let bytes = ahead as usize * 1024 + system_buffer(ahead);
+            let bytes = (ahead - refill_kib(ahead)) as usize * 1024 + system_buffer(ahead);
             let seconds = bytes as u64 * 8 / u64::from(bps);
             assert!(seconds + queued >= 25, "{seconds} s at {bps} bit/s");
         }
