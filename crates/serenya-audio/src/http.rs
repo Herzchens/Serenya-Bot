@@ -58,10 +58,11 @@ const HURRIED: u32 = 2;
 const READ_AHEAD_MIN_KIB: u32 = 64;
 const READ_AHEAD_MAX_KIB: u32 = 256;
 
-/// Larger chunks are handed over in pieces of this size, the most that a TLS
-/// record holds. As a whole they waited until there was room for all of it, and
-/// what was read ahead ran down meanwhile.
-const PIECE: usize = 16 * 1024;
+/// Larger chunks are handed over in pieces of this size. As a whole they waited
+/// until there was room for all of it, and what was read ahead ran down meanwhile.
+/// The packets of lossless songs did not fit where pieces of 16 KiB had been, and
+/// each such song held 30 KiB more.
+const PIECE: usize = 4 * 1024;
 
 /// Seconds of audio that the system may hold beyond the read-ahead, for which
 /// Linux sets aside twice the memory. Left alone, it held up to 6 MiB of each song
