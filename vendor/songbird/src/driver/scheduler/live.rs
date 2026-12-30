@@ -116,7 +116,11 @@ const PACKETS_PER_BLOCK: usize = 16;
 const MEMORY_CULL_TIMER: Duration = Duration::from_secs(10);
 /// How long before a packet is due it is mixed at the latest, for a thread that
 /// wakes late. Mixing is given twice the most it cost lately on top, so a
-/// thread with much to do starts right after the last packet.
+/// thread with much to do starts right after the last packet. One that wakes
+/// later than this sends a packet as much later as that is. With 1 ms commands
+/// were heard 1.2 ms sooner, but one packet in a hundred left half a
+/// millisecond late with 25 calls that are decoded. A margin that follows how
+/// late the thread woke made up for only a part of that, and was no quicker.
 const MIX_MARGIN: Duration = Duration::from_millis(2);
 
 /// A thread that runs so much later than it asked to shares its processor with

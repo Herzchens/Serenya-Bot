@@ -757,31 +757,32 @@ impl ClientBuilder {
                             ));
                         }
 
-                        let verifier = if config.root_certs.is_empty() {
-                            shared_platform_verifier(provider)?
-                        } else {
-                            #[cfg(any(
-                                all(unix, not(target_os = "android")),
-                                target_os = "windows"
-                            ))]
-                            {
-                                Arc::new(
-                                    rustls_platform_verifier::Verifier::new_with_extra_roots(
-                                        crate::tls::rustls_der(config.root_certs)?,
-                                        provider,
+                        let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> =
+                            if config.root_certs.is_empty() {
+                                shared_verifier(provider)?
+                            } else {
+                                #[cfg(any(
+                                    all(unix, not(target_os = "android")),
+                                    target_os = "windows"
+                                ))]
+                                {
+                                    Arc::new(
+                                        rustls_platform_verifier::Verifier::new_with_extra_roots(
+                                            crate::tls::rustls_der(config.root_certs)?,
+                                            provider,
+                                        )
+                                        .map_err(crate::error::builder)?,
                                     )
-                                    .map_err(crate::error::builder)?,
-                                )
-                            }
+                                }
 
-                            #[cfg(not(any(
-                                all(unix, not(target_os = "android")),
-                                target_os = "windows"
-                            )))]
-                            return Err(crate::error::builder(
-                                "rustls-platform-verifier could not load extra certs",
-                            ));
-                        };
+                                #[cfg(not(any(
+                                    all(unix, not(target_os = "android")),
+                                    target_os = "windows"
+                                )))]
+                                return Err(crate::error::builder(
+                                    "rustls-platform-verifier could not load extra certs",
+                                ));
+                            };
 
                         config_builder
                             .dangerous()
@@ -3214,18 +3215,18 @@ mod tests {
     }
 }
 
-/// The platform verifier of every client that adds no roots of its own.
+/// The verifier of every client that adds no roots of its own.
 ///
-/// The verifier loads the system roots on its first handshake and keeps them,
-/// so one per client held one copy of the roots per client. Clients built with
-/// the same crypto provider now share it; another provider gets its own.
+/// A verifier keeps the roots of the system, so one per client held one copy of
+/// them per client. Clients built with the same crypto provider now share it;
+/// another provider gets its own.
 #[cfg(feature = "__rustls")]
-fn shared_platform_verifier(
+fn shared_verifier(
     provider: Arc<rustls::crypto::CryptoProvider>,
-) -> crate::Result<Arc<rustls_platform_verifier::Verifier>> {
+) -> crate::Result<Arc<dyn rustls::client::danger::ServerCertVerifier>> {
     type Shared = (
         Arc<rustls::crypto::CryptoProvider>,
-        Arc<rustls_platform_verifier::Verifier>,
+        Arc<dyn rustls::client::danger::ServerCertVerifier>,
     );
     static SHARED: std::sync::Mutex<Option<Shared>> = std::sync::Mutex::new(None);
     let mut shared = SHARED
@@ -3236,6 +3237,10 @@ fn shared_platform_verifier(
             return Ok(verifier.clone());
         }
     }
+    #[cfg(target_os = "linux")]
+    let verifier =
+        crate::system_roots::verifier(provider.clone()).map_err(crate::error::builder)?;
+    #[cfg(not(target_os = "linux"))]
     let verifier = Arc::new(
         rustls_platform_verifier::Verifier::new(provider.clone()).map_err(crate::error::builder)?,
     );
