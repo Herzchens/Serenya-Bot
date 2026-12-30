@@ -112,6 +112,9 @@ async fn run(invocation: Invocation) -> Result<(), Failed> {
 fn main() -> ExitCode {
     // May start the program again, so nothing else is set up yet.
     serenya::memory::limit_arenas();
+    if let Err(error) = serenya::files::make_room() {
+        eprintln!("serenya: some commands may take 20 ms longer: {error}");
+    }
     start()
 }
 

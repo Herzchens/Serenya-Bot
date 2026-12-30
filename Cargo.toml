@@ -64,7 +64,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "process"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.191"
 
 [dev-dependencies]
