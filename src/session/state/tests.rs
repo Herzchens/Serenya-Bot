@@ -839,6 +839,38 @@ fn a_full_host_keeps_the_queue_for_later() {
     assert_eq!(starts(&s.take_effects()), [("a", Duration::ZERO)]);
 }
 
+/// It may fail before the command that asked for it gets to wait, which then
+/// waited for ten minutes.
+#[test]
+fn nobody_waits_for_audio_that_has_failed_already() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    s.on_failed(
+        s.generation(),
+        FailureKind::Host,
+        None,
+        Duration::ZERO,
+        "no voice",
+    );
+    assert_eq!(s.when_settled().try_recv(), Ok(false));
+    // Once it is on its way again, there is something to wait for.
+    s.resume(actor(ALICE)).unwrap();
+    let mut settled = s.when_settled();
+    assert!(settled.try_recv().is_err());
+    s.on_started(s.generation(), true);
+    assert_eq!(settled.try_recv(), Ok(true));
+}
+
+#[test]
+fn an_empty_room_ends_the_wait_for_audio() {
+    let mut s = session(&[ALICE]);
+    s.play(actor(ALICE), vec![entry("a", ALICE)]).unwrap();
+    let mut settled = s.when_settled();
+    s.on_presence(Presence::default(), Duration::ZERO);
+    assert_eq!(settled.try_recv(), Ok(false));
+    assert_eq!(s.when_settled().try_recv(), Ok(false));
+}
+
 #[test]
 fn nobody_waits_for_audio_after_the_session_was_left() {
     let mut s = session(&[ALICE]);

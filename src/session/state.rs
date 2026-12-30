@@ -485,13 +485,14 @@ impl SessionState {
     /// Resolves when the audio being prepared has started or failed.
     pub fn when_settled(&mut self) -> tokio::sync::oneshot::Receiver<bool> {
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        if self.active && !self.loading {
-            // The receiver is held right here, so the value cannot be lost.
-            let _ = sender.send(true);
-        } else if self.queue.current().is_some() {
-            // With nothing current the sender is dropped: no audio is coming.
+        if self.active && self.loading {
             self.settled.push(sender);
+        } else if self.queue.current().is_some() {
+            // It plays, or has failed before anyone could ask. The receiver is
+            // held right here, so the value cannot be lost.
+            let _ = sender.send(self.active);
         }
+        // With nothing current the sender is dropped: no audio is coming.
         receiver
     }
 
@@ -630,6 +631,7 @@ impl SessionState {
             // Nobody listens: keep the checkpoint, allocate nothing.
             self.active = false;
             self.loading = false;
+            self.settle(false);
             self.emit(Effect::StopAudio);
             return;
         }
@@ -672,6 +674,7 @@ impl SessionState {
             self.emit(Effect::StopAudio);
         }
         self.loading = false;
+        self.settle(false);
     }
 
     fn go_idle(&mut self) {
@@ -1683,9 +1686,9 @@ impl SessionState {
 
     /// Clears the session, keeping persistent preferences.
     pub fn reset(&mut self) {
-        self.release_audio();
         // Whoever waits for audio is told that none is coming.
         self.settled.clear();
+        self.release_audio();
         self.suggested.clear();
         self.skips.clear();
         self.turn = 0;
