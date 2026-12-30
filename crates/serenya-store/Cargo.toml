@@ -8,7 +8,7 @@ license = "AGPL-3.0-only"
 [dependencies]
 rand = "0.10"
 resonare.workspace = true
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "hooks"] }
 serde.workspace = true
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json.workspace = true

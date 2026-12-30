@@ -15,6 +15,7 @@ mod export;
 mod guild;
 mod history;
 mod known;
+mod log;
 mod playlist;
 mod schema;
 mod segments;

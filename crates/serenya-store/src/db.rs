@@ -13,6 +13,7 @@ use crate::config::{Config, LimitsConfig, VoiceConfig};
 use crate::error::{Error, Result};
 use crate::guild::GuildSettings;
 use crate::known::Known;
+use crate::log::{self, Writer};
 use crate::schema;
 use crate::user::UserSettings;
 
@@ -103,7 +104,7 @@ impl Store {
         std::thread::Builder::new()
             .name("serenya-store".into())
             .spawn(move || {
-                let mut conn = match connect(path.as_deref()) {
+                let (mut conn, log) = match connect(path.as_deref()) {
                     Ok(conn) => conn,
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -124,6 +125,7 @@ impl Store {
                         }
                         Message::Close(reply) => {
                             rx.close();
+                            log.finish();
                             let result = conn.close().map_err(|(_, error)| Error::from(error));
                             let _ = reply.send(result);
                             // Dropping the queue would lose the work of a
@@ -134,6 +136,8 @@ impl Store {
                         }
                     }
                 }
+                // Nobody has the store any more.
+                log.finish();
             })
             .map_err(|error| Error::invalid(format!("cannot start store thread: {error}")))?;
         ready_rx.await.map_err(|_| Error::Closed)??;
@@ -247,8 +251,14 @@ pub(crate) fn committed<T>(
     Ok(value)
 }
 
-fn connect(path: Option<&Path>) -> Result<Connection> {
-    connect_after(path, keep_copy)
+/// The connection, and who writes its log back.
+fn connect(path: Option<&Path>) -> Result<(Connection, Writer)> {
+    let mut conn = connect_after(path, keep_copy)?;
+    let log = match path {
+        Some(path) => log::hand_over(&mut conn, path)?,
+        None => Writer::default(),
+    };
+    Ok((conn, log))
 }
 
 /// Updates an older database only after `copy` has saved it.
