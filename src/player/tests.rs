@@ -251,7 +251,7 @@ impl Voice for FakeVoice {
             while let Ok(read @ 1..) = stream.read(&mut buffer) {
                 let pause = {
                     let mut heard = heard.lock().unwrap();
-                    if heard.patient && buffer[..read].iter().all(|byte| *byte == 0) {
+                    if heard.patient && is_silence(&buffer[..read]) {
                         drop(heard);
                         std::thread::sleep(Duration::from_millis(5));
                         continue;
@@ -307,11 +307,18 @@ impl Read for Packets {
     }
 }
 
+/// Opus silence, without its length.
+const NOTHING: &[u8] = &[0xf8, 0xff, 0xfe];
+
+/// What a pipeline gives when it has nothing yet, decoded or encoded.
+fn is_silence(read: &[u8]) -> bool {
+    read.iter().all(|byte| *byte == 0) || read.get(2..) == Some(NOTHING)
+}
+
 const FRAME: Duration = Duration::from_millis(20);
 
 /// One packet every 20 ms, as a connection sends what needs no mixing.
 fn play_packets(mut parsed: Parsed, heard: &Mutex<Heard>, index: usize) {
-    const NOTHING: &[u8] = &[0xf8, 0xff, 0xfe];
     let mut due = Instant::now();
     let (mut heard_any, mut silent) = (false, 0);
     loop {
