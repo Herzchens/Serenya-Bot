@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod diagnostics;
 pub mod domain;
 pub mod emoji_sync;
+pub mod files;
 pub mod gateway;
 pub mod language;
 pub mod logging;
