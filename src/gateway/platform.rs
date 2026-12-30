@@ -241,6 +241,10 @@ impl Platform for Discord {
         known.unwrap_or(true)
     }
 
+    fn standing(&self, guild: u64) -> Option<Option<u64>> {
+        self.fleet.servers.standing(self.index, guild)
+    }
+
     /// Unknown members count as people, so that playback is not held by mistake.
     fn listeners(&self, guild: u64, channel: u64) -> Presence {
         let Some(handles) = self.handles() else {

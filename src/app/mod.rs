@@ -57,6 +57,9 @@ pub trait Platform: Send + Sync + 'static {
     fn join(&self, guild: u64, channel: u64) -> BoxFuture<'_, Result<(), String>>;
     /// Whether `channel` can be joined for its kind; true if that is not known.
     fn is_voice_channel(&self, guild: u64, channel: u64) -> bool;
+    /// The voice channel Discord has the bot in, or none; `None` if the server
+    /// is not known at the moment.
+    fn standing(&self, guild: u64) -> Option<Option<u64>>;
     /// Humans, never bots, in a voice channel.
     fn listeners(&self, guild: u64, channel: u64) -> Presence;
     fn voice(&self, guild: u64) -> Arc<dyn Voice>;
