@@ -172,7 +172,14 @@ impl App {
                 self.discard_unused(caller.guild).await;
                 return refuse(tr!("playback.join_failed", error = error));
             }
-            self.arrived(&session, caller.guild, channel, false).await?;
+            if !self.arrived(&session, caller.guild, channel, false).await? {
+                drop(session);
+                self.discard_unused(caller.guild).await;
+                return refuse(tr!(
+                    "playback.join_failed",
+                    error = tr!("playback.removed_at_once")
+                ));
+            }
             self.note_stay(caller.guild, Some(caller.text_channel))
                 .await;
         }
@@ -849,8 +856,17 @@ impl App {
         // Without `keep_session` a move starts over.
         let keep = invocation.boolean("keep_session").unwrap_or(false);
         let afresh = current.is_some() && !keep;
-        self.arrived(&session, caller.guild, channel, afresh)
-            .await?;
+        if !self
+            .arrived(&session, caller.guild, channel, afresh)
+            .await?
+        {
+            drop(session);
+            self.discard_unused(caller.guild).await;
+            return refuse(tr!(
+                "playback.join_failed",
+                error = tr!("playback.removed_at_once")
+            ));
+        }
         self.note_stay(caller.guild, Some(caller.text_channel))
             .await;
         Ok(match current {

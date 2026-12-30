@@ -36,6 +36,16 @@ impl Dice {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mishap {
+    /// Every time.
+    TakenOut,
+    /// Once.
+    Moved(u64),
+    /// Once: Discord ends voice along with the gateway session.
+    NewSession,
+}
+
 /// Where Discord has the bot, whatever the bot believes.
 struct Truth {
     rooms: Mutex<HashMap<u64, u64>>,
@@ -47,6 +57,8 @@ struct Truth {
     joins: Mutex<(usize, usize)>,
     /// Tracks last for seconds, and are not over within a moment.
     slow: AtomicBool,
+    /// What happens to the bot during a join, and is told before it is done.
+    mishap: Mutex<Option<Mishap>>,
     /// Nothing is told while a test has this.
     news: tokio::sync::Mutex<()>,
 }
@@ -137,11 +149,33 @@ impl Platform for Unruly {
             }
             self.truth.while_(30).await;
             self.truth.joins.lock().unwrap().0 -= 1;
-            if self.truth.roll(20) == 0 {
+            let mishap = *self.truth.mishap.lock().unwrap();
+            if mishap.is_none() && self.truth.roll(20) == 0 {
                 return Err("Discord did not answer".into());
             }
             self.truth.put(guild, Some(channel));
             self.truth.while_(20).await;
+            if let Some(mishap) = mishap {
+                let app = self.truth.app.get().and_then(Weak::upgrade).unwrap();
+                let room = match mishap {
+                    Mishap::Moved(room) => Some(room),
+                    Mishap::TakenOut | Mishap::NewSession => None,
+                };
+                // The next join works.
+                *self.truth.mishap.lock().unwrap() = match mishap {
+                    Mishap::TakenOut => Some(mishap),
+                    Mishap::NewSession => Some(Mishap::Moved(channel)),
+                    Mishap::Moved(_) => None,
+                };
+                if mishap == Mishap::NewSession {
+                    app.new_gateway_session();
+                }
+                match room {
+                    Some(room) => self.truth.rooms.lock().unwrap().insert(guild, room),
+                    None => self.truth.rooms.lock().unwrap().remove(&guild),
+                };
+                app.bot_voice(guild, room).await;
+            }
             Ok(())
         })
     }
@@ -156,6 +190,9 @@ impl Platform for Unruly {
     }
     fn is_voice_channel(&self, guild: u64, channel: u64) -> bool {
         self.calm.is_voice_channel(guild, channel)
+    }
+    fn standing(&self, guild: u64) -> Option<Option<u64>> {
+        Some(self.truth.room(guild))
     }
     fn listeners(&self, guild: u64, channel: u64) -> Presence {
         self.calm.listeners(guild, channel)
@@ -228,6 +265,7 @@ impl World {
             pending: AtomicU64::new(0),
             joins: Mutex::default(),
             slow: AtomicBool::new(false),
+            mishap: Mutex::default(),
             news: tokio::sync::Mutex::default(),
         });
         let platform = Unruly {
@@ -262,6 +300,11 @@ impl World {
         });
         let answered = answered.await;
         answered.unwrap_or_else(|_| panic!("server {guild}: `{text}` is never answered"))
+    }
+
+    async fn believed(&self, guild: u64) -> Option<u64> {
+        let session = self.app.session(guild).await?;
+        session.run(|s, _| s.channel).await.unwrap()
     }
 
     /// Begins to repair the connection of the first server, and returns when the
@@ -379,6 +422,71 @@ fn seeds(otherwise: u64) -> std::ops::RangeInclusive<u64> {
 
 /// Whatever came first, in the end the bot is where it believes to be, and
 /// plays when it is asked to.
+/// The session went on believing that it was in the channel, and `play` waited
+/// for music that had nowhere to play.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bot_taken_out_while_it_joins_knows_that_it_is_out() {
+    let world = World::new(3).await;
+    *world.truth.mishap.lock().unwrap() = Some(Mishap::TakenOut);
+    let play = format!("play {}/1.wav", world.base);
+    for guild in 1..=3 {
+        let asked = Instant::now();
+        let reply = world.say(guild, ROOM, ALICE, &play).await;
+        assert!(asked.elapsed() < Duration::from_secs(10), "server {guild}");
+        assert!(
+            reply.body.contains(&crate::tr!("playback.removed_at_once")),
+            "server {guild}: {reply:?}"
+        );
+        assert_eq!(world.believed(guild).await, None, "server {guild}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bot_taken_out_while_it_reconnects_says_so() {
+    let world = World::new(4).await;
+    *world.truth.mishap.lock().unwrap() = Some(Mishap::Moved(ROOM));
+    let play = format!("play {}/1.wav", world.base);
+    world.say(1, ROOM, ALICE, &play).await;
+    assert_eq!(world.believed(1).await, Some(ROOM));
+    *world.truth.mishap.lock().unwrap() = Some(Mishap::TakenOut);
+    let reply = world.say(1, ROOM, ALICE, "reconnect").await;
+    assert!(
+        reply.body.contains(&crate::tr!("playback.removed_at_once")),
+        "{reply:?}"
+    );
+    assert_eq!(world.believed(1).await, None);
+}
+
+/// Nobody took it out, so it is to be where it was asked to be.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_that_a_new_gateway_session_ends_is_made_again() {
+    let world = World::new(5).await;
+    let application = world.app.platform.application_id();
+    let store = &world.app.services.store;
+    store.set_stay_mode(application, 1, true).await.unwrap();
+    store.set_stay(application, 1, ROOM, Some(9)).await.unwrap();
+    *world.truth.mishap.lock().unwrap() = Some(Mishap::NewSession);
+    world.app.return_to_stays().await;
+    assert_eq!(world.truth.room(1), Some(ROOM));
+    assert_eq!(world.believed(1).await, Some(ROOM));
+    assert_eq!(store.stays(application).await.unwrap()[0].channel, ROOM);
+}
+
+/// It went back to the channel it had been moved out of.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bot_moved_while_it_joins_stays_where_it_was_moved_to() {
+    let world = World::new(6).await;
+    let application = world.app.platform.application_id();
+    let store = &world.app.services.store;
+    store.set_stay_mode(application, 1, true).await.unwrap();
+    store.set_stay(application, 1, ROOM, Some(9)).await.unwrap();
+    *world.truth.mishap.lock().unwrap() = Some(Mishap::Moved(ROOM + 1));
+    world.app.return_to_stays().await;
+    assert_eq!(world.believed(1).await, Some(ROOM + 1));
+    let stays = store.stays(application).await.unwrap();
+    assert_eq!(stays[0].channel, ROOM + 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_bot_knows_where_it_is_after_events_in_any_order() {
     for seed in seeds(3) {

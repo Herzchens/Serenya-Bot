@@ -48,6 +48,10 @@ impl Platform for FakePlatform {
         channel != 96
     }
 
+    fn standing(&self, _: u64) -> Option<Option<u64>> {
+        None
+    }
+
     fn listeners(&self, _: u64, _: u64) -> Presence {
         Presence([ALICE, BOB, CAROL].into())
     }

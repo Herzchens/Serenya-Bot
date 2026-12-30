@@ -14,6 +14,7 @@ use crate::domain::queue::NewEntry;
 use crate::session::actor::{SessionClosed, SessionHandle};
 use crate::session::quality::Sample;
 use crate::session::state::Departure;
+use crate::tr;
 
 /// How long a rejoin waits for Discord to report that the bot left.
 const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -220,22 +221,29 @@ impl App {
 
     /// Joins voice and notes the gateway session that this belongs to.
     pub(super) async fn join_voice(&self, guild: u64, channel: u64) -> Result<(), String> {
-        // Read first: a session that ends meanwhile takes the join with it.
-        let under = self.gateway_sessions.load(Ordering::SeqCst);
-        self.platform.join(guild, channel).await?;
-        self.joined_under().insert(guild, under);
-        Ok(())
+        for _ in 0..2 {
+            // Read first: a session that ends meanwhile takes the join with it.
+            let under = self.gateway_sessions.load(Ordering::SeqCst);
+            self.platform.join(guild, channel).await?;
+            self.joined_under().insert(guild, under);
+            let out = self.platform.standing(guild) == Some(None);
+            if !(out && self.is_of_an_old_session(guild)) {
+                return Ok(());
+            }
+        }
+        Err(tr!("playback.join_interrupted"))
     }
 
     /// Tells the session that the bot has come to `channel`, where nobody is
-    /// left to look after it if the session has ended on the way.
+    /// left to look after it if the session has ended on the way. False if the
+    /// bot was taken out again before the session could know that it was there.
     pub(super) async fn arrived(
         &self,
         session: &SessionHandle,
         guild: u64,
         channel: u64,
         afresh: bool,
-    ) -> Result<(), SessionClosed> {
+    ) -> Result<bool, SessionClosed> {
         let presence = self.platform.listeners(guild, channel);
         let told = session
             .run(move |state, position| {
@@ -249,7 +257,45 @@ impl App {
         if told.is_err() {
             self.leave_if_unwanted(guild).await;
         }
-        told
+        told?;
+        // Whoever asked for the join is told by their answer.
+        Ok(self
+            .is_still_there(session, guild, channel, Departure::Left)
+            .await)
+    }
+
+    /// What Discord said about the bot while it was joining found a session
+    /// that was in no channel, and was lost. Looks again at where the bot is.
+    async fn is_still_there(
+        &self,
+        session: &SessionHandle,
+        guild: u64,
+        channel: u64,
+        departure: Departure,
+    ) -> bool {
+        match self.platform.standing(guild) {
+            // It went with the gateway session. Whoever brings the others back
+            // finds this one in its channel by now.
+            Some(None) if self.is_of_an_old_session(guild) => true,
+            Some(None) => {
+                tracing::info!(guild_id = guild, "taken out of voice while joining");
+                // A closed session is in no channel either.
+                let _ = session
+                    .run(move |state, _| state.on_disconnected(departure))
+                    .await;
+                self.platform.voice(guild).disconnect().await;
+                self.note_stay(guild, None).await;
+                false
+            }
+            Some(Some(other)) if other != channel => {
+                // A closed session has nobody to follow.
+                let _ = session.run(move |state, _| state.on_moved(other)).await;
+                self.listeners_changed(guild).await;
+                self.note_stay(guild, None).await;
+                true
+            }
+            _ => true,
+        }
     }
 
     async fn leave_if_unwanted(&self, guild: u64) {
@@ -402,9 +448,11 @@ impl App {
                 .await
                 .map_err(closed)?;
         }
-        self.arrived(&session, guild, channel, false)
-            .await
-            .map_err(closed)
+        match self.arrived(&session, guild, channel, false).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(tr!("playback.removed_at_once")),
+            Err(error) => Err(closed(error)),
+        }
     }
 
     /// Leaves its channel and joins it again, resuming where playback was.
@@ -455,6 +503,11 @@ impl App {
         // It was told to leave when it was out already, which did nothing.
         if !matches!(wanted, Ok(true)) {
             self.leave_if_unwanted(guild).await;
+        } else if !self
+            .is_still_there(session, guild, channel, Departure::Removed)
+            .await
+        {
+            return Err(tr!("playback.removed_at_once"));
         }
         wanted.map(drop).map_err(closed)
     }
