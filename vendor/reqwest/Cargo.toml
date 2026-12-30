@@ -168,10 +168,12 @@ query = [
 ]
 rustls = [
     "__rustls-aws-lc-rs",
+    "dep:openssl-probe",
     "dep:rustls-platform-verifier",
     "__rustls",
 ]
 rustls-no-provider = [
+    "dep:openssl-probe",
     "dep:rustls-platform-verifier",
     "__rustls",
 ]
@@ -459,3 +461,7 @@ package = "zstd"
 level = "warn"
 priority = 0
 check-cfg = ["cfg(reqwest_unstable)"]
+
+[target.'cfg(target_os = "linux")'.dependencies.openssl-probe]
+version = "0.2"
+optional = true

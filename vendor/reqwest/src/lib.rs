@@ -377,6 +377,8 @@ if_hyper! {
     mod connect;
     #[cfg(feature = "__rustls")]
     mod receive_buffer;
+    #[cfg(all(feature = "__rustls", target_os = "linux"))]
+    mod system_roots;
     #[cfg(all(feature = "multipart", any(feature = "stream", feature = "blocking")))]
     mod file_type;
     #[cfg(feature = "cookies")]
