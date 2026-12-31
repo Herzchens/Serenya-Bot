@@ -561,17 +561,17 @@ The built-in emoji artwork is embedded and the bot provisions missing applicatio
 
 *300 concurrent players. Serenya runs as a complete music bot, while competing audio servers are measured without external bot clients.*
 
-| Metric | Serenya 46aaa0f | RezaletLink v1.8.0 | Lavalink v4.3.0 | NodeLink v3.10.0 |
+| Metric | Serenya v2.1.0 | RezaletLink v1.8.0 | Lavalink v4.3.0 | NodeLink v3.10.0 |
 | --- | ---: | ---: | ---: | ---: |
 | **Serenya benchmark harness** | | | | |
-| CPU cores ↓ | **0.300** | 0.560 | 0.958 | 0.608 |
-| Memory (PSS) ↓ | **89.6 MiB** | 111.5 MiB | 641.4 MiB | 821.5 MiB |
-| Memory (PSS), 10 players ↓ <sup>\*\*</sup> | 21.3 MiB | **17.1 MiB** | 295.7 MiB | 210.6 MiB |
+| CPU cores ↓ | **0.239** | 0.560 | 0.958 | 0.608 |
+| Memory (PSS) ↓ | **92.1 MiB** | 111.5 MiB | 641.4 MiB | 821.5 MiB |
+| Memory (PSS), 10 players ↓ <sup>\*\*</sup> | 23.9 MiB | **17.1 MiB** | 295.7 MiB | 210.6 MiB |
 | Audio delivery ↑ | 100% | 100% | 100% | 100% |
-| Packet interval (p99) ↓ | **20.16 ms** | 22.36 ms | 20.53 ms | 23.19 ms |
-| `play` until heard ↓ | **5.4 ms** | 33.2 ms | 140.3 ms | 56.9 ms |
-| `play` until answered ↓ <sup>\*</sup> | 3.4 ms | **1.4 ms** | 78.8 ms | 8.8 ms |
-| **RezaletLink rl-tools (modified)** | | | | |
+| Packet interval (p99) ↓ | **20.35 ms** | 22.36 ms | 20.53 ms | 23.19 ms |
+| `play` until heard ↓ | **4.8 ms** | 33.2 ms | 140.3 ms | 56.9 ms |
+| `play` until answered ↓ <sup>\*</sup> | 3.3 ms | **1.4 ms** | 78.8 ms | 8.8 ms |
+| **RezaletLink rl-tools (modified)** <sup>\*\*\*</sup> | | | | |
 | CPU cores ↓ | **0.359** | 0.897 | 1.050 | 1.015 |
 | Memory (PSS) ↓ | **88.8 MiB** | 110.6 MiB | 540.8 MiB | 769.9 MiB |
 | Packet delivery ↑ | 100% | 100% | 100% | 100% |
@@ -581,22 +581,24 @@ The built-in emoji artwork is embedded and the bot provisions missing applicatio
 
 <sup>\*\*</sup> Measured right after the start, while the code that started Serenya is still in memory. In a separate check with the same 10 players it fell from 18.8 to 8.7 MiB within 90 seconds, while RezaletLink stayed at about 17 MiB.
 
-PSS leaves out the music that Linux holds in network buffers. With 300 players that was 112 MiB for Serenya and 50 MiB for RezaletLink, so RezaletLink used less when both are added up.
+<sup>\*\*\*</sup> Serenya was the pre-release build of 28 December (`46aaa0f`) in these four rows.
+
+PSS leaves out the music that Linux holds in network buffers. With 300 players that was 204 MiB for Serenya and 50 MiB for RezaletLink, so RezaletLink used less when both are added up. Serenya keeps about 20 more seconds of each song there, to play on when a source hangs.
 
 ### Full Music Bot Performance
 
 *25 concurrent players. Whole-system resource consumption.*
 
-| Metric | Serenya 46aaa0f | Red-DiscordBot v3.5.26 | MusicBot 2861810 | Muse v2.12.2 |
+| Metric | Serenya v2.1.0 | Red-DiscordBot v3.5.26 | MusicBot 2861810 | Muse v2.12.2 |
 | --- | ---: | ---: | ---: | ---: |
 | CPU cores ↓ | **0.027** | 0.138 | 0.898 | 0.617 |
-| Memory (PSS) ↓ | **13.1 MiB** | 476.7 MiB | 375.1 MiB | 728.1 MiB |
+| Memory (PSS) ↓ | **13.9 MiB** | 476.7 MiB | 375.1 MiB | 728.1 MiB |
 | Audio delivery ↑ | **100%** | **100%** | **100%** | 99.995% |
-| Packet interval (p99) ↓ | 20.27 ms | **20.12 ms** | 21.25 ms | 22.89 ms |
-| Longest gap ↓ | 20.61 ms | **20.27 ms** | 22.70 ms | 25.54 ms |
+| Packet interval (p99) ↓ | 20.15 ms | **20.12 ms** | 21.25 ms | 22.89 ms |
+| Longest gap ↓ | 20.37 ms | **20.27 ms** | 22.70 ms | 25.54 ms |
 | Output bitrate | 118.9 kbps | 118.9 kbps | 116.4 kbps | 99.3 kbps |
 
-Measured on 29 December 2026 in one session, medians of three runs. `46aaa0f` is the Serenya build of 28 December. The modified `rl-tools` harness checks packet delivery, not audio content. Both audio-server tests use an Opus input. Encoding strategies and output bitrates differ in the music-bot comparison. Delivery figures are rounded.
+Medians of three runs on the same machine. Serenya was measured on 31 December 2026, the others on 29 December. The modified `rl-tools` harness checks packet delivery, not audio content. Both audio-server tests use an Opus input. Encoding strategies and output bitrates differ in the music-bot comparison. Delivery figures are rounded.
 
 **[Explore Full Benchmarks →](https://herzchens.github.io/Serenya-Bot/)** · [Reproduce the measurements](benchmarks/README.md)
 

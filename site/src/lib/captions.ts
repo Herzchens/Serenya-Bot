@@ -14,16 +14,20 @@ type Entry = {
 };
 const T = (en: string, vi: string): Text => ({ en, vi });
 const THREE = T('Median of 3 runs, no DAVE.', 'Trung vị của 3 lượt đo, không bật DAVE.');
-const BUILDS = T(
-  'Serenya 2.0.0 before and the build of 28 December (46aaa0f) after. Playback engine alone, without Discord commands.',
-  'Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản ngày 28/12 (46aaa0f). Chỉ đo phần phát nhạc, không qua lệnh Discord.',
+const DAYS = T(
+  'Median of 3 runs, no DAVE. Serenya was measured on 31 December, the others on 29 December on the same machine.',
+  'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12 trên cùng máy.',
+);
+const EARLIER = T(
+  'Median of 3 runs, playback engine alone. Serenya was the pre-release build of 28 December (46aaa0f).',
+  'Trung vị của 3 lượt đo, chỉ đo phần phát nhạc. Serenya là bản thử ngày 28/12 (46aaa0f).',
 );
 
 export const captions = {
   engineLoad: {
     extra: T(
-      'The 800 and 1000 player runs were made later the same night, so they are not joined to the other lines.',
-      'Hai mức 800 và 1000 player được đo riêng, muộn hơn trong cùng đêm, nên không nối chung vào các đường còn lại.',
+      'The 800 and 1000 player runs were made separately, with the pre-release build of 28 December (46aaa0f), so they are not joined to the other lines.',
+      'Hai mức 800 và 1000 player được đo riêng, với bản thử ngày 28/12 (46aaa0f), nên không nối chung vào các đường còn lại.',
     ),
     id: 'engine-load',
     spec: specs.engineLoad,
@@ -42,8 +46,8 @@ export const captions = {
       },
     ],
     source: T(
-      'Median of 3 runs, no DAVE. The 800 and 1000 player runs were made later the same night, so they are not joined to the other lines.',
-      'Trung vị của 3 lượt đo, không bật DAVE. Mức 800 và 1000 player được đo riêng, muộn hơn trong cùng đêm, nên không nối chung vào các đường còn lại.',
+      'Median of 3 runs, no DAVE. Serenya was measured on 31 December, the others on 29 December. The 800 and 1000 player runs used the pre-release build of 28 December (46aaa0f).',
+      'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12. Mức 800 và 1000 player dùng bản thử ngày 28/12 (46aaa0f).',
     ),
   },
   engineEqual: {
@@ -75,21 +79,21 @@ export const captions = {
       },
     ],
     source: T(
-      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 51 seeks and 2 resumes.',
-      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Mỗi lệnh thử 150 lần, NodeLink có 51 lần seek và 2 lần resume không thành công.',
+      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 51 seeks and 2 resumes. Serenya was measured on 31 December, the others on 29 December.',
+      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Mỗi lệnh thử 150 lần, NodeLink có 51 lần seek và 2 lần resume không thành công. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12.',
     ),
   },
   engineStart: {
     id: 'engine-start',
     spec: specs.engineStart,
     title: T('Start and idle', 'Khởi động và khi không phát nhạc'),
-    source: THREE,
+    source: DAYS,
   },
   engineLeft: {
     id: 'engine-left',
     spec: specs.engineLeft,
     title: T('Memory kept after everyone left', 'RAM còn chiếm sau khi mọi người rời phòng'),
-    source: THREE,
+    source: DAYS,
   },
   engineLimits: {
     extra: T('Nothing was killed for lack of memory.', 'Không chương trình nào bị hệ thống tắt vì thiếu RAM.'),
@@ -101,8 +105,8 @@ export const captions = {
       'Container chỉ được cấp đúng lượng CPU và RAM ghi ở đây. Nhạc là Opus, phát thẳng.',
     ),
     source: T(
-      'Median of 3 runs. No program was killed for lack of memory.',
-      'Trung vị của 3 lượt đo. Không chương trình nào bị hệ thống tắt vì thiếu RAM.',
+      'Median of 3 runs. No program was killed for lack of memory. Serenya was measured on 31 December, the others on 29 December.',
+      'Trung vị của 3 lượt đo. Không chương trình nào bị hệ thống tắt vì thiếu RAM. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12.',
     ),
   },
   botLoad: {
@@ -114,8 +118,8 @@ export const captions = {
       'Khi mã hóa lại, mỗi bot dùng bitrate mặc định của mình. Bạn có thể xem bitrate đó trong danh sách chỉ số.',
     ),
     source: T(
-      'Median of 3 runs, no DAVE. Bitrates differ between the bots and are in the metric menu.',
-      'Trung vị của 3 lượt đo, không bật DAVE. Mỗi bot dùng một mức bitrate khác nhau, xem trong danh sách chỉ số.',
+      'Median of 3 runs, no DAVE. Serenya was measured on 31 December, the others on 29 December. Bitrates differ between the bots and are in the metric menu.',
+      'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 31/12, các bot khác đo ngày 29/12. Mỗi bot dùng một mức bitrate khác nhau, xem trong danh sách chỉ số.',
     ),
   },
   botCommands: {
@@ -128,11 +132,11 @@ export const captions = {
       'Bot nào không có lệnh thì không xuất hiện trong kết quả của lệnh đó: MusicBot không có stop và filter, Muse không có filter. Lệnh replay của MusicBot và lệnh seek của Muse không làm âm thanh thay đổi.',
     ),
     source: T(
-      'Heard times come from all samples of 3 runs together, answers are the median of the runs.',
-      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt.',
+      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Serenya was measured on 31 December, the others on 29 December.',
+      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Serenya đo ngày 31/12, các bot khác đo ngày 29/12.',
     ),
   },
-  botStart: { id: 'bot-start', spec: specs.botStart, title: T('Start and idle', 'Khởi động và khi không phát nhạc'), source: THREE },
+  botStart: { id: 'bot-start', spec: specs.botStart, title: T('Start and idle', 'Khởi động và khi không phát nhạc'), source: DAYS },
   dave: {
     extra: T('Not tested on live Discord.', 'Chưa thử trên Discord thật.'),
     id: 'dave-cost',
@@ -218,17 +222,20 @@ export const captions = {
     id: 'tuning',
     spec: specs.tuning,
     title: T('Load before and after', 'Mức tải trước và sau'),
-    source: BUILDS,
+    source: T(
+      'Serenya 2.0.0 before, measured on 29 December, and 2.1.0 after, measured on 31 December. Playback engine alone, without Discord commands.',
+      'Cột "Trước" là Serenya 2.0.0, đo ngày 29/12. Cột "Sau" là 2.1.0, đo ngày 31/12. Chỉ đo phần phát nhạc, không qua lệnh Discord.',
+    ),
     method: 'tuning',
   },
   tuningCommands: {
-    extra: T('600 tries per command.', 'Mỗi lệnh thử 600 lần.'),
+    extra: T('600 tries per command, 1600 with every room at once.', 'Mỗi lệnh thử 600 lần, riêng khi mọi phòng bấm cùng lúc là 1600 lần.'),
     id: 'tuning-commands',
     spec: specs.tuningCommands,
     title: T('Commands before and after', 'Tốc độ lệnh trước và sau'),
     source: T(
-      '600 tries per command. Serenya 2.0.0 before and the build of 28 December (46aaa0f) after, the whole bot.',
-      'Mỗi lệnh thử 600 lần, đo trên cả bot. Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản ngày 28/12 (46aaa0f).',
+      '600 tries per command, 1600 with every room at once. Serenya 2.0.0 before and 2.1.0 after, the whole bot, run in turns.',
+      'Mỗi lệnh thử 600 lần, riêng khi mọi phòng bấm cùng lúc là 1600 lần. Đo trên cả bot, chạy xen kẽ. Cột "Trước" là Serenya 2.0.0, cột "Sau" là 2.1.0.',
     ),
     method: 'tuning',
   },
@@ -236,27 +243,24 @@ export const captions = {
     id: 'codecs',
     spec: specs.codecs,
     title: T('By source format', 'Theo định dạng nguồn'),
-    source: BUILDS,
+    source: T(
+      'Serenya 2.0.0 before and the pre-release build of 28 December (46aaa0f) after. Playback engine alone, without Discord commands.',
+      'Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản thử ngày 28/12 (46aaa0f). Chỉ đo phần phát nhạc, không qua lệnh Discord.',
+    ),
     method: 'tuning',
   },
   mix: {
     id: 'mix',
     spec: specs.mix,
     title: T('Mixed workloads', 'Vừa phát thẳng vừa mã hóa lại'),
-    source: T(
-      'Median of 3 runs, Serenya 46aaa0f, playback engine alone.',
-      'Trung vị của 3 lượt đo, Serenya 46aaa0f, chỉ đo phần phát nhạc.',
-    ),
+    source: EARLIER,
     method: 'tuning',
   },
   complexity: {
     id: 'complexity',
     spec: specs.complexity,
     title: T('Re-encoding at lower complexity', 'Mã hóa lại với complexity thấp hơn'),
-    source: T(
-      'Median of 3 runs, Serenya 46aaa0f, playback engine alone.',
-      'Trung vị của 3 lượt đo, Serenya 46aaa0f, chỉ đo phần phát nhạc.',
-    ),
+    source: EARLIER,
     method: 'tuning',
   },
   mixers: {
@@ -267,10 +271,7 @@ export const captions = {
       'Serenya uses 16 mixers per thread. More was not tried with re-encoding, so the default stays.',
       'Mặc định Serenya chạy 16 mixer trên mỗi luồng. Mức cao hơn chưa được thử với nhạc phải mã hóa lại, nên mặc định vẫn giữ nguyên.',
     ),
-    source: T(
-      'Median of 3 runs, Serenya 46aaa0f, playback engine alone.',
-      'Trung vị của 3 lượt đo, Serenya 46aaa0f, chỉ đo phần phát nhạc.',
-    ),
+    source: EARLIER,
     method: 'tuning',
   },
 } satisfies Record<string, Entry>;

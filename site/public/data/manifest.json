@@ -1,7 +1,35 @@
 {
   "schemaVersion": 2,
-  "latest": "2026-12-29",
+  "latest": "2026-12-31",
   "snapshots": [
+    {
+      "id": "2026-12-31",
+      "revision": 1,
+      "changes": [
+        "Serenya 2.1.0 was measured again as a whole bot, beside audio servers and against 2.0.0. The other programs keep their numbers of 29 December.",
+        "Experiments that were not repeated keep the pre-release build of 28 December, 46aaa0f."
+      ],
+      "measured": "2026-12-31",
+      "serenya": "2.1.0",
+      "rows": 2798,
+      "files": [
+        {
+          "path": "data/2026-12-31.csv",
+          "bytes": 184926,
+          "sha256": "fa78104afb1f565a292068c99f7be8ad244661b4d54a096759e22430040b1c24"
+        },
+        {
+          "path": "data/2026-12-31.json",
+          "bytes": 539173,
+          "sha256": "82dfd9968f6ad5ded0484f0720617f27cdf3a83a8bea82b506198baa34a60ed7"
+        },
+        {
+          "path": "data/2026-12-31.md",
+          "bytes": 227465,
+          "sha256": "35ec0faf3a65b3e554d6fabccfd6dca951e6801f5dc9b6c32d2a7ee1074f667b"
+        }
+      ]
+    },
     {
       "id": "2026-12-29",
       "revision": 1,
@@ -15,19 +43,9 @@
       "rows": 2798,
       "files": [
         {
-          "path": "data/2026-12-29.csv",
-          "bytes": 184785,
-          "sha256": "7580f2fe0bea96e4cdf8941e3c2249bf2b4cdce9a267a58587b316a47b0ebeb0"
-        },
-        {
-          "path": "data/2026-12-29.json",
-          "bytes": 538837,
-          "sha256": "d5605d770a48925bc8f3d354d4a6e36b5308b82f5674db448452056b7a660ff0"
-        },
-        {
-          "path": "data/2026-12-29.md",
-          "bytes": 227033,
-          "sha256": "3e1112d79a5cee1539fba953fc9b5027e363d72acd201658017dad21acfaaa42"
+          "path": "data/2026-12-29.zip",
+          "bytes": 95806,
+          "sha256": "ccbdad6a666f4f603662f521a5f9995dcc9901cd86fc5f1274b64242fb37fefb"
         }
       ]
     },

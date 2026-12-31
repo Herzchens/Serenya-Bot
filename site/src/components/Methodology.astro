@@ -55,10 +55,13 @@ const parts =
               and 3.
             </li>
             <li>Each server or bot could use up to 8 GiB of RAM and no swap. The small server tests gave it 512 or 256 MiB instead.</li>
-            <li>Every program was restarted for each run, and the order rotated between runs.</li>
+            <li>
+              Every program was restarted for each run. On 29 December the order rotated between runs. On 31 December Serenya ran without
+              the others.
+            </li>
             <li>
               CPU and memory cover the whole container, child processes included. Memory is PSS, which leaves out the music that Linux holds
-              in its network buffers. With 600 players that was 203 MiB for Serenya and 115 MiB for RezaletLink.
+              in its network buffers. With 600 players that was 387 MiB for Serenya and 115 MiB for RezaletLink.
             </li>
             <li>
               The listener recorded when each packet arrived and decoded it. Two shares come out of this. <strong>Packets delivered</strong>{' '}
@@ -138,8 +141,9 @@ const parts =
               a whole bot uses.
             </li>
             <li>
-              Two builds were run in turns. A mistake in the test script skipped 12 steps, which were made up at the end of the same
-              session.
+              For the command times, two builds ran in turns on 31 December. The load of 2.0.0 was measured on 29 December and that of 2.1.0
+              on 31 December. The other tests here are of 29 December. In them, a mistake in the test script skipped 12 steps, which were
+              made up at the end of that session.
             </li>
           </ul>
         </section>
@@ -262,10 +266,13 @@ const parts =
               vCPU 2 và 3.
             </li>
             <li>Mỗi server hoặc bot được dùng tối đa 8 GiB RAM, không có swap. Riêng bài đo máy cấu hình thấp chỉ cấp 512 hoặc 256 MiB.</li>
-            <li>Trước mỗi lượt, chương trình được đo đều được khởi động lại. Thứ tự đo giữa các chương trình được xoay vòng.</li>
+            <li>
+              Trước mỗi lượt, chương trình được đo đều được khởi động lại. Ngày 29/12, thứ tự đo giữa các chương trình được xoay vòng. Ngày
+              31/12 chỉ đo Serenya, không đo các chương trình khác.
+            </li>
             <li>
               CPU và RAM được tính cho cả container, kể cả các tiến trình con. RAM là PSS, chưa kể phần nhạc mà Linux giữ trong bộ đệm mạng.
-              Ở 600 player, phần đó là 203 MiB với Serenya và 115 MiB với RezaletLink.
+              Ở 600 player, phần đó là 387 MiB với Serenya và 115 MiB với RezaletLink.
             </li>
             <li>
               Chương trình nghe ghi lại lúc nhận từng gói rồi giải mã gói đó. Từ đó tính ra hai tỷ lệ. <strong>Gói tới nơi</strong> đếm mọi
@@ -344,7 +351,10 @@ const parts =
               Phần lớn các lượt ở đây gọi thẳng phần phát nhạc, không qua lệnh Discord. Kết quả cho thấy hai phiên bản khác nhau thế nào,
               chứ không phải cả bot tốn bao nhiêu tài nguyên.
             </li>
-            <li>Hai phiên bản được đo xen kẽ. Có 12 bước bị bỏ sót vì lỗi trong script đo, và được đo bù vào cuối cùng buổi đó.</li>
+            <li>
+              Ở bài đo tốc độ lệnh, hai phiên bản chạy xen kẽ trong ngày 31/12. Mức tải của 2.0.0 đo ngày 29/12, của 2.1.0 đo ngày 31/12.
+              Các bài còn lại ở đây đo ngày 29/12. Hôm đó có 12 bước bị bỏ sót vì lỗi trong script đo, và được đo bù vào cuối buổi.
+            </li>
           </ul>
         </section>
         <section aria-labelledby="left-out">

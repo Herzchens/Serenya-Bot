@@ -120,8 +120,8 @@ export const guides: Record<Section, { lead: Text; tips: Text[] }> = {
     ),
     tips: [
       T(
-        'Compare the two colours inside one chart: version 2.0.0 and the build of 28 December.',
-        'So hai màu trong cùng một biểu đồ: một màu là bản 2.0.0, màu kia là bản ngày 28/12.',
+        'Compare the two colours inside one chart: version 2.0.0 and a later one. That is 2.1.0 for the load and the commands, and a build from shortly before it for the source formats.',
+        'So hai màu trong cùng một biểu đồ: một màu là bản 2.0.0, màu kia là bản mới hơn. Với mức tải và tốc độ lệnh, đó là 2.1.0. Với định dạng nguồn, đó là một bản thử ngay trước 2.1.0.',
       ),
       T(
         'Most tests ran the playback part alone. For the whole bot, see Music bots.',
