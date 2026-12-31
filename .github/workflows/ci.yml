@@ -51,7 +51,6 @@ jobs:
             grep -qvE '^(site/|benchmarks/|\.github/ISSUE_TEMPLATE/|\.github/workflows/site\.yml$|[^/]+\.md$|LICENSE$)' <<< "$files" || code=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
-      # tests/style.rs checks this too, but does not run for documents alone.
       - name: No em dash
         run: |
           ! git grep -InF $'\xe2\x80\x94' -- ':!vendor'
@@ -152,7 +151,6 @@ jobs:
       - uses: ./serenya/.github/actions/setup
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
-      - run: cargo test --workspace --release --locked
       - name: Smoke test executable
         shell: bash
         run: test -f target/release/serenya.exe
@@ -171,7 +169,6 @@ jobs:
       - uses: ./serenya/.github/actions/setup
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
-      - run: cargo test --workspace --release --locked
       - name: Smoke test executable
         run: test -x target/release/serenya
 
