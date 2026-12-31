@@ -253,19 +253,20 @@ pub(crate) fn committed<T>(
 
 /// The connection, and who writes its log back.
 fn connect(path: Option<&Path>) -> Result<(Connection, Writer)> {
-    let mut conn = connect_after(path, keep_copy)?;
-    let log = match path {
-        Some(path) => log::hand_over(&mut conn, path)?,
-        None => Writer::default(),
+    let (mut conn, new) = connect_after(path, keep_copy)?;
+    let Some(path) = path else {
+        return Ok((conn, Writer::default()));
     };
+    let log = log::hand_over(&mut conn, path, new)?;
     Ok((conn, log))
 }
 
-/// Updates an older database only after `copy` has saved it.
+/// Updates an older database only after `copy` has saved it. Also returns whether
+/// the database is new and the disk may not have it yet.
 fn connect_after(
     path: Option<&Path>,
     copy: fn(&Connection, &Path) -> Result<PathBuf>,
-) -> Result<Connection> {
+) -> Result<(Connection, bool)> {
     let mut conn = match path {
         Some(path) => Connection::open(path)?,
         None => Connection::open_in_memory()?,
@@ -274,6 +275,16 @@ fn connect_after(
     // Checked before anything that could modify a newer database.
     let latest = schema::MIGRATIONS.len();
     let version = schema::check_version(&conn, latest)?;
+    let new = conn.query_row(
+        "PRAGMA page_count",
+        [],
+        |row| Ok(row.get::<_, i64>(0)? == 0),
+    )?;
+    if new {
+        // It has nothing to lose yet, and the start would wait for the disk
+        // six times. Every change says for itself how it is to be saved.
+        conn.pragma_update(None, "synchronous", "OFF")?;
+    }
     let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
     if path.is_some() && !mode.eq_ignore_ascii_case("wal") {
         return Err(Error::invalid(format!(
@@ -292,7 +303,7 @@ fn connect_after(
         tracing::info!(copy = %copy.display(), "copied the database before updating it");
     }
     schema::migrate(&mut conn, schema::MIGRATIONS)?;
-    Ok(conn)
+    Ok((conn, new))
 }
 
 /// Copies the database as it is to a file next to it. An older version of the
@@ -412,6 +423,25 @@ mod tests {
 
         let store = Store::open(&path, StoreLimits::default()).await.unwrap();
         assert_eq!(rows(&store).await, 0);
+    }
+
+    /// SQLite throws the log away when the file it belongs to is still empty, as
+    /// it could be after a power cut, and with it what was saved since.
+    #[test]
+    fn the_first_change_saves_a_new_database_without_its_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _log) = connect(Some(&dir.path().join("new.db"))).unwrap();
+        // Of an empty file SQLite throws the log away.
+        committed(&mut conn, "FULL", |tx| {
+            Ok(tx.execute_batch("CREATE TABLE saved (a)")?)
+        })
+        .unwrap();
+        let alone = dir.path().join("alone.db");
+        std::fs::copy(dir.path().join("new.db"), &alone).unwrap();
+        let alone = Connection::open(alone).unwrap();
+        alone.prepare("SELECT a FROM saved").unwrap();
+        let version = schema::check_version(&alone, usize::MAX);
+        assert_eq!(version.unwrap(), schema::MIGRATIONS.len());
     }
 
     #[tokio::test]

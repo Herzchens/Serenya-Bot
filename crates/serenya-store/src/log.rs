@@ -65,12 +65,17 @@ impl Writer {
 }
 
 /// Has the log of `conn`, which is the database at `path`, written back by
-/// another thread from now on.
-pub(crate) fn hand_over(conn: &mut Connection, path: &Path) -> Result<Writer> {
-    hand_over_to(conn, path, write_back)
+/// another thread from now on. Of a `new` one the disk may have nothing yet.
+pub(crate) fn hand_over(conn: &mut Connection, path: &Path, new: bool) -> Result<Writer> {
+    hand_over_to(conn, path, new, write_back)
 }
 
-fn hand_over_to(conn: &mut Connection, path: &Path, write_back: WriteBack) -> Result<Writer> {
+fn hand_over_to(
+    conn: &mut Connection,
+    path: &Path,
+    mut new: bool,
+    write_back: WriteBack,
+) -> Result<Writer> {
     let writer = Writer::default();
     let (path, at_work) = (PathBuf::from(path), writer.clone());
     let (mut last, mut due) = (0, PAGES);
@@ -80,10 +85,13 @@ fn hand_over_to(conn: &mut Connection, path: &Path, write_back: WriteBack) -> Re
             due = PAGES;
         }
         last = pages;
-        if pages < due {
+        // The first change of a new database waits for the database as well:
+        // should its file be empty after a power cut, the log would not count.
+        let first = std::mem::take(&mut new);
+        if pages < due && !first {
             return Ok(());
         }
-        if pages >= MOST {
+        if pages >= MOST || first {
             // While the thread is at it, the log cannot start over.
             at_work.finish();
             // The change itself is saved, so this must not make it fail.
@@ -159,7 +167,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (mut conn, path) = database(&dir);
-        let writer = hand_over_to(&mut conn, &path, slow_disk).unwrap();
+        let writer = hand_over_to(&mut conn, &path, false, slow_disk).unwrap();
         change(&conn, 3_000);
         // All of that was saved and can be read, and the disk is still at it.
         assert!(writer.is_at_work());
@@ -181,7 +189,7 @@ mod tests {
     fn the_log_stays_small_although_changes_never_pause() {
         let dir = tempfile::tempdir().unwrap();
         let (mut conn, path) = database(&dir);
-        let writer = hand_over(&mut conn, &path).unwrap();
+        let writer = hand_over(&mut conn, &path, false).unwrap();
         change(&conn, 40_000);
         writer.finish();
         assert!(log_pages(&path) < 2 * MOST as u64, "{}", log_pages(&path));
@@ -204,7 +212,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let (mut conn, path) = database(&dir);
-        let writer = hand_over_to(&mut conn, &path, slow_disk).unwrap();
+        let writer = hand_over_to(&mut conn, &path, false, slow_disk).unwrap();
         change(&conn, 20_000);
         assert!(log_pages(&path) < 2 * MOST as u64, "{}", log_pages(&path));
         writer.finish();
@@ -215,7 +223,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut conn, path) = database(&dir);
         let failing: WriteBack = |_| Err(crate::Error::invalid("the disk broke"));
-        let writer = hand_over_to(&mut conn, &path, failing).unwrap();
+        let writer = hand_over_to(&mut conn, &path, false, failing).unwrap();
         change(&conn, 40_000);
         writer.finish();
         assert!(log_pages(&path) < 2 * MOST as u64, "{}", log_pages(&path));
@@ -229,7 +237,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let (mut conn, path) = database(&dir);
-        let _writer = hand_over_to(&mut conn, &path, never).unwrap();
+        let _writer = hand_over_to(&mut conn, &path, false, never).unwrap();
         change(&conn, 1_500);
         // As it is on the disk at this moment, without closing anything.
         let copy = dir.path().join("copy.db");
