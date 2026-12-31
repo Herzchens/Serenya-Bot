@@ -21,18 +21,19 @@ type Inverse = dyn ComplexToReal<f32>;
 /// The transforms of `n` samples. They never change, so whatever uses them at
 /// the same time shares them.
 fn plan(n: usize) -> (Arc<Forward>, Arc<Inverse>) {
-    static PLANS: Mutex<Vec<(Weak<Forward>, Weak<Inverse>)>> = Mutex::new(Vec::new());
+    type Plan = (usize, Weak<Forward>, Weak<Inverse>);
+    static PLANS: Mutex<Vec<Plan>> = Mutex::new(Vec::new());
     let mut plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
-    plans.retain(|(forward, _)| forward.strong_count() > 0);
-    let mut known = plans
-        .iter()
-        .filter_map(|(forward, inverse)| Some((forward.upgrade()?, inverse.upgrade()?)));
-    if let Some(plan) = known.find(|(forward, _)| forward.len() == n) {
+    plans.retain(|(_, forward, _)| forward.strong_count() > 0);
+    // Looks at no other size: that would keep it alive for a moment.
+    let mut known = (plans.iter().filter(|(size, ..)| *size == n))
+        .filter_map(|(_, forward, inverse)| Some((forward.upgrade()?, inverse.upgrade()?)));
+    if let Some(plan) = known.next() {
         return plan;
     }
     let mut planner = RealFftPlanner::<f32>::new();
     let (forward, inverse) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
-    plans.push((Arc::downgrade(&forward), Arc::downgrade(&inverse)));
+    plans.push((n, Arc::downgrade(&forward), Arc::downgrade(&inverse)));
     (forward, inverse)
 }
 
