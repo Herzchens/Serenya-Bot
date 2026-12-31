@@ -188,13 +188,13 @@ export const number = (_: Lang, value: number, digits: number) =>
     maximumFractionDigits: digits,
     useGrouping: false,
   })).format(value);
-export const date = (lang: Lang, iso: string) =>
+export const date = (lang: Lang, iso: string, month: 'long' | 'short' = 'long') =>
   iso
     .split('/')
     .map((d) =>
       new Date(`${d}T00:00:00Z`).toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-GB', {
         day: 'numeric',
-        month: lang === 'vi' ? 'numeric' : 'long',
+        month: lang === 'vi' ? 'numeric' : month,
         year: 'numeric',
         timeZone: 'UTC',
       }),

@@ -2,18 +2,13 @@
 import manifest from '../../public/data/manifest.json';
 import Layout from './Layout.astro';
 import { experiments, rows } from '../lib/data';
-import { number, strings, tools, type Lang } from '../lib/i18n';
+import { date, number, strings, tools, type Lang } from '../lib/i18n';
 import { base } from '../lib/paths';
 import { tested } from '../lib/tested';
 const { lang } = Astro.props as { lang: Lang };
 const t = strings[lang];
 const en = lang === 'en';
 const older = manifest.snapshots.slice(1);
-const days = (iso: string) =>
-  iso
-    .split('/')
-    .map((d) => Number(d.slice(8)))
-    .join(en ? ' and ' : ' và ') + (en ? ' Dec 2026' : '/12/2026');
 const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, rows: rows.filter((r) => r.experiment === id) }));
 ---
 
@@ -66,15 +61,15 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
       <ul class="prose">
         {(en
           ? [
-              'Serenya 2.1.0 was measured again in the tests of whole bots and audio servers, and in the version history.',
+              'The released version of Serenya 2.1.0 was measured in the tests of whole bots and audio servers.',
               'The other programs keep their numbers of 29 December. They were measured with the same versions on the same machine.',
-              'Serenya 2.0.0 ran again beside 2.1.0 for the command times. It was no faster than on 29 December.',
+              'The version history keeps the numbers of 29 and 31 December. That build of 2.1.0 is a little older than the released one.',
               'Tests that were not repeated show Serenya as 46aaa0f, a pre-release build of 28 December: DAVE, audio quality, equal bitrate, 800 and 1000 players on audio servers, source formats, mixed loads and hanging sources. The Resonare lookups were also measured on 29 December, with its build of 28 December.',
             ]
           : [
-              'Serenya 2.1.0 được đo lại trong các bài đo bot hoàn chỉnh, audio server và lịch sử tối ưu.',
+              'Bản phát hành của Serenya 2.1.0 được đo trong các bài đo bot hoàn chỉnh và audio server.',
               'Các chương trình khác giữ nguyên số ngày 29/12, đo với cùng phiên bản trên cùng máy.',
-              'Serenya 2.0.0 được chạy lại xen kẽ với 2.1.0 ở bài đo tốc độ lệnh, và không nhanh hơn hôm 29/12.',
+              'Lịch sử tối ưu giữ nguyên số ngày 29 và 31/12. Bản 2.1.0 ở đó cũ hơn bản phát hành một chút.',
               'Những bài không đo lại ghi Serenya là 46aaa0f, bản thử ngày 28/12: DAVE, chất lượng âm thanh, cùng bitrate, 800 và 1000 player ở audio server, định dạng nguồn, tải hỗn hợp và nguồn nhạc bị treo. Phần tra cứu của Resonare cũng đo ngày 29/12, với bản ngày 28/12.',
             ]
         ).map((x) => (
@@ -120,7 +115,7 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
                   {g.id}
                 </th>
                 <td>{tested[g.id][lang]}</td>
-                <td class="day">{days(experiments[g.id].measured)}</td>
+                <td class="day">{date(lang, experiments[g.id].measured, 'short')}</td>
                 <td>
                   {{ audio: en ? 'Music' : 'Nhạc', packets: en ? 'Packets' : 'Gói', none: '-' }[experiments[g.id].delivery ?? 'none']}
                 </td>

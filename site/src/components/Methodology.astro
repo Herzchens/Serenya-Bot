@@ -56,12 +56,12 @@ const parts =
             </li>
             <li>Each server or bot could use up to 8 GiB of RAM and no swap. The small server tests gave it 512 or 256 MiB instead.</li>
             <li>
-              Every program was restarted for each run. On 29 December the order rotated between runs. On 31 December Serenya ran without
-              the others.
+              Every program was restarted for each run. On 29 December the order rotated between runs. On 1 January Serenya ran without the
+              others.
             </li>
             <li>
               CPU and memory cover the whole container, child processes included. Memory is PSS, which leaves out the music that Linux holds
-              in its network buffers. With 600 players that was 387 MiB for Serenya and 115 MiB for RezaletLink.
+              in its network buffers. With 600 players that was 393 MiB for Serenya and 115 MiB for RezaletLink.
             </li>
             <li>
               The listener recorded when each packet arrived and decoded it. Two shares come out of this. <strong>Packets delivered</strong>{' '}
@@ -268,11 +268,11 @@ const parts =
             <li>Mỗi server hoặc bot được dùng tối đa 8 GiB RAM, không có swap. Riêng bài đo máy cấu hình thấp chỉ cấp 512 hoặc 256 MiB.</li>
             <li>
               Trước mỗi lượt, chương trình được đo đều được khởi động lại. Ngày 29/12, thứ tự đo giữa các chương trình được xoay vòng. Ngày
-              31/12 chỉ đo Serenya, không đo các chương trình khác.
+              1/1 chỉ đo Serenya, không đo các chương trình khác.
             </li>
             <li>
               CPU và RAM được tính cho cả container, kể cả các tiến trình con. RAM là PSS, chưa kể phần nhạc mà Linux giữ trong bộ đệm mạng.
-              Ở 600 player, phần đó là 387 MiB với Serenya và 115 MiB với RezaletLink.
+              Ở 600 player, phần đó là 393 MiB với Serenya và 115 MiB với RezaletLink.
             </li>
             <li>
               Chương trình nghe ghi lại lúc nhận từng gói rồi giải mã gói đó. Từ đó tính ra hai tỷ lệ. <strong>Gói tới nơi</strong> đếm mọi

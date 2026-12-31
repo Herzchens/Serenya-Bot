@@ -15,8 +15,8 @@ type Entry = {
 const T = (en: string, vi: string): Text => ({ en, vi });
 const THREE = T('Median of 3 runs, no DAVE.', 'Trung vị của 3 lượt đo, không bật DAVE.');
 const DAYS = T(
-  'Median of 3 runs, no DAVE. Serenya was measured on 31 December, the others on 29 December on the same machine.',
-  'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12 trên cùng máy.',
+  'Median of 3 runs, no DAVE. Serenya was measured on 1 January, the others on 29 December on the same machine.',
+  'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 1/1, các chương trình khác đo ngày 29/12 trên cùng máy.',
 );
 const EARLIER = T(
   'Median of 3 runs, playback engine alone. Serenya was the pre-release build of 28 December (46aaa0f).',
@@ -36,18 +36,9 @@ export const captions = {
       'When re-encoding, each program used its own default bitrate. It is in the metric menu.',
       'Khi mã hóa lại, mỗi chương trình dùng bitrate mặc định của mình. Bạn có thể xem bitrate đó trong danh sách chỉ số.',
     ),
-    notes: [
-      {
-        mark: '**',
-        text: T(
-          'The 10 player runs come right after the start, while the code that started Serenya is still in memory. In a separate check with the same 10 players it fell from 18.8 to 8.7 MiB within 90 seconds, while RezaletLink stayed at about 17 MiB (median of 3 runs).',
-          'Mức 10 player được đo ngay sau khi bật, lúc phần mã khởi động của Serenya vẫn còn chiếm RAM. Trong một bài đo riêng, vẫn với 10 player đó, sau 90 giây Serenya giảm từ 18.8 xuống 8.7 MiB, còn RezaletLink vẫn ở khoảng 17 MiB (trung vị của 3 lượt).',
-        ),
-      },
-    ],
     source: T(
-      'Median of 3 runs, no DAVE. Serenya was measured on 31 December, the others on 29 December. The 800 and 1000 player runs used the pre-release build of 28 December (46aaa0f).',
-      'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12. Mức 800 và 1000 player dùng bản thử ngày 28/12 (46aaa0f).',
+      'Median of 3 runs, no DAVE. Serenya was measured on 1 January, the others on 29 December. The 800 and 1000 player runs used the pre-release build of 28 December (46aaa0f).',
+      'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 1/1, các chương trình khác đo ngày 29/12. Mức 800 và 1000 player dùng bản thử ngày 28/12 (46aaa0f).',
     ),
   },
   engineEqual: {
@@ -79,8 +70,8 @@ export const captions = {
       },
     ],
     source: T(
-      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 51 seeks and 2 resumes. Serenya was measured on 31 December, the others on 29 December.',
-      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Mỗi lệnh thử 150 lần, NodeLink có 51 lần seek và 2 lần resume không thành công. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12.',
+      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Of 150 tries each, NodeLink missed 51 seeks and 2 resumes. Serenya was measured on 1 January, the others on 29 December.',
+      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Mỗi lệnh thử 150 lần, NodeLink có 51 lần seek và 2 lần resume không thành công. Serenya đo ngày 1/1, các chương trình khác đo ngày 29/12.',
     ),
   },
   engineStart: {
@@ -105,8 +96,8 @@ export const captions = {
       'Container chỉ được cấp đúng lượng CPU và RAM ghi ở đây. Nhạc là Opus, phát thẳng.',
     ),
     source: T(
-      'Median of 3 runs. No program was killed for lack of memory. Serenya was measured on 31 December, the others on 29 December.',
-      'Trung vị của 3 lượt đo. Không chương trình nào bị hệ thống tắt vì thiếu RAM. Serenya đo ngày 31/12, các chương trình khác đo ngày 29/12.',
+      'Median of 3 runs. No program was killed for lack of memory. Serenya was measured on 1 January, the others on 29 December.',
+      'Trung vị của 3 lượt đo. Không chương trình nào bị hệ thống tắt vì thiếu RAM. Serenya đo ngày 1/1, các chương trình khác đo ngày 29/12.',
     ),
   },
   botLoad: {
@@ -118,8 +109,8 @@ export const captions = {
       'Khi mã hóa lại, mỗi bot dùng bitrate mặc định của mình. Bạn có thể xem bitrate đó trong danh sách chỉ số.',
     ),
     source: T(
-      'Median of 3 runs, no DAVE. Serenya was measured on 31 December, the others on 29 December. Bitrates differ between the bots and are in the metric menu.',
-      'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 31/12, các bot khác đo ngày 29/12. Mỗi bot dùng một mức bitrate khác nhau, xem trong danh sách chỉ số.',
+      'Median of 3 runs, no DAVE. Serenya was measured on 1 January, the others on 29 December. Bitrates differ between the bots and are in the metric menu.',
+      'Trung vị của 3 lượt đo, không bật DAVE. Serenya đo ngày 1/1, các bot khác đo ngày 29/12. Mỗi bot dùng một mức bitrate khác nhau, xem trong danh sách chỉ số.',
     ),
   },
   botCommands: {
@@ -132,8 +123,8 @@ export const captions = {
       'Bot nào không có lệnh thì không xuất hiện trong kết quả của lệnh đó: MusicBot không có stop và filter, Muse không có filter. Lệnh replay của MusicBot và lệnh seek của Muse không làm âm thanh thay đổi.',
     ),
     source: T(
-      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Serenya was measured on 31 December, the others on 29 December.',
-      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Serenya đo ngày 31/12, các bot khác đo ngày 29/12.',
+      'Heard times come from all samples of 3 runs together, answers are the median of the runs. Serenya was measured on 1 January, the others on 29 December.',
+      'Độ trễ âm thanh được tính trên toàn bộ mẫu của cả 3 lượt đo, độ trễ phản hồi là trung vị của các lượt. Serenya đo ngày 1/1, các bot khác đo ngày 29/12.',
     ),
   },
   botStart: { id: 'bot-start', spec: specs.botStart, title: T('Start and idle', 'Khởi động và khi không phát nhạc'), source: DAYS },
