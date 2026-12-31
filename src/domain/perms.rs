@@ -81,6 +81,11 @@ impl Gate<'_> {
         self.member() && entry.owner == self.actor.user
     }
 
+    /// Nobody asked for what autoplay found, so every listener has the say.
+    fn shares(&self, entry: &Entry) -> bool {
+        self.member() && entry.autoplay
+    }
+
     fn require_member(&self) -> Result<(), Denied> {
         if self.privileged() || self.member() {
             Ok(())
@@ -120,6 +125,7 @@ impl Gate<'_> {
         self.require_member()?;
         if self.privileged()
             || self.owns(current)
+            || self.shares(current)
             || self.sole_listener()
             || (self.session_owner() && !self.presence.contains(current.owner))
         {
@@ -133,6 +139,7 @@ impl Gate<'_> {
     fn skips_current_freely(&self, current: &Entry) -> bool {
         self.privileged()
             || self.owns(current)
+            || self.shares(current)
             || self.sole_listener()
             // An absent owner leaves the current track unprotected.
             || (self.member() && !self.presence.contains(current.owner))

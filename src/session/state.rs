@@ -576,10 +576,17 @@ impl SessionState {
 
     /// Votes cast and needed to skip the current track, once any were cast.
     pub fn skip_vote(&self) -> Option<(usize, usize)> {
-        (!self.votes.is_empty()).then(|| {
-            let need = votes_required(self.presence.count(), self.settings.vote_percent);
-            (self.votes.len(), need)
-        })
+        (!self.votes.is_empty()).then(|| (self.votes.len(), self.votes_needed()))
+    }
+
+    /// Half of two listeners is one, who would have the say over what the other
+    /// asked for.
+    fn votes_needed(&self) -> usize {
+        let listeners = self.presence.count();
+        if listeners == 2 {
+            return 2;
+        }
+        votes_required(listeners, self.settings.vote_percent)
     }
 
     pub fn checkpoint(&self) -> Duration {
@@ -1240,14 +1247,14 @@ impl SessionState {
         }
         Ok(SkipOutcome::Voted {
             have: self.votes.len(),
-            need: votes_required(self.presence.count(), self.settings.vote_percent),
+            need: self.votes_needed(),
         })
     }
 
     /// `Some` when the current votes suffice. Voters who left do not count.
     fn tally(&mut self) -> Option<()> {
         self.votes.retain(|v| self.presence.0.contains(v));
-        let need = votes_required(self.presence.count(), self.settings.vote_percent);
+        let need = self.votes_needed();
         (!self.votes.is_empty() && self.votes.len() >= need).then_some(())
     }
 
