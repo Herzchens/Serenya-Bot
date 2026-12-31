@@ -222,6 +222,10 @@ export const captions = {
     id: 'tuning',
     spec: specs.tuning,
     title: T('Load before and after', 'Mức tải trước và sau'),
+    context: T(
+      'The two versions were measured on different days, which moves CPU by several percent. In 6 more runs in turns on one evening, both used 0.44 cores with 1000 players.',
+      'Hai bản được đo khác ngày, nên CPU có thể lệch vài phần trăm. Trong 6 lượt đo thêm, chạy xen kẽ cùng một buổi tối, cả hai đều dùng 0.44 nhân ở 1000 player.',
+    ),
     source: T(
       'Serenya 2.0.0 before, measured on 29 December, and 2.1.0 after, measured on 31 December. Playback engine alone, without Discord commands.',
       'Cột "Trước" là Serenya 2.0.0, đo ngày 29/12. Cột "Sau" là 2.1.0, đo ngày 31/12. Chỉ đo phần phát nhạc, không qua lệnh Discord.',
