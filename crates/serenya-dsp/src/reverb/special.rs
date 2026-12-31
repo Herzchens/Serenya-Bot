@@ -97,10 +97,13 @@ impl Node for Gated {
 pub(crate) fn reversed_response(channel: usize) -> Vec<f32> {
     let mut rng = Rng::new(0xA076_1D64_78BD_642F ^ (channel as u64 * 0x00E7_037E_D1A0_B428));
     let mut tone = FirstOrder::lowpass(cal::REVERSE_IR_LPF_HZ);
+    let decay = 10.0_f64.powf(-3.0 / (FS * cal::REVERSE_RT60_S));
+    let mut envelope = 1.0;
     let mut h: Vec<f64> = (0..cal::REVERSE_IR)
-        .map(|n| {
-            let envelope = 10.0_f64.powf(-3.0 * n as f64 / (FS * cal::REVERSE_RT60_S));
-            tone.tick(rng.uniform() - 0.5) * envelope
+        .map(|_| {
+            let v = tone.tick(rng.uniform() - 0.5) * envelope;
+            envelope *= decay;
+            v
         })
         .collect();
     let norm = 1.0 / h.iter().map(|v| v * v).sum::<f64>().sqrt();
