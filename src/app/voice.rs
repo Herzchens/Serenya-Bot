@@ -1,5 +1,6 @@
 //! What happens to the bot's voice connection outside of commands.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -21,6 +22,13 @@ const DEPARTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Channels joined at once after a start or an outage.
 const JOINS: usize = 4;
+
+/// Waits between the attempts to go back to a 24/7 channel after a start: from
+/// ten seconds to ten minutes, for over an hour. A voice server that does not
+/// answer is back by then, and a channel that is closed to the bot stays closed.
+pub fn return_waits() -> impl Iterator<Item = Duration> {
+    (0..12).map(|n| Duration::from_secs((10 << n).min(600)))
+}
 
 impl App {
     /// The session of `guild` and the channel it believes it is in.
@@ -385,8 +393,30 @@ impl App {
         }
     }
 
-    /// Goes back to the 24/7 channels the last run was in.
-    pub async fn return_to_stays(&self) {
+    /// Goes back to the 24/7 channels the last run was in. Returns the servers
+    /// where that failed, or nothing if they cannot be read.
+    pub async fn return_to_stays(&self) -> Option<HashSet<u64>> {
+        self.return_to_those(None).await
+    }
+
+    /// Tries again after each of `waits` where [`Self::return_to_stays`] failed,
+    /// unless the bot has been sent away since.
+    pub async fn return_later(
+        &self,
+        mut missing: Option<HashSet<u64>>,
+        waits: impl Iterator<Item = Duration>,
+    ) {
+        for wait in waits {
+            if missing.as_ref().is_some_and(HashSet::is_empty) {
+                return;
+            }
+            tokio::time::sleep(wait).await;
+            missing = self.return_to_those(missing).await;
+        }
+    }
+
+    /// To all of them if it is not known where the bot is `missing`.
+    async fn return_to_those(&self, missing: Option<HashSet<u64>>) -> Option<HashSet<u64>> {
         let stays = match self
             .services
             .store
@@ -396,18 +426,23 @@ impl App {
             Ok(stays) => stays,
             Err(error) => {
                 tracing::warn!(%error, "cannot read the 24/7 channels");
-                return;
+                return missing;
             }
         };
-        futures_util::stream::iter(stays)
-            .for_each_concurrent(JOINS, |stay| async move {
+        let wanted = |stay: &Stay| missing.as_ref().is_none_or(|m| m.contains(&stay.guild));
+        let still = futures_util::stream::iter(stays.into_iter().filter(wanted))
+            .map(|stay| async move {
                 let guild = stay.guild;
-                if let Err(error) = self.return_to(stay).await {
-                    tracing::warn!(guild_id = guild, %error, "cannot return to the 24/7 channel");
-                    self.discard_unused(guild).await;
-                }
+                let error = self.return_to(stay).await.err()?;
+                tracing::warn!(guild_id = guild, %error, "cannot return to the 24/7 channel");
+                self.discard_unused(guild).await;
+                Some(guild)
             })
+            .buffer_unordered(JOINS)
+            .filter_map(std::future::ready)
+            .collect()
             .await;
+        Some(still)
     }
 
     async fn return_to(&self, stay: Stay) -> Result<(), String> {
@@ -418,9 +453,6 @@ impl App {
             station,
             volume,
         } = stay;
-        if self.session(guild).await.is_some() {
-            return Ok(());
-        }
         let session = self
             .open_session_for(guild, text_channel, None)
             .await

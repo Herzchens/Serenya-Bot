@@ -12,6 +12,7 @@ mod library;
 mod panel;
 pub use panel::{Listed, LivePanels, PLAYER_MENU, PanelMessage};
 pub use servers::{Joined, Memberships};
+pub use voice::return_waits;
 mod playback;
 mod queue;
 mod queue_panel;

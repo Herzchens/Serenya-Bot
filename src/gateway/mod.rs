@@ -40,7 +40,9 @@ pub use fleet::Fleet;
 pub use platform::{Discord, Handles};
 use render::Rendered;
 
-use crate::app::{App, Caller, Listed, LivePanels, PLAYER_MENU, PanelMessage, channel_id};
+use crate::app::{
+    App, Caller, Listed, LivePanels, PLAYER_MENU, PanelMessage, channel_id, return_waits,
+};
 use crate::commands::invocation::{Attachment, Invocation, ParseError, parse_prefix};
 use crate::commands::registry::{Word, prefix_words};
 use crate::ui::reply::{CONTROL_LIFETIME, Drawn, Reply, Row, Settling, Tone};
@@ -1424,7 +1426,8 @@ impl EventHandler for Handler {
         async move {
             self.app.restore_voice().await;
             self.app.renew_voice().await;
-            self.app.return_to_stays().await;
+            let missing = self.app.return_to_stays().await;
+            self.app.return_later(missing, return_waits()).await;
         }
         .instrument(span)
         .await
