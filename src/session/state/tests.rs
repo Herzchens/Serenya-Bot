@@ -192,6 +192,37 @@ fn voting_counts_eligible_listeners_once() {
 }
 
 #[test]
+fn one_of_two_listeners_does_not_skip_what_the_other_asked_for() {
+    let mut s = playing(&[ALICE, BOB], &[("a", ALICE), ("b", ALICE)]);
+    let vote = Ok(SkipOutcome::Voted { have: 1, need: 2 });
+    assert_eq!(s.skip(actor(BOB), 1, false), vote);
+    assert_eq!(current(&s), "a");
+    assert_eq!(s.skip(actor(ALICE), 1, false), Ok(SkipOutcome::Skipped(1)));
+    assert_eq!(s.skip(actor(BOB), 1, false), vote);
+}
+
+#[test]
+fn any_listener_controls_what_autoplay_found_but_not_what_it_leads_back_to() {
+    let mut s = playing(&[ALICE, BOB, CAROL], &[("a", ALICE)]);
+    let mut found = entry("found", ALICE);
+    found.autoplay = true;
+    s.play(actor(ALICE), vec![found]).unwrap();
+    s.skip(actor(ALICE), 1, false).unwrap();
+    assert_eq!(current(&s), "found");
+    s.on_started(s.generation(), true);
+    s.seek(actor(BOB), Duration::from_secs(10)).unwrap();
+    s.previous(actor(BOB), 1).unwrap();
+    assert_eq!(current(&s), "a");
+    s.on_started(s.generation(), true);
+    assert!(s.seek(actor(BOB), Duration::from_secs(10)).is_err());
+    let vote = Ok(SkipOutcome::Voted { have: 1, need: 2 });
+    assert_eq!(s.skip(actor(BOB), 1, false), vote);
+    s.skip(actor(ALICE), 1, false).unwrap();
+    assert_eq!(current(&s), "found");
+    assert_eq!(s.skip(actor(BOB), 1, false), Ok(SkipOutcome::Skipped(1)));
+}
+
+#[test]
 fn departures_can_satisfy_a_vote_and_remove_voters() {
     let mut s = playing(&[ALICE, BOB, CAROL, 13, 14], &[("a", ALICE), ("b", ALICE)]);
     s.skip(actor(BOB), 1, false).unwrap();
