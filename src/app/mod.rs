@@ -282,28 +282,18 @@ impl App {
     /// The same bot under another account: it has sessions and menus of its
     /// own, and shares the services, the configuration and maintenance mode.
     pub fn sibling(&self, platform: Arc<dyn Platform>) -> Self {
+        let own = Self::new(
+            self.config(),
+            self.config_path.clone(),
+            self.services.clone(),
+            platform,
+        );
         Self {
             config: self.config.clone(),
-            config_path: self.config_path.clone(),
-            services: self.services.clone(),
-            platform,
-            sessions: Mutex::default(),
-            choices: SyncMutex::default(),
-            batches: SyncMutex::default(),
-            controls: controls::OpenControls::default(),
-            panels: SyncMutex::default(),
-            sung: SyncMutex::default(),
-            redraws: [const { AtomicU64::new(0) }; 64],
-            askers: SyncMutex::default(),
-            reconnects: SyncMutex::default(),
-            rejoining: SyncMutex::default(),
-            suspended: SyncMutex::default(),
-            gateway_sessions: AtomicU64::new(0),
-            joined_under: SyncMutex::default(),
-            requests: None,
             maintenance: self.maintenance.clone(),
             started: self.started,
             benchmarking: self.benchmarking.clone(),
+            ..own
         }
     }
 

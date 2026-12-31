@@ -30,6 +30,25 @@ pub fn credential_env(key: &str) -> String {
 }
 
 impl Credentials {
+    /// All of them, in the order of [`CREDENTIAL_KEYS`].
+    pub fn values(&self) -> [&Option<Secret>; CREDENTIAL_KEYS.len()] {
+        [
+            &self.spotify_sp_dc,
+            &self.spotify_client_id,
+            &self.spotify_client_secret,
+            &self.jamendo_client_id,
+            &self.audiomack_consumer_key,
+            &self.audiomack_consumer_secret,
+            &self.audius_app_name,
+            &self.youtube_cookie,
+            &self.netease_cookie,
+            &self.qqmusic_cookie,
+            &self.bilibili_cookie,
+            &self.soundcloud_client_id,
+            &self.twitch_auth_token,
+        ]
+    }
+
     /// In the order of [`CREDENTIAL_KEYS`].
     fn slots(&mut self) -> [&mut Option<Secret>; CREDENTIAL_KEYS.len()] {
         [

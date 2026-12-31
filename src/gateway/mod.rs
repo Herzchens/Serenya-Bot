@@ -928,8 +928,9 @@ impl Handler {
         user: u64,
         guild: GuildId,
         text_channel: u64,
-        (guild_admin, moderator): (bool, bool),
+        permissions: Option<Permissions>,
     ) -> Caller {
+        let (guild_admin, moderator) = permissions.map_or((false, false), rights);
         let servers = &self.fleet.servers;
         let voice_channel = servers.read_server(self.index, guild.get(), |s| s.voice_of(user));
         Caller {
@@ -977,16 +978,11 @@ impl Handler {
                 .answer(&ctx.http, &self.app, None, true, async { reply })
                 .await;
         }
-        let rights = interaction
-            .member
-            .as_ref()
-            .and_then(|m| m.permissions)
-            .map_or((false, false), rights);
         let caller = self.caller_of(
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
-            rights,
+            interaction.member.as_ref().and_then(|m| m.permissions),
         );
         tracing::info!(
             command = %interaction.data.name,
@@ -1090,16 +1086,11 @@ impl Handler {
         let Some((guild, action)) = named else {
             return tracing::warn!("a button outside of a server names none");
         };
-        let rights = interaction
-            .member
-            .as_ref()
-            .and_then(|m| m.permissions)
-            .map_or((false, false), rights);
         let caller = self.caller_of(
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
-            rights,
+            interaction.member.as_ref().and_then(|m| m.permissions),
         );
         let values = match &interaction.data.kind {
             ComponentInteractionDataKind::StringSelect { values } => values.clone(),
@@ -1137,16 +1128,11 @@ impl Handler {
         let Some(guild) = interaction.guild_id else {
             return;
         };
-        let rights = interaction
-            .member
-            .as_ref()
-            .and_then(|m| m.permissions)
-            .map_or((false, false), rights);
         let caller = self.caller_of(
             interaction.user.id.get(),
             guild,
             interaction.channel_id.get(),
-            rights,
+            interaction.member.as_ref().and_then(|m| m.permissions),
         );
         let values: Vec<String> = interaction
             .data
@@ -1209,12 +1195,11 @@ impl Handler {
                 })
                 .flatten()
         });
-        let rights = held.map_or((false, false), rights);
         let caller = self.caller_of(
             message.author.id.get(),
             guild,
             message.channel_id.get(),
-            rights,
+            held,
         );
         let joins = matches!(&parsed, Ok(Some(i)) if starts_voice(i.command.path));
         // A mention names one account; a prefix reaches all of them.
