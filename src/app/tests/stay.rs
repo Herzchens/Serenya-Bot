@@ -161,6 +161,60 @@ async fn a_channel_that_cannot_be_joined_leaves_no_session_behind() {
     assert!(rig.app.session(1).await.is_none());
 }
 
+/// It was tried once, and the channel stayed empty until the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_247_channel_that_did_not_answer_is_joined_later() {
+    let soon = || std::iter::repeat_n(Duration::from_millis(5), 8);
+    let rig = Rig::new().await;
+    act(&rig, admin(ALICE), "join").await;
+    act(&rig, admin(ALICE), "247 on").await;
+    rig.app.bot_voice(1, Some(95)).await;
+    rig.app.shutdown().await;
+
+    let rig = Rig::with(rig.app.services.clone()).await;
+    let missing = rig.app.return_to_stays().await;
+    assert_eq!(missing, Some([1].into()));
+    assert_eq!(channel(&rig).await, None);
+    rig.app.return_later(missing, soon()).await;
+    assert_eq!(channel(&rig).await, Some(95));
+    assert_eq!(rig.joins.load(Ordering::SeqCst), 3);
+
+    // Whoever switches 24/7 off meanwhile does not get it back.
+    rig.app.shutdown().await;
+    let rig = Rig::with(rig.app.services.clone()).await;
+    let missing = rig.app.return_to_stays().await;
+    act(&rig, admin(ALICE), "247 off").await;
+    rig.app.return_later(missing, soon()).await;
+    assert_eq!(channel(&rig).await, None);
+    assert_eq!(rig.joins.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_return_is_over_once_the_bot_is_in_the_channel() {
+    let rig = Rig::new().await;
+    act(&rig, admin(ALICE), "join").await;
+    act(&rig, admin(ALICE), "247 on").await;
+    rig.app.shutdown().await;
+
+    // Somebody's `join` has begun, and may still fail.
+    let rig = Rig::with(rig.app.services.clone()).await;
+    rig.app.open_session_for(1, 1, None).await.ok().unwrap();
+    rig.app.return_to_stays().await;
+    assert!(channel(&rig).await.is_some());
+
+    // Nobody knows whether there was a channel.
+    rig.app.services.store.close().await.unwrap();
+    assert_eq!(rig.app.return_to_stays().await, None);
+}
+
+#[test]
+fn a_channel_is_tried_for_over_an_hour() {
+    let waits: Vec<_> = crate::app::return_waits().collect();
+    assert_eq!(waits[0], Duration::from_secs(10));
+    assert_eq!(waits.last(), Some(&Duration::from_secs(600)));
+    assert!(waits.iter().sum::<Duration>() > Duration::from_secs(3600));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_account_and_server_has_its_own_247() {
     let rig = Rig::new().await;

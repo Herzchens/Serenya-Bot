@@ -33,13 +33,16 @@ struct FakePlatform(Arc<AtomicUsize>, u64);
 
 impl Platform for FakePlatform {
     fn join(&self, _: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        let before = self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             // Discord takes its time, and other commands run meanwhile.
             let takes = if channel == FAR { 600 } else { 20 };
             tokio::time::sleep(Duration::from_millis(takes)).await;
-            // Channel 98 stands for one the bot cannot enter.
-            (channel != 98).then_some(()).ok_or("closed".to_owned())
+            // Channel 98 stands for one the bot cannot enter, and 95 for one
+            // whose voice server does not answer the first two times.
+            (channel != 98 && (channel != 95 || before >= 2))
+                .then_some(())
+                .ok_or("closed".to_owned())
         })
     }
 
