@@ -1328,6 +1328,10 @@ impl Job for Run {
         }
     }
 
+    fn opens(&self) -> bool {
+        self.start.is_some()
+    }
+
     fn refuse(self: Box<Self>, error: &std::io::Error) {
         self.fail(format!("cannot start decode thread: {error}"));
     }
@@ -1436,9 +1440,11 @@ impl Run {
                     return Pause::Over;
                 }
             }
-            if worker.mode == Mode::Passthrough {
+            let passes = worker.mode == Mode::Passthrough;
+            if passes {
                 worker.capacity = worker.passthrough_capacity;
             }
+            self.pool.opened(passes);
         }
         let mut since = Instant::now();
         loop {

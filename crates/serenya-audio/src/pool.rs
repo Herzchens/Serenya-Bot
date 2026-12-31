@@ -10,6 +10,13 @@
 //! keeps its thread, though, and goes first when it comes back: there can be
 //! more threads than that, but not more at work.
 //!
+//! While tracks wait to be opened, one processor is left out if the last one
+//! only had to be passed on. Opening such tracks takes the runtime more than a
+//! worker, and whoever asked for them waits for an answer: with two processors
+//! and 200 skips at once, the answers and the music both came later when the
+//! workers had taken both. Tracks to be decoded need the workers most, so with
+//! them it was the other way round: the pause before the music doubled.
+//!
 //! Not tokio's blocking pool: that one is bounded and also resolves host names,
 //! which workers wait for, so enough of them together would never finish.
 
@@ -27,6 +34,9 @@ pub(crate) trait Job: Send {
     /// Works until there is nothing to do for now.
     fn resume(self: Box<Self>);
 
+    /// Whether it is about to ask for a track that somebody waits for.
+    fn opens(&self) -> bool;
+
     /// Ends because the system has no thread for it.
     fn refuse(self: Box<Self>, error: &io::Error);
 }
@@ -36,6 +46,7 @@ struct Due {
     at: Instant,
     /// Counts the jobs, so that those as urgent keep their order.
     number: u64,
+    opens: bool,
     job: Box<dyn Job>,
 }
 
@@ -77,6 +88,18 @@ struct State {
     busy: usize,
     /// Threads back from the network that wait for their turn.
     back: usize,
+    /// How many of `jobs` open a track.
+    opening: usize,
+    /// The track opened last is only passed on.
+    passes: bool,
+}
+
+impl State {
+    fn take(&mut self) -> Option<Box<dyn Job>> {
+        let Reverse(due) = self.jobs.pop()?;
+        self.opening -= usize::from(due.opens);
+        Some(due.job)
+    }
 }
 
 pub(crate) struct Pool {
@@ -106,7 +129,7 @@ pub(crate) fn waiting<T>(wait: impl FnOnce() -> T) -> T {
             state.back += 1;
             state = pool
                 .turn
-                .wait_while(state, |state| state.busy >= pool.limit)
+                .wait_while(state, |state| state.busy >= pool.places(state))
                 .unwrap_or_else(PoisonError::into_inner);
             state.back -= 1;
             state.busy += 1;
@@ -142,6 +165,22 @@ impl Pool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// How many threads may be at work now.
+    fn places(&self, state: &State) -> usize {
+        let left_out = usize::from(state.passes && state.opening > 0);
+        self.limit.saturating_sub(left_out).max(1)
+    }
+
+    /// Told by every worker that has opened its track.
+    pub fn opened(self: &Arc<Self>, passes: bool) {
+        let mut state = self.lock();
+        let places = self.places(&state);
+        state.passes = passes;
+        if self.places(&state) > places {
+            self.staff(state);
+        }
+    }
+
     pub fn threads(&self) -> usize {
         self.lock().threads
     }
@@ -156,16 +195,24 @@ impl Pool {
     /// another `reserve`.
     pub fn submit(self: &Arc<Self>, job: Box<dyn Job>, reserve: Duration) {
         let at = Instant::now() + reserve;
+        let opens = job.opens();
         let mut state = self.lock();
         let number = state.submitted;
         state.submitted += 1;
-        state.jobs.push(Reverse(Due { at, number, job }));
+        state.opening += usize::from(opens);
+        state.jobs.push(Reverse(Due {
+            at,
+            number,
+            opens,
+            job,
+        }));
         self.staff(state);
     }
 
     /// Gives a free place to a thread that came back, or else to a job.
     fn staff(self: &Arc<Self>, mut state: MutexGuard<'_, State>) {
-        if state.busy >= self.limit {
+        let places = self.places(&state);
+        if state.busy >= places {
             return;
         }
         if state.back > 0 {
@@ -176,7 +223,7 @@ impl Pool {
         if state.jobs.is_empty() {
             return;
         }
-        if state.idle >= state.jobs.len() || state.busy + state.idle >= self.limit {
+        if state.idle >= state.jobs.len() || state.busy + state.idle >= places {
             drop(state);
             self.wake.notify_one();
             return;
@@ -198,10 +245,10 @@ impl Pool {
                 self.wake.notify_one();
             }
             Err(error) => {
-                let refused = std::mem::take(&mut state.jobs);
+                let refused: Vec<_> = std::iter::from_fn(|| state.take()).collect();
                 drop(state);
-                for Reverse(due) in refused {
-                    due.job.refuse(&error);
+                for job in refused {
+                    job.refuse(&error);
                 }
             }
         }
@@ -212,11 +259,18 @@ impl Pool {
         POOL.set(Some(self.clone()));
         let mut state = self.lock();
         loop {
+            let places = self.places(&state);
             if state.back == 0
-                && let Some(Reverse(due)) = state.jobs.pop()
+                && state.busy <= places
+                && let Some(job) = state.take()
             {
-                drop(state);
-                due.job.resume();
+                // The last track to open gives the place back.
+                if self.places(&state) > places {
+                    self.staff(state);
+                } else {
+                    drop(state);
+                }
+                job.resume();
                 state = self.lock();
                 continue;
             }
@@ -227,8 +281,9 @@ impl Pool {
             if state.idle >= self.limit {
                 break;
             }
-            let no_turn =
-                |state: &State| state.jobs.is_empty() || state.busy >= self.limit || state.back > 0;
+            let no_turn = |state: &State| {
+                state.jobs.is_empty() || state.busy >= self.places(state) || state.back > 0
+            };
             state.idle += 1;
             state = self
                 .wake
@@ -259,6 +314,10 @@ mod tests {
     impl<F: FnOnce() + Send> Job for Task<F> {
         fn resume(self: Box<Self>) {
             (self.0)();
+        }
+
+        fn opens(&self) -> bool {
+            false
         }
 
         fn refuse(self: Box<Self>, error: &io::Error) {
@@ -308,6 +367,129 @@ mod tests {
             .map(|_| finished.recv_timeout(SOON).unwrap())
             .collect();
         assert_eq!(order, [0, 1000, 2000, 3000]);
+    }
+
+    struct Opening<F>(F);
+
+    impl<F: FnOnce() + Send> Job for Opening<F> {
+        fn resume(self: Box<Self>) {
+            (self.0)();
+        }
+
+        fn opens(&self) -> bool {
+            true
+        }
+
+        fn refuse(self: Box<Self>, error: &io::Error) {
+            panic!("{error}");
+        }
+    }
+
+    /// With 200 skips at once the answers waited for the workers, which had
+    /// taken every processor.
+    #[test]
+    fn a_processor_is_left_out_while_tracks_wait_to_be_opened() {
+        let pool = Arc::new(Pool::with_limit(3));
+        pool.opened(true);
+        let (now, most) = (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+        let (done, finished) = mpsc::channel();
+        // The last one has nobody behind it, so it may have the third place.
+        for n in 0..100 {
+            let (now, most, done) = (now.clone(), most.clone(), done.clone());
+            let opening = Opening(move || {
+                if n < 99 {
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(1));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                }
+                done.send(()).unwrap();
+            });
+            pool.submit(Box::new(opening), Duration::ZERO);
+        }
+        for _ in 0..100 {
+            finished.recv_timeout(SOON).expect("a job was left behind");
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+
+        // Nobody waits for a track any more: all of them are used again.
+        let all = Arc::new(Barrier::new(3));
+        for _ in 0..3 {
+            let (all, done) = (all.clone(), done.clone());
+            let task = Task(move || {
+                all.wait();
+                done.send(()).unwrap();
+            });
+            pool.submit(Box::new(task), Duration::ZERO);
+        }
+        for _ in 0..3 {
+            finished
+                .recv_timeout(SOON)
+                .expect("a processor stays unused");
+        }
+        assert_eq!(pool.lock().opening, 0);
+    }
+
+    /// Regression: with a processor left out for them too, the pause between two
+    /// MP3 tracks went from 80 to 200 ms when 100 were skipped at once.
+    #[test]
+    fn tracks_to_be_decoded_get_every_processor() {
+        let pool = Arc::new(Pool::with_limit(2));
+        pool.opened(true);
+        let (done, finished) = mpsc::channel();
+        let (open, gate) = mpsc::channel::<()>();
+        let (told, both) = (pool.clone(), Arc::new(Barrier::new(2)));
+        let (with, said) = (both.clone(), done.clone());
+        let first = Opening(move || {
+            gate.recv_timeout(SOON).unwrap();
+            told.opened(false);
+            with.wait();
+            said.send(()).unwrap();
+        });
+        pool.submit(Box::new(first), Duration::ZERO);
+        for _ in 0..3 {
+            let (both, done) = (both.clone(), done.clone());
+            let next = Opening(move || {
+                both.wait();
+                done.send(()).unwrap();
+            });
+            pool.submit(Box::new(next), Duration::ZERO);
+        }
+        open.send(()).unwrap();
+        for _ in 0..4 {
+            finished
+                .recv_timeout(SOON)
+                .expect("a processor stays unused");
+        }
+    }
+
+    /// What fills up queues gets the place back as soon as the last track that
+    /// waited has its turn, and not only when that one is done.
+    #[test]
+    fn the_last_track_to_open_gives_the_place_back() {
+        let pool = Arc::new(Pool::with_limit(2));
+        pool.opened(true);
+        let (done, finished) = mpsc::channel();
+        let (open, gate) = mpsc::channel::<()>();
+        let first = Task(move || gate.recv_timeout(SOON).unwrap());
+        pool.submit(Box::new(first), Duration::ZERO);
+        let both = Arc::new(Barrier::new(2));
+        let (with, said) = (both.clone(), done.clone());
+        let opening = Opening(move || {
+            with.wait();
+            said.send(()).unwrap();
+        });
+        pool.submit(Box::new(opening), Duration::ZERO);
+        let task = Task(move || {
+            both.wait();
+            done.send(()).unwrap();
+        });
+        pool.submit(Box::new(task), Duration::from_secs(1));
+        open.send(()).unwrap();
+        for _ in 0..2 {
+            finished
+                .recv_timeout(SOON)
+                .expect("they waited for each other");
+        }
     }
 
     #[test]
