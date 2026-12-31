@@ -54,6 +54,8 @@ jobs:
       - name: No em dash
         run: |
           ! git grep -InF $'\xe2\x80\x94' -- ':!vendor'
+      - name: The benchmarks still fit the source
+        run: git apply --check benchmarks/serenya/measure.patch
 
   formatting:
     name: Formatting
