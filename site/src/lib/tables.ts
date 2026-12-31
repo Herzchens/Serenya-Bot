@@ -109,8 +109,8 @@ const specs = {
   },
   outage: {
     caption: T(
-      'A limit on decoder threads for sources that hang. Serenya 2.0.0 before, the build of 28 December (46aaa0f) after. Playback engine alone, 3 runs for opening and 2 for playing. Lower is better, except for music heard.',
-      'Giới hạn số luồng giải mã khi nguồn nhạc bị treo. Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản ngày 28/12 (46aaa0f). Chỉ đo phần phát nhạc, 3 lượt lúc mở bài và 2 lượt lúc đang phát. Càng thấp càng tốt, trừ dòng nhạc nghe được.',
+      'A limit on decoder threads for sources that hang. Serenya 2.0.0 before, the pre-release build of 28 December (46aaa0f) after. Playback engine alone, 3 runs for opening and 2 for playing. Lower is better, except for music heard.',
+      'Giới hạn số luồng giải mã khi nguồn nhạc bị treo. Cột "Trước" là Serenya 2.0.0, cột "Sau" là bản thử ngày 28/12 (46aaa0f). Chỉ đo phần phát nhạc, 3 lượt lúc mở bài và 2 lượt lúc đang phát. Càng thấp càng tốt, trừ dòng nhạc nghe được.',
     ),
     columns: builds,
     lines: [

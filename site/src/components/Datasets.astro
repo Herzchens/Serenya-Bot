@@ -66,20 +66,16 @@ const groups = [...new Set(rows.map((r) => r.experiment))].map((id) => ({ id, ro
       <ul class="prose">
         {(en
           ? [
-              'Everything was measured again in one session, on the same machine. Nothing is carried over from an older run.',
-              'RezaletLink is now version 1.8.0.',
-              'Serenya and Resonare are the builds of 28 December. What was added to them later that day is not in these numbers.',
-              'The version history now compares Serenya 2.0.0 with that build.',
-              'Gone: "Giving memory back" and "Fewer dependencies", which compared builds from before 2.0.0. They are in the archive of 18 December.',
-              'One Lavalink run with DAVE ended in a timeout of the test tool and was repeated later the same day.',
+              'Serenya 2.1.0 was measured again in the tests of whole bots and audio servers, and in the version history.',
+              'The other programs keep their numbers of 29 December. They were measured with the same versions on the same machine.',
+              'Serenya 2.0.0 ran again beside 2.1.0 for the command times. It was no faster than on 29 December.',
+              'Tests that were not repeated show Serenya as 46aaa0f, a pre-release build of 28 December: DAVE, audio quality, equal bitrate, 800 and 1000 players on audio servers, source formats, mixed loads and hanging sources. The Resonare lookups were also measured on 29 December, with its build of 28 December.',
             ]
           : [
-              'Toàn bộ được đo lại trong một buổi, trên cùng một máy. Không còn số nào lấy từ lần đo cũ.',
-              'RezaletLink nay là bản 1.8.0.',
-              'Serenya và Resonare là bản ngày 28/12. Những gì được thêm sau đó trong ngày không có trong các số này.',
-              'Phần lịch sử tối ưu nay so Serenya 2.0.0 với bản đó.',
-              'Đã bỏ hai mục "Trả lại RAM" và "Cắt bớt thư viện phụ thuộc", vì chúng so các bản cũ hơn 2.0.0. Cả hai vẫn còn trong file nén ngày 18/12.',
-              'Một lượt đo Lavalink khi bật DAVE bị công cụ đo báo quá giờ và được đo lại sau đó trong cùng ngày.',
+              'Serenya 2.1.0 được đo lại trong các bài đo bot hoàn chỉnh, audio server và lịch sử tối ưu.',
+              'Các chương trình khác giữ nguyên số ngày 29/12, đo với cùng phiên bản trên cùng máy.',
+              'Serenya 2.0.0 được chạy lại xen kẽ với 2.1.0 ở bài đo tốc độ lệnh, và không nhanh hơn hôm 29/12.',
+              'Những bài không đo lại ghi Serenya là 46aaa0f, bản thử ngày 28/12: DAVE, chất lượng âm thanh, cùng bitrate, 800 và 1000 player ở audio server, định dạng nguồn, tải hỗn hợp và nguồn nhạc bị treo. Phần tra cứu của Resonare cũng đo ngày 29/12, với bản ngày 28/12.',
             ]
         ).map((x) => (
           <li>{x}</li>
