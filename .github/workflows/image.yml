@@ -5,7 +5,7 @@ name: Image
 # release pushes it to ghcr.io.
 on:
   pull_request:
-    paths: [Dockerfile, .github/workflows/image.yml]
+    paths: [Dockerfile, .github/workflows/image.yml, scripts/order/**]
   release:
     types: [published]
   workflow_dispatch:
@@ -42,7 +42,7 @@ jobs:
           path: serenya
           persist-credentials: false
       - uses: ./serenya/.github/actions/setup
-      - run: cargo build --release --locked
+      - run: python3 scripts/order/link.py --locked
       - name: Build the image and try it
         env:
           ARCH: ${{ matrix.arch }}
