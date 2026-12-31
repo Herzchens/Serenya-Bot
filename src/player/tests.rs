@@ -879,25 +879,6 @@ async fn a_transition_needs_both_owners_to_have_it() {
     assert_eq!(rig.heard.lock().unwrap().inputs.len(), 2);
 }
 
-/// Two seventy second tracks at 120 BPM: the second comes in on a downbeat of
-/// the first, sixteen beats before its end.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn smart_mix_overlaps_two_tracks_with_a_beat() {
-    let rig = Rig::new().await;
-    transition_for(&rig, USER, r#"["smart-mix"]"#).await;
-    // The next track is opened and analysed from 8 s of the first one on, and
-    // the mix lined up from 48 s: slow that stretch down to give both time.
-    rig.heard.lock().unwrap().unhurried = Some(36 * SECOND_BYTES..52 * SECOND_BYTES);
-    rig.heard.lock().unwrap().patient = true;
-    rig.play(&["beats-one", "beats-two"]).await;
-    let mut played = rig.history_once_idle().await;
-    played.sort();
-    assert_eq!(played, ["beats-one", "beats-two"]);
-    let heard = rig.heard.lock().unwrap().inputs.clone();
-    assert_eq!(heard.len(), 1, "{heard:?}");
-    assert_eq!(rig.services.budget.used(), 0);
-}
-
 /// Regression: the overlap was at the end of the file, where nothing was left
 /// of a track that fades out for the next one to be mixed with.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

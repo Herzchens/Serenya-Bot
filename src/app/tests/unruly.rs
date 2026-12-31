@@ -489,7 +489,7 @@ async fn a_bot_moved_while_it_joins_stays_where_it_was_moved_to() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_bot_knows_where_it_is_after_events_in_any_order() {
-    for seed in seeds(3) {
+    let runs = seeds(3).map(async |seed| {
         let what = format!("seed {seed}");
         let world = Arc::new(World::new(seed).await);
         let mut crowd = JoinSet::new();
@@ -549,7 +549,8 @@ async fn the_bot_knows_where_it_is_after_events_in_any_order() {
             assert!(since.elapsed() < STUCK, "{what}: a stream is still taken");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-    }
+    });
+    futures_util::future::join_all(runs).await;
 }
 
 /// Hundreds of orders at one session, none waiting for the one before.

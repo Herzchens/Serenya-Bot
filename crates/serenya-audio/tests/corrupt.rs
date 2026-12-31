@@ -220,32 +220,32 @@ async fn damaged_media_never_panics_or_hangs() {
         .chain(SEGMENTED.map(|(file, container)| ("s", file, container, Mode::Transcode)))
         .chain(PASSED_ON.map(|(file, container)| ("", file, container, Mode::Passthrough)));
     let count = std::env::var("CORRUPT_VARIANTS").map_or(VARIANTS, |n| n.parse().unwrap());
-    for (prefix, file, container, mode) in targets {
-        // Damaged playlists mostly wait for segments, so they wait together.
-        let waits = prefix.is_empty() && file.ends_with(".m3u8");
-        let together = if waits { 60 } else { 1 };
-        let variants: Vec<usize> = (0..count).collect();
-        for batch in variants.chunks(together) {
+    // Damaged playlists mostly wait for segments, so they wait together.
+    let (wait, read): (Vec<_>, Vec<_>) = targets
+        .flat_map(|target| (0..count).map(move |variant| (target, variant)))
+        .partition(|((prefix, file, ..), _)| prefix.is_empty() && file.ends_with(".m3u8"));
+    for (cases, together) in [(wait, 2 * VARIANTS), (read, 1)] {
+        for batch in cases.chunks(together) {
             let before = panics.lock().unwrap().len();
-            let mut cases = JoinSet::new();
-            for &variant in batch {
+            let mut checks = JoinSet::new();
+            for &((prefix, file, container, mode), variant) in batch {
                 let source = server.source(&format!("{prefix}{}/{file}", variant + 1), container);
                 let (engine, panics) = (engine.clone(), panics.clone());
                 let case = format!("{file} variant {prefix}{variant}");
-                cases.spawn(async move {
+                checks.spawn(async move {
                     let ended = check(&engine, source, mode, &panics, &case).await;
                     (case, ended)
                 });
             }
-            while let Some(done) = cases.join_next().await {
+            while let Some(done) = checks.join_next().await {
                 let (case, ended) = done.expect("case task");
                 if !ended {
                     failures.fetch_add(1, Ordering::Relaxed);
                     eprintln!("{case}: did not end");
                 }
             }
-            let last = batch[batch.len() - 1];
-            let label = format!("{file} variant {prefix}{}..={last}", batch[0]);
+            let ((prefix, file, ..), variant) = batch[0];
+            let label = format!("{} from {file} variant {prefix}{variant} on", batch.len());
             let released = tokio::time::timeout(Duration::from_secs(5), async {
                 while engine.active_pipelines() != 0 {
                     tokio::time::sleep(Duration::from_millis(2)).await;

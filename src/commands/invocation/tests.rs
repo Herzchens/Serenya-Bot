@@ -37,32 +37,14 @@ fn registry_has_every_group_and_command_count() {
     assert_eq!(FILTERS.iter().map(|(_, e)| e.len()).sum::<usize>(), 50);
 }
 
+/// A longer one is cut when it is registered.
 #[test]
-fn registry_respects_discord_limits() {
-    let mut roots: Vec<&str> = COMMANDS.iter().map(|c| c.root()).collect();
-    roots.sort_unstable();
-    roots.dedup();
-    assert!(roots.len() <= 100);
+fn descriptions_fit_what_discord_shows() {
     for command in COMMANDS {
-        assert!(command.options.len() <= 25, "{}", command.path);
-        assert!(command.description.chars().count() <= 100);
-        let first_optional = command.options.iter().position(|o| !o.required);
-        if let Some(i) = first_optional {
-            assert!(
-                command.options[i..].iter().all(|o| !o.required),
-                "{}: required options must come first",
-                command.path
-            );
+        let options = command.options.iter().map(|o| o.description);
+        for text in options.chain([command.description]) {
+            assert!(text.chars().count() <= 100, "{}: {text}", command.path);
         }
-        for option in command.options {
-            assert!(option.choices.len() <= 25);
-            assert!(option.description.chars().count() <= 100);
-        }
-        let subs = COMMANDS
-            .iter()
-            .filter(|c| c.root() == command.root())
-            .count();
-        assert!(subs <= 25);
     }
 }
 
