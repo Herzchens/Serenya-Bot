@@ -307,6 +307,8 @@ async fn a_change_that_takes_long_leaves_nothing_out() {
         for _ in 0..BLOCKS {
             let asked = tokio::time::timeout(Duration::from_secs(20), waiting.recv());
             asked.await.unwrap().unwrap();
+            let left = handle.buffered();
+            assert!(left >= Duration::from_millis(150), "{heard}: {left:?}");
             for _ in 0..heard {
                 audio.extend(consumer.take(CHUNK).await);
             }

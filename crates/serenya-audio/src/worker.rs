@@ -48,12 +48,10 @@ const LEAD_CHUNKS: usize = 4;
 /// At no more than twice the speed.
 const MOST_LEAD: u64 = 2 * (LEAD_CHUNKS * CHUNK_FRAMES) as u64;
 
-/// Chunks that are to replace the end of the queue.
-struct Fresh {
-    made: Vec<Chunk>,
-    /// So many are made before the queue is changed.
-    enough: usize,
-}
+/// So many chunks that are still to be heard are made anew before they replace
+/// the end of the queue, or as many as are left of it: a machine that stops for a
+/// moment then does not leave a gap.
+const RESERVE_CHUNKS: usize = PREBUFFER_FRAMES as usize / CHUNK_FRAMES;
 
 /// Where the queue is to go on with what is made anew.
 #[derive(Clone, Copy)]
@@ -303,8 +301,8 @@ pub(crate) struct Worker {
     used: VecDeque<(u64, Packet)>,
     /// Chunks still to be made that are not heard.
     lead: usize,
-    /// What was asked for is being made, and not heard yet.
-    fresh: Option<Fresh>,
+    /// What was made anew and is to replace the end of the queue.
+    fresh: Option<Vec<Chunk>>,
     joint: Joint,
     skip_until: i64,
     cuts: Cuts,
@@ -845,33 +843,26 @@ impl Worker {
             self.joint.at = state.taken48;
             return more;
         }
-        self.fresh = Some(Fresh {
-            made: Vec::new(),
-            enough: 1,
-        });
+        self.fresh = Some(Vec::new());
         0
     }
 
     /// Puts what was made anew in the place of what is queued. Not before there
     /// is enough of it, unless `now`.
     fn replace_queued(&mut self, now: bool) {
-        let Some(fresh) = self
-            .fresh
-            .take_if(|fresh| now || fresh.made.len() >= fresh.enough)
-        else {
+        let Some(made) = &self.fresh else {
             return;
         };
         let mut state = self.shared.lock();
-        if state.closed {
-            return;
-        }
         // The reader may have come further than was thought.
         let missed = self.joint.chunks_to(state.taken48);
-        if !now && missed >= fresh.made.len() {
-            self.fresh = Some(Fresh {
-                enough: fresh.made.len() + 1,
-                ..fresh
-            });
+        let left = usize::try_from(state.queued_frames).unwrap_or(usize::MAX) / CHUNK_FRAMES;
+        let wanted = missed + left.clamp(1, RESERVE_CHUNKS);
+        if !now && !state.closed && made.len() < wanted {
+            return;
+        }
+        let made = self.fresh.take().unwrap_or_default();
+        if state.closed {
             return;
         }
         let from = first_behind(&state.queue, self.joint.at);
@@ -881,7 +872,7 @@ impl Worker {
                 state.recycle(chunk.data);
             }
         }
-        for (index, chunk) in fresh.made.into_iter().enumerate() {
+        for (index, chunk) in made.into_iter().enumerate() {
             if index >= missed {
                 state.queued_frames += u64::from(chunk.frames);
                 state.queue.push_back(Item::Audio(chunk));
@@ -964,7 +955,7 @@ impl Worker {
         if swap.is_none() {
             match (&mut self.fresh, item) {
                 (Some(fresh), Item::Audio(chunk)) => {
-                    fresh.made.push(chunk);
+                    fresh.push(chunk);
                     return self.replace_queued(false);
                 }
                 (_, other) => item = other,
