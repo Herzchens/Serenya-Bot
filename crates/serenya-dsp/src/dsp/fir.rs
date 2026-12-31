@@ -2,62 +2,111 @@
 
 use std::f64::consts::PI;
 
-/// Zeroth-order modified Bessel function of the first kind.
-fn bessel_i0(x: f64) -> f64 {
-    let mut sum = 1.0;
-    let mut term = 1.0;
+/// So many points are calculated together: what fits the registers.
+const LANES: usize = 8;
+
+/// Zeroth-order modified Bessel function of the first kind, given `x^2 / 4`.
+fn bessel_i0(quarter_square: [f64; LANES]) -> [f64; LANES] {
+    let mut sum = [1.0; LANES];
+    let mut term = [1.0; LANES];
     for k in 1..40 {
-        term *= (x / (2.0 * k as f64)).powi(2);
-        sum += term;
-        if term < 1.0e-18 * sum {
+        let scale = 1.0 / f64::from(k * k);
+        for ((term, sum), q) in term.iter_mut().zip(&mut sum).zip(quarter_square) {
+            *term *= q * scale;
+            *sum += *term;
+        }
+        if term
+            .iter()
+            .zip(&sum)
+            .all(|(term, sum)| *term < 1.0e-18 * sum)
+        {
             break;
         }
     }
     sum
 }
 
-/// Kaiser window over `[-1, 1]`.
-pub(crate) struct Kaiser {
-    beta: f64,
+/// `sin(pi c d) / (pi c d)` at distances `d` one sample apart, under a Kaiser
+/// window that ends `reach` samples away from the centre.
+pub(crate) struct WindowedSinc {
+    cutoff: f64,
+    reach: f64,
+    quarter_square: f64,
     peak: f64,
+    /// Sine and cosine of `pi c n`.
+    turns: Vec<[f64; 2]>,
 }
 
-impl Kaiser {
-    pub(crate) fn new(beta: f64) -> Self {
+impl WindowedSinc {
+    /// For rows of up to `len` samples.
+    pub(crate) fn new(cutoff: f64, beta: f64, reach: f64, len: usize) -> Self {
+        let quarter_square = beta * beta / 4.0;
         Self {
-            beta,
-            peak: bessel_i0(beta),
+            cutoff,
+            reach,
+            quarter_square,
+            peak: bessel_i0([quarter_square; LANES])[0],
+            turns: (0..len)
+                .map(|n| (PI * cutoff * n as f64).sin_cos().into())
+                .collect(),
         }
     }
 
-    pub(crate) fn at(&self, t: f64) -> f64 {
-        if t.abs() >= 1.0 {
-            0.0
-        } else {
-            bessel_i0(self.beta * (1.0 - t * t).sqrt()) / self.peak
+    /// The values at the distances `first`, `first - 1` and so on.
+    pub(crate) fn row(&self, first: f64, row: &mut [f64]) {
+        let (sin, cos) = (PI * self.cutoff * first).sin_cos();
+        let rows = row.chunks_mut(LANES).zip(self.turns.chunks(LANES));
+        for (block, (values, turns)) in rows.enumerate() {
+            let distance: [f64; LANES] =
+                std::array::from_fn(|i| first - (block * LANES + i) as f64);
+            let window = bessel_i0(distance.map(|d| {
+                let t = d / self.reach;
+                self.quarter_square * (1.0 - t * t).max(0.0)
+            }));
+            for (((value, turn), d), window) in
+                values.iter_mut().zip(turns).zip(distance).zip(window)
+            {
+                let x = PI * self.cutoff * d;
+                let sinc = if x.abs() < 1.0e-12 {
+                    1.0
+                } else {
+                    (sin * turn[1] - cos * turn[0]) / x
+                };
+                let inside = d.abs() < self.reach;
+                *value = if inside {
+                    sinc * window / self.peak
+                } else {
+                    0.0
+                };
+            }
         }
     }
 }
 
-pub(crate) fn sinc(x: f64) -> f64 {
-    if x.abs() < 1.0e-12 {
-        1.0
-    } else {
-        (PI * x).sin() / (PI * x)
+/// One value of [`WindowedSinc`] as the textbooks have it.
+#[cfg(test)]
+pub(crate) fn windowed_sinc(cutoff: f64, beta: f64, t: f64, d: f64) -> f64 {
+    let bessel = |x: f64| {
+        let terms = (1..40).scan(1.0, |term, k| {
+            *term *= (x / (2.0 * f64::from(k))).powi(2);
+            Some(*term)
+        });
+        1.0 + terms.sum::<f64>()
+    };
+    if t.abs() >= 1.0 {
+        return 0.0;
     }
+    let x = PI * cutoff * d;
+    let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
+    sinc * bessel(beta * (1.0 - t * t).sqrt()) / bessel(beta)
 }
 
 /// Linear-phase low-pass of odd length with unity DC gain. `cutoff` is a
 /// fraction of the sample rate (0.5 = Nyquist).
 pub(crate) fn lowpass(len: usize, cutoff: f64, beta: f64) -> Vec<f64> {
     let half = (len - 1) as f64 / 2.0;
-    let window = Kaiser::new(beta);
-    let mut h: Vec<f64> = (0..len)
-        .map(|n| {
-            let t = n as f64 - half;
-            2.0 * cutoff * sinc(2.0 * cutoff * t) * window.at(t / (half + 1.0))
-        })
-        .collect();
+    let mut h = vec![0.0; len];
+    WindowedSinc::new(2.0 * cutoff, beta, half + 1.0, len).row(half, &mut h);
     let sum: f64 = h.iter().sum();
     h.iter_mut().for_each(|v| *v /= sum);
     h

@@ -9,7 +9,7 @@ use crate::calibration::spatial as cal;
 use crate::dsp::biquad::{Biquad, Coeffs};
 use crate::dsp::convolver::Convolver;
 use crate::dsp::delay::{AllPass, Delay};
-use crate::dsp::fir::{Kaiser, sinc};
+use crate::dsp::fir::WindowedSinc;
 use crate::dsp::stft::{RealFft, Spectrum};
 use crate::dsp::{FS, Frame, db_to_gain};
 
@@ -39,24 +39,21 @@ pub(crate) fn hrirs() -> Responses {
         std::array::from_fn(|speaker| std::array::from_fn(|ear| source(speaker, ear)));
     let step = KEMAR_RATE / crate::dsp::FS;
     let len = (KEMAR_TAPS as f64 / step).ceil() as usize;
-    let window = Kaiser::new(8.0);
+    let filter = WindowedSinc::new(1.0, 8.0, HALF as f64, 2 * HALF as usize);
+    let mut row = [0.0; 2 * HALF as usize];
     let mut out: Responses = Default::default();
     for n in 0..len {
         let t = n as f64 * step;
         let base = t.floor() as isize;
         let first = (base - HALF + 1).max(0) as usize;
         let last = ((base + HALF) as usize).min(KEMAR_TAPS - 1);
-        let filter: Vec<(f64, f64)> = (first..=last)
-            .map(|i| {
-                let d = t - i as f64;
-                (sinc(d), window.at(d / HALF as f64))
-            })
-            .collect();
+        let row = &mut row[..=last - first];
+        filter.row(t - first as f64, row);
         for (source, out) in sources.iter().flatten().zip(out.iter_mut().flatten()) {
             let sum: f64 = source[first..=last]
                 .iter()
-                .zip(&filter)
-                .map(|(sample, (sinc, window))| sample * sinc * window)
+                .zip(&*row)
+                .map(|(sample, weight)| sample * weight)
                 .sum();
             out.push((sum * step) as f32);
         }
@@ -214,6 +211,7 @@ impl Node for Surround {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsp::fir::windowed_sinc;
 
     fn hrir(speaker: usize, ear: usize) -> Vec<f32> {
         std::mem::take(&mut hrirs()[speaker][ear])
@@ -238,7 +236,7 @@ mod tests {
                     .filter(|&i| i >= 0 && (i as usize) < KEMAR_TAPS)
                     .map(|i| {
                         let d = t - i as f64;
-                        source[i as usize] * sinc(d) * Kaiser::new(8.0).at(d / HALF as f64)
+                        source[i as usize] * windowed_sinc(1.0, 8.0, d / HALF as f64, d)
                     })
                     .sum();
                 (sum * step) as f32
@@ -247,10 +245,15 @@ mod tests {
     }
 
     #[test]
-    fn sharing_the_filter_changes_no_bit_of_a_response() {
+    fn every_response_is_resampled_as_defined() {
         for (speaker, ears) in hrirs().iter().enumerate() {
             for (ear, response) in ears.iter().enumerate() {
-                assert_eq!(*response, by_definition(speaker, ear), "{speaker} {ear}");
+                let defined = by_definition(speaker, ear);
+                assert_eq!(response.len(), defined.len(), "{speaker} {ear}");
+                for (value, expected) in response.iter().zip(defined) {
+                    let error = (value - expected).abs();
+                    assert!(error < 1.0e-7, "{speaker} {ear}: {error}");
+                }
             }
         }
     }

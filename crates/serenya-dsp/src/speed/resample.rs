@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use super::{MAX_PUSH, Stretch, Window};
 use crate::calibration::speed as cal;
 use crate::dsp::Frame;
-use crate::dsp::fir::{Kaiser, sinc};
+use crate::dsp::fir::WindowedSinc;
 
 const TAPS: usize = 2 * cal::SINC_HALF;
 /// Pass band edge relative to the lower Nyquist frequency.
@@ -29,13 +29,11 @@ fn shared_table(cutoff: f64) -> Arc<[f32]> {
 
 fn table(cutoff: f64) -> Vec<f32> {
     let half = cal::SINC_HALF as f64;
-    let window = Kaiser::new(BETA);
+    let filter = WindowedSinc::new(cutoff, BETA, half, TAPS);
     let row = |p: usize| -> [f64; TAPS] {
-        let frac = p as f64 / cal::SINC_PHASES as f64;
-        std::array::from_fn(|j| {
-            let d = frac + half - 1.0 - j as f64;
-            cutoff * sinc(cutoff * d) * window.at(d / half)
-        })
+        let mut row = [0.0; TAPS];
+        filter.row(p as f64 / cal::SINC_PHASES as f64 + half - 1.0, &mut row);
+        row
     };
     // The second half has the same rows as the first, backwards.
     let first: Vec<_> = (0..=cal::SINC_PHASES / 2).map(row).collect();
@@ -120,23 +118,25 @@ impl Stretch for Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsp::fir::windowed_sinc;
 
     #[test]
-    fn the_mirrored_half_of_the_table_is_what_it_would_be_if_calculated() {
+    fn the_table_is_what_its_formula_says() {
         for cutoff in [0.91, 0.73, 0.455] {
             let table = table(cutoff);
-            let window = Kaiser::new(BETA);
             let half = cal::SINC_HALF as f64;
             for p in 0..=cal::SINC_PHASES {
                 let row: Vec<f64> = (0..TAPS)
                     .map(|j| {
                         let d = p as f64 / cal::SINC_PHASES as f64 + half - 1.0 - j as f64;
-                        cutoff * sinc(cutoff * d) * window.at(d / half)
+                        windowed_sinc(cutoff, BETA, d / half, d)
                     })
                     .collect();
                 let sum: f64 = row.iter().sum();
-                let expected: Vec<f32> = row.iter().map(|v| (v / sum) as f32).collect();
-                assert_eq!(table[p * TAPS..][..TAPS], expected[..], "phase {p}");
+                for (value, expected) in table[p * TAPS..][..TAPS].iter().zip(&row) {
+                    let error = f64::from(*value) - expected / sum;
+                    assert!(error.abs() < 1.0e-7, "phase {p}: {error}");
+                }
             }
         }
     }
