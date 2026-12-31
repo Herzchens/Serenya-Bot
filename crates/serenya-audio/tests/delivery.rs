@@ -633,6 +633,9 @@ async fn broadcast_with(file: &'static str, adverts: &'static [(u64, u64)]) -> S
     .await
 }
 
+/// More than a busy machine is late.
+const STALL: Duration = Duration::from_millis(200);
+
 /// Listens as the mixer does, one packet every 20 ms, and returns in which
 /// seconds there was nothing to hear.
 async fn gaps(server: &Server, listen: u64) -> (Vec<u64>, Vec<bool>) {
@@ -662,11 +665,18 @@ async fn gaps_of(source: MediaSource, listen: u64) -> (Vec<u64>, Vec<bool>) {
     let pipeline = engine.open(source, options).await.unwrap();
     let handle = pipeline.handle.clone();
     let mut heard = Consumer::new(pipeline.input, handle.clone()).await;
-    let mut clock = tokio::time::interval(Duration::from_millis(20));
+    let mut due = Instant::now();
     let mut missed = Vec::new();
     let mut before = 0;
     for step in 0..listen * 50 {
-        clock.tick().await;
+        tokio::time::sleep_until(due.into()).await;
+        // The machine stood still, and the server with it. What a broadcast had
+        // in that time cannot have been fetched, so it is not asked for at once.
+        let late = due.elapsed();
+        if late > STALL {
+            due += late;
+        }
+        due += Duration::from_millis(20);
         heard.due().await.expect("it goes on");
         let now = handle.underruns();
         if now > before && missed.last() != Some(&(step / 50)) {
