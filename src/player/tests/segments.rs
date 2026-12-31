@@ -276,13 +276,14 @@ async fn whatever_the_server_does_the_video_plays() {
         rig.notices.lock().unwrap().clone()
     };
     let huge = format!("[{}]", " ".repeat(2 * 1024 * 1024));
-    for (status, body) in [
+    let answers = [
         ("404 Not Found", String::new()),
         ("500 Internal Server Error", "oops".into()),
         ("200 OK", "<html>".into()),
         ("200 OK", r#"[{"videoID":"Ys7-6_t7OEQ"}]"#.into()),
         ("200 OK", huge),
-    ] {
+    ];
+    let watched = answers.map(async |(status, body)| {
         let board = Board::new(status, body.into(), Duration::ZERO);
         let rig = rig(&board, PLAIN).await;
         rig.watch(&[VIDEO]).await;
@@ -292,7 +293,8 @@ async fn whatever_the_server_does_the_video_plays() {
         let known = rig.services.store.segments(VIDEO.into()).await.unwrap();
         assert_eq!(known.is_some(), status == "404 Not Found", "{status}");
         assert_eq!(*rig.notices.lock().unwrap(), usual, "{status}");
-    }
+    });
+    futures_util::future::join_all(watched).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -345,7 +347,8 @@ async fn a_repeated_track_is_cut_each_time() {
 /// The next track comes where the music ends, not where the video does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transitions_count_from_the_end_of_the_music() {
-    for (effect, overlap, within) in [("crossfade", 6.0, 6.5), ("smart-mix", 8.0, 14.0)] {
+    let effects = [("crossfade", 6.0, 6.5), ("smart-mix", 8.0, 14.0)];
+    let mixed = effects.map(async |(effect, overlap, within): (_, f64, f64)| {
         let board = Board::says(MARKED);
         let rig = rig(&board, effect).await;
         rig.services.foresee_segments(1, &video(VIDEO)).await;
@@ -360,7 +363,8 @@ async fn transitions_count_from_the_end_of_the_music() {
             (seconds[0] - (120.0 - overlap)).abs() < within && seconds[0] < 119.5,
             "{effect}: {seconds:?}"
         );
-    }
+    });
+    futures_util::future::join_all(mixed).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

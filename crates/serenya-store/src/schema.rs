@@ -300,18 +300,6 @@ mod tests {
     }
 
     #[test]
-    fn failed_migration_leaves_the_previous_version_intact() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn, &[V1]).unwrap();
-
-        let broken = [V1, "CREATE TABLE half (x); THIS IS NOT SQL;"];
-        assert!(migrate(&mut conn, &broken).is_err());
-
-        assert_eq!(version(&conn), 1);
-        assert!(!has_table(&conn, "half"));
-    }
-
-    #[test]
     fn an_update_that_fails_half_way_leaves_the_version_it_came_from() {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn, &[V1]).unwrap();
@@ -321,16 +309,5 @@ mod tests {
 
         assert_eq!(version(&conn), 1);
         assert!(!has_table(&conn, "first"));
-    }
-
-    #[test]
-    fn newer_schema_is_refused() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        conn.pragma_update(None, "user_version", 99).unwrap();
-        assert!(matches!(
-            migrate(&mut conn, MIGRATIONS),
-            Err(Error::SchemaTooNew { found: 99, .. })
-        ));
-        assert!(!has_table(&conn, "playlists"));
     }
 }

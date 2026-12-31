@@ -820,10 +820,9 @@ async fn an_advertisement_that_cannot_be_avoided_is_heard() {
 /// One in the middle is over before what was fetched is, or a single silence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_advertisement_in_the_middle_of_live_hls_is_one_silence_at_most() {
-    let server = broadcast(&[(15, 20)]).await;
-    assert_eq!(gaps(&server, 20).await, (vec![], vec![true, false]));
-    let server = broadcast(&[(15, 33)]).await;
-    let (missed, told) = gaps(&server, 35).await;
+    let (short, long) = (broadcast(&[(15, 20)]).await, broadcast(&[(15, 33)]).await);
+    let (short, (missed, told)) = tokio::join!(gaps(&short, 20), gaps(&long, 35));
+    assert_eq!(short, (vec![], vec![true, false]));
     let whole = missed.windows(2).all(|pair| pair[0] + 1 == pair[1]);
     assert!(whole && (2..12).contains(&missed.len()), "{missed:?}");
     assert_eq!(told, [true, false]);

@@ -247,23 +247,8 @@ async fn nothing_is_skipped_or_repeated_at_another_speed() {
 /// Regression: so much of the queue was kept for the time that making the rest
 /// anew may take that a filter was heard a sixth of a second later.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_change_is_heard_in_the_next_moment() {
+async fn a_change_to_what_was_passed_on_is_heard_in_the_next_moment() {
     let server = Server::fixtures().await;
-    let quiet = |what: &str, audio: &[f32]| {
-        let (before, after) = (level(part(audio, 0.3, 0.5)), level(part(audio, 0.58, 0.7)));
-        assert!(after < before * 0.4, "{what}: {before} {after}");
-    };
-    for file in FILES {
-        for encode in [None, Some(128_000)] {
-            let wanted = Arc::new(AtomicU32::new(100));
-            let options = processing(&wanted, encode);
-            let audio = play(source(&server, file), options, async |handle| {
-                wanted.store(30, Ordering::Relaxed);
-                handle.renew().unwrap();
-            });
-            quiet(&format!("{} {encode:?}", file.0), &audio.await);
-        }
-    }
     let file = ("tone_cues_front.webm", Container::WebM);
     let wanted = Arc::new(AtomicU32::new(30));
     let options = OpenOptions {
@@ -273,7 +258,7 @@ async fn a_change_is_heard_in_the_next_moment() {
     let audio = play(source(&server, file), options, async |handle| {
         handle.convert(Volume::new(&wanted), 128_000).await.unwrap();
     });
-    quiet("passed on", &audio.await);
+    assert_quiet("passed on", &audio.await);
 }
 
 /// The queue plays on while a slow machine makes it anew: so many chunks are
@@ -336,6 +321,12 @@ async fn a_change_that_takes_long_leaves_nothing_out() {
     }
 }
 
+/// The change is there from the next moment on.
+fn assert_quiet(what: &str, audio: &[f32]) {
+    let (before, after) = (level(part(audio, 0.3, 0.5)), level(part(audio, 0.58, 0.7)));
+    assert!(after < before * 0.4, "{what}: {before} {after}");
+}
+
 /// The change was heard after everything that was queued, a second later.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_is_heard_almost_at_once() {
@@ -356,6 +347,7 @@ async fn a_change_is_heard_almost_at_once() {
             let after = level(part(&audio, 0.75, 2.8));
             assert!(after < before * 0.36, "{what}: {before} {after}");
             assert!(level(part(&audio, 0.75, 0.9)) > before * 0.24, "{what}");
+            assert_quiet(&what, &audio);
             assert_tone(&audio, 0.55, 440.0);
             assert_tone(&audio, 1.3, 880.0);
             assert_tone(&audio, 2.3, 1320.0);
