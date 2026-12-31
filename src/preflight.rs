@@ -14,6 +14,7 @@ use std::future::Future;
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -160,6 +161,14 @@ fn known_provider(key: &Value) -> Option<ProviderId> {
 /// of [`in_parts`], as soon as it has it.
 pub(crate) const IN_PARTS: &str = "SERENYA_CHECK_IN_PARTS";
 
+/// Has glibc keep what the check process frees until it ends. The effects take
+/// and free megabytes one after another, and getting each page anew took longer
+/// than some of the effects.
+const KEEPS_MEMORY: [(&str, &str); 2] = [
+    ("MALLOC_TRIM_THRESHOLD_", "268435456"),
+    ("MALLOC_MMAP_THRESHOLD_", "33554432"),
+];
+
 /// Runs the checks in a short-lived `program check` process. Searching,
 /// resolving and decoding with every provider touches most of the code and
 /// leaves a heap behind; done in a child, all of it goes when the child ends,
@@ -174,7 +183,8 @@ pub fn in_child(program: &Path, config: &Path) -> Result<Checks, String> {
         .arg("--json")
         .arg("--config")
         .arg(config)
-        .env(IN_PARTS, "1");
+        .env(IN_PARTS, "1")
+        .envs(KEEPS_MEMORY);
     if let Some(overrides) = serenya_store::active_overrides() {
         for id in &overrides.only_providers {
             command.arg("--only-provider").arg(id.key());
@@ -342,15 +352,23 @@ async fn filters(config: &Config, budget: u32) -> Result<String, String> {
         return Err("no configured effect can run".into());
     }
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let share = effects.len().div_ceil(threads.min(FILTER_THREADS));
-    let parts = effects.chunks(share).map(|part| {
-        let part = part.to_vec();
-        tokio::task::spawn_blocking(move || try_effects(&part, budget))
+    let count = effects.len();
+    // Some take ten times as long as others, so each thread takes the next one.
+    let effects = Arc::new(Mutex::new(effects.into_iter()));
+    let threads = (0..threads.min(FILTER_THREADS)).map(|_| {
+        let effects = effects.clone();
+        let next = move || {
+            effects
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .next()
+        };
+        tokio::task::spawn_blocking(move || try_effects(std::iter::from_fn(next), budget))
     });
-    for part in join_all(parts).await {
-        part.map_err(|_| "a filter panicked".to_owned())??;
+    for thread in join_all(threads).await {
+        thread.map_err(|_| "a filter panicked".to_owned())??;
     }
-    Ok(format!("{} effects", effects.len()))
+    Ok(format!("{count} effects"))
 }
 
 const FILTER_THREADS: usize = 4;
@@ -358,7 +376,7 @@ const FILTER_THREADS: usize = 4;
 /// Some effects collect most of a second before the first sound.
 const LONGEST_SILENCE: usize = 100;
 
-fn try_effects(effects: &[Effect], budget: u32) -> Result<(), String> {
+fn try_effects(effects: impl Iterator<Item = Effect>, budget: u32) -> Result<(), String> {
     // 20 ms, as in playback.
     let tone: Vec<f32> = (0..960)
         .flat_map(|i| {
@@ -371,7 +389,7 @@ fn try_effects(effects: &[Effect], budget: u32) -> Result<(), String> {
     for effect in effects {
         let failed = |why: &dyn fmt::Display| format!("{}: {why}", effect.key());
         let mut profile = Profile::new();
-        profile.on(*effect).map_err(|e| failed(&e))?;
+        profile.on(effect).map_err(|e| failed(&e))?;
         let mut processor =
             serenya_dsp::Processor::new(&profile, &budget).map_err(|e| failed(&e))?;
         let mut heard = false;
