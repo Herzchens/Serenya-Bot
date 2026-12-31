@@ -76,25 +76,9 @@ impl Config {
             })
             .collect();
 
-        let c = &resolver.credentials;
-        let values = [
-            &c.spotify_sp_dc,
-            &c.spotify_client_id,
-            &c.spotify_client_secret,
-            &c.jamendo_client_id,
-            &c.audiomack_consumer_key,
-            &c.audiomack_consumer_secret,
-            &c.audius_app_name,
-            &c.youtube_cookie,
-            &c.netease_cookie,
-            &c.qqmusic_cookie,
-            &c.bilibili_cookie,
-            &c.soundcloud_client_id,
-            &c.twitch_auth_token,
-        ];
         let credentials: Map<String, Value> = CREDENTIAL_KEYS
             .iter()
-            .zip(values)
+            .zip(resolver.credentials.values())
             .map(|(key, value)| ((*key).to_owned(), shown(value.as_ref()).into()))
             .collect();
 

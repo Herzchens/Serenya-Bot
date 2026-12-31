@@ -82,24 +82,11 @@ impl From<serenity::Error> for StartError {
 
 /// Keeps every configured secret out of the logs.
 pub(crate) fn register_secrets(config: &Config) {
-    let c = &config.resolver.credentials;
-    let optional = [
-        &c.spotify_sp_dc,
-        &c.spotify_client_id,
-        &c.spotify_client_secret,
-        &c.jamendo_client_id,
-        &c.audiomack_consumer_key,
-        &c.audiomack_consumer_secret,
-        &c.audius_app_name,
-        &c.youtube_cookie,
-        &c.netease_cookie,
-        &c.qqmusic_cookie,
-        &c.bilibili_cookie,
-        &c.soundcloud_client_id,
-        &c.twitch_auth_token,
-    ];
     let tokens = config.bot.accounts().into_iter().map(|(_, token)| token);
-    let secrets = optional
+    let secrets = config
+        .resolver
+        .credentials
+        .values()
         .into_iter()
         .flatten()
         .chain(config.logging.webhooks())
