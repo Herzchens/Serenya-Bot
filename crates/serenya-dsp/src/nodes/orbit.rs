@@ -1,18 +1,29 @@
 //! 16D: the middle of the mix circles the head one way while two copies of the
 //! rest circle it the other way, in a small room. The bass stays where it is.
 
-use std::f64::consts::FRAC_1_SQRT_2;
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
 use super::Node;
 use crate::calibration::orbit as cal;
-use crate::calibration::spatial::{DECORRELATOR_1, DECORRELATOR_2};
+use crate::calibration::spatial::{DECORRELATOR_1, DECORRELATOR_2, HEAD_RADIUS_M, SOUND_SPEED};
 use crate::dsp::biquad::{Biquad, Coeffs, FirstOrder};
 use crate::dsp::delay::{AllPass, Delay};
 use crate::dsp::{FS, Frame, Lfo, db_to_gain};
 use crate::reverb::RoomReverb;
 
 /// Longest delay between the ears in samples, after Woodworth.
-const LONGEST_ITD: f64 = 31.5;
+const LONGEST_ITD: f64 = FS * HEAD_RADIUS_M / SOUND_SPEED * (FRAC_PI_2 + 1.0);
+
+/// How much later the far ear hears a source, in samples, from the sine and
+/// cosine of its angle.
+///
+/// Woodworth has `angle + sin(angle)`. Divided by the sine that is a smooth
+/// function of the cosine, so a parabola stays within 0.35 percent of it.
+#[inline]
+fn lateness(side: f64, front: f64) -> f64 {
+    let c = front.abs();
+    LONGEST_ITD * side.abs() * (1.0 - c * (0.346 - 0.126 * c))
+}
 
 /// One source on a circle around the head.
 struct Source {
@@ -54,8 +65,7 @@ impl Source {
         let dull = self.behind.tick(x);
         let x = x + cal::BEHIND * back * (dull - x);
         self.line.push(x);
-        // `asin(s) + s` within one percent, without the arc sine.
-        let late = LONGEST_ITD * side.abs() * (0.728 + 0.272 * side * side);
+        let late = lateness(side, front);
         let far = self.line.read_frac(cal::LEAD + late);
         let near = self.line.read_frac(cal::LEAD);
         let mut ears = if side > 0.0 { [far, near] } else { [near, far] };
@@ -130,6 +140,21 @@ impl Node for Orbit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nodes::spatial::itd_seconds;
+
+    #[test]
+    fn the_far_ear_is_as_late_as_woodworth_says() {
+        for step in -18_000..=18_000 {
+            let degrees = f64::from(step) / 100.0;
+            let angle = degrees.to_radians();
+            let exact = itd_seconds(angle) * FS;
+            let error = lateness(angle.sin(), angle.cos()) - exact;
+            assert!(
+                error.abs() <= 0.0035 * exact + 1.0e-9,
+                "{error} samples at {degrees} degrees"
+            );
+        }
+    }
 
     #[test]
     fn a_source_is_louder_and_earlier_at_the_ear_it_faces() {
