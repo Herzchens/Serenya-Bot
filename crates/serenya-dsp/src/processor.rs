@@ -549,8 +549,12 @@ impl Processor {
                 break;
             }
             // The last of these blocks may reach into the tail.
-            let last = self.switch.as_ref().map_or(&self.active, |s| &s.next);
-            self.output.limit = end + last.tail() as u64;
+            let tail = end + self.active.tail() as u64;
+            self.output.limit = self.switch.as_ref().map_or(tail, |switch| {
+                // The old sound is heard until the crossfade is over.
+                let faded = self.output.emitted + (cal::SWAP_FADE - switch.progress) as u64;
+                (end + switch.next.tail() as u64).max(tail.min(faded))
+            });
             self.silence();
             self.run(out);
             rounds -= 1;
@@ -774,5 +778,28 @@ mod tests {
         processor.flush(&mut out);
         assert_eq!(out.len(), 1_920);
         assert!(!processor.is_swapping());
+    }
+
+    #[test]
+    fn the_old_sound_fades_out_past_the_end_of_the_track() {
+        let budget = Budget::new(u32::MAX);
+        let mut profile = Profile::new();
+        profile.on(Effect::LargeRoom).unwrap();
+        let mut processor = Processor::new(&profile, &budget).unwrap();
+        let mut out = Vec::new();
+        for _ in 0..50 {
+            processor.process(&[0.3; 1_920], &mut out);
+        }
+        processor.swap(&Profile::new()).unwrap();
+        processor.flush(&mut out);
+        let past = &out[50 * 1_920..];
+        assert!(
+            past.iter().any(|v| v.abs() > 0.001),
+            "{} samples",
+            past.len()
+        );
+        let end = &past[past.len() - 20..];
+        assert!(end.iter().all(|v| v.abs() < 0.001), "{end:?}");
+        assert!(past.len() <= 2 * cal::SWAP_FADE, "{}", past.len());
     }
 }
