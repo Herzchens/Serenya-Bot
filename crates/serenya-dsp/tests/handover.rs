@@ -67,6 +67,10 @@ fn a_track_that_ends_around_the_boundary_gets_no_silence() {
             let mut out = run(&mut stretch, &input);
             stretch.flush(&mut out);
             assert_eq!(out.len() / 2, expected, "{frames} frames at {speed}");
+            assert_eq!(
+                out.get(2 * switch..).unwrap_or_default(),
+                input.get(2 * boundary..).unwrap_or_default()
+            );
         }
     }
 }
