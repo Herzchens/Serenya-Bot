@@ -528,7 +528,8 @@ impl Processor {
         }
         let source = self.history.end as f64;
         // Bounds the loops even if an engine stopped producing.
-        let mut rounds = (cal::MAX_TAIL + 4 * HISTORY) / MAX_PUSH;
+        let tail = (cal::MAX_TAIL as f64 * self.rate().max(1.0)) as usize;
+        let mut rounds = (tail + 4 * HISTORY) / MAX_PUSH;
 
         // Programme material, delayed by the latency of the final graph.
         while rounds > 0 {

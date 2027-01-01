@@ -346,3 +346,21 @@ fn a_reset_forgets_where_the_last_track_began() {
     let out = run(&mut p, &vec![0.5; 2 * 96_000], 960, false);
     assert!(rms(&out) > 0.1, "{}", rms(&out));
 }
+
+#[test]
+fn a_fast_tempo_does_not_cut_the_tail_short() {
+    // Low notes stay the longest.
+    let track = sine(96_000, 300.0, 0.9);
+    let mut profile = profile(&[Cathedral]);
+    profile.set_tempo(300).unwrap();
+    let mut p = Processor::new(&profile, &Budget::new(u32::MAX)).unwrap();
+    let out = run(&mut p, &track, 960, true);
+    let tail = left(&out).split_off(96_000 / 3);
+    // It may only end at its full length, seven seconds, or in silence.
+    let last = rms(&tail[tail.len() - 4_800..]);
+    assert!(
+        tail.len() >= 7 * 48_000 || last < 1.0e-4,
+        "{} frames, {last}",
+        tail.len()
+    );
+}
