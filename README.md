@@ -30,7 +30,7 @@ Search across music catalogs, manage queues and personal libraries, customize th
 
 ## 🎧 Try it first
 
-Hearing is believing. Before you host anything yourself, invite Serenya to your server, join a voice channel, play a few songs and judge with your own ears.
+Hearing is believing. Invite Serenya to your server, join a voice channel, play a few songs and judge with your own ears.
 
 | Bot | Invite |
 | --- | --- |
@@ -40,7 +40,9 @@ Hearing is believing. Before you host anything yourself, invite Serenya to your 
 
 One is enough to start. Each bot plays in one voice channel of a server at a time, so invite more of them to listen in several channels at once. Type `/play` and the name of a song, or `/help` to look around.
 
-These bots run on the author's server and restart now and then for updates. If you like what you hear, [host your own](#-installation).
+These bots run on the author's server and restart now and then for updates. Keep them for as long as you like.
+
+⭐ If you like what you hear, [give Serenya a star](https://github.com/Herzchens/Serenya-Bot): it helps others find it. Want full control over settings and updates? You can also [host your own](#-installation).
 
 ## 📦 Installation
 
