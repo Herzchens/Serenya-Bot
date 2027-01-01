@@ -86,7 +86,11 @@ impl BeatStretch {
 
     /// Emits what is still inside the stretcher.
     pub fn flush(&mut self, out: &mut Vec<f32>) {
-        let target = (self.fed as f64 / self.speed).round() as u64;
+        let target = if self.fed < self.boundary {
+            ((self.fed as f64 / self.speed).round() as u64).min(self.switch)
+        } else {
+            self.switch + (self.fed - self.boundary)
+        };
         let silence = [[0.0; 2]; MAX_PUSH];
         // Bounded: the lag is far below this many blocks.
         for _ in 0..MAX_LAG / MAX_PUSH {
@@ -99,7 +103,7 @@ impl BeatStretch {
             let before = out.len();
             let had = self.produced;
             self.stretch(out);
-            if self.engine.is_some() && self.produced > target {
+            if self.produced > target {
                 out.truncate(before + 2 * (target - had) as usize);
                 self.produced = target;
             }

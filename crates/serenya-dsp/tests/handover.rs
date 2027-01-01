@@ -51,3 +51,22 @@ fn changes_tempo_but_not_pitch_before_the_boundary() {
     assert!((437..=443).contains(&crossings), "{crossings} Hz");
     assert_eq!(stretch.source_frame(48_000), 50_400);
 }
+
+#[test]
+fn a_track_that_ends_around_the_boundary_gets_no_silence() {
+    let boundary = 2 * SECOND;
+    for speed in [0.94, 1.0, 1.06] {
+        let switch = (boundary as f64 / speed).ceil() as usize;
+        for (frames, expected) in [
+            (SECOND, (SECOND as f64 / speed).round() as usize),
+            (boundary, switch),
+            (boundary + 700, switch + 700),
+        ] {
+            let mut stretch = BeatStretch::new(speed, boundary as u64);
+            let input = stereo(frames, |n| 0.3 * noise_value(n));
+            let mut out = run(&mut stretch, &input);
+            stretch.flush(&mut out);
+            assert_eq!(out.len() / 2, expected, "{frames} frames at {speed}");
+        }
+    }
+}
