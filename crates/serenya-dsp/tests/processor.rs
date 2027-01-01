@@ -364,3 +364,21 @@ fn a_fast_tempo_does_not_cut_the_tail_short() {
         tail.len()
     );
 }
+
+#[test]
+fn the_output_capacity_covers_every_tempo() {
+    let input = sine(48_000, 440.0, 0.2);
+    for tempo in [10, 50, 300] {
+        let mut profile = Profile::new();
+        profile.set_tempo(tempo).unwrap();
+        let mut p = Processor::new(&profile, &Budget::new(u32::MAX)).unwrap();
+        let mut out = Vec::new();
+        p.process(&input, &mut out);
+        let capacity = Processor::output_capacity(48_000);
+        assert!(
+            out.len() <= capacity,
+            "{tempo}: {} of {capacity}",
+            out.len()
+        );
+    }
+}

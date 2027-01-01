@@ -302,7 +302,10 @@ impl Processor {
     /// An output vector capacity that one [`process`](Self::process) call with
     /// `input_frames` does not exceed, including the burst at the end of a swap.
     pub fn output_capacity(input_frames: usize) -> usize {
-        2 * (2 * input_frames + 2 * HISTORY)
+        // At the slowest tempo ten frames come out for one. The room for a swap
+        // has enough of that for one short block.
+        let slow = 8 * input_frames.saturating_sub(MAX_PUSH);
+        2 * (2 * input_frames + slow + 2 * HISTORY)
     }
 
     fn target(&self) -> &Graph {
