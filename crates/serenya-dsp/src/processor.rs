@@ -301,6 +301,8 @@ impl Processor {
 
     /// An output vector capacity that one [`process`](Self::process) call with
     /// `input_frames` does not exceed, including the burst at the end of a swap.
+    /// Only a swap from a high tempo to one far below half speed can give more,
+    /// once; the vector then grows.
     pub fn output_capacity(input_frames: usize) -> usize {
         // At the slowest tempo ten frames come out for one. The room for a swap
         // has enough of that for one short block.
@@ -336,7 +338,8 @@ impl Processor {
     }
 
     /// Source frame of the track heard at `output_frame` (counted since the
-    /// last reset or seek), accounting for latency and speed changes.
+    /// last reset or seek), accounting for latency and speed changes. Exact as
+    /// long as no more than 15 swaps lie between that frame and the newest one.
     pub fn source_position(&self, output_frame: u64) -> u64 {
         let relative = self.timeline.source_at(output_frame).max(0.0);
         self.output.origin + relative.round() as u64
@@ -395,7 +398,10 @@ impl Processor {
             return;
         };
         switch.next.push(&self.input, &mut self.replacement);
-        switch.old.extend(&self.produced);
+        // No more of the old sound than the crossfade still needs: a fast graph
+        // may take long to catch up with a slow one.
+        let room = cal::SWAP_FADE - switch.progress - switch.old.len();
+        switch.old.extend(self.produced.iter().take(room));
         switch.accept(&self.replacement);
 
         // Both queues hold frames of the same source time at the front.
@@ -485,11 +491,10 @@ impl Processor {
         let from = (from.max(0.0) as u64).min(self.history.end);
         let skip = ((time - from as f64) / rate + next.latency() as f64).round() as i64;
 
-        let capacity = 4 * HISTORY;
         let mut switch = Switch {
             next,
-            old: VecDeque::with_capacity(capacity),
-            new: VecDeque::with_capacity(capacity),
+            old: VecDeque::with_capacity(cal::SWAP_FADE),
+            new: VecDeque::with_capacity(4 * HISTORY),
             skip: skip.max(0) as u64,
             progress: 0,
         };
@@ -732,5 +737,28 @@ mod tests {
                 "{frame}"
             );
         }
+    }
+
+    #[test]
+    fn a_swap_keeps_no_more_of_the_old_sound_than_it_needs() {
+        let budget = Budget::new(u32::MAX);
+        let mut slow = Profile::new();
+        slow.set_tempo(10).unwrap();
+        let mut fast = Profile::new();
+        fast.set_tempo(300).unwrap();
+        fast.on(Effect::Reverse).unwrap();
+        let mut processor = Processor::new(&slow, &budget).unwrap();
+        let (block, mut out) = ([0.1; 1_920], Vec::new());
+        for _ in 0..20 {
+            processor.process(&block, &mut out);
+        }
+        processor.swap(&fast).unwrap();
+        let mut most = 0;
+        while processor.is_swapping() {
+            out.clear();
+            processor.process(&block, &mut out);
+            most = most.max(processor.switch.as_ref().map_or(0, |s| s.old.len()));
+        }
+        assert!(most <= cal::SWAP_FADE, "{most}");
     }
 }
