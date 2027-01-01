@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use futures::channel::mpsc::UnboundedReceiver as Receiver;
 use futures::StreamExt;
 use tokio::sync::{Mutex, RwLock};
+use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout, Duration, Instant};
 use tracing::{debug, info, instrument, warn};
 use typemap_rev::TypeMap;
@@ -99,13 +100,8 @@ impl ShardQueuer {
     /// **Note**: This should be run in its own thread due to the blocking nature of the loop.
     #[instrument(skip(self))]
     pub async fn run(&mut self) {
-        // The duration to timeout from reads over the Rx channel. This can be done in a loop, and
-        // if the read times out then a shard can be started if one is presently waiting in the
-        // queue.
-        const TIMEOUT: Duration = Duration::from_secs(WAIT_BETWEEN_BOOTS_IN_SECONDS);
-
         loop {
-            match timeout(TIMEOUT, self.rx.next()).await {
+            match next_message(&mut self.rx, !self.queue.is_empty()).await {
                 Ok(Some(ShardQueuerMessage::Shutdown)) => {
                     debug!("[Shard Queuer] Received to shutdown.");
                     self.shutdown_runners().await;
@@ -244,5 +240,38 @@ impl ShardQueuer {
                 );
             }
         }
+    }
+}
+
+/// Waits for the next message, or for a queued shard's turn to start if one is `waiting`.
+async fn next_message(
+    rx: &mut Receiver<ShardQueuerMessage>,
+    waiting: bool,
+) -> std::result::Result<Option<ShardQueuerMessage>, Elapsed> {
+    if !waiting {
+        return Ok(rx.next().await);
+    }
+    timeout(Duration::from_secs(WAIT_BETWEEN_BOOTS_IN_SECONDS), rx.next()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::channel::mpsc::unbounded;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_waiting_shard_wakes_the_queue() {
+        let (tx, mut rx) = unbounded();
+        let hour = Duration::from_secs(3600);
+        assert!(timeout(hour, next_message(&mut rx, false)).await.is_err());
+
+        let began = Instant::now();
+        assert!(next_message(&mut rx, true).await.is_err());
+        assert_eq!(began.elapsed(), Duration::from_secs(WAIT_BETWEEN_BOOTS_IN_SECONDS));
+
+        tx.unbounded_send(ShardQueuerMessage::Shutdown).unwrap();
+        let message = next_message(&mut rx, false).await;
+        assert!(matches!(message, Ok(Some(ShardQueuerMessage::Shutdown))));
     }
 }
