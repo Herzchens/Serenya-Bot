@@ -357,6 +357,9 @@ impl Processor {
 
     /// `frames` of the track were left out before the next input frame. The
     /// sound goes on as if they had not been there.
+    ///
+    /// What is still inside the effects, [`latency`](Self::latency) frames, already
+    /// counts as sound from after the gap.
     pub fn skip(&mut self, frames: u64) {
         self.output.origin += frames;
     }
@@ -546,10 +549,8 @@ impl Processor {
                 break;
             }
             // The last of these blocks may reach into the tail.
-            self.output.limit = match self.switch {
-                None => end + self.active.tail() as u64,
-                Some(_) => u64::MAX,
-            };
+            let last = self.switch.as_ref().map_or(&self.active, |s| &s.next);
+            self.output.limit = end + last.tail() as u64;
             self.silence();
             self.run(out);
             rounds -= 1;
@@ -760,5 +761,18 @@ mod tests {
             most = most.max(processor.switch.as_ref().map_or(0, |s| s.old.len()));
         }
         assert!(most <= cal::SWAP_FADE, "{most}");
+    }
+
+    #[test]
+    fn a_track_that_ends_during_a_swap_gets_no_silence() {
+        let budget = Budget::new(u32::MAX);
+        let plain = Profile::new();
+        let mut processor = Processor::new(&plain, &budget).unwrap();
+        let mut out = Vec::new();
+        processor.process(&[0.1; 1_920], &mut out);
+        processor.swap(&plain.at_volume(50)).unwrap();
+        processor.flush(&mut out);
+        assert_eq!(out.len(), 1_920);
+        assert!(!processor.is_swapping());
     }
 }
