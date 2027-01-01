@@ -337,3 +337,12 @@ fn the_tail_goes_on_where_the_track_ended() {
         assert!(flushed[..length] == expected[..length], "{effect:?}");
     }
 }
+
+#[test]
+fn a_reset_forgets_where_the_last_track_began() {
+    let mut p = processor(&[FadeIn]);
+    p.set_track_start(480_000);
+    p.reset();
+    let out = run(&mut p, &vec![0.5; 2 * 96_000], 960, false);
+    assert!(rms(&out) > 0.1, "{}", rms(&out));
+}

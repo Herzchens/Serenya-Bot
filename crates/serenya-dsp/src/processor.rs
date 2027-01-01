@@ -238,7 +238,8 @@ impl Output {
 ///
 /// Audio is interleaved stereo `f32` at 48 kHz. Apart from construction,
 /// [`swap`](Self::swap), [`reset`](Self::reset) and [`seek`](Self::seek),
-/// processing does not allocate once the output vector has enough capacity.
+/// processing does not allocate once the output vector has enough capacity. A
+/// swap that had to wait for the one before it allocates when that one ends.
 pub struct Processor {
     profile: Profile,
     reservation: Reservation,
@@ -568,6 +569,7 @@ impl Processor {
     pub fn reset(&mut self) {
         self.restart(0);
         self.output.duration = None;
+        self.output.start = 0;
     }
 
     /// Drops all DSP state; the next input frame is `source_frame` of the track.
