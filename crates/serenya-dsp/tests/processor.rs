@@ -321,3 +321,19 @@ fn what_sounds_otherwise_after_a_restart_says_so() {
         assert!(!remembers || ratio > -30.0, "{effect:?}: {ratio} dB");
     }
 }
+
+#[test]
+fn the_tail_goes_on_where_the_track_ended() {
+    let track = stereo(96_000, |n| 0.5 * noise_value(n));
+    let silence = vec![0.0; 2 * 48_000];
+    for effect in [BassBoost, ThreeD, SmallRoom, Arena, Plate, Spring, Shimmer] {
+        let flushed = run(&mut processor(&[effect]), &track, 960, true);
+        // The same as if silence had followed the track.
+        let mut endless = processor(&[effect]);
+        let mut expected = run(&mut endless, &track, 960, false);
+        endless.process(&silence, &mut expected);
+        let length = flushed.len().min(expected.len());
+        assert!(length > track.len(), "{effect:?}");
+        assert!(flushed[..length] == expected[..length], "{effect:?}");
+    }
+}

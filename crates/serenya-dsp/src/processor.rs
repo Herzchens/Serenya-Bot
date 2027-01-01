@@ -535,7 +535,11 @@ impl Processor {
             if self.switch.is_none() && self.output.emitted >= end {
                 break;
             }
-            self.output.limit = if self.switch.is_none() { end } else { u64::MAX };
+            // The last of these blocks may reach into the tail.
+            self.output.limit = match self.switch {
+                None => end + self.active.tail() as u64,
+                Some(_) => u64::MAX,
+            };
             self.silence();
             self.run(out);
             rounds -= 1;
