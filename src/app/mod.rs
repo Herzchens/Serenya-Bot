@@ -64,7 +64,8 @@ pub trait Platform: Send + Sync + 'static {
     /// Humans, never bots, in a voice channel.
     fn listeners(&self, guild: u64, channel: u64) -> Presence;
     fn voice(&self, guild: u64) -> Arc<dyn Voice>;
-    fn announce(&self, guild: u64, text_channel: u64) -> Announce;
+    /// Posts to the text channel that `to` names at the moment.
+    fn announce(&self, guild: u64, to: Arc<AtomicU64>) -> Announce;
     /// Whether the host runs several accounts and none of them is in `channel`
     /// or free to join it.
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool;
@@ -521,16 +522,17 @@ impl App {
         {
             return Ok(session.clone());
         }
+        let posts_to = Arc::new(AtomicU64::new(text_channel));
         let player = Player::spawn(
             self.services.clone(),
             self.platform.voice(id),
             id,
             self.platform.application_id(),
-            self.platform.announce(id, text_channel),
+            self.platform.announce(id, posts_to.clone()),
         );
         let autoplay =
             self.config().features.autoplay && preference.unwrap_or(guild.default_autoplay);
-        let (session, _) = SessionHandle::spawn(settings, player, move |state| {
+        let (session, _) = SessionHandle::spawn_posting(posts_to, settings, player, move |state| {
             state.autoplay = autoplay;
             state.stay_247 = stay;
         });

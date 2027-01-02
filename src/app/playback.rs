@@ -3,6 +3,7 @@
 use crate::tr;
 use crate::ui::events::Event;
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, select};
@@ -190,6 +191,13 @@ impl App {
                 Some(taken) if taken != channel => self.offer_another(caller, refused),
                 _ => refused,
             })?;
+        let before = session
+            .posts_to
+            .swap(caller.text_channel, Ordering::Relaxed);
+        if before != caller.text_channel && current.is_some() {
+            self.note_stay(caller.guild, Some(caller.text_channel))
+                .await;
+        }
         Ok(session)
     }
 
@@ -867,6 +875,9 @@ impl App {
                 error = tr!("playback.removed_at_once")
             ));
         }
+        session
+            .posts_to
+            .store(caller.text_channel, Ordering::Relaxed);
         self.note_stay(caller.guild, Some(caller.text_channel))
             .await;
         Ok(match current {

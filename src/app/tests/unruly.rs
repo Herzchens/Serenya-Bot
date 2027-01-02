@@ -197,8 +197,8 @@ impl Platform for Unruly {
     fn listeners(&self, guild: u64, channel: u64) -> Presence {
         self.calm.listeners(guild, channel)
     }
-    fn announce(&self, guild: u64, text: u64) -> Announce {
-        self.calm.announce(guild, text)
+    fn announce(&self, guild: u64, to: Arc<AtomicU64>) -> Announce {
+        self.calm.announce(guild, to)
     }
     fn all_accounts_busy(&self, _: u64, _: u64) -> bool {
         false
@@ -269,7 +269,7 @@ impl World {
             news: tokio::sync::Mutex::default(),
         });
         let platform = Unruly {
-            calm: FakePlatform(Arc::default(), 7),
+            calm: FakePlatform(Arc::default(), 7, Arc::default()),
             truth: truth.clone(),
         };
         let config = Arc::new(Config::from_yaml(&config, None).unwrap());

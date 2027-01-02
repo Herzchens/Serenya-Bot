@@ -1,7 +1,7 @@
 //! Commands as typed, through the real parser, services and session.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -29,7 +29,14 @@ const FAR: u64 = 97;
 
 /// Counts the joins it is asked for.
 /// Counts its joins; the second is the application ID.
-struct FakePlatform(Arc<AtomicUsize>, u64);
+struct FakePlatform(Arc<AtomicUsize>, u64, Arc<Beside>);
+
+/// What the platform does besides joining.
+#[derive(Default)]
+struct Beside {
+    /// What was announced, and in which text channel.
+    said: std::sync::Mutex<Vec<(u64, String)>>,
+}
 
 impl Platform for FakePlatform {
     fn join(&self, _: u64, channel: u64) -> BoxFuture<'_, Result<(), String>> {
@@ -86,8 +93,12 @@ impl Platform for FakePlatform {
         "Test Bot".into()
     }
 
-    fn announce(&self, _: u64, _: u64) -> Announce {
-        Arc::new(|_| {})
+    fn announce(&self, _: u64, to: Arc<AtomicU64>) -> Announce {
+        let beside = self.2.clone();
+        Arc::new(move |card: Reply| {
+            let channel = to.load(Ordering::SeqCst);
+            beside.said.lock().unwrap().push((channel, card.body));
+        })
     }
 
     fn reach(&self) -> super::Reach {
@@ -157,6 +168,7 @@ pub(crate) struct Rig {
     pub(crate) app: Arc<App>,
     base: String,
     joins: Arc<AtomicUsize>,
+    beside: Arc<Beside>,
 }
 
 impl Rig {
@@ -176,15 +188,17 @@ impl Rig {
         )
         .unwrap();
         let joins = Arc::new(AtomicUsize::new(0));
+        let beside = Arc::new(Beside::default());
         Self {
             app: Arc::new(App::new(
                 Arc::new(config),
                 None,
                 services,
-                Arc::new(FakePlatform(joins.clone(), 7)),
+                Arc::new(FakePlatform(joins.clone(), 7, beside.clone())),
             )),
             base: serve(),
             joins,
+            beside,
         }
     }
 
@@ -478,9 +492,11 @@ async fn filters_are_per_user_and_conflicts_ask_first() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_account_has_its_own_session_and_the_same_switches() {
     let rig = Rig::new().await;
-    let second = rig
-        .app
-        .sibling(Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)), 8)));
+    let second = rig.app.sibling(Arc::new(FakePlatform(
+        Arc::new(AtomicUsize::new(0)),
+        8,
+        Arc::default(),
+    )));
     rig.queue_paused(ALICE, &["one"]).await;
     assert!(rig.app.session(1).await.is_some());
     assert!(second.session(1).await.is_none());
@@ -883,7 +899,11 @@ async fn reload_does_not_switch_on_what_was_never_checked() {
         Arc::new(off),
         Some(path.clone()),
         services().await,
-        Arc::new(FakePlatform(Arc::new(AtomicUsize::new(0)), 8)),
+        Arc::new(FakePlatform(
+            Arc::new(AtomicUsize::new(0)),
+            8,
+            Arc::default(),
+        )),
     );
     let reload = || {
         let command = crate::commands::registry::find("admin reload").unwrap();

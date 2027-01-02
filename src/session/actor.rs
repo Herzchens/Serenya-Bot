@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot, watch};
@@ -52,10 +53,22 @@ pub struct SessionHandle {
     moving: Arc<Mutex<()>>,
     /// Closed, never written, when the actor ends.
     ended: watch::Receiver<()>,
+    /// The text channel for what nobody has asked for just now.
+    pub posts_to: Arc<AtomicU64>,
 }
 
 impl SessionHandle {
     pub fn spawn(
+        settings: SessionSettings,
+        backend: Arc<dyn Backend>,
+        prepare: impl FnOnce(&mut SessionState),
+    ) -> (Self, JoinHandle<()>) {
+        Self::spawn_posting(Arc::default(), settings, backend, prepare)
+    }
+
+    /// The same, where `backend` posts to the text channel in `posts_to`.
+    pub fn spawn_posting(
+        posts_to: Arc<AtomicU64>,
         settings: SessionSettings,
         backend: Arc<dyn Backend>,
         prepare: impl FnOnce(&mut SessionState),
@@ -66,6 +79,7 @@ impl SessionHandle {
             tx,
             moving: Arc::default(),
             ended,
+            posts_to,
         };
         let mut state = SessionState::new(settings);
         prepare(&mut state);
@@ -73,8 +87,9 @@ impl SessionHandle {
         // handle ends it.
         let weak = handle.tx.downgrade();
         let (moving, ended) = (handle.moving.clone(), handle.ended.clone());
+        let posts_to = handle.posts_to.clone();
         let task = crate::logging::spawn(async move {
-            run(state, backend, rx, weak, moving, ended).await;
+            run(state, backend, rx, weak, moving, ended, posts_to).await;
             drop(alive);
         });
         (handle, task)
@@ -166,6 +181,7 @@ async fn run(
     weak: mpsc::WeakSender<Message>,
     moving: Arc<Mutex<()>>,
     ended: watch::Receiver<()>,
+    posts_to: Arc<AtomicU64>,
 ) {
     let mut timers: HashMap<TimerKind, JoinHandle<()>> = HashMap::new();
     let mut watcher: Option<Watcher> = None;
@@ -218,7 +234,12 @@ async fn run(
                 other => {
                     if let Some(tx) = weak.upgrade() {
                         let (moving, ended) = (moving.clone(), ended.clone());
-                        let session = SessionHandle { tx, moving, ended };
+                        let session = SessionHandle {
+                            tx,
+                            moving,
+                            ended,
+                            posts_to: posts_to.clone(),
+                        };
                         backend.execute(&session, other);
                     }
                 }

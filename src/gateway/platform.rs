@@ -309,7 +309,7 @@ impl Platform for Discord {
         Some(self.handles()?.cache.current_user().face())
     }
 
-    fn announce(&self, _: u64, text_channel: u64) -> Announce {
+    fn announce(&self, _: u64, to: Arc<AtomicU64>) -> Announce {
         let http = self.handles().map(|h| h.http.clone());
         let app = self.app.get().cloned();
         Arc::new(move |card: Reply| {
@@ -317,7 +317,7 @@ impl Platform for Discord {
                 return;
             };
             let app = app.as_ref().and_then(Weak::upgrade);
-            let channel = ChannelId::new(text_channel);
+            let channel = ChannelId::new(to.load(Ordering::Relaxed));
             crate::logging::spawn(notify(http, app, channel, card));
         })
     }

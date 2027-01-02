@@ -50,6 +50,36 @@ async fn a_247_channel_is_joined_again_after_a_restart() {
     assert_eq!(channel(&rig).await, None);
 }
 
+/// Regression: a session in 24/7 mode does not end, and went on posting where
+/// it had been started, also after the bot was taken to another room.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_plays_is_announced_where_it_was_asked_for() {
+    let rig = Rig::new().await;
+    act(&rig, admin(ALICE), "join").await;
+    act(&rig, admin(ALICE), "247 on").await;
+    rig.app.bot_voice(1, Some(300)).await;
+    let there = Caller {
+        text_channel: 300,
+        voice_channel: Some(300),
+        ..caller(ALICE)
+    };
+    act(&rig, there, &format!("play {}/one.wav", rig.base)).await;
+    let announced = async || {
+        for _ in 0..200 {
+            let said = rig.beside.said.lock().unwrap().clone();
+            if let Some((channel, _)) = said.iter().find(|(_, text)| text.contains("one")) {
+                return *channel;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("nothing was announced");
+    };
+    assert_eq!(announced().await, 300);
+    // Also after a restart.
+    let stays = rig.app.services.store.stays(7).await.unwrap();
+    assert_eq!((stays[0].channel, stays[0].text_channel), (300, 300));
+}
+
 /// What plays in server 1, once something does.
 async fn on_now(rig: &Rig) -> Option<(String, bool)> {
     let session = rig.app.session(1).await?;
@@ -219,7 +249,9 @@ fn a_channel_is_tried_for_over_an_hour() {
 async fn each_account_and_server_has_its_own_247() {
     let rig = Rig::new().await;
     let joins = Arc::new(AtomicUsize::new(0));
-    let second = rig.app.sibling(Arc::new(FakePlatform(joins.clone(), 8)));
+    let second = rig
+        .app
+        .sibling(Arc::new(FakePlatform(joins.clone(), 8, Arc::default())));
     let on = async |app: &App, guild: u64, text: &str| {
         let invocation = parse_prefix(&prefix_words().unwrap(), text, None)
             .unwrap()
@@ -246,7 +278,9 @@ async fn each_account_and_server_has_its_own_247() {
     assert!(!session.run(|state, _| state.stay_247).await.unwrap());
     second.shutdown().await;
     let before = joins.load(Ordering::SeqCst);
-    let second = rig.app.sibling(Arc::new(FakePlatform(joins.clone(), 8)));
+    let second = rig
+        .app
+        .sibling(Arc::new(FakePlatform(joins.clone(), 8, Arc::default())));
     second.return_to_stays().await;
     assert_eq!(joins.load(Ordering::SeqCst), before);
 
