@@ -1,7 +1,7 @@
 //! Commands as typed, through the real parser, services and session.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -38,6 +38,8 @@ struct Beside {
     said: std::sync::Mutex<Vec<(u64, String)>>,
     /// Another account that is free.
     spare: std::sync::Mutex<Option<std::sync::Weak<App>>>,
+    /// Music takes as long as it does, where it is otherwise read at once.
+    realtime: AtomicBool,
 }
 
 impl Platform for FakePlatform {
@@ -72,7 +74,9 @@ impl Platform for FakePlatform {
         if stay::PARTY.contains(&guild) {
             return Arc::new(stay::LeavesWithTheOthers::default());
         }
-        Arc::new(FakeVoice::default())
+        let voice = FakeVoice::default();
+        voice.0.lock().unwrap().realtime = self.2.realtime.load(Ordering::SeqCst);
+        Arc::new(voice)
     }
 
     fn all_accounts_busy(&self, _: u64, channel: u64) -> bool {
@@ -1181,11 +1185,12 @@ async fn the_panel_follows_changes_made_elsewhere() {
         .await;
     while drawn(&mut first).await.is_some() {}
     rig.say(ALICE, "leave").await;
-    // The looping file keeps redrawing, so a card drawn before the leave may
-    // still be on its way.
-    let mut ended = drawn(&mut second).await.unwrap();
-    while !ended.rows.is_empty() {
-        ended = drawn(&mut second).await.unwrap();
+    // The looping file keeps redrawing and moving the panel, so a card drawn
+    // before the leave may still be on its way.
+    loop {
+        if drawn(&mut second).await.is_some_and(|c| c.rows.is_empty()) {
+            break;
+        }
     }
 }
 
@@ -1274,6 +1279,90 @@ async fn a_server_can_choose_a_compact_panel_that_still_does_everything() {
             break;
         }
     }
+}
+
+/// A message that Discord takes its time with, until it is told to go on.
+struct Held(tokio::sync::watch::Receiver<bool>);
+
+impl Held {
+    async fn released(&self) {
+        let mut open = self.0.clone();
+        open.wait_for(|open| *open).await.expect("the test goes on");
+    }
+}
+
+impl crate::app::PanelMessage for Held {
+    fn show(&self, _: Reply) -> BoxFuture<'_, bool> {
+        Box::pin(async {
+            self.released().await;
+            true
+        })
+    }
+
+    fn repost(&self, _: Reply) -> BoxFuture<'_, Option<Arc<dyn crate::app::PanelMessage>>> {
+        Box::pin(async {
+            self.released().await;
+            None
+        })
+    }
+
+    fn remove(&self) -> BoxFuture<'_, ()> {
+        Box::pin(self.released())
+    }
+}
+
+/// Whoever asked for the panel does not wait for a change that is being drawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_panel_does_not_wait_for_its_first_change() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one"]).await;
+    let (old, held) = tokio::sync::watch::channel(false);
+    let old_panel = Arc::new(Held(held));
+    rig.app.keep_panel(caller(ALICE), old_panel, None).await;
+    let (new, held) = tokio::sync::watch::channel(false);
+    let app = rig.app.clone();
+    let kept = tokio::spawn(async move {
+        let panel = Arc::new(Held(held));
+        app.keep_panel(caller(ALICE), panel, None).await;
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    rig.app.panel_changed(1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    old.send_replace(true);
+    let kept = tokio::time::timeout(Duration::from_secs(3), kept).await;
+    new.send_replace(true);
+    kept.expect("it is kept at once").unwrap();
+}
+
+/// Nothing happens here but the song playing on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bar_of_the_panel_moves_by_itself() {
+    let rig = Rig::new().await;
+    rig.beside.realtime.store(true, Ordering::SeqCst);
+    rig.say(ALICE, &format!("play {}/beats-long.wav", rig.base))
+        .await;
+    for _ in 0..200 {
+        if rig.app.playing(1).await.is_some_and(|(_, ready)| ready) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let card = rig.app.panel_card(caller(ALICE)).await.unwrap();
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    let message = Arc::new(Shown(sender));
+    rig.app.keep_panel(caller(ALICE), message, card.drawn).await;
+    // Drawn for other reasons, if at all, it would still be at the start.
+    let moved = async {
+        loop {
+            let card = panel.recv().await.unwrap().unwrap();
+            assert!(card.panel, "{card:?}");
+            if card.body.contains("0:09 /") || card.body.contains("0:1") {
+                break;
+            }
+        }
+    };
+    let moved = tokio::time::timeout(Duration::from_secs(20), moved).await;
+    moved.expect("the bar moves");
 }
 
 /// Regression: sending a panel takes a moment, and the song could change in it.

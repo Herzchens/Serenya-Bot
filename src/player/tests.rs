@@ -185,7 +185,7 @@ pub(crate) struct Heard {
     /// meanwhile. The tracks must have none of their own.
     patient: bool,
     /// Consume one 20 ms frame every 20 ms, as a voice connection does.
-    realtime: bool,
+    pub(crate) realtime: bool,
     frames: u64,
     /// Read a little of an input, then nothing for a while.
     pub(crate) stalled: bool,

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use limare::MAX_VOLUME;
 use resonare::TrackInfo;
@@ -123,6 +123,26 @@ struct Drawn {
     message: Arc<dyn PanelMessage>,
     play: Option<(u64, u64)>,
     compact: bool,
+    posted: Instant,
+    /// Draws it again when the bar has moved.
+    timer: Option<tokio::task::AbortHandle>,
+}
+
+/// How long a panel may be drawn again just for its bar. Discord refuses most
+/// edits of a message that is an hour old, and the panel needs those it gets.
+const MOVING: Duration = Duration::from_secs(55 * 60);
+
+/// Edits an account spends on the bars of all its panels, in a second. Discord
+/// allows it 50 requests, and the answers to commands come first.
+const MOVES_PER_SECOND: u32 = 10;
+
+/// When a bar of `duration` is drawn again, with `panels` of them in use: about
+/// when it has moved, and never so late that it seems stuck.
+fn next_move(duration: Duration, panels: usize) -> Duration {
+    let fair = u32::try_from(panels).unwrap_or(u32::MAX) / MOVES_PER_SECOND;
+    (duration / SEGMENTS as u32)
+        .clamp(Duration::from_secs(10), Duration::from_secs(30))
+        .max(Duration::from_secs(fair.into()))
 }
 
 /// Lets the announcement of a new track arrive before the panel moves
@@ -778,9 +798,11 @@ impl App {
                 message,
                 play,
                 compact: drawn.is_some_and(|drawn| drawn.compact),
+                posted: Instant::now(),
+                timer: None,
             }),
         });
-        let old = self.panels().insert(caller.guild, panel);
+        let old = self.panels().insert(caller.guild, panel.clone());
         if let Some(old) = old {
             old.drawing.lock().await.message.remove().await;
         }
@@ -804,7 +826,44 @@ impl App {
         });
         if watched.is_err() || !current {
             self.panel_changed(guild);
+        } else if let Ok(mut drawn) = panel.drawing.try_lock() {
+            self.keep_moving(guild, &mut drawn).await;
         }
+        // Otherwise a change is being drawn, which sees to that itself.
+    }
+
+    /// Has the panel drawn again when the bar of what plays has moved. What
+    /// else changes draws it too, and starts this anew.
+    async fn keep_moving(self: &Arc<Self>, guild: u64, drawn: &mut Drawn) {
+        if let Some(timer) = drawn.timer.take() {
+            timer.abort();
+        }
+        let Some(session) = self.session(guild).await else {
+            return;
+        };
+        let moving = session
+            .run(|state, _| {
+                let track = &state.queue.current()?.track;
+                let moves = state.status() == Status::Playing && !track.live;
+                track.duration.filter(|_| moves)
+            })
+            .await;
+        // A closed session plays nothing.
+        let Ok(Some(duration)) = moving else {
+            return;
+        };
+        let wait = next_move(duration, self.panels().len());
+        if drawn.posted.elapsed() + wait > MOVING {
+            return;
+        }
+        let app = Arc::downgrade(self);
+        let timer = crate::logging::spawn(async move {
+            tokio::time::sleep(wait).await;
+            if let Some(app) = app.upgrade() {
+                app.panel_changed(guild);
+            }
+        });
+        drawn.timer = Some(timer.abort_handle());
     }
 
     /// A command was answered in `channel`. A panel there moves below the
@@ -899,6 +958,7 @@ impl App {
                     Some(message) => {
                         drawn.message = message;
                         drawn.compact = compact;
+                        drawn.posted = Instant::now();
                         // One still loading is announced below the panel later.
                         if let Some((play, true)) = playing {
                             drawn.play = Some(play);
@@ -925,7 +985,9 @@ impl App {
             if panels.get(&guild).is_some_and(|p| Arc::ptr_eq(p, &panel)) {
                 panels.remove(&guild);
             }
+            return;
         }
+        self.keep_moving(guild, &mut drawn).await;
     }
 
     /// Runs a command written as its prefix form, so that a control has the
@@ -1132,5 +1194,15 @@ mod tests {
         assert!(!panels.contains(1) && panels.contains(2));
         drop(second);
         assert!(!panels.contains(2));
+    }
+
+    #[test]
+    fn bars_move_in_time_and_share_what_discord_allows() {
+        let after = |seconds, panels| next_move(Duration::from_secs(seconds), panels).as_secs();
+        assert_eq!(after(60, 1), 10);
+        assert_eq!(after(240, 1), 20);
+        assert_eq!(after(36_000, 1), 30);
+        assert_eq!(after(60, 100), 10);
+        assert_eq!(after(60, 3_000), 300);
     }
 }
