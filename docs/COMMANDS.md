@@ -839,6 +839,7 @@ Server settings.
 | `autoplay` | `true` or `false` | Default autoplay |
 | `music_only` | `true` or `false` | Leave out what is not music in YouTube videos |
 | `hints` | `true` or `false` | Tell now and then what else the bot can do |
+| `panel` | `detailed`, `compact` | How much the player panel shows |
 
 ### `/settings reset`
 

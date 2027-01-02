@@ -89,7 +89,28 @@ async fn a_station_is_found_played_and_names_its_song() {
         "{}",
         now.body
     );
-    assert!(now.body.contains("live"), "{}", now.body);
+    assert!(now.body.contains("Live for 0:"), "{}", now.body);
+    // Nothing that only a song has.
+    let fields: Vec<_> = now.fields.iter().map(|(name, _)| name.as_str()).collect();
+    for name in ["Seekable", "Loop", "Autoplay", "Lyrics"] {
+        assert!(!fields.contains(&name), "{fields:?}");
+    }
+    assert_eq!(now.footer, None);
+    let (buttons, menu) = offered(&now);
+    let none = ["rw", "fw", "loop", "shuffle", "autoplay", "lyrics"];
+    assert!(buttons.iter().all(|b| !none.contains(b)), "{buttons:?}");
+    assert!(!menu.contains(&"seek"), "{menu:?}");
+
+    compact_panel(&rig, true).await;
+    let now = rig.say(ALICE, "np").await;
+    assert!(now.body.contains("On air: **Some"), "{}", now.body);
+    let (buttons, menu) = offered(&now);
+    assert_eq!(buttons, ["previous", "pause", "skip", "stop", "queue"]);
+    assert!(menu.contains(&"sleep"), "{menu:?}");
+    assert!(
+        menu.iter().all(|m| *m != "seek" && !none.contains(m)),
+        "{menu:?}"
+    );
     refused(&rig.say(ALICE, "seek 10s").await, "cannot seek");
     rig.say(ALICE, "stop").await;
 }

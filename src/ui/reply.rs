@@ -161,6 +161,8 @@ pub struct Drawn {
     /// How often a redraw had been asked for, which covers what a session does
     /// not know of.
     pub redraws: u64,
+    /// In the short form. One message cannot have both.
+    pub compact: bool,
 }
 
 /// A loading card that is edited into its outcome.

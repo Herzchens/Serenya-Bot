@@ -517,6 +517,7 @@ mod tests {
         assert_eq!(guild.allowed_text_channels, [11, 12]);
         assert_eq!(guild.queue_limit, Some(50));
         assert!(!guild.announce && guild.hints && guild.skip_segments);
+        assert!(!guild.compact_panel);
         let user = store.user_settings(5).await.unwrap();
         assert_eq!(user.vocal_language.as_deref(), Some("ja"));
         assert_eq!(user.filter_profile.as_deref(), Some("{}"));

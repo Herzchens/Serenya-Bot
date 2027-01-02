@@ -605,8 +605,10 @@ impl PanelMessage for ChannelPanel {
     fn show(&self, reply: Reply) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             let mut data = Rendered::from(reply).edited(false);
-            // The flags of a sent message cannot be edited.
-            if let Some(fields) = data.as_object_mut() {
+            // Of the flags of a sent message only that of a card can be given.
+            if data["flags"] == 0
+                && let Some(fields) = data.as_object_mut()
+            {
                 fields.remove("flags");
             }
             let edit = || {

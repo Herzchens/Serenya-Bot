@@ -147,8 +147,11 @@ const V10: &str = "ALTER TABLE stays ADD COLUMN station TEXT;";
 /// How loud an account plays where it stays, in percent.
 const V11: &str = "ALTER TABLE stays ADD COLUMN volume INTEGER NOT NULL DEFAULT 100;";
 
+/// Whether a server wants the short form of the player panel.
+const V12: &str = "ALTER TABLE guild_settings ADD COLUMN compact_panel INTEGER NOT NULL DEFAULT 0;";
+
 /// Append only. Released entries must never change.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 
 pub(crate) fn check_version(conn: &Connection, supported: usize) -> Result<usize> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;

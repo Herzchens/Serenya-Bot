@@ -162,6 +162,9 @@ fn card(reply: &Reply, expired: bool) -> Value {
         parts.push(json!({"type": FILE, "file": {"url": format!("attachment://{}", file.name)}}));
     }
     parts.extend(footer);
+    if reply.panel {
+        parts.push(json!({"type": SEPARATOR_LINE}));
+    }
     parts.extend(reply.rows.iter().map(|r| row(r, expired)));
     json!({"type": CONTAINER, "accent_color": colour(reply.tone), "components": parts})
 }
@@ -555,6 +558,21 @@ mod tests {
         assert_eq!(data["flags"], json!(SILENT));
         assert_eq!(data["embeds"][0]["color"], json!(0xF5B8D0));
         assert_eq!(data["embeds"][0]["fields"][0]["inline"], json!(true));
+    }
+
+    #[test]
+    fn the_short_panel_is_a_card_with_a_line_above_its_controls() {
+        let mut reply = Reply::info("body").row(Row::Buttons(Vec::new()));
+        reply.panel = true;
+        let data = Rendered::from(reply).edited(false);
+        // Without the flag Discord reads the components as those of an embed.
+        assert_eq!(data["flags"], json!(COMPONENTS_V2));
+        let parts = data["components"][0]["components"].as_array().unwrap();
+        let kinds: Vec<_> = parts.iter().map(|part| &part["type"]).collect();
+        assert_eq!(
+            kinds,
+            [&json!(TEXT), &json!(SEPARATOR_LINE), &json!(ACTION_ROW)]
+        );
     }
 
     /// Discord sends the card back with prefix replies and with every press

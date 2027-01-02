@@ -60,6 +60,7 @@ pub struct SessionSettings {
     pub vote_percent: u8,
     pub empty_hold: Duration,
     pub idle_timeout: Duration,
+    pub compact_panel: bool,
 }
 
 impl Default for SessionSettings {
@@ -69,6 +70,7 @@ impl Default for SessionSettings {
             vote_percent: 50,
             empty_hold: Duration::from_secs(10_800),
             idle_timeout: Duration::from_secs(300),
+            compact_panel: false,
         }
     }
 }
@@ -583,6 +585,7 @@ impl SessionState {
                 self.sleeping,
                 self.votes.len(),
                 self.choices,
+                self.settings.compact_panel,
             ),
         )
     }

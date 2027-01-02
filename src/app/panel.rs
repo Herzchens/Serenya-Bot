@@ -28,6 +28,7 @@ use crate::ui::views::{ascii_bar, link_label, name, spoken};
 /// Everything the panel shows about the session, read at one instant.
 struct Snapshot {
     drawn: Drawing,
+    compact: bool,
     entry: Entry,
     position: Duration,
     status: Status,
@@ -121,6 +122,7 @@ pub(crate) struct Panel {
 struct Drawn {
     message: Arc<dyn PanelMessage>,
     play: Option<(u64, u64)>,
+    compact: bool,
 }
 
 /// Lets the announcement of a new track arrive before the panel moves
@@ -156,6 +158,34 @@ const ADVANCED: [(&str, &str); 7] = [
 
 /// Embed fields Discord allows.
 const FIELDS: usize = 25;
+
+/// What the short form of the panel has in its menu, before the advanced
+/// actions. The long form has a button for each.
+const TUCKED: [(&str, &str); 15] = [
+    ("quieter", "btn_quieter"),
+    ("louder", "btn_louder"),
+    ("rw", "btn_rewind"),
+    ("fw", "btn_forward"),
+    ("loop", "btn_loop"),
+    ("autoplay", "autoplay"),
+    ("sleep", "btn_sleep"),
+    ("filters", "btn_filters"),
+    ("lyrics", "btn_lyrics"),
+    ("songinfo", "btn_songinfo"),
+    ("mute", "btn_muted"),
+    ("volume", "btn_volume"),
+    ("favorite", "btn_favorite"),
+    ("shuffle", "btn_shuffle"),
+    ("refresh", "adv_refresh"),
+];
+
+/// What makes no sense for a broadcast.
+fn is_for_songs(action: &str) -> bool {
+    matches!(
+        action,
+        "rw" | "fw" | "seek" | "loop" | "autoplay" | "lyrics" | "shuffle"
+    )
+}
 
 fn yes_no(on: bool) -> String {
     if on {
@@ -310,49 +340,62 @@ impl App {
         let mut louder = self.button("louder", "btn_louder", Secondary);
         quieter.disabled = now.volume == 0;
         louder.disabled = now.volume >= MAX_VOLUME;
-        let advanced = ADVANCED
-            .iter()
+        let live = now.entry.track.live;
+        let tucked = TUCKED.iter().filter(|_| now.compact);
+        let advanced = tucked
+            .filter(|(name, _)| now.seekable || !matches!(*name, "rw" | "fw"))
+            .chain(&ADVANCED)
+            .filter(|(name, _)| !(live && is_for_songs(name)))
             .map(|(name, icon)| Choice {
                 value: (*name).to_owned(),
-                label: crate::language::text(&format!("advanced.{name}"), &[]),
+                label: match TUCKED.iter().any(|(tucked, _)| tucked == name) {
+                    true => crate::language::text(&format!("button.{name}"), &[]),
+                    false => crate::language::text(&format!("advanced.{name}"), &[]),
+                },
                 selected: false,
                 emoji: self.icon(icon),
             })
             .collect();
-        vec![
-            Row::Buttons(vec![
-                previous,
-                rewind,
-                toggle,
-                forward,
-                self.button("skip", "btn_skip", Secondary),
-            ]),
-            Row::Buttons(vec![
-                self.button("shuffle", "btn_shuffle", Secondary),
-                repeat,
-                autoplay,
-                self.button("sleep", "btn_sleep", sleep),
-                self.button("stop", "btn_stop", Danger),
-            ]),
-            Row::Buttons(vec![
-                self.button("favorite", "btn_favorite", Secondary),
-                self.button("queue", "btn_queue", Secondary),
-                self.button("filters", "btn_filters", Secondary),
-                self.button("lyrics", "btn_lyrics", Secondary),
-                self.button("songinfo", "btn_songinfo", Secondary),
-            ]),
-            Row::Buttons(vec![
-                mute,
-                quieter,
-                self.button("volume", "btn_volume", Secondary),
-                louder,
-                self.button("refresh", "adv_refresh", Secondary),
-            ]),
-            Row::Select {
-                action: format!("{PLAYER_MENU}{picked}"),
-                placeholder: tr!("advanced.placeholder"),
-                choices: advanced,
+        let menu = Row::Select {
+            action: format!("{PLAYER_MENU}{picked}"),
+            placeholder: if now.compact {
+                tr!("panel.more")
+            } else {
+                tr!("advanced.placeholder")
             },
+            choices: advanced,
+        };
+        let skip = self.button("skip", "btn_skip", Secondary);
+        let shuffle = self.button("shuffle", "btn_shuffle", Secondary);
+        let sleep = self.button("sleep", "btn_sleep", sleep);
+        let stop = self.button("stop", "btn_stop", Danger);
+        let favorite = self.button("favorite", "btn_favorite", Secondary);
+        let queue = self.button("queue", "btn_queue", Secondary);
+        let filters = self.button("filters", "btn_filters", Secondary);
+        let songinfo = self.button("songinfo", "btn_songinfo", Secondary);
+        let volume = self.button("volume", "btn_volume", Secondary);
+        let refresh = self.button("refresh", "adv_refresh", Secondary);
+        if now.compact {
+            return vec![
+                Row::Buttons(vec![previous, toggle, skip, stop, queue]),
+                menu,
+            ];
+        }
+        if live {
+            return vec![
+                Row::Buttons(vec![previous, toggle, skip, sleep, stop]),
+                Row::Buttons(vec![favorite, queue, filters, songinfo, refresh]),
+                Row::Buttons(vec![mute, quieter, volume, louder]),
+                menu,
+            ];
+        }
+        let lyrics = self.button("lyrics", "btn_lyrics", Secondary);
+        vec![
+            Row::Buttons(vec![previous, rewind, toggle, forward, skip]),
+            Row::Buttons(vec![shuffle, repeat, autoplay, sleep, stop]),
+            Row::Buttons(vec![favorite, queue, filters, lyrics, songinfo]),
+            Row::Buttons(vec![mute, quieter, volume, louder, refresh]),
+            menu,
         ]
     }
 }
@@ -374,7 +417,9 @@ impl App {
                         play: (entry.id.0, state.play_number()),
                         changes: state.changes,
                         redraws,
+                        compact: state.settings.compact_panel,
                     },
+                    compact: state.settings.compact_panel,
                     position: if let Some(target) = state.seeking() {
                         target
                     } else if status == Status::Held {
@@ -463,23 +508,15 @@ impl App {
         }
         // An unknown length is not the same as a live stream.
         let mut progress = match track.duration {
-            None if !track.live => format_time(now.position),
-            duration => self.progress(now.position, duration.filter(|_| !track.live)),
+            _ if track.live => tr!("panel.live", time = format_time(now.position)),
+            None => format_time(now.position),
+            duration => self.progress(now.position, duration),
         };
         let left_out = now.left_out.as_secs_f64().round() as u64;
         if left_out > 0 {
             progress.push_str(&tr!("panel.left_out", seconds = left_out));
         }
         let cover = now.on_air.as_ref().and_then(|song| song.cover.clone());
-        let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
-            .title(truncate(name(track), 200))
-            .thumbnail(cover.or_else(|| track.artwork.clone()))
-            .embed();
-        card.panel = true;
-        card.drawn = Some(now.drawn);
-        if linkable(&track.url) {
-            card.url = Some(track.url.clone());
-        }
 
         // The provider's emoji and name, linking to the recording where the
         // link is that provider's own.
@@ -501,6 +538,96 @@ impl App {
             Some(icon) => format!("{icon} {text}"),
             None => text,
         };
+        let speed = super::audio::speed(&profile);
+        let filters = super::audio::labels(&profile);
+        let cover = cover.or_else(|| track.artwork.clone());
+        let rows = self.controls(&now, self.picked(caller.guild));
+        let waiting = counted(now.waiting as u64, "waiting_track");
+        let next = now.next.as_ref().map(|next| {
+            let title = link_label(name(next), 100);
+            if linkable(&next.url) {
+                format!("{}[{title}]({})", self.source_icon(next.provider), next.url)
+            } else {
+                title
+            }
+        });
+        if now.compact {
+            let mut from = provider(source);
+            if source != track.provider {
+                let asked = provider(track.provider);
+                from = format!("{from} · {}: {asked}", tr!("field.requested_from"));
+            }
+            let mut lines = vec![body, progress, from];
+            if let Some(channel) = now.channel {
+                let listeners = counted(now.listeners as u64, "listening");
+                lines.push(marked("btn_sound", format!("<#{channel}> · {listeners}")));
+            }
+            let mut asked = tr!("panel.requested_by", who = who);
+            if let Some(owner) = now.owner.filter(|o| *o != now.entry.requester) {
+                asked.push_str(&format!(" · {}: <@{owner}>", tr!("field.owner")));
+            }
+            lines.push(asked);
+            if let Some(next) = next {
+                lines.push(format!("{}: {next}", tr!("field.next")));
+            }
+            lines.retain(|line| !line.is_empty());
+            let mut small = vec![
+                format!("{} kbps", quality.bitrate_kbps()),
+                format!(
+                    "{} {}",
+                    tr!("field.volume"),
+                    tr!("value.volume", percent = now.volume)
+                ),
+            ];
+            if !track.live && now.repeat != LoopMode::Off {
+                small.push(format!("{}: {}", tr!("field.loop"), loop_mode(now.repeat)));
+            }
+            if !track.live && now.autoplay {
+                small.push(tr!("field.autoplay"));
+            }
+            if now.stay {
+                small.push(tr!("field.stay"));
+            }
+            if now.sleeping {
+                small.push(tr!("field.sleep"));
+            }
+            if let Some(speed) = speed {
+                small.push(tr!("value.speed", speed = speed));
+            }
+            small.extend(filters);
+            if let Some((have, need)) = now.vote {
+                let votes = tr!("value.vote", have = have, need = need);
+                small.push(format!("{} {votes}", tr!("field.vote")));
+            }
+            if now.waiting > 0 {
+                small.push(waiting);
+                if !now.waiting_time.is_zero() {
+                    small.push(spoken(now.waiting_time));
+                }
+            }
+            let mut title = link_label(name(track), 200);
+            if linkable(&track.url) {
+                title = format!("[{title}]({})", track.url);
+            }
+            let mut card = Reply::info(lines.join("\n"))
+                .title(title)
+                .thumbnail(cover)
+                .footer(small.join(" · "));
+            card.panel = true;
+            card.drawn = Some(now.drawn);
+            card.rows = rows;
+            return Ok(card);
+        }
+        let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
+            .title(truncate(name(track), 200))
+            .thumbnail(cover)
+            .embed();
+        card.panel = true;
+        card.drawn = Some(now.drawn);
+        if linkable(&track.url) {
+            card.url = Some(track.url.clone());
+        }
+
         let mut fields = vec![
             (tr!("field.requester"), who),
             (tr!("field.source"), provider(source)),
@@ -509,10 +636,11 @@ impl App {
             fields.push((tr!("field.requested_from"), provider(track.provider)));
             fields.push((tr!("field.match"), tr!("value.matched")));
         }
-        if self.services.lyrics.is_none() {
-            fields.push((tr!("field.lyrics"), tr!("value.disabled")));
-        } else if !track.live {
-            let lyrics = self.sung_in(caller.guild, track).text();
+        if !track.live {
+            let lyrics = match &self.services.lyrics {
+                Some(_) => self.sung_in(caller.guild, track).text(),
+                None => tr!("value.disabled"),
+            };
             fields.push((tr!("field.lyrics"), lyrics));
         }
         if let Some(language) = &track.language {
@@ -530,13 +658,17 @@ impl App {
             tr!("field.volume"),
             tr!("value.volume", percent = now.volume),
         ));
-        fields.push((tr!("field.seekable"), yes_no(now.seekable)));
+        if !track.live {
+            fields.push((tr!("field.seekable"), yes_no(now.seekable)));
+        }
         if let Some(isrc) = &track.isrc {
             fields.push((tr!("field.isrc"), escape(isrc)));
         }
-        fields.push((tr!("field.loop"), loop_mode(now.repeat)));
-        let autoplay = on_off(now.autoplay);
-        fields.push((tr!("field.autoplay"), marked("autoplay", autoplay)));
+        if !track.live {
+            fields.push((tr!("field.loop"), loop_mode(now.repeat)));
+            let autoplay = on_off(now.autoplay);
+            fields.push((tr!("field.autoplay"), marked("autoplay", autoplay)));
+        }
         if let Some(channel) = now.channel {
             fields.push((tr!("field.channel"), format!("<#{channel}>")));
             fields.push((tr!("field.listeners"), now.listeners.to_string()));
@@ -553,10 +685,9 @@ impl App {
         if now.sleeping {
             fields.push((tr!("field.sleep"), tr!("value.on")));
         }
-        if let Some(speed) = super::audio::speed(&profile) {
+        if let Some(speed) = speed {
             fields.push((tr!("field.speed"), tr!("value.speed", speed = speed)));
         }
-        let filters = super::audio::labels(&profile);
         if !filters.is_empty() {
             fields.push((tr!("field.filters"), filters.join(", ")));
         }
@@ -566,24 +697,15 @@ impl App {
                 tr!("value.vote", have = have, need = need),
             ));
         }
-        if let Some(next) = &now.next {
-            let title = link_label(name(next), 100);
-            let title = if linkable(&next.url) {
-                format!("{}[{title}]({})", self.source_icon(next.provider), next.url)
-            } else {
-                title
-            };
-            fields.push((tr!("field.next"), title));
+        if let Some(next) = next {
+            fields.push((tr!("field.next"), next));
         }
         card.fields = in_pairs(fields);
-        card = card.footer(tr!(
-            "card.summary",
-            waiting = counted(now.waiting as u64, "waiting_track"),
-            time = spoken(now.waiting_time)
-        ));
-        for row in self.controls(&now, self.picked(caller.guild)) {
-            card = card.row(row);
+        if !track.live || now.waiting > 0 {
+            let time = spoken(now.waiting_time);
+            card = card.footer(tr!("card.summary", waiting = waiting, time = time));
         }
+        card.rows = rows;
         Ok(card)
     }
 
@@ -628,7 +750,11 @@ impl App {
             queued: AtomicBool::new(false),
             covered: AtomicBool::new(false),
             picked: AtomicU32::new(picked),
-            drawing: tokio::sync::Mutex::new(Drawn { message, play }),
+            drawing: tokio::sync::Mutex::new(Drawn {
+                message,
+                play,
+                compact: drawn.is_some_and(|drawn| drawn.compact),
+            }),
         });
         let old = self.panels().insert(caller.guild, panel);
         if let Some(old) = old {
@@ -743,21 +869,26 @@ impl App {
         let moves = moves | panel.covered.swap(false, Ordering::AcqRel);
         let over = self.session(guild).await.is_none();
         let shown = match self.now_playing(panel.caller).await {
-            Ok(card) if card.embed && moves => match drawn.message.repost(card.clone()).await {
-                Some(message) => {
-                    drawn.message = message;
-                    // One still loading is announced below the panel later.
-                    if let Some((play, true)) = playing {
-                        drawn.play = Some(play);
+            Ok(card) if card.panel && (moves || card.embed == drawn.compact) => {
+                let compact = !card.embed;
+                match drawn.message.repost(card.clone()).await {
+                    Some(message) => {
+                        drawn.message = message;
+                        drawn.compact = compact;
+                        // One still loading is announced below the panel later.
+                        if let Some((play, true)) = playing {
+                            drawn.play = Some(play);
+                        }
+                        true
                     }
-                    true
+                    // Then it stays current where it is.
+                    None => drawn.message.show(card).await,
                 }
-                // Then it stays current where it is.
-                None => drawn.message.show(card).await,
-            },
-            Ok(card) if card.embed => drawn.message.show(card).await,
+            }
+            Ok(card) if card.panel => drawn.message.show(card).await,
             // Nothing playing: the panel waits, without controls, for the
             // next track of the session.
+            Ok(card) if drawn.compact => drawn.message.show(card).await,
             Ok(card) => drawn.message.show(card.embed()).await,
             Err(_) => false,
         };
@@ -792,7 +923,7 @@ impl App {
             return Ok(reply);
         }
         let panel = self.now_playing(caller).await?;
-        if !panel.embed {
+        if !panel.panel {
             return Ok(reply);
         }
         let command = line.split(' ').next().unwrap_or(line);
@@ -889,6 +1020,16 @@ impl App {
             return self
                 .save_current(caller, value.parse::<PlaylistId>()?)
                 .await;
+        }
+        if TUCKED.iter().any(|(name, _)| name == value) {
+            let name = match value.as_str() {
+                "mute" => {
+                    let silent = self.control(caller, |state, _, _| Ok(state.volume() == 0));
+                    if silent.await? { "unmute" } else { "mute" }
+                }
+                name => name,
+            };
+            return self.press_control(caller, name).await;
         }
         let line = match value.as_str() {
             "seek" => {

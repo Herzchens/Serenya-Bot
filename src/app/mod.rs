@@ -446,6 +446,7 @@ impl App {
             vote_percent: guild.vote_ratio_percent.unwrap_or(50),
             empty_hold: Duration::from_secs(guild.effective_empty_hold_seconds(&limits)),
             idle_timeout: Duration::from_secs(guild.effective_idle_timeout_seconds(&limits)),
+            compact_panel: guild.compact_panel,
         }
     }
 

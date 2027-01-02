@@ -431,7 +431,7 @@ LRCLIB, NetEase, QQ Music and KuGou are enabled by default in Resonare's lyrics 
 
 ## Discord interface
 
-Controls are embedded in Discord messages. The player brings together transport controls, playback progress, recording details, effects and library actions. The queue, search selection and filter panel expose their own context-sensitive controls.
+Controls are embedded in Discord messages. The player brings together transport controls, playback progress, recording details, effects and library actions. Server admins can choose a shorter player with `/settings guild panel:compact`: the basic buttons stay, and the rest moves into its menu. The queue, search selection and filter panel expose their own context-sensitive controls.
 
 | Surface | Entry point | What you can do |
 | --- | --- | --- |

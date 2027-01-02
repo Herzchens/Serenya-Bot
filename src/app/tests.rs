@@ -1163,6 +1163,82 @@ async fn the_panel_follows_changes_made_elsewhere() {
     }
 }
 
+/// The names of the buttons of a panel and of what its menu has.
+fn offered(card: &Reply) -> (Vec<&str>, Vec<&str>) {
+    let (mut buttons, mut menu) = (Vec::new(), Vec::new());
+    for row in &card.rows {
+        match row {
+            Row::Buttons(row) => buttons.extend(row.iter().map(|b| {
+                let name = b.action.strip_prefix("control:");
+                name.expect("a control")
+            })),
+            Row::Select { choices, .. } | Row::Toggles { choices, .. } => {
+                menu.extend(choices.iter().map(|c| c.value.as_str()));
+            }
+        }
+    }
+    (buttons, menu)
+}
+
+async fn compact_panel(rig: &Rig, compact: bool) {
+    let form = if compact { "compact" } else { "detailed" };
+    let options = [("panel", form)];
+    let reply = library::slash(rig, library::admin(ALICE), "settings guild", &options).await;
+    let shown = reply.fields.iter().find(|(name, _)| name == "Player panel");
+    assert_eq!(shown.map(|(_, value)| value.as_str()), Some(form));
+}
+
+/// One message cannot have both forms, so the panel is sent anew.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_can_choose_a_compact_panel_that_still_does_everything() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let detailed = rig.say(ALICE, "np").await;
+    let (every_button, mut every) = offered(&detailed);
+    every.extend(every_button);
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    rig.app
+        .keep_panel(caller(ALICE), Arc::new(Shown(sender)), detailed.drawn)
+        .await;
+    compact_panel(&rig, true).await;
+    while drawn(&mut panel).await.is_some() {}
+    let card = drawn(&mut panel).await.unwrap();
+    assert!(card.panel && !card.embed, "{card:?}");
+
+    let (buttons, menu) = offered(&card);
+    assert_eq!(buttons, ["previous", "resume", "skip", "stop", "queue"]);
+    for name in &every {
+        assert!(buttons.contains(name) || menu.contains(name), "{name}");
+    }
+    for told in [
+        "0:00 / ",
+        "Direct link",
+        "<#100>",
+        &format!("<@{ALICE}>"),
+        "Next Track: two",
+    ] {
+        assert!(card.body.contains(told), "{told} in {}", card.body);
+    }
+    let small = card.footer.as_deref().unwrap();
+    assert!(small.contains("kbps") && small.contains("100%"), "{small}");
+
+    let expired = crate::tr!("body.expired");
+    for name in menu.iter().filter(|name| **name != "leave") {
+        let reply = rig
+            .app
+            .component(caller(ALICE), "advanced:player:0", &[(*name).to_owned()])
+            .await;
+        assert_ne!(reply.body, expired, "{name}");
+    }
+
+    compact_panel(&rig, false).await;
+    loop {
+        if drawn(&mut panel).await.is_some_and(|card| card.embed) {
+            break;
+        }
+    }
+}
+
 /// Regression: sending a panel takes a moment, and the song could change in it.
 /// The panel then counted as one of the new song while it showed the old one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

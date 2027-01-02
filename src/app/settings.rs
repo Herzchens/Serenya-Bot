@@ -112,6 +112,14 @@ fn guild_reply(settings: &GuildSettings, prefix: &str) -> Reply {
         .field(tr!("settings.autoplay"), on(settings.default_autoplay))
         .field(tr!("settings.music_only"), on(settings.skip_segments))
         .field(tr!("settings.hints"), on(settings.hints))
+        .field(
+            tr!("settings.panel"),
+            if settings.compact_panel {
+                tr!("settings.panel_compact")
+            } else {
+                tr!("settings.panel_detailed")
+            },
+        )
 }
 
 /// `all`, or IDs and mentions separated by spaces or commas.
@@ -218,6 +226,7 @@ impl App {
         let autoplay = invocation.boolean("autoplay");
         let music_only = invocation.boolean("music_only");
         let hints = invocation.boolean("hints");
+        let compact = invocation.text("panel").map(|form| form == "compact");
         let updated = store
             .update_guild_settings(caller.guild, move |s| {
                 s.prefix = new_prefix.or(s.prefix.take());
@@ -232,6 +241,7 @@ impl App {
                 s.default_autoplay = autoplay.unwrap_or(s.default_autoplay);
                 s.skip_segments = music_only.unwrap_or(s.skip_segments);
                 s.hints = hints.unwrap_or(s.hints);
+                s.compact_panel = compact.unwrap_or(s.compact_panel);
             })
             .await?;
         self.apply_settings(caller.guild, &updated).await?;
