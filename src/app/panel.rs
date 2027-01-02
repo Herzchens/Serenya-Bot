@@ -242,6 +242,25 @@ fn in_pairs(fields: Vec<(String, String)>) -> Vec<(String, String)> {
     out
 }
 
+impl Snapshot {
+    /// What the menu calls `name`. An entry has no colour of its own, so one
+    /// that is switched on carries it, as its button does in the long form.
+    fn label(&self, name: &str) -> String {
+        let (name, mark) = match name {
+            "mute" if self.volume == 0 => ("unmute", " 🔴"),
+            "mute" => (name, " 🟢"),
+            "loop" if self.repeat != LoopMode::Off => (name, " 🟢"),
+            "autoplay" if self.autoplay => (name, " 🟢"),
+            "sleep" if self.sleeping => (name, " 🟢"),
+            "247" if self.stay => (name, " 🟢"),
+            _ => (name, ""),
+        };
+        let tucked = name == "unmute" || TUCKED.iter().any(|(tucked, _)| *tucked == name);
+        let kind = if tucked { "button" } else { "advanced" };
+        format!("{}{mark}", language::text(&format!("{kind}.{name}"), &[]))
+    }
+}
+
 impl App {
     pub(super) fn icon(&self, name: &str) -> Option<String> {
         self.services.emoji(self.platform.application_id(), name)
@@ -262,6 +281,15 @@ impl App {
             return tr!("queue.live_position", time = format_time(position));
         };
         let ratio = (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+        let times = format!(
+            "{} / {}",
+            format_time(position.min(duration)),
+            format_time(duration)
+        );
+        format!("{}\n{times}", self.bar(ratio))
+    }
+
+    fn bar(&self, ratio: f64) -> String {
         let at = ((ratio * SEGMENTS as f64) as usize).min(SEGMENTS - 1);
         let custom: Option<String> = (0..SEGMENTS)
             .map(|i| {
@@ -275,15 +303,7 @@ impl App {
                 self.icon(part)
             })
             .collect();
-        let times = format!(
-            "{} / {}",
-            format_time(position.min(duration)),
-            format_time(duration)
-        );
-        match custom {
-            Some(bar) => format!("{bar}\n{times}"),
-            None => format!("{}\n{times}", ascii_bar(at, SEGMENTS)),
-        }
+        custom.unwrap_or_else(|| ascii_bar(at, SEGMENTS))
     }
 
     /// Gives the actions of the other cards their icons too.
@@ -346,12 +366,11 @@ impl App {
             .filter(|(name, _)| now.seekable || !matches!(*name, "rw" | "fw"))
             .chain(&ADVANCED)
             .filter(|(name, _)| !(live && is_for_songs(name)))
+            // That one has a button then.
+            .filter(|(name, _)| !(live && !now.compact && *name == "leave"))
             .map(|(name, icon)| Choice {
                 value: (*name).to_owned(),
-                label: match TUCKED.iter().any(|(tucked, _)| tucked == name) {
-                    true => crate::language::text(&format!("button.{name}"), &[]),
-                    false => crate::language::text(&format!("advanced.{name}"), &[]),
-                },
+                label: now.label(name),
                 selected: false,
                 emoji: self.icon(icon),
             })
@@ -382,10 +401,12 @@ impl App {
             ];
         }
         if live {
+            // A broadcast has no end that the bot would leave after.
+            let leave = self.button("leave", "adv_leave", Danger);
             return vec![
                 Row::Buttons(vec![previous, toggle, skip, sleep, stop]),
                 Row::Buttons(vec![favorite, queue, filters, songinfo, refresh]),
-                Row::Buttons(vec![mute, quieter, volume, louder]),
+                Row::Buttons(vec![mute, quieter, volume, louder, leave]),
                 menu,
             ];
         }
@@ -508,7 +529,7 @@ impl App {
         }
         // An unknown length is not the same as a live stream.
         let mut progress = match track.duration {
-            _ if track.live => tr!("panel.live", time = format_time(now.position)),
+            _ if track.live => format!("{}\n{}", self.bar(1.0), tr!("panel.live")),
             None => format_time(now.position),
             duration => self.progress(now.position, duration),
         };
@@ -552,33 +573,34 @@ impl App {
             }
         });
         if now.compact {
-            let mut from = provider(source);
+            let mut lines = vec![body, progress];
+            // The title has the icon of where the song was asked for.
             if source != track.provider {
-                let asked = provider(track.provider);
-                from = format!("{from} · {}: {asked}", tr!("field.requested_from"));
+                lines.push(format!("{}: {}", tr!("field.source"), provider(source)));
             }
-            let mut lines = vec![body, progress, from];
-            if let Some(channel) = now.channel {
-                let listeners = counted(now.listeners as u64, "listening");
-                lines.push(marked("btn_sound", format!("<#{channel}> · {listeners}")));
-            }
-            let mut asked = tr!("panel.requested_by", who = who);
+            let volume = tr!("value.volume", percent = now.volume);
+            let volume = format!("{}: {volume}", tr!("field.volume"));
+            lines.push(match now.channel {
+                Some(channel) => format!("{}: <#{channel}> · {volume}", tr!("panel.voice")),
+                None => volume,
+            });
+            lines.push(format!(
+                "{} · {}: {} kbps",
+                tr!("panel.requested_by", who = who),
+                tr!("panel.quality"),
+                quality.bitrate_kbps()
+            ));
             if let Some(owner) = now.owner.filter(|o| *o != now.entry.requester) {
-                asked.push_str(&format!(" · {}: <@{owner}>", tr!("field.owner")));
+                lines.push(format!("{}: <@{owner}>", tr!("field.owner")));
             }
-            lines.push(asked);
+            if !filters.is_empty() {
+                lines.push(format!("{}: {}", tr!("panel.filters"), filters.join(", ")));
+            }
             if let Some(next) = next {
                 lines.push(format!("{}: {next}", tr!("field.next")));
             }
             lines.retain(|line| !line.is_empty());
-            let mut small = vec![
-                format!("{} kbps", quality.bitrate_kbps()),
-                format!(
-                    "{} {}",
-                    tr!("field.volume"),
-                    tr!("value.volume", percent = now.volume)
-                ),
-            ];
+            let mut small = Vec::new();
             if !track.live && now.repeat != LoopMode::Off {
                 small.push(format!("{}: {}", tr!("field.loop"), loop_mode(now.repeat)));
             }
@@ -594,7 +616,6 @@ impl App {
             if let Some(speed) = speed {
                 small.push(tr!("value.speed", speed = speed));
             }
-            small.extend(filters);
             if let Some((have, need)) = now.vote {
                 let votes = tr!("value.vote", have = have, need = need);
                 small.push(format!("{} {votes}", tr!("field.vote")));
@@ -609,10 +630,13 @@ impl App {
             if linkable(&track.url) {
                 title = format!("[{title}]({})", track.url);
             }
-            let mut card = Reply::info(lines.join("\n"))
-                .title(title)
-                .thumbnail(cover)
-                .footer(small.join(" · "));
+            if track.provider != resonare::ProviderId::Direct {
+                title.insert_str(0, &self.source_icon(track.provider));
+            }
+            let mut card = Reply::info(lines.join("\n")).title(title).thumbnail(cover);
+            if !small.is_empty() {
+                card = card.footer(small.join(" · "));
+            }
             card.panel = true;
             card.drawn = Some(now.drawn);
             card.rows = rows;
@@ -1000,6 +1024,7 @@ impl App {
                     })
                     .private())
             }
+            "leave" => Ok(by(caller, self.run_line(caller, name).await?)),
             "favorite" => Ok(self.run_line(caller, "favorite add").await?.private()),
             "filters" => Ok(self.run_line(caller, "filter panel").await?.private()),
             "queue" | "lyrics" | "songinfo" => self.run_line(caller, name).await,

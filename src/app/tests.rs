@@ -1238,15 +1238,26 @@ async fn a_server_can_choose_a_compact_panel_that_still_does_everything() {
     }
     for told in [
         "0:00 / ",
-        "Direct link",
-        "<#100>",
-        &format!("<@{ALICE}>"),
+        "Voice: <#100> · Volume: 100%",
+        &format!("Requested by: <@{ALICE}> · Quality: "),
         "Next Track: two",
     ] {
         assert!(card.body.contains(told), "{told} in {}", card.body);
     }
-    let small = card.footer.as_deref().unwrap();
-    assert!(small.contains("kbps") && small.contains("100%"), "{small}");
+    let label = |card: &Reply, name: &str| {
+        let Some(Row::Select { choices, .. }) = card.rows.last() else {
+            panic!("a menu");
+        };
+        let choice = choices.iter().find(|c| c.value == name);
+        choice.expect("the entry").label.clone()
+    };
+    assert_eq!(label(&card, "mute"), "Mute 🟢");
+    assert_eq!(label(&card, "loop"), "Loop");
+    rig.say(ALICE, "volume 0").await;
+    rig.say(ALICE, "loop track").await;
+    let silent = rig.say(ALICE, "np").await;
+    assert_eq!(label(&silent, "mute"), "Unmute 🔴");
+    assert_eq!(label(&silent, "loop"), "Loop 🟢");
 
     let expired = crate::tr!("body.expired");
     for name in menu.iter().filter(|name| **name != "leave") {
