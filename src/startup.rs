@@ -218,6 +218,7 @@ pub async fn services(config: &Config) -> Result<Services, StartError> {
         segments,
         timings: Default::default(),
         playing_from: Default::default(),
+        listen_moe: Default::default(),
         recovery: Default::default(),
         load: Default::default(),
         panels: Default::default(),

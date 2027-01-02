@@ -16,7 +16,7 @@ use crate::commands::registry::prefix_words;
 use crate::domain::input::format_time;
 use crate::domain::queue::{Entry, LoopMode};
 use crate::language;
-use crate::session::state::Status;
+use crate::session::state::{OnAir, Status};
 use crate::tr;
 use crate::ui::events::Event;
 use crate::ui::reply::{
@@ -37,7 +37,7 @@ struct Snapshot {
     stay: bool,
     sleeping: bool,
     seekable: bool,
-    on_air: Option<String>,
+    on_air: Option<OnAir>,
     advert: bool,
     left_out: Duration,
     has_previous: bool,
@@ -391,7 +391,7 @@ impl App {
                     has_previous: state.queue.history().next().is_some(),
                     vote: state.skip_vote(),
                     seekable: state.is_seekable() && !entry.track.live,
-                    on_air: state.on_air().map(str::to_owned),
+                    on_air: state.on_air().cloned(),
                     advert: state.has_advert(),
                     left_out: state.left_out(),
                     channel: state.channel,
@@ -454,8 +454,8 @@ impl App {
             body.push('\n');
             body.push_str(&escape(&truncate(album, 200)));
         }
-        if let Some(title) = &now.on_air {
-            let title = escape(&truncate(title, 200));
+        if let Some(song) = &now.on_air {
+            let title = escape(&truncate(&song.title, 200));
             body.push_str(&tr!("radio.on_air", title = title));
         }
         if now.advert {
@@ -470,9 +470,10 @@ impl App {
         if left_out > 0 {
             progress.push_str(&tr!("panel.left_out", seconds = left_out));
         }
+        let cover = now.on_air.as_ref().and_then(|song| song.cover.clone());
         let mut card = Reply::info(format!("{body}\n\n{progress}").trim().to_owned())
             .title(truncate(name(track), 200))
-            .thumbnail(track.artwork.clone())
+            .thumbnail(cover.or_else(|| track.artwork.clone()))
             .embed();
         card.panel = true;
         card.drawn = Some(now.drawn);

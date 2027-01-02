@@ -6,6 +6,7 @@ mod ahead;
 mod autoplay;
 pub mod filters;
 pub mod hints;
+pub mod listen_moe;
 mod load;
 mod segments;
 mod smart;
@@ -37,7 +38,7 @@ use crate::domain::queue::{EntryId, NewEntry};
 use crate::language::{self, Tongue};
 use crate::logging::requests::public_link;
 use crate::session::actor::{Backend, SessionHandle};
-use crate::session::state::{Effect, FailureKind, StartRequest, Suggestion, Taste};
+use crate::session::state::{Effect, FailureKind, OnAir, StartRequest, Suggestion, Taste};
 use crate::ui::events::Event;
 use crate::ui::reasons::{self, Why};
 use crate::ui::reply::Reply;
@@ -108,6 +109,7 @@ pub struct Services {
     pub segments: Option<Arc<Segments>>,
     pub timings: timings::Timings,
     pub playing_from: PlayingFrom,
+    pub listen_moe: listen_moe::ListenMoe,
     pub recovery: crate::recovery::Recovery,
     pub load: Arc<Load>,
     /// The panels in use, of every account.
@@ -356,6 +358,8 @@ struct Loaded {
     pipeline: Prepared,
     filters: Option<FilterControl>,
     provider: ProviderId,
+    /// The station, where its titles come from elsewhere than the stream.
+    station: Option<listen_moe::Station>,
     bitrate: u32,
     notices: Vec<Reply>,
     /// Another recording of the track than the requested one is what plays.
@@ -975,6 +979,7 @@ impl Worker {
                 provider: loaded.provider,
                 recording: recording.clone(),
                 from: loaded.start,
+                station: loaded.station,
             },
         );
         let asking = self.await_segments(request.generation, loaded.pending, true);
@@ -1335,6 +1340,7 @@ async fn open(
     let source = resolution.source;
     let recording = resolution.track;
     let provider = source.provider;
+    let station = services.listen_moe.station(&source.url);
     let resolve_ms = asked.elapsed().as_millis();
     // The video that plays may be another one than the link leads to.
     if (recording.provider, &recording.id) != (entry.track.provider, &entry.track.id) {
@@ -1442,6 +1448,7 @@ async fn open(
         pipeline,
         filters: control,
         provider,
+        station,
         bitrate,
         notices,
         substituted: resolution.substituted,
@@ -1470,6 +1477,7 @@ struct Origin {
     provider: ProviderId,
     recording: Arc<TrackInfo>,
     from: Duration,
+    station: Option<listen_moe::Station>,
 }
 
 /// Each title of a station edits the panel, so of those that come faster than
@@ -1479,22 +1487,42 @@ const TITLE_PAUSE: Duration = Duration::from_secs(10);
 /// Reports what the pipeline does back to the session.
 async fn watch(mut watch: Watch) {
     let generation = watch.generation;
-    let mut title = None;
+    let mut title: Option<OnAir> = None;
+    // What the stream itself says, which it does not repeat.
+    let mut told = OnAir::default();
     let mut quiet_until = tokio::time::Instant::now();
+    let station = watch.origin.station;
+    let mut news = station.map(|station| watch.services.listen_moe.follow(station));
     loop {
         let event = tokio::select! {
             biased;
             event = watch.events.recv() => match event {
-                Some(PipelineEvent::Title(newer)) => {
-                    title = Some(newer);
-                    continue;
-                }
                 Some(event) => event,
                 None => break,
             },
+            song = async {
+                let Some(news) = &mut news else {
+                    return std::future::pending().await;
+                };
+                if news.changed().await.is_err() {
+                    return std::future::pending().await;
+                }
+                news.borrow_and_update().clone()
+            } => {
+                // These are minutes apart.
+                quiet_until = tokio::time::Instant::now();
+                title = Some(song.unwrap_or_else(|| told.clone()));
+                continue;
+            }
             () = tokio::time::sleep_until(quiet_until), if title.is_some() => {
                 quiet_until = tokio::time::Instant::now() + TITLE_PAUSE;
-                PipelineEvent::Title(title.take().unwrap_or_default())
+                let song = title.take().unwrap_or_default();
+                // A closed session has no panel.
+                let _ = watch
+                    .session
+                    .post(move |state, _| state.on_title(generation, song))
+                    .await;
+                continue;
             }
         };
         // A closed session needs no further reports.
@@ -1520,11 +1548,13 @@ async fn watch(mut watch: Watch) {
                     })
                     .await
             }
-            PipelineEvent::Title(title) => {
-                watch
-                    .session
-                    .post(move |state, _| state.on_title(generation, title))
-                    .await
+            PipelineEvent::Title(newer) => {
+                // The station itself knows better.
+                told = newer.into();
+                if news.as_ref().is_none_or(|news| news.borrow().is_none()) {
+                    title = Some(told.clone());
+                }
+                continue;
             }
             PipelineEvent::Finished { position } => {
                 let listened = GuildStats {

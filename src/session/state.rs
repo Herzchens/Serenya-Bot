@@ -230,6 +230,19 @@ pub enum Status {
     Held,
 }
 
+/// The song a station plays.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnAir {
+    pub title: String,
+    pub cover: Option<String>,
+}
+
+impl From<String> for OnAir {
+    fn from(title: String) -> Self {
+        Self { title, cover: None }
+    }
+}
+
 #[derive(Debug)]
 pub struct SessionState {
     pub queue: Queue,
@@ -275,7 +288,7 @@ pub struct SessionState {
     server_muted: bool,
     seekable: bool,
     /// What a broadcaster says it plays now.
-    on_air: Option<String>,
+    on_air: Option<OnAir>,
     /// A live stream has an advertisement now.
     advert: bool,
     /// How much of the track is left out because it is not music.
@@ -835,9 +848,9 @@ impl SessionState {
     }
 
     /// The broadcaster of `generation` plays something else now.
-    pub fn on_title(&mut self, generation: u64, title: String) {
+    pub fn on_title(&mut self, generation: u64, song: OnAir) {
         if generation == self.generation {
-            self.on_air = Some(title).filter(|title| !title.is_empty());
+            self.on_air = Some(song).filter(|song| !song.title.is_empty());
         }
     }
 
@@ -867,8 +880,8 @@ impl SessionState {
         self.left_out
     }
 
-    pub fn on_air(&self) -> Option<&str> {
-        self.on_air.as_deref()
+    pub fn on_air(&self) -> Option<&OnAir> {
+        self.on_air.as_ref()
     }
 
     /// What may overlap the end of the playing entry, if anything.

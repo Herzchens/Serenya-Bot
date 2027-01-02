@@ -935,7 +935,7 @@ fn going_back_never_exceeds_the_queue_limit() {
 fn a_new_title_on_air_is_shown() {
     let mut s = playing(&[ALICE], &[("station", ALICE)]);
     let shown = s.fingerprint();
-    s.on_title(s.generation, "Some Song".into());
+    s.on_title(s.generation, "Some Song".to_owned().into());
     assert!(s.fingerprint() != shown);
 }
 

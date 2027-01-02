@@ -287,7 +287,7 @@ Serenya combines playback, discovery, library management and administration in o
 - **Multi-provider discovery:** search tracks, albums, artists, playlists and videos where the selected provider supports them. Play, queue next or save a result from the selection interface.
 - **Recording preferences:** choose from 24 vocal-language options, eight recording versions (original, cover, remix, live, instrumental, sped-up, slowed and acoustic), and three matching modes: `strict`, `exact` and `best`. When no source has exactly that recording, Serenya shows the closest ones to pick from.
 - **Audio fallback:** resolve metadata-only catalog links to a matching recording on a configured audio source. The provider supplying audio may differ from the original catalog.
-- **Internet radio:** find stations by name, genre, country or language. Live streams are subject to different seeking and duration constraints from recorded tracks.
+- **Internet radio:** find stations by name, genre, country or language, and see the current song where the station names it. Live streams are subject to different seeking and duration constraints from recorded tracks.
 
 ### Queue & player interface
 

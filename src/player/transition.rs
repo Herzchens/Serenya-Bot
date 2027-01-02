@@ -529,6 +529,7 @@ impl Worker {
             start,
             cuts,
             pending,
+            station,
         } = loaded;
         match old.pipeline.splice_at(pipeline, mixer, at) {
             Ok((handle, events)) => {
@@ -549,6 +550,7 @@ impl Worker {
                         provider,
                         recording: recording.clone(),
                         from: start,
+                        station,
                     },
                 );
                 // A jump would be heard in the middle of the transition.
@@ -596,6 +598,7 @@ impl Worker {
                     start,
                     cuts,
                     pending,
+                    station,
                 };
                 Box::pin(self.play(session, request, loaded)).await;
             }
