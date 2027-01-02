@@ -1768,6 +1768,8 @@ dependencies = [
 [[package]]
 name = "resonare"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f80198999a75b9f8388a84ff005f383a3cb0210dc5b6fcc02232203db0b5e69c"
 dependencies = [
  "async-trait",
  "base64",

@@ -645,13 +645,11 @@ Compatible streams can take the passthrough path; other audio uses the decoding 
 
 ### Build from source
 
-Requires Rust 1.100.1, Git, a native C toolchain and CMake. The source snapshot uses a sibling Resonare checkout at the revision recorded in `.github/resonare.rev`.
+Requires Rust 1.100.1, Git, a native C toolchain and CMake.
 
 ```bash
 git clone https://github.com/Herzchens/Serenya-Bot.git
-git clone https://github.com/Herzchens/resonare.git
 cd Serenya-Bot
-git -C ../resonare checkout --detach "$(cat .github/resonare.rev)"
 LIBOPUS_BUNDLED=1 LIBOPUS_STATIC=1 cargo +1.100.1 build --release --locked
 ```
 
@@ -659,9 +657,7 @@ On Windows, use a native MSVC build environment and PowerShell:
 
 ```powershell
 git clone https://github.com/Herzchens/Serenya-Bot.git
-git clone https://github.com/Herzchens/resonare.git
 Set-Location Serenya-Bot
-git -C ../resonare checkout --detach (Get-Content .github/resonare.rev -Raw).Trim()
 $env:LIBOPUS_BUNDLED = '1'
 $env:LIBOPUS_STATIC = '1'
 cargo +1.100.1 build --release --locked

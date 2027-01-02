@@ -1,3 +1,4 @@
-# The TLS library, the one thing a build takes from crates.io. See sources.sh.
+# What a build takes from crates.io: the TLS library and Resonare. See sources.sh.
 aws-lc-rs
 aws-lc-sys
+resonare

@@ -7,6 +7,7 @@ Everything it makes goes to out/ beside this file. See README.md."""
 import argparse
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -138,8 +139,14 @@ def checkout(name, origin, revision):
 def sources(options):
     serenya = checkout("Serenya-Bot", HERE.parent, options.serenya)
     run("git", "-C", serenya, "apply", "--index", HERE / "serenya" / "measure.patch")
-    pinned = (serenya / ".github" / "resonare.rev").read_text().strip()
-    checkout("resonare", options.resonare_from, options.resonare or pinned)
+    # Older commits of Serenya name the one they were built with in a file.
+    pin = serenya / ".github" / "resonare.rev"
+    if pin.exists():
+        shipped = pin.read_text().strip()
+    else:
+        lock = (serenya / "Cargo.lock").read_text()
+        shipped = "v" + re.search(r'name = "resonare"\nversion = "(.+)"', lock)[1]
+    checkout("resonare", options.resonare_from, options.resonare or shipped)
 
 
 def build(options):
@@ -245,7 +252,7 @@ def main():
         c.add_argument(
             "--serenya", default="HEAD", metavar="REV", help="commit of this repository (default: HEAD)"
         )
-        c.add_argument("--resonare", metavar="REV", help="commit of Resonare (default: .github/resonare.rev)")
+        c.add_argument("--resonare", metavar="REV", help="commit of Resonare to measure (default: the one Serenya uses)")
         c.add_argument(
             "--resonare-from",
             default="https://github.com/Herzchens/resonare",

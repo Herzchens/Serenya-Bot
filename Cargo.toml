@@ -17,7 +17,7 @@ exclude = ["crates/rusty-ytdl", "crates/youtube_resolver", "vendor"]
 resolver = "3"
 
 [workspace.dependencies]
-resonare = { path = "../resonare", default-features = false }
+resonare = { version = "0.1.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
@@ -99,8 +99,8 @@ opt-level = 2
 
 # Everything a build takes in is ours to read and change: the crates under
 # vendor/ are changed, the rest are copies in Arsenal, listed by its
-# `scripts/mirror.py patches <commit>`. Only aws-lc and what the tests alone
-# need come from crates.io.
+# `scripts/mirror.py patches <commit>`. Only Resonare, aws-lc and what the tests
+# alone need come from crates.io.
 [patch.crates-io]
 serenity = { path = "vendor/serenity" }
 davey = { path = "vendor/davey" }
