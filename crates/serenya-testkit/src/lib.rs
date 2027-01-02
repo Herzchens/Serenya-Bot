@@ -2,5 +2,4 @@
 //! library, so that a helper one test binary does not use is not dead code.
 
 pub mod audio;
-pub mod dsp;
 pub mod store;

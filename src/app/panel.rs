@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use limare::MAX_VOLUME;
 use resonare::TrackInfo;
 use serenity::futures::future::BoxFuture;
-use serenya_dsp::MAX_VOLUME;
 use serenya_store::PlaylistId;
 
 use super::{App, Caller, Outcome, warn};

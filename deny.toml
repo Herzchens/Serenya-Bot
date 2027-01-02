@@ -34,5 +34,8 @@ deny = ["openssl-sys", "ffmpeg-sys-next", "ffmpeg-sys"]
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Copies of published crates, compared with crates.io and audited there.
-allow-git = ["https://github.com/Herzchens/Arsenal"]
+# Arsenal: copies of published crates, compared with crates.io and audited there.
+allow-git = [
+    "https://github.com/Herzchens/Arsenal",
+    "https://github.com/Herzchens/limare",
+]

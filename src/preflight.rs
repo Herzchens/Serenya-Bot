@@ -18,10 +18,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::join_all;
+use limare::{Budget, Effect, Profile};
 use resonare::provider::{SearchHit, SearchRequest};
 use resonare::{Provider, ProviderId};
 use serde_json::{Value, json};
-use serenya_dsp::{Budget, Effect, Profile};
 use serenya_store::Config;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout};
@@ -390,8 +390,7 @@ fn try_effects(effects: impl Iterator<Item = Effect>, budget: u32) -> Result<(),
         let failed = |why: &dyn fmt::Display| format!("{}: {why}", effect.key());
         let mut profile = Profile::new();
         profile.on(effect).map_err(|e| failed(&e))?;
-        let mut processor =
-            serenya_dsp::Processor::new(&profile, &budget).map_err(|e| failed(&e))?;
+        let mut processor = limare::Processor::new(&profile, &budget).map_err(|e| failed(&e))?;
         let mut heard = false;
         for _ in 0..LONGEST_SILENCE {
             output.clear();

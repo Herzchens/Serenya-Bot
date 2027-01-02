@@ -1217,6 +1217,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "limare"
+version = "0.1.0"
+source = "git+https://github.com/Herzchens/limare?rev=f72f7d1096f95108ffffa94150f92cacbebff0e9#f72f7d1096f95108ffffa94150f92cacbebff0e9"
+dependencies = [
+ "realfft",
+ "serde",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2265,6 +2274,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "libc",
+ "limare",
  "openmls",
  "proptest",
  "qrcode",
@@ -2276,7 +2286,6 @@ dependencies = [
  "serde_json",
  "serenity",
  "serenya-audio",
- "serenya-dsp",
  "serenya-store",
  "serenya-testkit",
  "sha2",
@@ -2318,17 +2327,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serenya-dsp"
-version = "2.1.0"
-dependencies = [
- "dhat",
- "realfft",
- "serde",
- "serde_json",
- "serenya-testkit",
-]
-
-[[package]]
 name = "serenya-store"
 version = "2.1.0"
 dependencies = [
@@ -2354,7 +2352,6 @@ version = "2.1.0"
 dependencies = [
  "resonare",
  "serenya-audio",
- "serenya-dsp",
  "serenya-store",
  "songbird",
  "symphonia",

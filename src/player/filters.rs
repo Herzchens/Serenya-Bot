@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use serenya_dsp::{
+use limare::{
     AdmissionError, Analysis, BeatStretch, Budget, Effect, Profile, Reservation, SAMPLE_RATE,
     TrackAnalyzer,
 };
@@ -109,7 +109,7 @@ impl FilterControl {
 /// The DSP counts frames from its last restart, in track time; the pipeline
 /// counts them from installation. This keeps both views consistent.
 pub struct Filters {
-    inner: serenya_dsp::Processor,
+    inner: limare::Processor,
     control: FilterControl,
     /// Input and output frames since installation.
     fed: u64,
@@ -135,7 +135,7 @@ impl Filters {
         start: u64,
         duration: Option<u64>,
     ) -> Result<(Self, FilterControl), AdmissionError> {
-        let mut inner = serenya_dsp::Processor::new(profile, budget)?;
+        let mut inner = limare::Processor::new(profile, budget)?;
         inner.set_track_start(start);
         inner.set_track_duration(duration);
         let control = FilterControl::default();
@@ -297,8 +297,8 @@ impl serenya_audio::Processor for Filters {
 
 #[cfg(test)]
 mod tests {
+    use limare::Effect;
     use serenya_audio::Processor;
-    use serenya_dsp::Effect;
 
     use super::*;
 

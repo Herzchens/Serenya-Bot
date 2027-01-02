@@ -6,9 +6,9 @@ use crate::tr;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use limare::{Budget, Effect, Processor, Profile, SAMPLE_RATE};
 use serde::Serialize;
 use serde_json::{Value, json};
-use serenya_dsp::{Budget, Effect, Processor, Profile, SAMPLE_RATE};
 
 use super::admin::mebibytes;
 use super::{App, Caller, Outcome, Reach, refuse};

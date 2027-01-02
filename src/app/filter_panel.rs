@@ -1,7 +1,7 @@
 //! The panel of `/filter panel`: one message that shows what is on and changes
 //! it. It only ever touches the profile of whoever uses it.
 
-use serenya_dsp::{Category, Effect, Profile, ProfileError};
+use limare::{Category, Effect, Profile, ProfileError};
 
 use super::audio::{category, speed, tempo};
 use super::{App, Caller, Failed, Outcome, refuse, warn};

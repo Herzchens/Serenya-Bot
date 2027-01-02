@@ -139,7 +139,7 @@ async fn rooms_survive_a_storm() {
     .await;
     let mut services = services().await;
     let host = Arc::get_mut(&mut services).unwrap();
-    host.budget = serenya_dsp::Budget::new(1_000_000);
+    host.budget = limare::Budget::new(1_000_000);
     host.streams = Arc::new(tokio::sync::Semaphore::new(guilds as usize * 2));
     let rig = Rig::with(services).await;
     let base = server.base.clone();

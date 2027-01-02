@@ -10,7 +10,6 @@ repository = "https://github.com/Herzchens/Serenya-Bot"
 [workspace]
 members = [
     "crates/serenya-audio",
-    "crates/serenya-dsp",
     "crates/serenya-store",
     "crates/serenya-testkit",
 ]
@@ -49,9 +48,9 @@ tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
 rand = "0.10.4"
 sha2 = { version = "0.11", default-features = false }
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+limare = { git = "https://github.com/Herzchens/limare", rev = "f72f7d1096f95108ffffa94150f92cacbebff0e9" }
 resonare = { workspace = true, features = ["all-providers", "http-client", "lyrics"] }
 serenya-audio = { path = "crates/serenya-audio" }
-serenya-dsp = { path = "crates/serenya-dsp" }
 serenya-store = { path = "crates/serenya-store" }
 songbird = { version = "0.7.0", default-features = false, features = [
     "driver", "gateway", "serenity", "rustls", "tungstenite",
@@ -93,11 +92,8 @@ debug = 0
 [profile.test]
 debug = 0
 
-# Unoptimised DSP tests run for minutes, and an unoptimised decoder is too slow
-# for the time limits of a transition on a busy machine.
-[profile.dev.package.serenya-dsp]
-opt-level = 2
-
+# An unoptimised decoder is too slow for the time limits of a transition on a
+# busy machine.
 [profile.dev.package.serenya-audio]
 opt-level = 2
 

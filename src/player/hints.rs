@@ -185,7 +185,7 @@ mod tests {
         }
         .into();
         let mut mixing = Profile::new();
-        mixing.on(serenya_dsp::Effect::SmartMix).unwrap();
+        mixing.on(limare::Effect::SmartMix).unwrap();
         let round = |services: &Services, autoplay, profile: &Profile| -> String {
             (0..HINTS.len())
                 .map(|_| services.hint(Some("!"), autoplay, profile).unwrap())

@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
+use limare::Budget;
 use resonare::{MatchMode, ProviderId, Resonare, ResonareConfig, TrackInfo};
 use serenya_audio::{Engine, EngineConfig};
-use serenya_dsp::Budget;
 use serenya_store::{Quality, Store, StoreLimits};
 use songbird::input::{Input, LiveInput, Parsed};
 

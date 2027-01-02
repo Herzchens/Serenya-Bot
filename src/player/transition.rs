@@ -5,9 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use limare::{Analysis, Effect, Profile, SAMPLE_RATE, TransitionMixer};
 use resonare::{MatchMode, TrackInfo};
 use serenya_audio::{AudioError, Cuts, Mixer, Mode, OpenOptions};
-use serenya_dsp::{Analysis, Effect, Profile, SAMPLE_RATE, TransitionMixer};
 
 use super::smart::{self, Planned};
 use super::{

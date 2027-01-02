@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use limare::Budget;
 use resonare::Resonare;
 use resonare::lyrics::{LyricsConfig, LyricsService};
 use serenity::client::ClientBuilder;
@@ -15,7 +16,6 @@ use serenity::model::gateway::BotGateway;
 use serenity::model::id::UserId;
 use serenity::model::user::CurrentUser;
 use serenya_audio::{Engine, EngineConfig};
-use serenya_dsp::Budget;
 use serenya_store::{Config, ConfigError, Quality, Secret, Store, StoreLimits};
 use songbird::driver::{DisposalThread, Scheduler, SchedulerConfig, SchedulerMode};
 use songbird::{SerenityInit, Songbird};
@@ -103,7 +103,7 @@ fn targets(level: LevelFilter) -> Targets {
         .with_default(level.min(LevelFilter::WARN))
         .with_target("serenya", level)
         .with_target("serenya_audio", level)
-        .with_target("serenya_dsp", level)
+        .with_target("limare", level)
         .with_target("serenya_store", level)
         .with_target("resonare", level)
         // Says once for each connection that losses would be noticed.

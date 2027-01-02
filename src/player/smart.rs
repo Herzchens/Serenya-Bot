@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use serenya_audio::{AudioError, Cuts, Mixer, Prepared};
-use serenya_dsp::{
+use limare::{
     Analysis, BEAT_STRETCH_UNITS, BeatStretch, Budget, SAMPLE_RATE, SmartMixer, TrackAnalyzer,
     smart_plan,
 };
+use serenya_audio::{AudioError, Cuts, Mixer, Prepared};
 
 use super::filters::{FilterControl, Heard};
 
@@ -268,7 +268,7 @@ pub(super) async fn plan(
 
 #[cfg(test)]
 mod tests {
-    use serenya_dsp::Bar;
+    use limare::Bar;
 
     use super::*;
 

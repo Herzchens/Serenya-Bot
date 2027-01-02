@@ -21,13 +21,13 @@ use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use limare::{Budget, Profile, SAMPLE_RATE};
 use resonare::lyrics::LyricsService;
 use resonare::{MatchMode, ProviderId, Resonare, TrackInfo};
 use serenya_audio::{
     AudioError, Cuts, Engine, Mode, OpenOptions, PipelineEvent, PipelineHandle, Prepared, lighter,
     plan,
 };
-use serenya_dsp::{Budget, Profile, SAMPLE_RATE};
 use serenya_store::{GuildSettings, GuildStats, Quality, Store};
 use songbird::input::Input;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
@@ -1243,7 +1243,7 @@ impl Worker {
     }
 
     /// Says so when there is no room for the filters that were asked for.
-    fn tell_refused(&self, refused: tokio::sync::oneshot::Receiver<serenya_dsp::AdmissionError>) {
+    fn tell_refused(&self, refused: tokio::sync::oneshot::Receiver<limare::AdmissionError>) {
         let announce = self.announce.clone();
         crate::logging::spawn(async move {
             if refused.await.is_ok() {

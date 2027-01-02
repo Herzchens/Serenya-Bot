@@ -623,8 +623,9 @@ Compatible streams can take the passthrough path; other audio uses the decoding 
 
 | Project | Role |
 | --- | --- |
-| **Serenya** | Discord bot, playback orchestration, user interface, sessions, audio, DSP and persistence |
+| **Serenya** | Discord bot, playback orchestration, user interface, sessions, audio and persistence |
 | [Resonare](https://github.com/Herzchens/resonare) | Reusable Rust media resolver, recording matching and lyrics library |
+| [Limare](https://github.com/Herzchens/limare) | Audio effects and transitions, with the formula of each |
 | [Arsenal](https://github.com/Herzchens/Arsenal) | Maintained dependency patches, upstream fixes and dependency-level verification |
 
 ### Source layout
@@ -635,7 +636,6 @@ Compatible streams can take the passthrough path; other audio uses the decoding 
 | `src/session`, `src/domain` | Session state, queue and authorization |
 | `src/player`, `src/gateway` | Playback orchestration, Discord interaction and voice integration |
 | `crates/serenya-audio` | Streaming, demuxing, decoding, resampling and encoding |
-| `crates/serenya-dsp` | Effects and transitions |
 | `crates/serenya-store` | Configuration, SQLite and library data |
 | `crates/serenya-testkit` | Shared test utilities |
 | `vendor` | [Patched dependencies](vendor/README.md) |
@@ -779,7 +779,7 @@ It was supposed to be a small music bot. Things escalated.
 
 Developed by [Herzchens](https://github.com/Herzchens), with thanks to the maintainers and contributors of Serenity, Songbird, DAVEy, Symphonia, Rubato, Tokio, reqwest, rquickjs, Moka and rusqlite, and to the yt-dlp project for public research into media extraction. Dependency patches and their attribution are documented in [Arsenal](https://github.com/Herzchens/Arsenal) and [vendor/README.md](vendor/README.md).
 
-Artwork credits: [emoji licenses](assets/emoji/LICENSES.md). Reverberation and spatial audio data: [DSP data notice](crates/serenya-dsp/data/NOTICE).
+Artwork credits: [emoji licenses](assets/emoji/LICENSES.md). Reverberation and spatial audio data: [DSP data notice](https://github.com/Herzchens/limare/blob/main/data/NOTICE).
 
 ## License
 

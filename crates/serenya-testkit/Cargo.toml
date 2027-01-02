@@ -9,7 +9,6 @@ publish = false
 [dependencies]
 resonare.workspace = true
 serenya-audio = { path = "../serenya-audio" }
-serenya-dsp = { path = "../serenya-dsp" }
 serenya-store = { path = "../serenya-store" }
 songbird = { version = "0.7.0", default-features = false, features = [
     "driver", "rustls", "tungstenite",

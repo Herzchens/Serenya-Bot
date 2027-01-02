@@ -1,7 +1,7 @@
 //! Per-user filter profiles and output quality.
 
 use crate::tr;
-use serenya_dsp::{Category, Effect, MAX_VOLUME, Profile, ProfileError, TEMPO_RANGE};
+use limare::{Category, Effect, MAX_VOLUME, Profile, ProfileError, TEMPO_RANGE};
 use serenya_store::Quality;
 
 use super::{App, Caller, Failed, Outcome, refuse};
