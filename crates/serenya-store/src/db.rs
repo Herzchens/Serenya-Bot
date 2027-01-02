@@ -522,6 +522,7 @@ mod tests {
         assert_eq!(user.vocal_language.as_deref(), Some("ja"));
         assert_eq!(user.filter_profile.as_deref(), Some("{}"));
         assert_eq!((user.autoplay, user.history_enabled), (Some(true), true));
+        assert_eq!(user.compact_panel, None);
         let stays = store.stays(7).await.unwrap();
         assert_eq!(stays.len(), 1);
         assert_eq!((stays[0].channel, stays[0].volume), (10, 100));

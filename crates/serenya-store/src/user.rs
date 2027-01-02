@@ -25,6 +25,8 @@ pub struct UserSettings {
     pub autoplay: Option<bool>,
     /// The language the bot answers in, by the name of its file.
     pub display_language: Option<String>,
+    /// The short form of the player panel, or the long one.
+    pub compact_panel: Option<bool>,
 }
 
 impl Default for UserSettings {
@@ -39,6 +41,7 @@ impl Default for UserSettings {
             quality: None,
             autoplay: None,
             display_language: None,
+            compact_panel: None,
         }
     }
 }
@@ -67,7 +70,7 @@ impl UserSettings {
 }
 
 const COLUMNS: &str = "vocal_language, provider, match_mode, filter_profile, \
-    history_enabled, lyrics_format, quality, autoplay, display_language";
+    history_enabled, lyrics_format, quality, autoplay, display_language, compact_panel";
 
 fn from_row(row: &Row<'_>) -> Result<UserSettings> {
     let provider: Option<String> = row.get(1)?;
@@ -87,6 +90,7 @@ fn from_row(row: &Row<'_>) -> Result<UserSettings> {
             .transpose()?,
         autoplay: row.get(7)?,
         display_language: row.get(8)?,
+        compact_panel: row.get(9)?,
     })
 }
 
@@ -101,7 +105,7 @@ pub(crate) fn save(tx: &Transaction<'_>, user_id: u64, s: &UserSettings) -> Resu
     tx.execute(
         &format!(
             "INSERT OR REPLACE INTO user_settings (user_id, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
         ),
         params![
             db_id(user_id),
@@ -114,6 +118,7 @@ pub(crate) fn save(tx: &Transaction<'_>, user_id: u64, s: &UserSettings) -> Resu
             s.quality.map(Quality::key),
             s.autoplay,
             s.display_language,
+            s.compact_panel,
         ],
     )?;
     Ok(())

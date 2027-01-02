@@ -17,6 +17,14 @@ fn on(flag: bool) -> String {
     if flag { tr!("on") } else { tr!("off") }
 }
 
+fn panel_form(compact: bool) -> String {
+    if compact {
+        tr!("settings.panel_compact")
+    } else {
+        tr!("settings.panel_detailed")
+    }
+}
+
 fn lyrics_key(format: LyricsFormat) -> &'static str {
     match format {
         LyricsFormat::Auto => "auto",
@@ -61,6 +69,12 @@ fn user_reply(settings: &UserSettings) -> Reply {
             settings
                 .quality
                 .map_or_else(|| tr!("settings.server_default"), |q| q.key().to_owned()),
+        )
+        .field(
+            tr!("settings.panel"),
+            settings
+                .compact_panel
+                .map_or_else(|| tr!("settings.server_default"), panel_form),
         )
         .field(
             tr!("settings.display"),
@@ -112,14 +126,7 @@ fn guild_reply(settings: &GuildSettings, prefix: &str) -> Reply {
         .field(tr!("settings.autoplay"), on(settings.default_autoplay))
         .field(tr!("settings.music_only"), on(settings.skip_segments))
         .field(tr!("settings.hints"), on(settings.hints))
-        .field(
-            tr!("settings.panel"),
-            if settings.compact_panel {
-                tr!("settings.panel_compact")
-            } else {
-                tr!("settings.panel_detailed")
-            },
-        )
+        .field(tr!("settings.panel"), panel_form(settings.compact_panel))
 }
 
 /// `all`, or IDs and mentions separated by spaces or commas.
@@ -166,6 +173,7 @@ impl App {
             Some(Some(preset)) => Some(Some(preset.parse::<Quality>()?)),
             left => left.map(|_| None),
         };
+        let panel = chosen("panel").map(|form| form.map(|f| f == "compact"));
         let updated = store
             .update_user_settings(caller.user, move |s| {
                 s.display_language = display.unwrap_or_else(|| s.display_language.take());
@@ -176,11 +184,23 @@ impl App {
                 s.autoplay = autoplay.unwrap_or(s.autoplay);
                 s.lyrics_format = lyrics.unwrap_or(s.lyrics_format);
                 s.quality = quality.unwrap_or(s.quality);
+                s.compact_panel = panel.unwrap_or(s.compact_panel);
             })
             .await?;
+        self.show_choices(caller).await;
         // Said in the language just chosen.
         let catalog = updated.display_language.as_deref().map(language::named);
         Ok(language::spoken_in(catalog, || user_reply(&updated)))
+    }
+
+    /// The panel of a song that plays for the caller follows what they prefer.
+    async fn show_choices(&self, caller: Caller) {
+        if let Some(session) = self.session(caller.guild).await {
+            // A closed session has no panel.
+            let _ = session
+                .run(move |state, _| state.choice_changed(caller.user))
+                .await;
+        }
     }
 
     fn require_admin(&self, caller: Caller) -> Result<(), super::Failed> {
@@ -277,6 +297,7 @@ impl App {
             return Ok(Reply::ok(tr!("settings.server_reset")));
         }
         self.services.store.reset_user_settings(caller.user).await?;
+        self.show_choices(caller).await;
         Ok(Reply::ok(tr!("settings.your_reset")).private())
     }
 }

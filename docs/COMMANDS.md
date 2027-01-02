@@ -819,6 +819,7 @@ Your preferences.
 | `lyrics` | `auto`, `synced`, `plain` | Lyrics format |
 | `quality` | `auto`, `performance`, `turbo`, `balanced`, `quality`, `premium`, `max` | Quality preference |
 | `autoplay` | `auto`, `on`, `off` | Autoplay preference |
+| `panel` | `auto`, `detailed`, `compact` | How much the player panel shows for your songs |
 
 ### `/settings guild`
 

@@ -448,7 +448,7 @@ impl App {
         };
         // Before anything is read, so that a later change is not missed.
         let redraws = self.redraws(caller.guild).load(Ordering::Acquire);
-        Ok(session
+        let now = session
             .run(move |state, position| {
                 let status = state.status();
                 let entry = state.queue.current()?.clone();
@@ -489,7 +489,17 @@ impl App {
                     entry,
                 })
             })
-            .await?)
+            .await?;
+        let Some(mut now) = now else {
+            return Ok(None);
+        };
+        // Like its language, the form is the choice of who the song is for.
+        let own = self.services.store.user_settings(now.entry.owner).await?;
+        if let Some(compact) = own.compact_panel {
+            now.compact = compact;
+            now.drawn.compact = compact;
+        }
+        Ok(Some(now))
     }
 
     pub(super) async fn now_playing(&self, caller: Caller) -> Outcome {

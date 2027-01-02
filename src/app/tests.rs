@@ -1281,6 +1281,29 @@ async fn a_server_can_choose_a_compact_panel_that_still_does_everything() {
     }
 }
 
+/// The panel is in the language of whose song plays, and in their form.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn everyone_chooses_the_form_of_the_panel_for_their_songs() {
+    let rig = Rig::new().await;
+    rig.queue_paused(ALICE, &["one", "two"]).await;
+    let choose = async |user, form: &str| {
+        let line = [("panel", form)];
+        library::slash(&rig, caller(user), "settings user", &line).await;
+        rig.say(ALICE, "np").await.embed
+    };
+    assert!(choose(BOB, "compact").await);
+    let (sender, mut panel) = tokio::sync::mpsc::unbounded_channel();
+    let message = Arc::new(Shown(sender));
+    let card = rig.app.panel_card(caller(ALICE)).await.unwrap();
+    rig.app.keep_panel(caller(ALICE), message, card.drawn).await;
+    assert!(!choose(ALICE, "compact").await);
+    while drawn(&mut panel).await.is_some() {}
+    assert!(!drawn(&mut panel).await.unwrap().embed);
+    compact_panel(&rig, true).await;
+    assert!(choose(ALICE, "detailed").await);
+    assert!(!choose(ALICE, "auto").await);
+}
+
 /// A message that Discord takes its time with, until it is told to go on.
 struct Held(tokio::sync::watch::Receiver<bool>);
 
