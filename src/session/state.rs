@@ -1570,6 +1570,16 @@ impl SessionState {
         self.on_connected(channel);
     }
 
+    /// `name` now stays in `channel` around the clock in place of this bot.
+    pub fn on_relieved(&mut self, channel: u64, name: &str) {
+        self.set_247(false);
+        self.tell(
+            "relieved",
+            Event::Moved,
+            crate::tr!("notice.relieved", name = name, channel = channel),
+        );
+    }
+
     /// The voice driver gave up. The queue stays. True when the caller is to
     /// repair the connection: nobody else is at it.
     pub fn on_voice_lost(&mut self) -> bool {

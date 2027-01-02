@@ -162,8 +162,12 @@ impl App {
             Some(channel) if channel == current => {}
             // Moved by an administrator; follow.
             Some(channel) => {
+                let by_hand = !session.is_moving();
                 let _ = session.run(move |state, _| state.on_moved(channel)).await;
                 self.listeners_changed(guild).await;
+                if by_hand {
+                    self.hand_over(&session, guild, current).await;
+                }
                 self.note_stay(guild, None).await;
             }
             // `reconnect` leaves on purpose.
@@ -384,6 +388,84 @@ impl App {
                 })
                 .await;
         }
+    }
+
+    /// The bot was taken out of `channel`. If it was there around the clock,
+    /// another account that is free goes on with that, and this one is free to
+    /// leave once it is done where it is now.
+    async fn hand_over(&self, session: &SessionHandle, guild: u64, channel: u64) {
+        if !matches!(session.run(|s, _| s.stay_247).await, Ok(true)) {
+            return;
+        }
+        let application = self.platform.application_id();
+        let store = &self.services.store;
+        let stay = match store.stays(application).await {
+            Ok(stays) => stays
+                .into_iter()
+                .find(|s| (s.guild, s.channel) == (guild, channel)),
+            Err(error) => {
+                tracing::warn!(guild_id = guild, %error, "cannot read the 24/7 channels");
+                None
+            }
+        };
+        let Some(stay) = stay else {
+            return;
+        };
+        let Some(other) = self.platform.stand_in(guild, channel) else {
+            return;
+        };
+        if let Err(error) = other.take_over(stay).await {
+            tracing::warn!(guild_id = guild, %error, "no other account can take the 24/7 channel");
+            return;
+        }
+        if let Err(error) = store.set_stay_mode(application, guild, false).await {
+            tracing::warn!(guild_id = guild, %error, "cannot switch 24/7 mode off");
+            return;
+        }
+        let name = crate::ui::reply::escape(&other.platform.account_name());
+        // A closed session has nobody left to tell.
+        let _ = session
+            .run(move |state, _| state.on_relieved(channel, &name))
+            .await;
+    }
+
+    /// Goes where another account was around the clock, and stays there.
+    async fn take_over(&self, stay: Stay) -> Result<(), String> {
+        let (guild, channel, text_channel) = (stay.guild, stay.channel, stay.text_channel);
+        let application = self.platform.application_id();
+        let store = &self.services.store;
+        let failed = |error: serenya_store::Error| error.to_string();
+        let before = store.stay_mode(application, guild).await.map_err(failed)?;
+        // First, so that a session it opens begins with it.
+        store
+            .set_stay_mode(application, guild, true)
+            .await
+            .map_err(failed)?;
+        let came = match self.return_to(stay).await {
+            Ok(()) => match self.connected(guild).await {
+                Some((session, now)) if now == channel => session
+                    .run(|state, _| state.set_247(true))
+                    .await
+                    .map_err(|_| "the session has ended".to_owned()),
+                _ => Err("it has gone to another channel".to_owned()),
+            },
+            Err(error) => Err(error),
+        };
+        if came.is_err() {
+            store
+                .set_stay_mode(application, guild, before)
+                .await
+                .map_err(failed)?;
+            // It may be in another channel, where somebody took it meanwhile.
+            if let Some((session, _)) = self.connected(guild).await {
+                // A closed session stays nowhere.
+                let _ = session.run(move |state, _| state.set_247(before)).await;
+            }
+            self.discard_unused(guild).await;
+            return came;
+        }
+        self.note_stay(guild, Some(text_channel)).await;
+        Ok(())
     }
 
     async fn forget_stay(&self, guild: u64) {

@@ -416,6 +416,7 @@ notice.unstable_unknown = "The music may stutter: I am sending it late, and I do
 notice.unstable_loss = "The music may stutter or crackle: about {percent}% of it was lost between my host and Discord in the last seconds. I send it more than once until that stops."
 notice.calm = "For about 2 minutes I have measured no losses or delays between my host and Discord. If it still stutters for you, the cause is somewhere I can't measure, such as your own connection."
 notice.moved = "Moved from <#{old}> to <#{new}>."
+notice.relieved = "{name} now stays in <#{channel}> 24/7. I leave once I am done here."
 notice.restarting = "The bot is restarting, so this session has ended."
 notice.muted = "Paused because I am muted here (server mute, or not a speaker on a stage). Use `resume` once I can speak."
 notice.sleep_done = "Sleep timer ended. Playback stopped."

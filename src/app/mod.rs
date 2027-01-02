@@ -69,6 +69,9 @@ pub trait Platform: Send + Sync + 'static {
     /// Whether the host runs several accounts and none of them is in `channel`
     /// or free to join it.
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool;
+    /// Another account of this process that is free to go to `channel`, if none
+    /// is there or on its way. It counts as taken from now on.
+    fn stand_in(&self, guild: u64, channel: u64) -> Option<Arc<App>>;
     /// Whether an account of this process that belongs to `application` is in
     /// the server.
     fn has_application(&self, guild: u64, application: u64) -> bool;

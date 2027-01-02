@@ -36,6 +36,8 @@ struct FakePlatform(Arc<AtomicUsize>, u64, Arc<Beside>);
 struct Beside {
     /// What was announced, and in which text channel.
     said: std::sync::Mutex<Vec<(u64, String)>>,
+    /// Another account that is free.
+    spare: std::sync::Mutex<Option<std::sync::Weak<App>>>,
 }
 
 impl Platform for FakePlatform {
@@ -76,6 +78,10 @@ impl Platform for FakePlatform {
     fn all_accounts_busy(&self, _: u64, channel: u64) -> bool {
         // Channel 99 stands for "no bot left to send".
         channel == 99
+    }
+
+    fn stand_in(&self, _: u64, _: u64) -> Option<Arc<App>> {
+        self.2.spare.lock().unwrap().as_ref()?.upgrade()
     }
 
     fn has_application(&self, _: u64, application: u64) -> bool {

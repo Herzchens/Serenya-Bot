@@ -63,6 +63,7 @@ impl Discord {
 
     /// Who hears about a voice connection that fails.
     pub fn report_to(&self, app: Weak<App>) {
+        self.fleet.introduce(self.index, app.clone());
         let _ = self.app.set(app);
     }
 
@@ -271,6 +272,10 @@ impl Platform for Discord {
 
     fn all_accounts_busy(&self, guild: u64, channel: u64) -> bool {
         self.fleet.all_busy(guild, channel)
+    }
+
+    fn stand_in(&self, guild: u64, channel: u64) -> Option<Arc<App>> {
+        self.fleet.stand_in(guild, channel)
     }
 
     fn application_id(&self) -> u64 {

@@ -100,9 +100,8 @@ async fn on_now(rig: &Rig) -> Option<(String, bool)> {
     None
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stream_plays_again_after_a_restart() {
-    let server = Server::start(|_| {
+async fn station() -> Server {
+    Server::start(|_| {
         let mut answer = Answer::ok(with_title(&fixture("tone.mp3"), "Song"));
         answer.headers = vec![
             ("icy-name".into(), "Some Radio".into()),
@@ -111,7 +110,12 @@ async fn a_stream_plays_again_after_a_restart() {
         answer.endless = true;
         answer
     })
-    .await;
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_plays_again_after_a_restart() {
+    let server = station().await;
     let link = format!("{}/stream", server.base);
     let rig = Rig::new().await;
     act(&rig, admin(ALICE), "join").await;
@@ -293,6 +297,66 @@ async fn each_account_and_server_has_its_own_247() {
     on(&second, 1, "settings reset guild").await;
     assert!(!on(&second, 1, "247 status").await);
     assert!(on(&rig.app, 1, "247 status").await);
+}
+
+/// A bot that somebody drags away from its 24/7 channel sends another one
+/// there, which plays the same station, and may leave when it is done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_account_takes_the_247_channel_the_bot_was_dragged_from() {
+    let server = station().await;
+    let link = format!("{}/stream", server.base);
+    let rig = Rig::new().await;
+    let sibling = |id| {
+        let platform = FakePlatform(Arc::default(), id, Arc::default());
+        Arc::new(rig.app.sibling(Arc::new(platform)))
+    };
+    act(&rig, admin(ALICE), "join").await;
+    act(&rig, admin(ALICE), &format!("play {link}")).await;
+    act(&rig, admin(ALICE), "247 on").await;
+    assert_eq!(on_now(&rig).await, Some((link.clone(), true)));
+    let stays = async |app: &Arc<App>, id| {
+        let noted = app.services.store.stays(id).await.unwrap();
+        let noted = noted.first().map(|stay| stay.channel);
+        let session = app.session(1).await;
+        let around = match session {
+            Some(s) => s
+                .run(|s, _| s.channel.filter(|_| s.stay_247))
+                .await
+                .unwrap(),
+            None => None,
+        };
+        assert_eq!(noted, around);
+        around
+    };
+
+    // Nobody is free: it takes the mode along, as ever.
+    rig.app.bot_voice(1, Some(300)).await;
+    assert_eq!(stays(&rig.app, 7).await, Some(300));
+
+    // One that cannot enter changes nothing. Channel 98 is closed to all.
+    act(&rig, admin(ALICE), "join").await;
+    rig.app.bot_voice(1, Some(98)).await;
+    let second = sibling(8);
+    *rig.beside.spare.lock().unwrap() = Some(Arc::downgrade(&second));
+    rig.app.bot_voice(1, Some(300)).await;
+    assert_eq!(stays(&rig.app, 7).await, Some(300));
+    assert!(second.session(1).await.is_none());
+    assert!(!second.services.store.stay_mode(8, 1).await.unwrap());
+
+    rig.app.bot_voice(1, Some(301)).await;
+    assert_eq!(stays(&rig.app, 7).await, None);
+    assert_eq!(channel(&rig).await, Some(301));
+    assert_eq!(stays(&second, 8).await, Some(300));
+    let said = rig.beside.said.lock().unwrap().clone();
+    assert!(
+        said.iter()
+            .any(|(_, text)| text.contains("now stays in <#300> 24/7"))
+    );
+
+    // Dragged back, it does not start a round of them.
+    *rig.beside.spare.lock().unwrap() = Some(Arc::downgrade(&sibling(9)));
+    rig.app.bot_voice(1, Some(300)).await;
+    assert_eq!(stays(&second, 8).await, Some(300));
 }
 
 /// Servers where the bot is out of the channel only once it is leaving all.

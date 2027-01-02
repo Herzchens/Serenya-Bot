@@ -203,6 +203,9 @@ impl Platform for Unruly {
     fn all_accounts_busy(&self, _: u64, _: u64) -> bool {
         false
     }
+    fn stand_in(&self, _: u64, _: u64) -> Option<Arc<App>> {
+        None
+    }
     fn has_application(&self, guild: u64, application: u64) -> bool {
         self.calm.has_application(guild, application)
     }
@@ -709,4 +712,28 @@ async fn it_stops_in_the_middle_of_a_storm() {
     eprintln!("stopped within {took:?}");
     assert!(took < Duration::from_secs(10), "it took {took:?}");
     world.settle("stopped").await;
+}
+
+/// Regression: it kept 24/7 mode there, though the first one had kept it too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stand_in_that_is_moved_on_its_way_does_not_stay_there() {
+    let world = World::new(7).await;
+    let beside = Arc::new(Beside::default());
+    let first = FakePlatform(Arc::default(), 8, beside.clone());
+    let first = Arc::new(world.app.sibling(Arc::new(first)));
+    let store = &world.app.services.store;
+    store.set_stay_mode(8, 1, true).await.unwrap();
+    store.set_stay(8, 1, ROOM, Some(9)).await.unwrap();
+    first.return_to_stays().await;
+
+    *beside.spare.lock().unwrap() = Some(Arc::downgrade(&world.app));
+    *world.truth.mishap.lock().unwrap() = Some(Mishap::Moved(ROOM + 1));
+    first.bot_voice(1, Some(ROOM + 2)).await;
+    let stays = async |app: &Arc<App>| {
+        let session = app.session(1).await.unwrap();
+        session.run(|s, _| (s.channel, s.stay_247)).await.unwrap()
+    };
+    assert_eq!(stays(&first).await, (Some(ROOM + 2), true));
+    assert_eq!(stays(&world.app).await, (Some(ROOM + 1), false));
+    assert!(!store.stay_mode(7, 1).await.unwrap());
 }

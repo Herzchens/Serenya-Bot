@@ -409,6 +409,7 @@ notice.unstable_unknown = "Nhạc có thể bị giật: bot đang gửi nhạc 
 notice.unstable_loss = "Nhạc có thể bị giật hoặc vỡ tiếng: khoảng {percent}% dữ liệu nhạc đã bị mất giữa máy chạy bot và Discord trong vài giây vừa rồi. Bot đang gửi lặp dữ liệu để bù cho tới khi đường truyền ổn lại."
 notice.calm = "Khoảng 2 phút nay bot không thấy dữ liệu bị mất hay trễ giữa máy chạy bot và Discord. Nếu bạn vẫn nghe giật thì nguyên nhân nằm ở chỗ bot không đo được, ví dụ mạng của bạn."
 notice.moved = "Đã chuyển từ <#{old}> sang <#{new}>."
+notice.relieved = "{name} ở lại <#{channel}> 24/7 thay tôi. Xong việc ở đây tôi sẽ rời kênh."
 notice.restarting = "Bot đang khởi động lại nên nhạc dừng tại đây."
 notice.muted = "Đã tạm dừng vì bot đang bị tắt tiếng (bị server tắt tiếng, hoặc chưa được lên nói ở kênh sân khấu). Dùng `resume` khi bot được phát tiếng trở lại."
 notice.sleep_done = "Đã đến giờ hẹn, bot dừng phát."

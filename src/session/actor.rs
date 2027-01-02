@@ -154,6 +154,11 @@ impl SessionHandle {
         self.moving.clone().lock_owned().await
     }
 
+    /// Whether a command is bringing the bot to a channel right now.
+    pub fn is_moving(&self) -> bool {
+        self.moving.try_lock().is_err()
+    }
+
     /// Whether this is the only handle: no command or playback is at work on
     /// the session.
     pub fn is_alone(&self) -> bool {

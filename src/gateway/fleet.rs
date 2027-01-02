@@ -5,13 +5,13 @@
 //! configuration (`bot-token`, then the instance slots).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use serenity::all::{Cache, Event, GuildId, Http};
 
 use super::servers::Servers;
-use crate::app::Reach;
+use crate::app::{App, Reach};
 
 /// Longer than it takes one message to reach every account.
 const CLAIM_KEPT: Duration = Duration::from_secs(60);
@@ -46,6 +46,7 @@ pub(super) struct Client {
 pub struct Fleet {
     /// Each account that is connected right now.
     members: Vec<RwLock<Option<Client>>>,
+    apps: Vec<OnceLock<Weak<App>>>,
     /// Message to the account that answers it.
     claims: Mutex<Claims>,
     reserved: Mutex<Reservations>,
@@ -72,6 +73,7 @@ impl Fleet {
     pub fn new(size: usize) -> Self {
         Self {
             members: (0..size).map(|_| RwLock::default()).collect(),
+            apps: (0..size).map(|_| OnceLock::new()).collect(),
             claims: Mutex::default(),
             reserved: Mutex::default(),
             servers: Servers::new(size),
@@ -80,6 +82,34 @@ impl Fleet {
 
     pub fn attach(&self, index: usize, cache: Arc<Cache>, http: Arc<Http>) {
         self.set(index, Some(Client { cache, http }));
+    }
+
+    /// What `index` does its work with. It stays the same.
+    pub(super) fn introduce(&self, index: usize, app: Weak<App>) {
+        if let Some(place) = self.apps.get(index) {
+            place.get_or_init(|| app);
+        }
+    }
+
+    /// A free account, held for `channel`, unless one is there already.
+    fn spare(
+        &self,
+        guild: u64,
+        standing: impl FnOnce() -> Vec<Standing>,
+        channel: u64,
+    ) -> Option<usize> {
+        let accounts = self.expected(guild, standing);
+        if accounts.contains(&Some(Some(channel))) {
+            return None;
+        }
+        let spare = accounts.iter().position(|a| *a == Some(None))?;
+        self.reserve(guild, spare, channel);
+        Some(spare)
+    }
+
+    pub(super) fn stand_in(&self, guild: u64, channel: u64) -> Option<Arc<App>> {
+        let index = self.spare(guild, || self.standing(GuildId::new(guild)), channel)?;
+        self.apps[index].get()?.upgrade()
     }
 
     /// An account that is down is not chosen to answer or to join.
@@ -302,6 +332,18 @@ mod tests {
             assert_eq!(answered, [true, false, false, true]);
         }
         assert!(Fleet::new(1).answers(0, 10, guild, None, false));
+    }
+
+    #[test]
+    fn only_a_free_account_stands_in_and_only_one() {
+        let fleet = Fleet::new(3);
+        let busy = |channel| Some(Some(channel));
+        // A was taken from channel 1 to channel 2.
+        let now = vec![busy(2), ABSENT, FREE];
+        assert_eq!(fleet.spare(5, || now.clone(), 1), Some(2));
+        // C is on its way.
+        assert_eq!(fleet.spare(5, || now, 1), None);
+        assert_eq!(fleet.spare(6, || vec![busy(2), busy(3), ABSENT], 1), None);
     }
 
     #[test]
